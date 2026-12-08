@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.95 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.4.0 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.95</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.4.0</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -70,7 +70,7 @@
 
       <div class="sidebar-footer">
         <button type="button" id="btn-open-feature-map" class="btn btn-secondary btn-sm sidebar-map-btn" onclick="openPcFeatureMapModal()" data-i18n="nav.all_features">🗺️ All Features</button>
-        <a id="btn-open-pdf-manual" href="/docs/manual.pdf" target="_blank" rel="noopener" class="btn btn-ghost btn-sm sidebar-map-btn" style="text-decoration:none;text-align:center" title="Full SpoolPilot PC &amp; Windows PDF Manual">📘 PDF Manual</a>
+        <a id="btn-open-pdf-manual" href="/docs/manual.pdf" target="_blank" rel="noopener" class="btn btn-ghost btn-sm sidebar-map-btn" style="text-decoration:none;text-align:center" data-i18n="nav.pdf_manual" data-i18n-title="nav.pdf_manual_title" title="Full SpoolPilot PC &amp; Windows PDF Manual">📘 PDF Manual</a>
         <select id="sel-lang" class="status-pill cloud-btn sidebar-lang-select" data-i18n-title="topbar.lang_title" title="Interface Language">
           <option value="en">🇬🇧 EN</option>
           <option value="pl">🇵🇱 PL</option>
@@ -153,7 +153,7 @@
         <div class="btn-row">
           <button type="button" id="btn-updater-whats-new" class="btn btn-secondary btn-sm" data-i18n="updater.whats_new">What's New</button>
           <button type="button" id="btn-updater-install-banner" class="btn btn-primary btn-sm" data-i18n="updater.update_now">Update Now</button>
-          <button type="button" id="btn-updater-dismiss" class="btn btn-ghost btn-sm" title="Dismiss">✕</button>
+          <button type="button" id="btn-updater-dismiss" class="btn btn-ghost btn-sm" data-i18n-title="common.dismiss" title="Dismiss">✕</button>
         </div>
       </div>
 
@@ -247,7 +247,7 @@
                     <button type="button" id="btn-live-led" class="btn btn-ghost btn-sm" onclick="togglePcChamberLed()" data-i18n="live.led_btn">💡 LED</button>
                     <button type="button" id="btn-live-cam-toggle" class="btn btn-ghost btn-sm" onclick="togglePcLiveCamera()" data-i18n="live.cam_btn">📷 Camera</button>
                     <div id="live-action-pills" class="live-driver-controls hidden">
-                      <select id="sel-live-speed" class="input" style="width:auto;padding:3px 6px;font-size:0.78rem" onchange="setPcPrintSpeed(this.value)" title="Print Speed">
+                      <select id="sel-live-speed" class="input" style="width:auto;padding:3px 6px;font-size:0.78rem" onchange="setPcPrintSpeed(this.value)" data-i18n-title="live.speed_title" title="Print Speed">
                         <option value="1" data-i18n="speed.1">Silent (50%)</option>
                         <option value="2" selected data-i18n="speed.2">Standard (100%)</option>
                         <option value="3" data-i18n="speed.3">Sport (124%)</option>
@@ -264,7 +264,7 @@
                 </div>
                 <div class="job-metrics-row">
                   <span><span data-i18n="live.layer">Layer:</span> <strong id="live-layers">0 / 0</strong>
-                    <button type="button" id="btn-layer-eta" class="btn btn-ghost btn-sm" style="padding:0 6px;margin-left:2px" title="When will the printer reach a layer?">⏱</button>
+                    <button type="button" id="btn-layer-eta" class="btn btn-ghost btn-sm" style="padding:0 6px;margin-left:2px" data-i18n-title="live.layer_eta_title" title="When will the printer reach a layer?">⏱</button>
                     <span id="layer-eta-box" class="hidden" style="margin-left:4px">
                       <input type="number" id="inp-layer-eta" class="input" min="1" max="100000" style="width:64px;padding:1px 4px" />
                       <span id="layer-eta-out" class="muted-line"></span>
@@ -345,7 +345,7 @@
             <div class="card-header" style="margin-bottom:10px">
               <div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                  <h2>AI Spaghetti Guard</h2>
+                  <h2 data-i18n="live.ai_guard_title">AI Spaghetti Guard</h2>
                   <span id="ai-guard-badge" class="state-badge running" data-i18n="live.ai_watching_bg">Monitoring</span>
                 </div>
                 <div class="muted-line" data-i18n="live.ai_card_sub">Local LAN frame analysis (CV Sobel + Gemini Vision) — free protection for A1 Mini, A1 &amp; P1S</div>
@@ -1740,9 +1740,9 @@
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <select id="sel-mqtt-cloud-safe-mode" class="input" style="width:auto;min-width:230px;font-size:0.82rem" onchange="setPcMqttCloudSafeMode(this.value, this.value !== 'on')">
-                  <option value="auto">Auto (detect HMS 0500_0500_0001_0007)</option>
-                  <option value="on">Cloud-Safe Read-Only + LED (zero popups)</option>
-                  <option value="off">Full LAN Writes (Developer Mode / pre-lock)</option>
+                  <option value="auto" data-i18n="set.mqtt_opt_auto">Auto (detect HMS 0500_0500_0001_0007)</option>
+                  <option value="on" data-i18n="set.mqtt_opt_on">Cloud-Safe Read-Only + LED (zero popups)</option>
+                  <option value="off" data-i18n="set.mqtt_opt_off">Full LAN Writes (Developer Mode / pre-lock)</option>
                 </select>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-mqtt-retry-writes" onclick="setPcMqttCloudSafeMode('auto', true)">🔄 Retry Writes</button>
               </div>
@@ -1780,7 +1780,7 @@
                     <label><span data-i18n="set.depr_lbl">Printer depreciation (/hr)</span><input type="number" min="0" step="0.1" id="inp-depr-rate" class="input" value="1.5" /></label>
                   </div>
                   <div class="form-row three-col">
-                    <label><span data-i18n="set.printer_price_lbl">Printer purchase price (ROI)</span><input type="number" min="0" step="10" id="inp-printer-price" class="input" value="899" /></label>
+                    <label><span data-i18n="set.printer_price_lbl">Printer purchase price (ROI)</span><input type="number" min="0" step="1" id="inp-printer-price" class="input" value="899" /></label>
                     <label><span data-i18n="set.night_start_lbl">Night tariff start</span><input type="time" id="inp-energy-night-start" class="input" value="22:00" /></label>
                     <label><span data-i18n="set.night_end_lbl">Night tariff end</span><input type="time" id="inp-energy-night-end" class="input" value="06:00" /></label>
                   </div>
@@ -1824,14 +1824,66 @@
                     <label class="checkbox-row box-check"><input type="checkbox" id="chk-search-bilingual" checked /><span data-i18n="set.chk_search_bi">🌍 Bilingual 3D model search (PL+EN)</span></label>
                     <label><span data-i18n="set.search_sort_lbl">Default 3D search sort</span>
                       <select id="sel-search-default-sort" class="input">
-                        <option value="smart">Smart Match</option>
-                        <option value="popular">Popular</option>
-                        <option value="newest">Newest</option>
+                        <option value="smart" data-i18n="set.sort_smart">Smart Match</option>
+                        <option value="popular" data-i18n="set.sort_popular">Popular</option>
+                        <option value="newest" data-i18n="set.sort_newest">Newest</option>
                       </select>
                     </label>
                     <label><span data-i18n="set.thingiverse_lbl">Thingiverse API Token (optional)</span>
                       <input type="password" id="inp-thingiverse-token" class="input" placeholder="Optional bearer token" />
                     </label>
+                  </div>
+                  <div class="form-stack" style="margin-top:8px;padding-top:10px;border-top:1px solid var(--border)">
+                    <div style="font-weight:600;font-size:0.86rem;color:var(--text)" data-i18n="set.v84_appearance_hdr">🎨 Workshop Appearance, Units &amp; Spool/Quote Defaults</div>
+                    <div class="form-row three-col">
+                      <label><span data-i18n="set.ui_theme_lbl">Workshop Theme</span>
+                        <select id="sel-ui-theme" class="input">
+                          <option value="dark" data-i18n="set.theme_dark">🌙 Dark Slate (Default)</option>
+                          <option value="oled" data-i18n="set.theme_oled">⬛ OLED Pure Black</option>
+                          <option value="light" data-i18n="set.theme_light">☀️ Workshop Light</option>
+                        </select>
+                      </label>
+                      <label><span data-i18n="set.ui_density_lbl">UI Density</span>
+                        <select id="sel-ui-density" class="input">
+                          <option value="comfortable" data-i18n="set.density_comfortable">Comfortable</option>
+                          <option value="compact" data-i18n="set.density_compact">Compact</option>
+                        </select>
+                      </label>
+                      <label><span data-i18n="set.temp_unit_lbl">Temperature Unit</span>
+                        <select id="sel-temp-unit" class="input">
+                          <option value="C">°C (Celsius)</option>
+                          <option value="F">°F (Fahrenheit)</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div class="form-row four-col">
+                      <label><span data-i18n="set.pei_wash_lbl">PEI Wash Reminder (prints, 0=off)</span>
+                        <input type="number" min="0" max="1000" step="1" id="inp-pei-wash-interval" class="input" value="15" />
+                      </label>
+                      <label><span data-i18n="set.auto_archive_lbl">Auto-archive empty spools ≤ (g, 0=off)</span>
+                        <input type="number" min="0" max="100" step="1" id="inp-auto-archive-empty" class="input" value="0" />
+                      </label>
+                      <label><span data-i18n="set.def_tare_lbl">Default new spool tare (g)</span>
+                        <input type="number" min="0" max="2000" step="1" id="inp-def-spool-tare" class="input" value="250" />
+                      </label>
+                      <label><span data-i18n="set.def_diam_lbl">Default filament diameter (mm)</span>
+                        <input type="number" min="1.0" max="3.5" step="0.05" id="inp-def-fil-diam" class="input" value="1.75" />
+                      </label>
+                    </div>
+                    <div class="form-row four-col">
+                      <label><span data-i18n="set.quote_margin_lbl">Default quote margin (%)</span>
+                        <input type="number" min="0" max="500" step="1" id="inp-quote-def-margin" class="input" value="30" />
+                      </label>
+                      <label><span data-i18n="set.quote_vat_lbl">Default quote VAT (%)</span>
+                        <input type="number" min="0" max="100" step="1" id="inp-quote-def-vat" class="input" value="23" />
+                      </label>
+                      <label><span data-i18n="set.quote_waste_lbl">Default quote waste (%)</span>
+                        <input type="number" min="0" max="100" step="1" id="inp-quote-def-waste" class="input" value="10" />
+                      </label>
+                      <label><span data-i18n="set.quote_risk_lbl">Default quote risk (%)</span>
+                        <input type="number" min="0" max="100" step="1" id="inp-quote-def-risk" class="input" value="5" />
+                      </label>
+                    </div>
                   </div>
                 </div>
               </details>
@@ -1863,6 +1915,8 @@
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-printer-offline" /><span data-i18n="set.n_printer_offline">🔴 Printer went Offline</span></label>
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-printer-online" /><span data-i18n="set.n_printer_online">🟢 Printer came back Online</span></label>
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-low-spool" /><span data-i18n="set.n_low_spool">🧵 Low Spool Warning</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-maint" /><span data-i18n="set.n_maint">🔧 Maintenance Due Alerts</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-ams-hum" /><span data-i18n="set.n_ams_hum">💧 AMS High Humidity Alerts</span></label>
               </div>
               <details class="adv-settings-box">
                 <summary data-i18n="set.notif_adv_summary">⚙️ Advanced: Temperature/Drying Thresholds, Quiet Hours, ntfy.sh &amp; Discord Webhook</summary>
@@ -1874,6 +1928,10 @@
                   </div>
                   <div class="form-row three-col">
                     <label><span data-i18n="set.dry_pla_lbl">Dry PLA every (days)</span><input type="number" min="1" max="365" id="inp-dry-days-pla" class="input" value="30" /></label>
+                    <label><span data-i18n="set.maint_warn_h_lbl">Maintenance lead warning (hours before)</span><input type="number" min="0" max="500" step="1" id="inp-maint-warn-h" class="input" value="5" /></label>
+                    <label><span data-i18n="set.ams_hum_pct_lbl">AMS humidity alert threshold (% RH)</span><input type="number" min="10" max="95" step="1" id="inp-ams-hum-pct" class="input" value="35" /></label>
+                  </div>
+                  <div class="form-row two-col">
                     <label class="checkbox-row box-check">
                       <input type="checkbox" id="chk-quiet-hours" />
                       <span data-i18n="set.quiet_chk">🌙 Quiet Hours — mute sounds &amp; TTS at night</span>
@@ -1930,10 +1988,10 @@
                       <input type="number" min="40" max="95" step="1" id="inp-ai-sens" class="input" value="72" />
                     </label>
                   </div>
-                  <label><span data-i18n="set.ai_gemini_lbl">Google Gemini Vision API Key (optional — multimodal judge)</span> <span id="badge-gemini-key-saved" class="badge hidden" style="margin-left:6px">✓ Saved</span>
+                  <label><span data-i18n="set.ai_gemini_lbl">Google Gemini Vision API Key (optional — multimodal judge)</span> <span id="badge-gemini-key-saved" class="badge hidden" style="margin-left:6px" data-i18n="common.saved_badge">✓ Saved</span>
                     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
                       <input type="password" id="inp-gemini-key" class="input" style="flex:1;min-width:180px" data-i18n-placeholder="set.ai_gemini_ph" placeholder="AIzaSy… (leave blank for 100% free local CV)" />
-                      <button type="button" id="btn-test-gemini-key" class="btn btn-secondary btn-sm" style="white-space:nowrap">🧪 Test Gemini API Key</button>
+                      <button type="button" id="btn-test-gemini-key" class="btn btn-secondary btn-sm" style="white-space:nowrap" data-i18n="set.ai_test_gemini">🧪 Test Gemini API Key</button>
                       <button type="button" id="btn-clear-gemini-key" class="btn btn-danger-ghost btn-sm hidden" onclick="clearPcGeminiKey()" data-i18n="set.ai_clear_key">🗑️ Clear Key</button>
                     </div>
                   </label>
@@ -2096,7 +2154,7 @@
               <div class="btn-row wrap">
                 <button type="button" id="btn-reveal-db-path" class="btn btn-secondary btn-sm" data-i18n="backup.reveal_db_btn">Show on Disk</button>
                 <a href="/api/backup/download" class="btn btn-ghost btn-sm" style="text-decoration:none" data-i18n="backup.dl_raw_db">Download .db</a>
-                <a href="/api/backup/export-json" id="btn-export-json-bundle" class="btn btn-ghost btn-sm" style="text-decoration:none">Export JSON (PC ↔ Android)</a>
+                <a href="/api/backup/export-json" id="btn-export-json-bundle" class="btn btn-ghost btn-sm" style="text-decoration:none" data-i18n="set.export_json_bundle">Export JSON (PC ↔ Android)</a>
               </div>
             </div>
 
@@ -2151,7 +2209,7 @@
                       <input type="text" id="inp-backup-custom-dir" class="input" placeholder="D:\Backups\SpoolPilot" />
                     </label>
                   </div>
-                  <label><span data-i18n="backup.dropbox_lbl">📦 Dropbox Access Token (optional)</span> <span id="badge-dropbox-saved" class="badge hidden" style="margin-left:6px">✓ Saved</span>
+                  <label><span data-i18n="backup.dropbox_lbl">📦 Dropbox Access Token (optional)</span> <span id="badge-dropbox-saved" class="badge hidden" style="margin-left:6px" data-i18n="common.saved_badge">✓ Saved</span>
                     <input type="password" id="inp-dropbox-token" class="input" data-i18n-placeholder="backup.dropbox_ph" placeholder="sl.B... (leave blank to use local Dropbox folder)" />
                   </label>
                   <div class="form-row three-col">
@@ -2161,7 +2219,7 @@
                     <label><span data-i18n="backup.webdav_user_lbl">WebDAV Login</span>
                       <input type="text" id="inp-webdav-user" class="input" data-i18n-placeholder="backup.webdav_user_ph" placeholder="username" />
                     </label>
-                    <label><span data-i18n="backup.webdav_pass_lbl">WebDAV Password / App Password</span> <span id="badge-webdav-saved" class="badge hidden" style="margin-left:6px">✓ Saved</span>
+                    <label><span data-i18n="backup.webdav_pass_lbl">WebDAV Password / App Password</span> <span id="badge-webdav-saved" class="badge hidden" style="margin-left:6px" data-i18n="common.saved_badge">✓ Saved</span>
                       <input type="password" id="inp-webdav-pass" class="input" data-i18n-placeholder="backup.webdav_pass_ph" placeholder="app password" />
                     </label>
                   </div>
@@ -2186,7 +2244,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.95 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.4.0 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -2297,6 +2355,9 @@
               <label><span data-i18n="qt.vat_lbl">VAT rate (%)</span>
                 <select id="qt-vat" class="input">
                   <option value="0">0% VAT</option>
+                  <option value="8">8% VAT</option>
+                  <option value="19">19% VAT</option>
+                  <option value="20">20% VAT</option>
                   <option value="23">23% VAT</option>
                 </select>
               </label>
@@ -2635,7 +2696,7 @@
         <div class="calc-preview" style="display:flex;flex-direction:column;gap:8px;text-align:left">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
             <div>
-              <strong id="wiz-discover-title">⚡ 30-Second Auto-Discovery (Local Wi-Fi)</strong>
+              <strong id="wiz-discover-title" data-i18n="wiz.discover_title">⚡ 30-Second Auto-Discovery (Local Wi-Fi)</strong>
               <div class="muted-line" id="wiz-discover-sub" style="font-size:0.76rem">Finds Bambu Lab, Klipper/Moonraker (Creality/Voron/QIDI/Elegoo), PrusaLink &amp; OctoPrint automatically (read-only scan).</div>
             </div>
             <button type="button" id="btn-auto-scan-lan" class="btn btn-primary btn-sm">🔍 Auto-Scan Local Wi-Fi</button>
@@ -2828,7 +2889,7 @@
       </div>
       <div id="updater-notes-body" class="form-stack" style="max-height:55vh;overflow:auto;white-space:pre-wrap;font-size:0.86rem;line-height:1.5;background:rgba(12,17,24,0.65);padding:12px;border-radius:10px;border:1px solid var(--border)"></div>
       <div class="modal-footer spread">
-        <a id="updater-notes-gh-link" href="https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">🌐 GitHub Release ↗</a>
+        <a id="updater-notes-gh-link" href="https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" data-i18n="upd.gh_release_link">🌐 GitHub Release ↗</a>
         <div class="btn-row">
           <button type="button" class="btn btn-ghost" data-close-modal="modal-updater-notes" data-i18n="viewer.close">Close</button>
           <button type="button" id="btn-updater-install-modal" class="btn btn-primary" data-i18n="updater.update_now">⬇️ Update Now</button>

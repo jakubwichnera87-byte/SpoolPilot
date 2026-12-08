@@ -179,7 +179,10 @@ def test_printer_hub_reconciles_orphan_printing_row_after_initial_state_seen(tmp
         hub._last_orphan_reconcile_mono = 0.0
 
         async def _run():
-            await hub._on_gcode_state_update("RUNNING", "IDLE")
+            try:
+                await hub._on_gcode_state_update("RUNNING", "IDLE")
+            finally:
+                await hub.stop()
 
         asyncio.run(_run())
 

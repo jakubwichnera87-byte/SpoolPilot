@@ -17,6 +17,70 @@
   --topbar-h: 55px;
 }
 
+/* v8.4.0 Workshop Themes (OLED Pure Black & Daylight Light) + Compact Density */
+html[data-theme="oled"] {
+  --bg: #000000;
+  --bg-card: #080b0f;
+  --bg-elev: #10161f;
+  --border: #1d2633;
+  --border-hover: #2f3e52;
+  --text: #f8fafc;
+  --text-muted: #94a3b8;
+}
+html[data-theme="oled"] body {
+  background: #000000;
+}
+
+html[data-theme="light"] {
+  --bg: #f1f5f9;
+  --bg-card: #ffffff;
+  --bg-elev: #f8fafc;
+  --border: #cbd5e1;
+  --border-hover: #94a3b8;
+  --text: #0f172a;
+  --text-muted: #475569;
+  --accent: #008f36;
+  --accent-hover: #00a840;
+  --accent-soft: rgba(0, 143, 54, 0.12);
+}
+html[data-theme="light"] body {
+  background: linear-gradient(180deg, #f8fafc 0%, #eef2f6 100%);
+  color: var(--text);
+}
+html[data-theme="light"] .card,
+html[data-theme="light"] .modal,
+html[data-theme="light"] .kpi-card {
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+}
+html[data-theme="light"] .input,
+html[data-theme="light"] select.input,
+html[data-theme="light"] textarea.input {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+html[data-theme="light"] .btn-secondary,
+html[data-theme="light"] .btn-ghost {
+  color: #0f172a;
+}
+
+html[data-density="compact"] .card {
+  padding: 12px 14px;
+}
+html[data-density="compact"] .kpi-card {
+  padding: 10px 12px;
+}
+html[data-density="compact"] .app-shell {
+  padding: 0 14px 32px;
+}
+html[data-density="compact"] .topbar {
+  padding: 9px 0;
+  margin-bottom: 12px;
+}
+html[data-density="compact"] .spool-card {
+  padding: 10px 12px;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;

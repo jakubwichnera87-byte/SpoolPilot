@@ -11,9 +11,12 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+from backend.gcode_studio import calibration_towers as cal_towers
 from backend.gcode_studio import engine as eng
+from backend.gcode_studio import gcode_reference as gref
 from backend.gcode_studio import i18n_en
 from backend.gcode_studio import melodies as mel
+from backend.gcode_studio import melody_composer as mcomp
 from backend.gcode_studio import official_bambu_specs as official_specs
 from backend.gcode_studio import router as gs_router
 from backend.gcode_studio import wizard_engine as wiz
@@ -104,6 +107,9 @@ def build_offline_payload() -> dict:
         "wizard_melody_options": wiz.WIZARD_MELODY_OPTIONS,
         "wizard_templates": {k: asdict(v) for k, v in wiz.WIZARD_TEMPLATES.items()},
         "wizard_default": asdict(wiz.WizardConfig()),
+        "gcode_reference": gref.BAMBU_GCODE_REFERENCE,
+        "rtttl_presets": mcomp.RTTTL_STARTER_PRESETS,
+        "tower_modes": cal_towers.TOWER_MODES,
     }
 
 

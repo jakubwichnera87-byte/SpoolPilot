@@ -309,48 +309,47 @@ def test_api_print_detail_correct_usage_and_backdated_drying(tmp_path: Path, mon
             await conn.close()
 
     asyncio.run(_seed())
-    client = TestClient(main.app)
+    with TestClient(main.app) as client:
+        # Direct print detail endpoint works
+        r_get = client.get("/api/prints/1")
+        assert r_get.status_code == 200
+        assert r_get.json()["title"] == "Counter"
 
-    # Direct print detail endpoint works
-    r_get = client.get("/api/prints/1")
-    assert r_get.status_code == 200
-    assert r_get.json()["title"] == "Counter"
+        # Correct usage splits 61.9g into 54.2g PLA + 7.7g PETG even when spool_usage_logs was empty
+        r_fix = client.post(
+            "/api/prints/1/correct-usage",
+            json={"entries": [{"spool_id": 1, "grams": 54.2}, {"spool_id": 2, "grams": 7.7}], "adjust_spools": True},
+        )
+        assert r_fix.status_code == 200
+        data = r_fix.json()
+        assert data["ok"] is True
+        assert round(data["print"]["filament_grams"], 1) == 61.9
+        labels = {b["spool_id"]: b["slot_label"] for b in data["print"]["slot_breakdown"]}
+        assert labels[1] != "Korekta" and labels[2] != "Korekta"
 
-    # Correct usage splits 61.9g into 54.2g PLA + 7.7g PETG even when spool_usage_logs was empty
-    r_fix = client.post(
-        "/api/prints/1/correct-usage",
-        json={"entries": [{"spool_id": 1, "grams": 54.2}, {"spool_id": 2, "grams": 7.7}], "adjust_spools": True},
-    )
-    assert r_fix.status_code == 200
-    data = r_fix.json()
-    assert data["ok"] is True
-    assert round(data["print"]["filament_grams"], 1) == 61.9
-    labels = {b["spool_id"]: b["slot_label"] for b in data["print"]["slot_breakdown"]}
-    assert labels[1] != "Korekta" and labels[2] != "Korekta"
+        async def _verify_db() -> None:
+            conn = await db.get_db()
+            try:
+                cur1 = await conn.execute("SELECT weight_used FROM spools WHERE id = 1")
+                cur2 = await conn.execute("SELECT weight_used FROM spools WHERE id = 2")
+                assert round(float((await cur1.fetchone())["weight_used"]), 2) == 92.3  # 100 - 7.7 returned
+                assert round(float((await cur2.fetchone())["weight_used"]), 2) == 57.7  # 50 + 7.7 added
+                cur_l = await conn.execute("SELECT created_at FROM spool_usage_logs WHERE print_id = 1 LIMIT 1")
+                assert (await cur_l.fetchone())["created_at"] == "2026-11-20 10:00:00"
+            finally:
+                await conn.close()
 
-    async def _verify_db() -> None:
-        conn = await db.get_db()
-        try:
-            cur1 = await conn.execute("SELECT weight_used FROM spools WHERE id = 1")
-            cur2 = await conn.execute("SELECT weight_used FROM spools WHERE id = 2")
-            assert round(float((await cur1.fetchone())["weight_used"]), 2) == 92.3  # 100 - 7.7 returned
-            assert round(float((await cur2.fetchone())["weight_used"]), 2) == 57.7  # 50 + 7.7 added
-            cur_l = await conn.execute("SELECT created_at FROM spool_usage_logs WHERE print_id = 1 LIMIT 1")
-            assert (await cur_l.fetchone())["created_at"] == "2026-11-20 10:00:00"
-        finally:
-            await conn.close()
+        asyncio.run(_verify_db())
 
-    asyncio.run(_verify_db())
-
-    # Backdated drying log must NOT overwrite newer last_dried_at or clear active dryer timer
-    r_dry = client.post(
-        "/api/spools/1/dry",
-        json={"dried_at": "2026-11-15T10:00:00Z", "duration_hours": 4.0, "temp_c": 50},
-    )
-    assert r_dry.status_code == 200
-    sp_out = r_dry.json()
-    assert sp_out["drying"]["last_dried_at"] == recent_dried
-    assert sp_out["drying"]["drying_started_at"] == active_start
+        # Backdated drying log must NOT overwrite newer last_dried_at or clear active dryer timer
+        r_dry = client.post(
+            "/api/spools/1/dry",
+            json={"dried_at": "2026-11-15T10:00:00Z", "duration_hours": 4.0, "temp_c": 50},
+        )
+        assert r_dry.status_code == 200
+        sp_out = r_dry.json()
+        assert sp_out["drying"]["last_dried_at"] == recent_dried
+        assert sp_out["drying"]["drying_started_at"] == active_start
 
 
 def test_next_color_change_keeps_schedule_and_future_layers() -> None:

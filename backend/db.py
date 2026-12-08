@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Any
@@ -636,6 +637,21 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "discord_webhook_url": "",
     "start_with_windows": "true",
     "close_to_tray": "true",
+    # v8.4.0 Workshop Ergonomics, PEI/AMS/Maintenance Alerts & Calculator/Spool Defaults
+    "pei_wash_interval_prints": "15",
+    "maintenance_warn_before_hours": "5",
+    "ams_humidity_alert_pct": "35",
+    "notify_ams_humidity": "true",
+    "quote_default_margin_pct": "30",
+    "quote_default_vat_pct": "23",
+    "quote_default_waste_pct": "10",
+    "quote_default_risk_pct": "5",
+    "default_spool_tare_g": "250",
+    "default_filament_diameter_mm": "1.75",
+    "auto_archive_empty_g": "0",
+    "temp_unit": "C",
+    "ui_theme": "dark",
+    "ui_density": "comfortable",
 }
 
 
@@ -665,14 +681,26 @@ DEFAULT_SPOOL_TARES: list[tuple[str, float]] = [
 
 async def get_db() -> aiosqlite.Connection:
     ensure_dirs()
-    conn = await aiosqlite.connect(str(get_db_path()), timeout=15.0)
+    conn_fut = asyncio.ensure_future(aiosqlite.connect(str(get_db_path()), timeout=15.0))
+    try:
+        conn = await asyncio.shield(conn_fut)
+    except asyncio.CancelledError:
+        try:
+            conn = await conn_fut
+            await conn.close()
+        except Exception:
+            pass
+        raise
     try:
         conn.row_factory = aiosqlite.Row
         await conn.execute("PRAGMA busy_timeout = 10000;")
         await conn.execute("PRAGMA foreign_keys = ON;")
         return conn
-    except Exception:
-        await conn.close()
+    except BaseException:
+        try:
+            await asyncio.shield(conn.close())
+        except Exception:
+            pass
         raise
 
 

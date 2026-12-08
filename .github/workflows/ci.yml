@@ -11,20 +11,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Security Gate — Verify zero tracked secrets, databases, or keystores
         run: |
           set -e
-          FORBIDDEN=$(git ls-files | grep -E '(\.db$|\.sqlite|\.keystore$|\.jks$|seed_bundle\.json$|^data/)' || true)
+          FORBIDDEN=$(git ls-files | grep -E '(\.db$|\.sqlite|\.keystore$|\.jks$|seed_bundle\.json$|^data/|^\.agents/)' || true)
           if [ -n "$FORBIDDEN" ]; then
-            echo "::error::Private database, keystore, or seed_bundle.json detected in git index!"
+            echo "::error::Private database, keystore, seed_bundle.json, or .agents/ detected in git index!"
             echo "$FORBIDDEN"
             exit 1
           fi
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -33,20 +33,21 @@ jobs:
           python -m pip install --upgrade pip
           pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
 
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v6
         with:
-          node-version: "20"
+          node-version: "22"
 
-      - name: Backend syntax, SQLite init, English default & v8.3.95 smoke check
+      - name: Backend syntax, SQLite init, English default & cross-file version parity check
         env:
           SPOOLPILOT_DATA_DIR: /tmp/spoolpilot_ci_data
           BAMBUSPOOL_DATA_DIR: /tmp/spoolpilot_ci_data
         run: |
-          python -m py_compile run_server.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py integrations/streamdeck/build_plugin.py
+          python -m py_compile run_server.py desktop_app.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py integrations/streamdeck/build_plugin.py scripts/build_apk_linux.py
           python integrations/streamdeck/build_plugin.py
           python - << 'EOF'
-          import asyncio
+          import asyncio, json, re
+          from pathlib import Path
           from backend.db import init_db, get_db, get_all_settings
           from backend.main import app
           from backend.printer_presets import PRINTER_PRESETS
@@ -54,22 +55,36 @@ jobs:
 
           async def main():
               await init_db()
+              ver = app.version
               assert app.title == "SpoolPilot", f"Unexpected title: {app.title}"
-              assert app.version == "8.3.95", f"Unexpected version: {app.version}"
+              # Cross-file version parity gate
+              desk_m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', Path("desktop_app.py").read_text(encoding="utf-8"))
+              assert desk_m and desk_m.group(1) == ver, f"desktop_app.py version mismatch: {desk_m}"
+              man_m = re.search(r'android:versionName="([^"]+)"', Path("android/AndroidManifest.xml").read_text(encoding="utf-8"))
+              assert man_m and man_m.group(1) == ver, f"AndroidManifest.xml version mismatch: {man_m}"
+              sd_man = json.loads(Path("integrations/streamdeck/com.spoolpilot.sdPlugin/manifest.json").read_text(encoding="utf-8"))
+              assert sd_man["Version"].startswith(ver + "."), f"Stream Deck manifest version mismatch: {sd_man['Version']} vs {ver}"
+              iss_m = re.search(r'#define\s+AppVersion\s+"([^"]+)"', Path("installer.iss").read_text(encoding="utf-8"))
+              assert iss_m and iss_m.group(1) == ver, f"installer.iss version mismatch: {iss_m}"
+
               conn = await get_db()
               try:
                   st = await get_all_settings(conn)
               finally:
                   await conn.close()
               assert st.get("language") == "en", f"Fresh install language must be 'en', got {st.get('language')}"
-              assert len(PRINTER_PRESETS) >= 35, f"Expected 35+ presets, got {len(PRINTER_PRESETS)}"
+              assert len(PRINTER_PRESETS) >= 45, f"Expected 45+ presets, got {len(PRINTER_PRESETS)}"
               assert len(EXPANDED_BLUEPRINTS) >= 85
               snap = build_offline_curated_recommendations(spools=[], prints=[], orders=[], motogodziny=12.5, lang="en")
               assert snap["gamification"]["level"] >= 1
-              print("CI v8.3.95 smoke check passed:", app.title, app.version, "presets:", len(PRINTER_PRESETS))
+              print(f"CI v{ver} smoke & version-parity check passed:", app.title, ver, "presets:", len(PRINTER_PRESETS))
 
           asyncio.run(main())
           EOF
+
+      - name: Static Zero-Polish-Leak EN Gate
+        run: |
+          python scripts/qa_browser_audit.py --static-only
 
       - name: Run Multi-Vendor Mock Driver & Stream Deck SDK v2 Pytest Suite
         env:
@@ -85,13 +100,14 @@ jobs:
           node --check frontend/i18n.js
           node --check frontend/studio_guides_extra.js
           node --check frontend/gcode_studio.js
+          node --check android/assets/www/gcode_studio_offline.js
           node --check android/assets/www/gcode_studio_mobile.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/svg_renderer.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/plugin.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/pi/pi.js
           python - << 'EOF'
-          import re, subprocess, tempfile
+          import os, re, subprocess, tempfile
           from pathlib import Path
           html = Path("android/assets/www/index.html").read_text(encoding="utf-8")
           scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S | re.I)
@@ -99,7 +115,11 @@ jobs:
           with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
               tf.write("\n;\n".join(scripts))
               tmp_js = tf.name
-          subprocess.run(["node", "--check", tmp_js], check=True)
+          try:
+              subprocess.run(["node", "--check", tmp_js], check=True)
+          finally:
+              if os.path.exists(tmp_js):
+                  os.unlink(tmp_js)
           print("Android inline JS validated cleanly!")
           EOF
 
@@ -108,10 +128,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -121,7 +141,7 @@ jobs:
           pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: "temurin"
           java-version: "21"

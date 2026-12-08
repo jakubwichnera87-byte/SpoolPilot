@@ -2496,7 +2496,7 @@ class PrinterHub:
             return False
         ok, _msg = await fn()
         if ok:
-            asyncio.create_task(self.poll_rest_driver_once())
+            self._spawn_bg_task(self.poll_rest_driver_once(), name="rest-driver-poll")
         return bool(ok)
 
     async def get_camera_snapshot(self, force_refresh: bool = False) -> bytes | None:
@@ -3226,12 +3226,12 @@ class PrinterHub:
             if now_m - self._last_status_notif_mono >= 20.0:
                 self._last_status_notif_mono = now_m
                 try:
-                    asyncio.create_task(self._emit_online_offline_notif(True, mode))
+                    self._spawn_bg_task(self._emit_online_offline_notif(True, mode), name="notif-online")
                 except RuntimeError:
                     pass
         if broadcast:
             try:
-                asyncio.create_task(self.broadcast("state"))
+                self._spawn_bg_task(self.broadcast("state"), name="broadcast-state")
             except RuntimeError:
                 pass
 
@@ -3294,12 +3294,12 @@ class PrinterHub:
             if now_m - self._last_status_notif_mono >= 20.0:
                 self._last_status_notif_mono = now_m
                 try:
-                    asyncio.create_task(self._emit_online_offline_notif(False))
+                    self._spawn_bg_task(self._emit_online_offline_notif(False), name="notif-offline")
                 except RuntimeError:
                     pass
         if broadcast:
             try:
-                asyncio.create_task(self.broadcast("state"))
+                self._spawn_bg_task(self.broadcast("state"), name="broadcast-state")
             except RuntimeError:
                 pass
 
@@ -3313,7 +3313,7 @@ class PrinterHub:
                 "Sprawdzanie statusu drukarki (Cloud)…" if self._is_pl() else "Checking printer status (Cloud)…"
             )
         try:
-            asyncio.create_task(self.broadcast("state"))
+            self._spawn_bg_task(self.broadcast("state"), name="broadcast-state")
         except RuntimeError:
             pass
 
@@ -3830,7 +3830,7 @@ class PrinterHub:
                 )
             if (was_active_fan or self.is_mqtt_write_restricted()) and (prefs.get("blink_led_on_finish") or "false").lower() == "true" and self.supports_chamber_light():
                 try:
-                    asyncio.create_task(self.blink_chamber_light(3))
+                    self._spawn_bg_task(self.blink_chamber_light(3), name="blink-chamber-light")
                 except Exception as exc:
                     logger.debug("Could not schedule post-cool LED blink task: %s", exc)
             return
@@ -5599,6 +5599,7 @@ class PrinterHub:
             energy_rate = get_effective_energy_rate(settings)
             avg_watts = float(sess.avg_watts or self.state.get("avg_watts") or _safe_float_pref(settings, "printer_avg_watts", 95.0))
             low_thresh_g = max(0.0, _safe_float_pref(settings, "low_spool_threshold_g", 100.0))
+            auto_arch_g = max(0.0, _safe_float_pref(settings, "auto_archive_empty_g", 0.0))
 
             cur_pr_row = await conn.execute(
                 "SELECT duration_seconds, started_at FROM prints WHERE id = ?",
@@ -5937,7 +5938,7 @@ class PrinterHub:
                                 """,
                                 (sp_id, sess.print_db_id, printer_id, final_title, g_used, entry["cost_pln"], outcome, now_iso),
                             )
-                            if low_thresh_g > 0:
+                            if low_thresh_g > 0 or auto_arch_g > 0:
                                 cur_sp = await conn.execute(
                                     "SELECT brand, material, color_name, label_weight, weight_used FROM spools WHERE id = ?",
                                     (sp_id,),
@@ -5945,7 +5946,12 @@ class PrinterHub:
                                 sp_after = await cur_sp.fetchone()
                                 if sp_after:
                                     rem_after = max(0.0, float(sp_after["label_weight"] or 1000.0) - float(sp_after["weight_used"] or 0.0))
-                                    if rem_after <= low_thresh_g:
+                                    if auto_arch_g > 0 and rem_after <= auto_arch_g:
+                                        await conn.execute(
+                                            "UPDATE spools SET archived = 1, drying_started_at = NULL, drying_duration_hours = NULL, drying_temp_c = NULL, updated_at = datetime('now') WHERE id = ?",
+                                            (sp_id,),
+                                        )
+                                    if low_thresh_g > 0 and rem_after <= low_thresh_g:
                                         low_spool_warnings.append(
                                             f"#{sp_id} {sp_after['brand']} {sp_after['material']} {sp_after['color_name']} ({rem_after:.0f} g)"
                                         )
@@ -6172,7 +6178,7 @@ class PrinterHub:
                                     now_iso,
                                 ),
                             )
-                            if low_thresh_g > 0 and target_sid not in sess.finished_swap_spools:
+                            if (low_thresh_g > 0 or auto_arch_g > 0) and target_sid not in sess.finished_swap_spools:
                                 cur_sp = await conn.execute(
                                     "SELECT brand, material, color_name, label_weight, weight_used FROM spools WHERE id = ?",
                                     (target_sid,),
@@ -6180,7 +6186,12 @@ class PrinterHub:
                                 sp_after = await cur_sp.fetchone()
                                 if sp_after:
                                     rem_after = max(0.0, float(sp_after["label_weight"] or 1000.0) - float(sp_after["weight_used"] or 0.0))
-                                    if rem_after <= low_thresh_g:
+                                    if auto_arch_g > 0 and rem_after <= auto_arch_g:
+                                        await conn.execute(
+                                            "UPDATE spools SET archived = 1, drying_started_at = NULL, drying_duration_hours = NULL, drying_temp_c = NULL, updated_at = datetime('now') WHERE id = ?",
+                                            (target_sid,),
+                                        )
+                                    if low_thresh_g > 0 and rem_after <= low_thresh_g:
                                         low_spool_warnings.append(
                                             f"#{target_sid} {sp_after['brand']} {sp_after['material']} {sp_after['color_name']} ({rem_after:.0f} g)"
                                         )
@@ -6269,7 +6280,7 @@ class PrinterHub:
                 blink_gcode = bool(getattr(getattr(sess, "gcode", None), "wants_led_blink", False))
                 if blink_pref or blink_gcode:
                     try:
-                        asyncio.create_task(self.blink_chamber_light(3))
+                        self._spawn_bg_task(self.blink_chamber_light(3), name="blink-chamber-light")
                     except Exception as exc:
                         logger.debug("Could not schedule LED blink task: %s", exc)
 

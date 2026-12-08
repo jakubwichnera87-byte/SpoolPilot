@@ -829,11 +829,12 @@
     const q = gs.profSearch.trim().toLowerCase();
     const isFil = gs.nozzleTab === "filaments";
 
+    const countNoz = (n) => c.process_profiles.filter((p) => p.nozzle === n).length;
     const nozzleTabs = [
-      { id: "0.2", lbl: "0.2 mm (30)" },
-      { id: "0.4", lbl: "0.4 mm (30)" },
-      { id: "0.6", lbl: "0.6 mm (30)" },
-      { id: "0.8", lbl: "0.8 mm (30)" },
+      { id: "0.2", lbl: `0.2 mm (${countNoz("0.2")})` },
+      { id: "0.4", lbl: `0.4 mm (${countNoz("0.4")})` },
+      { id: "0.6", lbl: `0.6 mm (${countNoz("0.6")})` },
+      { id: "0.8", lbl: `0.8 mm (${countNoz("0.8")})` },
       { id: "filaments", lbl: tr(`Tuned Filamenty (${c.filament_profiles.length})`, `Tuned Filaments (${c.filament_profiles.length})`) },
     ];
 
@@ -842,10 +843,11 @@
     let batchActions = "";
 
     if (isFil) {
+      const filN = c.filament_profiles.length;
       batchActions = `
-        <button type="button" class="btn ${gs.showAllFilCompare ? "btn-primary" : "btn-secondary"} btn-sm" onclick="gsToggleAllFilCompare()">📊 ${esc(tr(gs.showAllFilCompare ? "Ukryj tabelę vs Bambu" : "Porównaj wszystkie 24 z Bambu", gs.showAllFilCompare ? "Hide Bambu Table" : "Compare all 24 vs Bambu"))}</button>
+        <button type="button" class="btn ${gs.showAllFilCompare ? "btn-primary" : "btn-secondary"} btn-sm" onclick="gsToggleAllFilCompare()">📊 ${esc(tr(gs.showAllFilCompare ? "Ukryj tabelę vs Bambu" : `Porównaj wszystkie ${filN} z Bambu`, gs.showAllFilCompare ? "Hide Bambu Table" : `Compare all ${filN} vs Bambu`))}</button>
         <button type="button" class="btn btn-secondary btn-sm" onclick="gsInstallFilBatch('safe')">🟢 ${esc(tr("Zainstaluj bezpieczne", "Install Safe"))}</button>
-        <button type="button" class="btn btn-primary btn-sm" onclick="gsInstallFilBatch('all')">📥 ${esc(tr("Zainstaluj wszystkie (24)", "Install All (24)"))}</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="gsInstallFilBatch('all')">📥 ${esc(tr(`Zainstaluj wszystkie (${filN})`, `Install All (${filN})`))}</button>
       `;
     } else {
       const nozzleItems = c.process_profiles.filter((p) => p.nozzle === gs.nozzleTab);
@@ -1236,6 +1238,14 @@
     const gcodes = pv.gcodes || pv;
     const hasManualTab = gs.wizManualEdit && typeof gs.wizOverrides[gs.wizCodeTab] === "string";
     const activeCode = hasManualTab ? gs.wizOverrides[gs.wizCodeTab] : (gcodes[gs.wizCodeTab] || "");
+    const savedSec = Number(pv.saved_sec || 0);
+    const origMap = {
+      machine_start_gcode: pv.orig_start || "",
+      machine_end_gcode: pv.orig_end || "",
+      time_lapse_gcode: pv.orig_tl || "",
+      before_layer_change_gcode: "",
+    };
+    const origCode = origMap[gs.wizCodeTab] || "";
 
     box.innerHTML = `
       <div class="gs-safety-strip ${warns.length ? "warn" : "ok"}">
@@ -1244,8 +1254,9 @@
             ? `<strong>⚠️ ${esc(tr("Uwagi bezpieczeństwa", "Safety Notices"))} (${warns.length}):</strong><ul>${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`
             : `<strong>🟢 ${esc(tr("Audyt bezpieczeństwa G-code: OK", "G-code Safety Audit: OK"))}</strong>`
         }
+        ${savedSec > 0 ? `<span class="gs-kv" style="margin-left:8px">⚡ ${esc(tr("Oszczędność startu", "Start time saved"))}: ~${Math.round(savedSec)} s</span>` : ""}
       </div>
-      ${logs.length ? `<div class="gs-wiz-logs">${logs.map((x) => `<span class="gs-kv">✓ ${esc(x)}</span>`).join("")}</div>` : ""}
+      ${logs.length ? `<div class="gs-wiz-logs">${logs.map((x) => `<span class="gs-kv">✓ ${esc(gsTranslateWizLog(x))}</span>`).join("")}</div>` : ""}
       <div class="row wrap" style="justify-content:space-between;align-items:center;gap:8px;margin:10px 0 8px">
         <div class="gs-cat-pills sub" style="margin:0">
           ${codeTabs
@@ -1255,6 +1266,11 @@
             .join("")}
         </div>
         <div class="btn-row" style="gap:6px">
+          ${
+            origCode
+              ? `<button type="button" class="btn ${gs.wizShowDiff ? "btn-primary" : "btn-secondary"} btn-xs" onclick="gsWizToggleDiff()">🔍 ${esc(tr("Diff vs Fabryczny", "Diff vs Factory"))}</button>`
+              : ""
+          }
           <label class="checkbox-row" style="font-size:0.78rem;margin:0">
             <input type="checkbox" ${gs.wizManualEdit ? "checked" : ""} onchange="gsWizToggleManual(this.checked)" />
             <span>✏️ ${esc(tr("Edytuj G-code ręcznie", "Edit G-code manually"))}</span>
@@ -1266,7 +1282,11 @@
           }
         </div>
       </div>
-      <textarea id="gs-wiz-gcode-text" class="gs-code-area ${gs.wizManualEdit ? "editable" : ""}" ${gs.wizManualEdit ? "" : "readonly"} oninput="gsWizManualInput(this.value)">${esc(activeCode)}</textarea>
+      ${
+        gs.wizShowDiff && origCode
+          ? gsBuildLineDiffHtml(origCode, activeCode)
+          : `<textarea id="gs-wiz-gcode-text" class="gs-code-area ${gs.wizManualEdit ? "editable" : ""}" ${gs.wizManualEdit ? "" : "readonly"} oninput="gsWizManualInput(this.value)">${esc(activeCode)}</textarea>`
+      }
     `;
   }
 
@@ -1752,7 +1772,12 @@
     fd.append("library_model_id", libId);
     try {
       const res = await gsFetch("/api/gcode-studio/wizard/test-cli", { method: "POST", body: fd });
-      if (out) out.textContent = (res.ok ? "✅ " : "❌ ") + (res.summary || res.message || JSON.stringify(res));
+      if (out) {
+        const cliMsg = res.ok
+          ? (res.summary || res.message || `${tr("Sukces CLI! Czas modelu", "CLI OK! Model time")}: ${res.model_time || "—"} • ${tr("Łącznie", "Total")}: ${res.total_time || "—"}`)
+          : (res.error || res.message || JSON.stringify(res));
+        out.textContent = (res.ok ? "✅ " : "❌ ") + cliMsg;
+      }
     } catch (err) {
       if (out) out.textContent = "❌ " + err.message;
     }
@@ -2553,16 +2578,18 @@
           <button type="button" class="btn btn-secondary btn-sm" onclick="gsRunAnalyze()">🔍 ${esc(tr("Analizuj plik", "Analyze File"))}</button>
           ${
             gs.analyzeRes
-              ? `<div class="gs-result-box" style="margin-top:10px">
-                  <strong>${esc(gs.analyzeRes.filename)}</strong>
-                  <div class="gs-kv-row" style="margin-top:6px">
-                    ${Object.entries(gs.analyzeRes.analysis || {})
-                      .filter(([_, v]) => v !== null && v !== "" && typeof v !== "object")
-                      .slice(0, 12)
-                      .map(([k, v]) => `<span class="gs-kv">${esc(k)}: <b>${esc(v)}</b></span>`)
-                      .join("")}
-                  </div>
-                </div>`
+              ? (() => {
+                  const an = gs.analyzeRes.analysis || {};
+                  const warns = Array.isArray(an.warnings) ? an.warnings : [];
+                  const entries = Object.entries(an).filter(([k, v]) => k !== "ok" && v !== null && v !== "" && typeof v !== "object");
+                  return `<div class="gs-result-box" style="margin-top:10px">
+                    <strong>${esc(gs.analyzeRes.filename)}</strong>
+                    ${warns.length ? `<div class="gs-safety-strip warn" style="margin:6px 0"><strong>⚠️ ${esc(tr("Ostrzeżenia", "Warnings"))} (${warns.length}):</strong><ul>${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : ""}
+                    <div class="gs-kv-row" style="margin-top:6px">
+                      ${entries.map(([k, v]) => `<span class="gs-kv">${esc(k.replace(/_/g, " "))}: <b>${esc(v)}</b></span>`).join("")}
+                    </div>
+                  </div>`;
+                })()
               : ""
           }
         </div>
@@ -2590,6 +2617,7 @@
               : ""
           }
         </div>
+        ${renderV840PowerToolsCardsHtml(libAll)}
       </div>
     `;
   }
@@ -2709,5 +2737,493 @@
     } catch (err) {
       showToast(err.message, "error");
     }
+  };
+
+  // =========================================================================
+  // v8.4.0 100% ADDITIVE G-CODE STUDIO POWER SUITE (PC)
+  // 1. Live Wizard Factory Diff   2. Calibration Tower Suite (PA K/Flow/Speed/Fan)
+  // 3. Layer X-Ray & 10-Rule Safety Inspector + Inline SVG Sparklines
+  // 4. Multi-Layer Event Planner  5. Custom RTTTL Melody Composer
+  // 6. Searchable Bambu Lab G-code Cheat Sheet
+  // =========================================================================
+  gs.wizShowDiff = false;
+  gs.v84CalMode = "pa_k";
+  gs.v84CalStart = "0.010";
+  gs.v84CalEnd = "0.060";
+  gs.v84CalStep = "0.005";
+  gs.v84CalStepMm = "5.0";
+  gs.v84CalBaseMm = "1.0";
+  gs.v84CalRes = null;
+  gs.v84XrayPrinter = "a1";
+  gs.v84XrayRes = null;
+  gs.v84Events = [{ trigger: "layer", value: 15, action: "pause", param: "", label: "Insert Magnet" }];
+  gs.v84EventsRes = null;
+  gs.v84RtttlInput = "WorkshopChime:d=8,o=5,b=160:c,e,g,4c6";
+  gs.v84RtttlVol = 80;
+  gs.v84RtttlTempo = 1.0;
+  gs.v84RtttlTrans = 0;
+  gs.v84RtttlRes = null;
+  gs.v84RefData = null;
+  gs.v84RefQuery = "";
+  gs.v84RefCat = "all";
+
+  function gsTranslateWizLog(rawTxt) {
+    const s = String(rawTxt || "");
+    if (isPl()) return s;
+    const reps = [
+      [/Melodia startowa/gi, "Start melody"],
+      [/Melodia końcowa/gi, "End melody"],
+      [/Grzanie równoległe/gi, "Parallel preheat"],
+      [/Test wibracji/gi, "Vibration sweep"],
+      [/Szorowanie dyszy/gi, "Nozzle wipe"],
+      [/Kalibracja przepływu/gi, "Flow calibration"],
+      [/Krótka linia prime/gi, "Short prime line"],
+      [/Brak linii prime/gi, "No prime line"],
+      [/Sprawdzanie zatorów/gi, "Nozzle clump check"],
+      [/Anty-nitka: czyszczenie końcówki dyszy na szczotce po druku/gi, "Anti-ooze: clean nozzle tip on brush after print"],
+      [/Anty-nitka: czyszczenie końcówki/gi, "Anti-ooze: clean nozzle tip"],
+      [/Anty-nitka/gi, "Anti-ooze"],
+      [/Flush startowy/gi, "Start flush"],
+      [/dyszy na szczotce po druku/gi, "on brush after print"],
+      [/Poziomowanie stołu/gi, "Bed leveling"],
+      [/Wykrywanie płyty/gi, "Plate detection"],
+      [/Wykrywanie splątania/gi, "Tangle detection"],
+      [/Wykrywanie spaghetti/gi, "Spaghetti detection"],
+      [/Dioda logo/gi, "Logo LED"],
+      [/Rozładunek AMS na końcu/gi, "AMS unload at end"],
+      [/Bez rozładunku AMS/gi, "Skip AMS unload"],
+      [/Czekaj na ostygnięcie stołu/gi, "Wait for bed cooldown"],
+      [/Chłodzenie wentylatorem po druku/gi, "Post-print fan cooling"],
+      [/Wygrzewanie stołu/gi, "Bed heat soak"],
+      [/Mrugnięcie LED na koniec/gi, "End LED blink signal"],
+      [/Prezentacja wydruku/gi, "Present finished print"],
+      [/Poza pokazowa/gi, "Showcase end pose"],
+      [/Redukcja hałasu silników/gi, "Motor noise cancellation"],
+      [/Połowa przepłukiwania/gi, "Half flush poop"],
+      [/Domyślna płyta/gi, "Default build plate"],
+      [/Cichy tryb nocny/gi, "Night silent mode"],
+      [/Wyciszono dźwięki/gi, "Sounds muted"],
+      [/Utrzymanie ciepłego stołu/gi, "Keep bed warm"],
+      [/Korekta Z-offset/gi, "Z-offset tweak"],
+      [/Czas wygrzewania/gi, "Heat soak time"],
+      [/sek\b/gi, "s"],
+    ];
+    let out = s;
+    for (const [rx, en] of reps) out = out.replace(rx, en);
+    return out;
+  }
+
+  function gsBuildLineDiffHtml(origTxt, newTxt) {
+    const a = String(origTxt || "").split(/\r?\n/);
+    const b = String(newTxt || "").split(/\r?\n/);
+    const setA = new Set(a.map((x) => x.trim()).filter(Boolean));
+    const setB = new Set(b.map((x) => x.trim()).filter(Boolean));
+    const rows = [];
+    let added = 0, removed = 0;
+    b.forEach((ln) => {
+      const t = ln.trim();
+      if (t && !setA.has(t)) {
+        added++;
+        rows.push(`<div style="background:rgba(34,197,94,0.16);color:#86efac;padding:1px 6px">+ ${esc(ln)}</div>`);
+      } else {
+        rows.push(`<div style="opacity:0.62;padding:1px 6px">  ${esc(ln)}</div>`);
+      }
+    });
+    a.forEach((ln) => {
+      const t = ln.trim();
+      if (t && !setB.has(t)) {
+        removed++;
+        rows.push(`<div style="background:rgba(239,68,68,0.16);color:#fca5a5;padding:1px 6px">- ${esc(ln)}</div>`);
+      }
+    });
+    return `<div style="margin-bottom:6px;font-size:0.78rem"><b>🔍 ${esc(tr("Różnice vs fabryczny Bambu", "Diff vs Stock Bambu"))}</b>: <span style="color:#86efac">+${added}</span> / <span style="color:#fca5a5">-${removed}</span></div><div class="gs-code-area" style="max-height:320px;overflow:auto;font-family:monospace;font-size:0.76rem;white-space:pre">${rows.join("")}</div>`;
+  }
+
+  window.gsWizToggleDiff = function () {
+    gs.wizShowDiff = !gs.wizShowDiff;
+    updateWizardPreviewPane();
+  };
+
+  function buildSparklineSvg(points, key, color, maxFallback) {
+    if (!points || points.length < 2) return "";
+    const vals = points.map((p) => Number(p[key] || 0));
+    const hi = Math.max(maxFallback || 1, ...vals);
+    const lo = Math.min(0, ...vals);
+    const span = Math.max(1, hi - lo);
+    const w = 220, h = 44;
+    const coords = vals.map((v, i) => {
+      const x = ((i / (vals.length - 1)) * w).toFixed(1);
+      const y = (h - 4 - ((v - lo) / span) * (h - 8)).toFixed(1);
+      return `${x},${y}`;
+    }).join(" ");
+    return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:44px;background:rgba(15,23,42,0.45);border-radius:6px;border:1px solid var(--border)"><polyline fill="none" stroke="${color}" stroke-width="2" points="${coords}" /></svg>`;
+  }
+
+  async function ensureV84RefLoaded() {
+    if (gs.v84RefData) return;
+    try {
+      gs.v84RefData = await gsFetch("/api/gcode-studio/reference");
+      if (gs.subView === "tools") renderGcodeStudio();
+    } catch (_) {}
+  }
+
+  function renderV840PowerToolsCardsHtml(libAll) {
+    if (!gs.v84RefData) ensureV84RefLoaded();
+    const refCmds = gs.v84RefData?.commands || [];
+    const rtttlPresets = gs.v84RefData?.rtttl_presets || [];
+    const qRef = (gs.v84RefQuery || "").trim().toLowerCase();
+    const filteredRef = refCmds.filter((c) => {
+      if (gs.v84RefCat !== "all" && c.cat !== gs.v84RefCat) return false;
+      if (!qRef) return true;
+      return `${c.cmd} ${c.title_en} ${c.title_pl} ${c.desc_en} ${c.desc_pl} ${c.snippet}`.toLowerCase().includes(qRef);
+    });
+
+    const calModes = [
+      { id: "pa_k", lbl: tr("PA K-Factor (M900)", "PA K-Factor (M900)"), def: ["0.010", "0.060", "0.005"] },
+      { id: "flow", lbl: tr("Flow Rate % (M221)", "Flow Rate % (M221)"), def: ["92", "108", "2"] },
+      { id: "speed", lbl: tr("Prędkość % (M220)", "Speed % (M220)"), def: ["60", "160", "20"] },
+      { id: "fan", lbl: tr("Wentylator % (M106)", "Part Fan % (M106)"), def: ["0", "100", "20"] },
+    ];
+
+    return `
+      <div class="card" id="gs-v84-cal-card">
+        <div class="card-header" style="margin-bottom:10px">
+          <h3>🧪 ${esc(tr("Pakiet Wież Kalibracyjnych v8.4 (PA K / Flow / Prędkość / Wentylator)", "Calibration Tower Suite v8.4 (PA K / Flow / Speed / Fan)"))}</h3>
+        </div>
+        <div class="gs-cat-pills sub" style="margin-bottom:8px">
+          ${calModes.map((m) => `<button type="button" class="gs-pill ${gs.v84CalMode === m.id ? "active" : ""}" onclick="gsV84SetCalMode('${m.id}','${m.def[0]}','${m.def[1]}','${m.def[2]}')">${esc(m.lbl)}</button>`).join("")}
+        </div>
+        <div class="gs-form-grid">
+          <label class="gs-field"><span>${esc(tr("Start (dół)", "Start"))}</span><input type="number" step="any" id="gs-cal-start" class="input select-sm" value="${esc(gs.v84CalStart)}" oninput="gsV84SetField('v84CalStart',this.value)" /></label>
+          <label class="gs-field"><span>${esc(tr("Koniec (góra)", "End"))}</span><input type="number" step="any" id="gs-cal-end" class="input select-sm" value="${esc(gs.v84CalEnd)}" oninput="gsV84SetField('v84CalEnd',this.value)" /></label>
+          <label class="gs-field"><span>${esc(tr("Krok", "Step"))}</span><input type="number" step="any" id="gs-cal-step" class="input select-sm" value="${esc(gs.v84CalStep)}" oninput="gsV84SetField('v84CalStep',this.value)" /></label>
+          <label class="gs-field"><span>${esc(tr("Sekcja / Baza (mm)", "Step / Base mm"))}</span><div style="display:grid;grid-template-columns:1fr 1fr;gap:4px"><input type="number" step="0.5" id="gs-cal-step-mm" class="input select-sm" style="min-width:0;width:100%" value="${esc(gs.v84CalStepMm)}" title="Step mm" oninput="gsV84SetField('v84CalStepMm',this.value)" /><input type="number" step="0.5" id="gs-cal-base-mm" class="input select-sm" style="min-width:0;width:100%" value="${esc(gs.v84CalBaseMm)}" title="Base mm" oninput="gsV84SetField('v84CalBaseMm',this.value)" /></div></label>
+        </div>
+        <div class="gs-field">
+          <input type="file" id="gs-cal-file" accept=".3mf,.gcode" class="input select-sm" />
+          <select id="gs-cal-lib" class="input select-sm" style="margin-top:6px"><option value="">— ${esc(tr("lub z Biblioteki 3D", "or from 3D Library"))} —</option>${libAll}</select>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" onclick="gsV84RunCalTower()">🧪 ${esc(tr("Generuj wieżę + linijkę Z", "Generate Tower + Z-Ruler"))}</button>
+        ${
+          gs.v84CalRes
+            ? `<div class="gs-result-box" style="margin-top:10px">
+                <div class="gs-result-head">
+                  <strong>✅ ${esc(gs.v84CalRes.output_filename)} (${gs.v84CalRes.steps_count} ${esc(tr("kroków", "steps"))})</strong>
+                  <div class="btn-row">
+                    <a class="btn btn-primary btn-xs" href="${esc(gs.v84CalRes.download_url)}" download>⬇️ ${esc(tr("Pobierz", "Download"))}</a>
+                    ${gs.v84CalRes.bambu_connect_url ? `<a class="btn btn-secondary btn-xs" href="${esc(gs.v84CalRes.bambu_connect_url)}">🚀 Bambu Connect</a>` : ""}
+                  </div>
+                </div>
+                <div class="gs-diff-table" style="margin-top:6px;max-height:170px;overflow:auto">
+                  ${(gs.v84CalRes.bands || []).map((b) => `<div class="gs-diff-row"><span>#${b.step} (${b.z_from_mm}–${b.z_to_mm} mm)</span><b>${esc(b.display)}</b><code>${esc(b.gcode_cmd)}</code></div>`).join("")}
+                </div>
+              </div>`
+            : ""
+        }
+      </div>
+
+      <div class="card" id="gs-v84-xray-card">
+        <div class="card-header" style="margin-bottom:10px">
+          <h3>🔬 ${esc(tr("Inspektor Warstw X-Ray & Audyt 10 Reguł Bezpieczeństwa", "Deep Layer X-Ray & 10-Rule Safety Inspector"))}</h3>
+        </div>
+        <div class="gs-form-grid">
+          <label class="gs-field"><span>${esc(tr("Pole robocze", "Build volume"))}</span>
+            <select id="gs-xray-printer" class="input select-sm" onchange="gsV84SetField('v84XrayPrinter',this.value)">
+              <option value="a1_mini" ${gs.v84XrayPrinter === "a1_mini" ? "selected" : ""}>A1 mini (180³ mm)</option>
+              <option value="a1" ${gs.v84XrayPrinter === "a1" ? "selected" : ""}>A1 / P1 / X1 (256³ mm)</option>
+              <option value="h2d" ${gs.v84XrayPrinter === "h2d" ? "selected" : ""}>H2D (350×320×325 mm)</option>
+              <option value="large_350" ${gs.v84XrayPrinter === "large_350" ? "selected" : ""}>Large 350³ mm</option>
+            </select>
+          </label>
+          <label class="gs-field"><span>${esc(tr("Plik .gcode / .gcode.3mf", "Sliced .gcode / .gcode.3mf"))}</span>
+            <input type="file" id="gs-xray-file" accept=".3mf,.gcode" class="input select-sm" />
+          </label>
+        </div>
+        <div class="gs-field">
+          <select id="gs-xray-lib" class="input select-sm"><option value="">— ${esc(tr("lub z Biblioteki 3D", "or from 3D Library"))} —</option>${libAll}</select>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" onclick="gsV84RunXray()">🔬 ${esc(tr("Skanuj warstwy i bezpieczeństwo", "Run X-Ray & Safety Audit"))}</button>
+        ${
+          gs.v84XrayRes
+            ? (() => {
+                const sm = gs.v84XrayRes.summary || {};
+                const tl = gs.v84XrayRes.timeline || [];
+                const chks = gs.v84XrayRes.checks || [];
+                const evs = gs.v84XrayRes.events || [];
+                const pl = isPl();
+                return `<div class="gs-result-box" style="margin-top:10px">
+                  <div class="gs-result-head">
+                    <strong>${sm.safety_grade === "PASS" ? "🟢 PASS" : (sm.safety_grade === "WARN" ? "🟡 WARN" : "🔴 FAIL")} — ${esc(gs.v84XrayRes.source_name)}</strong>
+                    <span class="gs-kv">${sm.total_layers} ${esc(tr("warstw", "layers"))} • Z ${sm.max_z_mm} mm • ${sm.peak_nozzle_c}°C / ${sm.peak_bed_c}°C</span>
+                  </div>
+                  ${
+                    tl.length >= 2
+                      ? `<div class="gs-form-grid" style="margin-top:8px">
+                          <div><div class="muted-line">🔥 ${esc(tr("Dysza °C", "Nozzle °C"))} (${sm.peak_nozzle_c}°)</div>${buildSparklineSvg(tl, "nozzle_c", "#f97316", 260)}</div>
+                          <div><div class="muted-line">🛏️ ${esc(tr("Stół °C", "Bed °C"))} (${sm.peak_bed_c}°)</div>${buildSparklineSvg(tl, "bed_c", "#eab308", 110)}</div>
+                          <div><div class="muted-line">❄️ ${esc(tr("Wentylator %", "Part Fan %"))}</div>${buildSparklineSvg(tl, "fan_pct", "#38bdf8", 100)}</div>
+                          <div><div class="muted-line">⚡ ${esc(tr("Prędkość %", "Speed %"))}</div>${buildSparklineSvg(tl, "speed_pct", "#22c55e", 166)}</div>
+                        </div>`
+                      : ""
+                  }
+                  <div style="display:grid;gap:4px;margin-top:8px">
+                    ${chks.map((c) => `<div style="font-size:0.78rem;padding:4px 7px;border-radius:6px;background:rgba(15,23,42,0.45);border-left:3px solid ${c.status === "fail" ? "#ef4444" : (c.status === "warn" ? "#f59e0b" : (c.status === "info" ? "#38bdf8" : "#22c55e"))}"><b>${esc(pl ? c.title_pl : c.title_en)}</b> — <span class="muted-line">${esc(pl ? c.detail_pl : c.detail_en)}</span></div>`).join("")}
+                  </div>
+                  ${evs.length ? `<div class="muted-line" style="margin-top:6px"><b>${esc(tr("Zdarzenia", "Events"))} (${evs.length}):</b> ${evs.slice(0, 10).map((e) => `L${e.layer} (${e.z_mm}mm): ${esc(e.detail)}`).join(" • ")}</div>` : ""}
+                </div>`;
+              })()
+            : ""
+        }
+      </div>
+
+      <div class="card" id="gs-v84-events-card">
+        <div class="card-header" style="margin-bottom:10px">
+          <h3>📌 ${esc(tr("Planer Zdarzeń Wielowarstwowych (Pauzy / M600 / Sygnały / Temp)", "Multi-Layer Event Planner (Pauses / Swaps / Beeps / Temps)"))}</h3>
+          <button type="button" class="btn btn-secondary btn-xs" onclick="gsV84AddEventRow()">+ ${esc(tr("Dodaj zdarzenie", "Add Event"))}</button>
+        </div>
+        <div style="display:grid;gap:6px;margin-bottom:8px">
+          ${gs.v84Events.map((ev, idx) => `
+            <div style="display:grid;gap:5px;padding:7px;border-radius:8px;background:rgba(15,23,42,0.42);border:1px solid var(--border)">
+              <div style="display:grid;grid-template-columns:minmax(78px,1fr) minmax(62px,0.8fr) minmax(110px,1.5fr) 30px;gap:5px;align-items:center">
+                <select class="input select-sm" style="min-width:0;width:100%" onchange="gsV84UpdateEvent(${idx},'trigger',this.value)">
+                  <option value="layer" ${ev.trigger === "layer" ? "selected" : ""}>${esc(tr("Warstwa #", "Layer #"))}</option>
+                  <option value="z_mm" ${ev.trigger === "z_mm" ? "selected" : ""}>Z (mm)</option>
+                </select>
+                <input type="number" step="any" class="input select-sm" style="min-width:0;width:100%" value="${esc(ev.value)}" oninput="gsV84UpdateEvent(${idx},'value',Number(this.value))" />
+                <select class="input select-sm" style="min-width:0;width:100%" onchange="gsV84UpdateEvent(${idx},'action',this.value)">
+                  <option value="pause" ${ev.action === "pause" ? "selected" : ""}>⏸️ Pause (M400 U1)</option>
+                  <option value="m600_swap" ${ev.action === "m600_swap" ? "selected" : ""}>🎨 Swap (M600)</option>
+                  <option value="beep" ${ev.action === "beep" ? "selected" : ""}>🔔 Beep (M1006)</option>
+                  <option value="nozzle_temp" ${ev.action === "nozzle_temp" ? "selected" : ""}>🔥 Nozzle °C</option>
+                  <option value="bed_temp" ${ev.action === "bed_temp" ? "selected" : ""}>🛏️ Bed °C</option>
+                  <option value="speed_pct" ${ev.action === "speed_pct" ? "selected" : ""}>⚡ Speed %</option>
+                  <option value="fan_pct" ${ev.action === "fan_pct" ? "selected" : ""}>❄️ Fan %</option>
+                  <option value="custom" ${ev.action === "custom" ? "selected" : ""}>✏️ Custom</option>
+                </select>
+                <button type="button" class="btn btn-danger-ghost btn-xs" onclick="gsV84RemoveEventRow(${idx})">✕</button>
+              </div>
+              <div style="display:grid;grid-template-columns:minmax(78px,0.7fr) 1fr;gap:5px">
+                <input type="text" class="input select-sm" style="min-width:0;width:100%" value="${esc(ev.param || "")}" placeholder="${ev.action === "pause" || ev.action === "beep" ? "—" : tr("Wartość / G-code", "Value / G-code")}" oninput="gsV84UpdateEvent(${idx},'param',this.value)" />
+                <input type="text" class="input select-sm" style="min-width:0;width:100%" value="${esc(ev.label || "")}" placeholder="${esc(tr("Opis (np. Magnes M3)", "Label (e.g. M3 Magnet)"))}" oninput="gsV84UpdateEvent(${idx},'label',this.value)" />
+              </div>
+            </div>
+          `).join("")}
+        </div>
+        <div class="gs-field">
+          <input type="file" id="gs-ev-file" accept=".3mf,.gcode" class="input select-sm" />
+          <select id="gs-ev-lib" class="input select-sm" style="margin-top:6px"><option value="">— ${esc(tr("lub z Biblioteki 3D", "or from 3D Library"))} —</option>${libAll}</select>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" onclick="gsV84RunEvents()">📌 ${esc(tr("Wstrzyknij zdarzenia w plik", "Inject Events into File"))}</button>
+        ${
+          gs.v84EventsRes
+            ? `<div class="gs-result-box" style="margin-top:10px">
+                <div class="gs-result-head">
+                  <strong>✅ ${esc(gs.v84EventsRes.output_filename)} (${gs.v84EventsRes.injected_events} ${esc(tr("zdarzeń", "events"))})</strong>
+                  <a class="btn btn-primary btn-xs" href="${esc(gs.v84EventsRes.download_url)}" download>⬇️ ${esc(tr("Pobierz", "Download"))}</a>
+                </div>
+              </div>`
+            : ""
+        }
+      </div>
+
+      <div class="card" id="gs-v84-rtttl-card">
+        <div class="card-header" style="margin-bottom:10px">
+          <h3>🎹 ${esc(tr("Kompozytor Melodii M1006 & Importer RTTTL", "Custom M1006 Melody Composer & RTTTL Importer"))}</h3>
+        </div>
+        ${rtttlPresets.length ? `<div class="gs-cat-pills sub" style="margin-bottom:8px">${rtttlPresets.map((p) => `<button type="button" class="gs-pill" onclick="gsV84LoadRtttlPreset(${esc(JSON.stringify(p.rtttl))})">${esc(isPl() ? p.name_pl : p.name_en)}</button>`).join("")}</div>` : ""}
+        <label class="gs-field">
+          <span>${esc(tr("Ciąg RTTTL (np. Nokia Ringtone)", "RTTTL Ringtone String"))}</span>
+          <input type="text" id="gs-rtttl-inp" class="input select-sm" value="${esc(gs.v84RtttlInput)}" oninput="gsV84SetField('v84RtttlInput',this.value)" />
+        </label>
+        <div class="gs-form-grid">
+          <label class="gs-field"><span>${esc(tr("Głośność %", "Volume %"))}</span><input type="number" min="5" max="100" class="input select-sm" value="${gs.v84RtttlVol}" oninput="gsV84SetField('v84RtttlVol',Number(this.value||80))" /></label>
+          <label class="gs-field"><span>${esc(tr("Tempo ×", "Tempo ×"))}</span><input type="number" min="0.4" max="2.5" step="0.1" class="input select-sm" value="${gs.v84RtttlTempo}" oninput="gsV84SetField('v84RtttlTempo',Number(this.value||1))" /></label>
+          <label class="gs-field"><span>${esc(tr("Transpozycja (półtony)", "Transpose (semitones)"))}</span><input type="number" min="-12" max="12" step="1" class="input select-sm" value="${gs.v84RtttlTrans}" oninput="gsV84SetField('v84RtttlTrans',Number(this.value||0))" /></label>
+        </div>
+        <div class="btn-row wrap" style="margin-bottom:8px">
+          <button type="button" class="btn btn-primary btn-sm" onclick="gsV84ParseRtttl(true)">▶ ${esc(tr("Kompiluj i odsłuchaj", "Compile & Preview"))}</button>
+          ${gs.v84RtttlRes ? `<button type="button" class="btn btn-secondary btn-sm" onclick="gsV84CopyRtttl()">📋 ${esc(tr("Kopiuj M1006", "Copy M1006"))}</button>` : ""}
+        </div>
+        ${
+          gs.v84RtttlRes
+            ? `<div class="muted-line" style="margin-bottom:4px">🎵 <b>${esc(gs.v84RtttlRes.name)}</b> • ${gs.v84RtttlRes.notes_count} ${esc(tr("nut", "notes"))} • ${gs.v84RtttlRes.duration_sec}s</div><textarea class="gs-code-area compact" readonly>${esc(gs.v84RtttlRes.gcode)}</textarea>`
+            : ""
+        }
+      </div>
+
+      <div class="card" id="gs-v84-ref-card" style="grid-column: 1 / -1">
+        <div class="card-header" style="margin-bottom:8px">
+          <h3>📚 ${esc(tr("Ściągawka G-code Bambu Lab (Komendy & Snippety)", "Bambu Lab G-code Cheat Sheet & Snippet Library"))}</h3>
+          <input type="search" id="gs-v84-ref-search" class="input select-sm" style="max-width:260px" value="${esc(gs.v84RefQuery)}" placeholder="${esc(tr("Szukaj np. M1006, M400, G29, M190…", "Search e.g. M1006, M400, G29, M190…"))}" oninput="gsV84SetRefQuery(this.value)" />
+        </div>
+        <div id="gs-v84-ref-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:8px;max-height:320px;overflow:auto">
+          ${buildV84RefCardsHtml(filteredRef)}
+        </div>
+      </div>
+    `;
+  }
+
+  function buildV84RefCardsHtml(list) {
+    if (!list.length) return `<div class="muted-line">${esc(tr("Brak pasujących komend G-code.", "No matching G-code commands."))}</div>`;
+    return list.map((item) => `
+      <div style="padding:8px 10px;border-radius:8px;background:rgba(15,23,42,0.45);border:1px solid ${item.safety === "danger" ? "rgba(239,68,68,0.55)" : (item.safety === "caution" ? "rgba(245,158,11,0.45)" : "var(--border)")}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <code style="font-weight:700;color:${item.safety === "danger" ? "#f87171" : "#4ade80"}">${esc(item.cmd)}</code>
+          <button type="button" class="btn btn-ghost btn-xs" onclick="gsV84CopySnippet(${esc(JSON.stringify(item.snippet))})">📋</button>
+        </div>
+        <div style="font-size:0.8rem;font-weight:600;margin:3px 0">${esc(isPl() ? item.title_pl : item.title_en)}</div>
+        <div class="muted-line" style="font-size:0.74rem">${esc(isPl() ? item.desc_pl : item.desc_en)}</div>
+      </div>
+    `).join("");
+  }
+
+  window.gsV84SetField = function (key, val) {
+    gs[key] = val;
+  };
+  window.gsV84SetRefQuery = function (val) {
+    gs.v84RefQuery = String(val || "");
+    const grid = document.getElementById("gs-v84-ref-grid");
+    if (!grid) return;
+    const refCmds = gs.v84RefData?.commands || [];
+    const qRef = gs.v84RefQuery.trim().toLowerCase();
+    const filtered = refCmds.filter((c) => {
+      if (gs.v84RefCat !== "all" && c.cat !== gs.v84RefCat) return false;
+      if (!qRef) return true;
+      return `${c.cmd} ${c.title_en} ${c.title_pl} ${c.desc_en} ${c.desc_pl} ${c.snippet}`.toLowerCase().includes(qRef);
+    });
+    grid.innerHTML = buildV84RefCardsHtml(filtered);
+  };
+  window.gsV84SetCalMode = function (mode, s, e, st) {
+    gs.v84CalMode = mode;
+    gs.v84CalStart = s;
+    gs.v84CalEnd = e;
+    gs.v84CalStep = st;
+    gs.v84CalRes = null;
+    renderGcodeStudio();
+  };
+  window.gsV84RunCalTower = async function () {
+    const file = document.getElementById("gs-cal-file")?.files?.[0];
+    const libId = document.getElementById("gs-cal-lib")?.value || "";
+    if (!file && !libId) return showToast(tr("Wybierz plik .3mf lub .gcode.", "Choose a .3mf or .gcode file."), "error");
+    const fd = new FormData();
+    fd.append("mode", gs.v84CalMode);
+    fd.append("start_val", gs.v84CalStart);
+    fd.append("end_val", gs.v84CalEnd);
+    fd.append("step_val", gs.v84CalStep);
+    fd.append("step_height_mm", gs.v84CalStepMm || "5.0");
+    fd.append("base_height_mm", gs.v84CalBaseMm || "1.0");
+    if (file) fd.append("file", file);
+    else fd.append("library_model_id", libId);
+    try {
+      gs.v84CalRes = await gsFetch("/api/gcode-studio/tools/calibration-tower", { method: "POST", body: fd });
+      showToast(tr("✅ Wygenerowano wieżę kalibracyjną!", "✅ Calibration tower generated!"));
+      renderGcodeStudio();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsV84RunXray = async function () {
+    const file = document.getElementById("gs-xray-file")?.files?.[0];
+    const libId = document.getElementById("gs-xray-lib")?.value || "";
+    if (!file && !libId) return showToast(tr("Wybierz pocięty plik .gcode lub .gcode.3mf.", "Choose a sliced .gcode or .gcode.3mf file."), "error");
+    const fd = new FormData();
+    fd.append("printer_profile", gs.v84XrayPrinter || "a1");
+    if (file) fd.append("file", file);
+    else fd.append("library_model_id", libId);
+    try {
+      gs.v84XrayRes = await gsFetch("/api/gcode-studio/tools/inspect-layers", { method: "POST", body: fd });
+      showToast(tr("🔬 Skan X-Ray zakończony!", "🔬 Layer X-Ray scan complete!"));
+      renderGcodeStudio();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsV84AddEventRow = function () {
+    gs.v84Events.push({ trigger: "layer", value: 25, action: "pause", param: "", label: "" });
+    renderGcodeStudio();
+  };
+  window.gsV84RemoveEventRow = function (idx) {
+    if (gs.v84Events.length <= 1) return;
+    gs.v84Events.splice(idx, 1);
+    renderGcodeStudio();
+  };
+  window.gsV84UpdateEvent = function (idx, field, val) {
+    if (gs.v84Events[idx]) gs.v84Events[idx][field] = val;
+  };
+  window.gsV84RunEvents = async function () {
+    const file = document.getElementById("gs-ev-file")?.files?.[0];
+    const libId = document.getElementById("gs-ev-lib")?.value || "";
+    if (!file && !libId) return showToast(tr("Wybierz plik .3mf lub .gcode.", "Choose a .3mf or .gcode file."), "error");
+    const fd = new FormData();
+    fd.append("events_json", JSON.stringify(gs.v84Events));
+    if (file) fd.append("file", file);
+    else fd.append("library_model_id", libId);
+    try {
+      gs.v84EventsRes = await gsFetch("/api/gcode-studio/tools/inject-layer-events", { method: "POST", body: fd });
+      showToast(tr("📌 Zdarzenia zostały wstrzyknięte!", "📌 Multi-layer events injected!"));
+      renderGcodeStudio();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsV84LoadRtttlPreset = function (rtttlStr) {
+    gs.v84RtttlInput = rtttlStr;
+    gsV84ParseRtttl(true);
+  };
+  window.gsV84ParseRtttl = async function (playAudio) {
+    try {
+      const res = await gsFetch("/api/gcode-studio/melodies/parse-rtttl", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rtttl: gs.v84RtttlInput,
+          volume_pct: gs.v84RtttlVol,
+          tempo_scale: gs.v84RtttlTempo,
+          transpose_semitones: gs.v84RtttlTrans,
+        }),
+      });
+      gs.v84RtttlRes = res;
+      renderGcodeStudio();
+      if (playAudio && Array.isArray(res.preview_notes)) {
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) {
+            const ctx = new AudioCtx();
+            let t0 = ctx.currentTime + 0.03;
+            res.preview_notes.forEach((n) => {
+              const dur = Math.max(0.02, Number(n.dur_ms || 80) / 1000);
+              if (n.freq_hz > 0) {
+                const osc = ctx.createOscillator();
+                const g = ctx.createGain();
+                osc.type = "triangle";
+                osc.frequency.value = n.freq_hz;
+                g.gain.setValueAtTime(Math.min(0.25, (Number(n.vol || 80) / 100) * 0.22), t0);
+                g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+                osc.connect(g);
+                g.connect(ctx.destination);
+                osc.start(t0);
+                osc.stop(t0 + dur);
+              }
+              t0 += dur + 0.015;
+            });
+          }
+        } catch (_) {}
+      }
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+  window.gsV84CopyRtttl = async function () {
+    if (!gs.v84RtttlRes?.gcode) return;
+    try {
+      await navigator.clipboard.writeText(gs.v84RtttlRes.gcode);
+      showToast(tr("📋 Skopiowano M1006 G-code!", "📋 Copied M1006 G-code!"));
+    } catch (_) {}
+  };
+  window.gsV84CopySnippet = async function (txt) {
+    try {
+      await navigator.clipboard.writeText(txt);
+      showToast(tr("📋 Skopiowano snippet G-code!", "📋 Copied G-code snippet!"));
+    } catch (_) {}
   };
 })();

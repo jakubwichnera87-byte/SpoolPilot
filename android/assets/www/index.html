@@ -3,13 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>SpoolPilot v8.3 — Universal Mobile Companion</title>
+  <title>SpoolPilot v8.4 — Universal Mobile Companion</title>
   <style>
     :root {
       --bg: #0a0e13; --card: #121821; --elev: #18202c; --border: #222d3d; --border-hover: #324258;
       --text: #f1f5f9; --muted: #9fb0c5; --accent: #00ae42; --accent-soft: rgba(0,174,66,0.14); --amber: #f59e0b;
       --danger: #ef4444; --cloud: #38bdf8; --slate: #94a3b8; --radius: 14px; --radius-sm: 9px;
     }
+    html[data-theme="oled"] { --bg: #000000; --card: #080b0f; --elev: #10161f; --border: #1d2633; --text: #f8fafc; --muted: #94a3b8; }
+    html[data-theme="oled"] .bnav { background: #000000; }
+    html[data-theme="light"] { --bg: #f1f5f9; --card: #ffffff; --elev: #f8fafc; --border: #cbd5e1; --border-hover: #94a3b8; --text: #0f172a; --muted: #475569; --accent: #008f36; --accent-soft: rgba(0,143,54,0.12); }
+    html[data-theme="light"] .bnav { background: #ffffff; border-top-color: #cbd5e1; }
+    html[data-theme="light"] .inp, html[data-theme="light"] select.inp, html[data-theme="light"] textarea.inp { background: #ffffff; color: #0f172a; border-color: #cbd5e1; }
+    html[data-density="compact"] .card { padding: 10px 10px; margin-bottom: 8px; }
+    html[data-density="compact"] .spool { padding: 8px 9px; margin-bottom: 6px; }
+    html[data-density="compact"] .kpi { padding: 7px 9px; }
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     html, body { max-width: 100%; overflow-x: hidden; }
     body { font-family: Inter, -apple-system, Roboto, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); padding: 12px 12px calc(94px + env(safe-area-inset-bottom, 0px)); font-variant-numeric: tabular-nums; line-height: 1.44; }
@@ -397,7 +405,7 @@
       display: none !important;
     }
     /* ==========================================================================
-       v8.3.95 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       v8.4.0 Android Clarity, Simplicity & Readability Overhaul (100% Features)
        ========================================================================== */
     :root {
       --bg: #090e15;
@@ -1690,10 +1698,10 @@
         <input type="search" id="st-settings-filter" class="inp" style="margin-bottom:0;font-size:0.8rem;padding:8px 11px" oninput="filterMobSettingsCards(this.value)" placeholder="🔍 Filter settings (calibration, cloud, backup, bed…)" />
       </div>
       <div class="mob-subtabs" id="mob-settings-tabs" style="margin-bottom:10px">
-        <button type="button" class="mob-subtab act" data-mset-tab="fleet" onclick="setMobSettingsTab('fleet')">🖨️ Fleet</button>
-        <button type="button" class="mob-subtab" data-mset-tab="alerts" onclick="setMobSettingsTab('alerts')">🔔 Alerts</button>
-        <button type="button" class="mob-subtab" data-mset-tab="rates" onclick="setMobSettingsTab('rates')">💰 Rates</button>
-        <button type="button" class="mob-subtab" data-mset-tab="backup" onclick="setMobSettingsTab('backup')">💾 Backup</button>
+        <button type="button" class="mob-subtab act" id="mset-tab-fleet" data-mset-tab="fleet" onclick="setMobSettingsTab('fleet')">🖨️ Fleet</button>
+        <button type="button" class="mob-subtab" id="mset-tab-alerts" data-mset-tab="alerts" onclick="setMobSettingsTab('alerts')">🔔 Alerts</button>
+        <button type="button" class="mob-subtab" id="mset-tab-rates" data-mset-tab="rates" onclick="setMobSettingsTab('rates')">💰 Rates</button>
+        <button type="button" class="mob-subtab" id="mset-tab-backup" data-mset-tab="backup" onclick="setMobSettingsTab('backup')">💾 Backup</button>
       </div>
 
       <div id="backup-result-box" class="path-box hidden"></div>
@@ -1764,24 +1772,62 @@
           </label>
         </div>
         <div class="grid2">
-          <label class="muted"><span data-i18n="lbl_kwh_day">Day electricity (/kWh)</span><input id="st-kwh-day" type="number" step="0.01" class="inp" /></label>
-          <label class="muted"><span data-i18n="lbl_pr_price">Printer purchase price (ROI)</span><input id="st-pr-price" type="number" step="10" class="inp" /></label>
+          <label class="muted"><span data-i18n="lbl_kwh_day">Day electricity (/kWh)</span><input id="st-kwh-day" type="number" min="0" max="1000" step="0.01" class="inp" /></label>
+          <label class="muted"><span data-i18n="lbl_pr_price">Printer purchase price (ROI)</span><input id="st-pr-price" type="number" min="0" max="10000000" step="1" class="inp" /></label>
         </div>
         <details class="adv-details">
           <summary data-i18n="adv_rates_sum">Advanced: Night Tariff, Depreciation &amp; Labor</summary>
           <div class="adv-details-body">
-            <label class="chk-row" style="background:var(--card)"><span>🌙 Enable Night Tariff electricity rate</span><input type="checkbox" id="st-night-enabled" /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-mob-night-en">🌙 Enable Night Tariff electricity rate</span><input type="checkbox" id="st-night-enabled" /></label>
             <div class="grid2">
-              <label class="muted"><span data-i18n="lbl_kwh_night">Night tariff (/kWh)</span><input id="st-kwh-night" type="number" step="0.01" class="inp" /></label>
-              <label class="muted"><span data-i18n="lbl_avg_watts">Avg. printer power (W)</span><input id="st-watts" type="number" step="5" class="inp" /></label>
+              <label class="muted"><span data-i18n="lbl_kwh_night">Night tariff (/kWh)</span><input id="st-kwh-night" type="number" min="0" max="1000" step="0.01" class="inp" /></label>
+              <label class="muted"><span data-i18n="lbl_avg_watts">Avg. printer power (W)</span><input id="st-watts" type="number" min="0" max="50000" step="5" class="inp" /></label>
             </div>
             <div class="grid2">
-              <label class="muted"><span>Night tariff start</span><input id="st-night-start" type="time" value="22:00" class="inp" /></label>
-              <label class="muted"><span>Night tariff end</span><input id="st-night-end" type="time" value="06:00" class="inp" /></label>
+              <label class="muted"><span id="lbl-mob-night-start">Night tariff start</span><input id="st-night-start" type="time" value="22:00" class="inp" /></label>
+              <label class="muted"><span id="lbl-mob-night-end">Night tariff end</span><input id="st-night-end" type="time" value="06:00" class="inp" /></label>
             </div>
             <div class="grid2">
-              <label class="muted"><span data-i18n="lbl_depr">Depreciation (/h)</span><input id="st-depr" type="number" step="0.1" class="inp" /></label>
-              <label class="muted"><span data-i18n="lbl_labor">Labor (/h)</span><input id="st-labor" type="number" step="1" class="inp" /></label>
+              <label class="muted"><span data-i18n="lbl_depr">Depreciation (/h)</span><input id="st-depr" type="number" min="0" max="10000" step="0.1" class="inp" /></label>
+              <label class="muted"><span data-i18n="lbl_labor">Labor (/h)</span><input id="st-labor" type="number" min="0" max="10000" step="1" class="inp" /></label>
+            </div>
+            <div class="muted" id="hdr-mob-v84-appear" style="font-weight:700;margin:8px 0 4px">🎨 Appearance, Units &amp; Spool/Quote Defaults</div>
+            <div class="grid3">
+              <label class="muted"><span id="lbl-mob-theme">Theme</span>
+                <select id="st-ui-theme" class="inp">
+                  <option value="dark">🌙 Dark</option>
+                  <option value="oled">⬛ OLED</option>
+                  <option value="light">☀️ Light</option>
+                </select>
+              </label>
+              <label class="muted"><span id="lbl-mob-density">Density</span>
+                <select id="st-ui-density" class="inp">
+                  <option value="comfortable">Normal</option>
+                  <option value="compact">Compact</option>
+                </select>
+              </label>
+              <label class="muted"><span id="lbl-mob-temp-u">Temp</span>
+                <select id="st-temp-unit" class="inp">
+                  <option value="C">°C</option>
+                  <option value="F">°F</option>
+                </select>
+              </label>
+            </div>
+            <div class="grid2">
+              <label class="muted"><span id="lbl-mob-pei-int">PEI Wash Reminder (prints)</span><input id="st-pei-wash-interval" type="number" min="0" max="1000" step="1" value="15" class="inp" /></label>
+              <label class="muted"><span id="lbl-mob-auto-arch">Auto-archive empty ≤ (g, 0=off)</span><input id="st-auto-archive-empty" type="number" min="0" max="100" step="1" value="0" class="inp" /></label>
+            </div>
+            <div class="grid2">
+              <label class="muted"><span id="lbl-mob-def-tare">Default spool tare (g)</span><input id="st-def-spool-tare" type="number" min="0" max="2000" step="1" value="250" class="inp" /></label>
+              <label class="muted"><span id="lbl-mob-def-diam">Default diameter (mm)</span><input id="st-def-fil-diam" type="number" min="1.0" max="3.5" step="0.05" value="1.75" class="inp" /></label>
+            </div>
+            <div class="grid2">
+              <label class="muted"><span id="lbl-mob-q-margin">Quote margin (%)</span><input id="st-quote-margin" type="number" min="0" max="500" step="1" value="30" class="inp" /></label>
+              <label class="muted"><span id="lbl-mob-q-vat">Quote VAT (%)</span><input id="st-quote-vat" type="number" min="0" max="100" step="1" value="23" class="inp" /></label>
+            </div>
+            <div class="grid2">
+              <label class="muted"><span id="lbl-mob-q-waste">Quote waste (%)</span><input id="st-quote-waste" type="number" min="0" max="100" step="1" value="10" class="inp" /></label>
+              <label class="muted"><span id="lbl-mob-q-risk">Quote risk (%)</span><input id="st-quote-risk" type="number" min="0" max="100" step="1" value="5" class="inp" /></label>
             </div>
           </div>
         </details>
@@ -1793,8 +1839,8 @@
       <div class="sec-hdr" data-i18n="sec_alerts_hdr">Workshop Alerts, PEI Bed, NFC &amp; Automation</div>
       <div class="card" style="background:var(--elev)">
         <div class="grid2">
-          <label class="muted"><span data-i18n="lbl_bed_cool">Cooled PEI bed threshold (°C)</span><input id="st-bed-cool" type="number" step="1" class="inp" /></label>
-          <label class="muted"><span data-i18n="lbl_low_spool">Low spool threshold (g)</span><input id="st-low-spool" type="number" step="10" class="inp" /></label>
+          <label class="muted"><span data-i18n="lbl_bed_cool">Cooled PEI bed threshold (°C)</span><input id="st-bed-cool" type="number" min="20" max="80" step="1" class="inp" /></label>
+          <label class="muted"><span data-i18n="lbl_low_spool">Low spool threshold (g)</span><input id="st-low-spool" type="number" min="0" max="50000" step="10" class="inp" /></label>
         </div>
         <label class="muted" style="display:block"><span data-i18n="lbl_reorder_days">Spool delivery lead time (days for "Order by")</span>
           <input id="st-reorder-days" type="number" min="1" max="30" step="1" value="5" class="inp" />
@@ -1856,8 +1902,18 @@
             <label class="chk-row" style="background:var(--card)"><span>❌ Print stopped / failed alerts</span><input type="checkbox" id="st-notif-failed" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span>❄️ Bed cooled alerts</span><input type="checkbox" id="st-notif-bed" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span>💧 Spool drying reminders</span><input type="checkbox" id="st-notif-drying" checked /></label>
-            <label class="chk-row" style="background:var(--card)"><span>🧵 Low spool alerts</span><input type="checkbox" id="st-notif-low-spool" checked /></label>
-            <label class="chk-row" style="background:var(--card)"><span>🔊 Notification alert sound</span><input type="checkbox" id="st-notif-sound" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-mob-n-low">🧵 Low spool alerts</span><input type="checkbox" id="st-notif-low-spool" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-mob-n-maint">🔧 Maintenance due alerts</span><input type="checkbox" id="st-notif-maint" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-mob-n-hum">💧 AMS high humidity alerts</span><input type="checkbox" id="st-notif-ams-hum" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-mob-n-stages">📐 Print stages (1st layer)</span><input type="checkbox" id="st-notif-stages" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-mob-n-miles">⏳ Progress milestones (25/50/75%)</span><input type="checkbox" id="st-notif-milestones" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-mob-n-off">🔴 Printer offline alerts</span><input type="checkbox" id="st-notif-offline" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-mob-n-on">🟢 Printer back online alerts</span><input type="checkbox" id="st-notif-online" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-mob-n-snd">🔊 Notification alert sound</span><input type="checkbox" id="st-notif-sound" checked /></label>
+            <div class="grid2">
+              <label class="muted"><span id="lbl-mob-maint-warn">Service warning (hours before)</span><input id="st-maint-warn-h" type="number" min="0" max="500" step="1" value="5" class="inp" /></label>
+              <label class="muted"><span id="lbl-mob-ams-hum">AMS humidity threshold (% RH)</span><input id="st-ams-hum-pct" type="number" min="10" max="95" step="1" value="35" class="inp" /></label>
+            </div>
             <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_quiet_night">Quiet hours — mute sounds &amp; voice at night</span><input type="checkbox" id="st-quiet-night" /></label>
             <div class="grid2">
               <label class="muted"><span>Quiet Hours From</span><input id="st-quiet-start" type="time" value="22:00" class="inp" /></label>
@@ -1885,8 +1941,9 @@
               <label class="muted"><span>Alert threshold (%)</span><input id="st-ai-sens" type="number" min="40" max="95" value="72" class="inp" /></label>
             </div>
             <div class="row" style="gap:6px;align-items:end;margin-bottom:6px">
-              <label class="muted" style="flex:1;margin:0"><span>Gemini Vision API Key (optional)</span><input id="st-gemini-key" type="password" class="inp" style="margin:0" placeholder="AIzaSy… (paired PC / local scan)" /></label>
+              <label class="muted" style="flex:1;margin:0"><span id="lbl-mob-gemini-key">Gemini Vision API Key (optional)</span><input id="st-gemini-key" type="password" class="inp" style="margin:0" placeholder="AIzaSy… (paired PC / local scan)" /></label>
               <button type="button" class="btn btn-sm btn-c" onclick="testGeminiKeyFromMobile()">🧪 Test</button>
+              <button type="button" class="btn btn-sm btn-d" id="btn-mob-clear-gemini" onclick="clearGeminiKeyFromMobile()">🗑️</button>
             </div>
 
             <div class="muted" style="font-weight:700;margin:6px 0 4px">🔌 Smart Plug Wi-Fi</div>
@@ -1904,7 +1961,15 @@
               </label>
               <label class="muted"><span data-i18n="lbl_plug_ip">Smart Plug IP / URL</span><input id="st-plug-ip" class="inp" placeholder="e.g. 192.168.1.60" /></label>
             </div>
-            <label class="muted"><span>Safe nozzle cutoff temp for Night Auto-Off (°C)</span><input id="st-plug-off-noz" type="number" min="20" max="120" value="50" class="inp" /></label>
+            <label class="muted"><span id="lbl-mob-plug-noz">Safe nozzle cutoff temp for Night Auto-Off (°C)</span><input id="st-plug-off-noz" type="number" min="20" max="120" value="50" class="inp" /></label>
+            <div class="grid2">
+              <label class="muted"><span id="lbl-mob-plug-user">Tapo Email / User (optional)</span><input id="st-plug-user" type="text" class="inp" placeholder="user@example.com" /></label>
+              <label class="muted"><span id="lbl-mob-plug-pass">Tapo Password (optional)</span><input id="st-plug-pass" type="password" class="inp" placeholder="Leave blank to keep" /></label>
+            </div>
+            <div class="grid2">
+              <label class="muted"><span id="lbl-mob-plug-devid">Tuya Device ID (optional)</span><input id="st-plug-devid" type="text" class="inp" placeholder="bf123..." /></label>
+              <label class="muted"><span id="lbl-mob-plug-lkey">Tuya Local Key (optional)</span><input id="st-plug-local-key" type="password" class="inp" placeholder="Leave blank to keep" /></label>
+            </div>
           </div>
         </details>
       </div>
@@ -2312,12 +2377,8 @@
         <button class="btn btn-lg more-tile" data-more-kw="backup kopia zapasowa przywroc eksport csv" onclick="closeMoreDrawer();openSettingsModal('backup')">💼 <span id="more-backup-lbl">Backups &amp; CSV</span></button>
         <button class="btn btn-lg more-tile" data-more-kw="settings ustawienia drukarka chmura taryfy" onclick="closeMoreDrawer();openSettingsModal()">⚙️ <span id="more-settings-lbl">Settings</span></button>
         <select id="mob-lang" class="btn btn-lg" style="width:100%" onchange="setMobLang(this.value)" aria-label="Language">
-          <option value="en">🇬🇧 EN</option>
-          <option value="pl">🇵🇱 PL</option>
-          <option value="de">🇩🇪 DE</option>
-          <option value="es">🇪🇸 ES</option>
-          <option value="fr">🇫🇷 FR</option>
-          <option value="cs">🇨🇿 CS</option>
+          <option value="en">🇬🇧 English</option>
+          <option value="pl">🇵🇱 Polski</option>
         </select>
         <button class="btn btn-lg" id="btn-mob-tts" onclick="toggleMobileTts()" title="TTS">🔇 Voice</button>
         <button class="btn btn-lg btn-c more-tile" style="grid-column:1/-1" data-more-kw="update aktualizacja wersja apk" onclick="closeMoreDrawer();checkMobileAppUpdates(true)" id="more-check-upd-btn">🚀 Check Updates</button>
@@ -2523,7 +2584,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.95",
+      getAppVersion: () => "8.4.0",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3861,17 +3922,32 @@
         currency: "PLN",
         gamification_enabled: true,
         reorder_lead_days: 5,
-        default_cost_per_kg: 65,
+        default_cost_per_kg: 60,
         energy_cost_per_kwh: 1.15,
-        night_energy_cost_per_kwh: 0.72,
-        energy_night_rate_kwh: 0.72,
+        night_energy_cost_per_kwh: 0.75,
+        energy_night_rate_kwh: 0.75,
         printer_avg_watts: 95,
         machine_depreciation_pln_h: 1.5,
         labor_rate_pln_h: 40,
         printer_purchase_price_pln: 899,
         bed_cooled_temp_c: 35,
-        low_spool_grams: 150,
-        low_spool_threshold_g: 150,
+        low_spool_grams: 100,
+        low_spool_threshold_g: 100,
+        pei_wash_interval_prints: 15,
+        maintenance_warn_before_hours: 5,
+        ams_humidity_alert_pct: 35,
+        notify_ams_humidity: true,
+        notify_maintenance_due: true,
+        quote_default_margin_pct: 30,
+        quote_default_vat_pct: 23,
+        quote_default_waste_pct: 10,
+        quote_default_risk_pct: 5,
+        default_spool_tare_g: 250,
+        default_filament_diameter_mm: 1.75,
+        auto_archive_empty_g: 0,
+        temp_unit: "C",
+        ui_theme: "dark",
+        ui_density: "comfortable",
         per_print_overhead_g: 1.5,
         waste_multiplier_pct: 2.0,
         auto_calibrate_waste_factor: true,
@@ -5065,8 +5141,8 @@
         dry_days_petg_tpu: prevSt.dry_days_petg_tpu ?? 14,
         dry_days_pa_tpu: prevSt.dry_days_pa_tpu ?? 3,
         dry_days_petg_abs: prevSt.dry_days_petg_abs ?? 7,
-        low_spool_threshold_g: prevSt.low_spool_threshold_g ?? prevSt.low_spool_grams ?? 150,
-        low_spool_grams: prevSt.low_spool_grams ?? prevSt.low_spool_threshold_g ?? 150,
+        low_spool_threshold_g: prevSt.low_spool_threshold_g ?? prevSt.low_spool_grams ?? 100,
+        low_spool_grams: prevSt.low_spool_grams ?? prevSt.low_spool_threshold_g ?? 100,
         per_print_overhead_g: prevSt.per_print_overhead_g ?? 1.5,
         waste_multiplier_pct: prevSt.waste_multiplier_pct ?? 2.0,
         auto_calibrate_waste_factor: prevSt.auto_calibrate_waste_factor ?? true,
@@ -5074,8 +5150,23 @@
         waste_last_drift_g: prevSt.waste_last_drift_g ?? 0,
         waste_last_calibrated_at: prevSt.waste_last_calibrated_at || "",
         extra_reusable_spools: prevSt.extra_reusable_spools ?? "0",
-        energy_night_rate_kwh: prevSt.energy_night_rate_kwh ?? prevSt.night_energy_cost_per_kwh ?? 0.72,
-        night_energy_cost_per_kwh: prevSt.night_energy_cost_per_kwh ?? prevSt.energy_night_rate_kwh ?? 0.72,
+        energy_night_rate_kwh: prevSt.energy_night_rate_kwh ?? prevSt.night_energy_cost_per_kwh ?? 0.75,
+        night_energy_cost_per_kwh: prevSt.night_energy_cost_per_kwh ?? prevSt.energy_night_rate_kwh ?? 0.75,
+        ui_theme: prevSt.ui_theme || "dark",
+        ui_density: prevSt.ui_density || "comfortable",
+        temp_unit: prevSt.temp_unit || "C",
+        pei_wash_interval_prints: prevSt.pei_wash_interval_prints ?? 15,
+        maintenance_warn_before_hours: prevSt.maintenance_warn_before_hours ?? 5,
+        ams_humidity_alert_pct: prevSt.ams_humidity_alert_pct ?? 35,
+        notify_ams_humidity: prevSt.notify_ams_humidity ?? true,
+        notify_maintenance_due: prevSt.notify_maintenance_due ?? true,
+        quote_default_margin_pct: prevSt.quote_default_margin_pct ?? 30,
+        quote_default_vat_pct: prevSt.quote_default_vat_pct ?? 23,
+        quote_default_waste_pct: prevSt.quote_default_waste_pct ?? 10,
+        quote_default_risk_pct: prevSt.quote_default_risk_pct ?? 5,
+        default_spool_tare_g: prevSt.default_spool_tare_g ?? 250,
+        default_filament_diameter_mm: prevSt.default_filament_diameter_mm ?? 1.75,
+        auto_archive_empty_g: prevSt.auto_archive_empty_g ?? 0,
         auto_daily_backup: prevSt.auto_daily_backup ?? true,
         haptic_enabled: prevSt.haptic_enabled ?? true,
         bg_watch: prevSt.bg_watch ?? true,
@@ -14227,6 +14318,17 @@
       setVal("st-depr", st.machine_depreciation_pln_h ?? 1.5);
       setVal("st-labor", st.labor_rate_pln_h ?? 40);
       setVal("st-pr-price", st.printer_purchase_price_pln ?? 899);
+      setVal("st-ui-theme", String(st.ui_theme || "dark").toLowerCase());
+      setVal("st-ui-density", String(st.ui_density || "comfortable").toLowerCase());
+      setVal("st-temp-unit", String(st.temp_unit || "C").toUpperCase());
+      setVal("st-pei-wash-interval", st.pei_wash_interval_prints ?? 15);
+      setVal("st-auto-archive-empty", st.auto_archive_empty_g ?? 0);
+      setVal("st-def-spool-tare", st.default_spool_tare_g ?? 250);
+      setVal("st-def-fil-diam", st.default_filament_diameter_mm ?? 1.75);
+      setVal("st-quote-margin", st.quote_default_margin_pct ?? 30);
+      setVal("st-quote-vat", st.quote_default_vat_pct ?? 23);
+      setVal("st-quote-waste", st.quote_default_waste_pct ?? 10);
+      setVal("st-quote-risk", st.quote_default_risk_pct ?? 5);
 
       setVal("st-bed-cool", st.bed_cooled_temp_c ?? 35);
       setVal("st-low-spool", st.low_spool_threshold_g ?? st.low_spool_grams ?? 100);
@@ -14261,7 +14363,15 @@
       setChk("st-notif-bed", asMobBool(st.notify_bed_cooled, true));
       setChk("st-notif-drying", asMobBool(st.notify_drying_reminder, true));
       setChk("st-notif-low-spool", asMobBool(st.notify_low_spool, true));
+      setChk("st-notif-maint", asMobBool(st.notify_maintenance_due, true));
+      setChk("st-notif-ams-hum", asMobBool(st.notify_ams_humidity, true));
+      setChk("st-notif-stages", asMobBool(st.notify_stage_changes, true));
+      setChk("st-notif-milestones", asMobBool(st.notify_progress_milestones, true));
+      setChk("st-notif-offline", asMobBool(st.notify_printer_offline, true));
+      setChk("st-notif-online", asMobBool(st.notify_printer_online, true));
       setChk("st-notif-sound", asMobBool(st.notify_sound, true));
+      setVal("st-maint-warn-h", st.maintenance_warn_before_hours ?? 5);
+      setVal("st-ams-hum-pct", st.ams_humidity_alert_pct ?? 35);
       setVal("st-ntfy-topic", st.ntfy_topic || "");
       setVal("st-discord-webhook", st.discord_webhook_url || "");
       setChk("st-ai-on", asMobBool(st.ai_guard_enabled, true));
@@ -14271,11 +14381,17 @@
       setVal("st-ai-sens", st.ai_guard_sensitivity ?? 72);
       setVal("st-gemini-key", "");
       const gkEl = document.getElementById("st-gemini-key");
-      if (gkEl) gkEl.placeholder = (st.gemini_vision_configured || st.gemini_api_key_set || store.paired_gemini_api_key) ? "✓ Saved (leave blank to keep)" : "AIzaSy… (paired PC / local scan)";
+      if (gkEl) gkEl.placeholder = (st.gemini_vision_configured || st.gemini_api_key_set || store.paired_gemini_api_key)
+        ? (isMobPl() ? "✓ Zapisany (zostaw puste aby zachować)" : "✓ Saved (leave blank to keep)")
+        : (isMobPl() ? "AIzaSy… (sparowany PC / skan lokalny)" : "AIzaSy… (paired PC / local scan)");
       setChk("st-plug-enabled", asMobBool(st.smart_plug_enabled, Boolean(String(st.smart_plug_ip || "").trim())));
       setVal("st-plug-type", st.smart_plug_type || "shelly");
       setVal("st-plug-ip", st.smart_plug_ip || "");
       setVal("st-plug-off-noz", st.smart_plug_off_nozzle_c ?? 50);
+      setVal("st-plug-user", st.smart_plug_user || "");
+      setVal("st-plug-pass", "");
+      setVal("st-plug-devid", st.smart_plug_device_id || "");
+      setVal("st-plug-local-key", "");
       setVal("cfg-mqtt-cloud-safe", String(store.mqtt_cloud_safe_mode || "auto").toLowerCase());
       setChk("st-cloud-sync-on", asMobBool(st.cloud_sync_enabled, true));
       setChk("st-auto-rfid", asMobBool(st.auto_create_rfid_spools, true));
@@ -14384,29 +14500,40 @@
       s.auto_daily_backup = getChk("st-auto-backup", true);
       s.csv_delimiter = document.getElementById("st-csv-delim")?.value === "," ? "," : ";";
       s.auto_check_updates = getChk("st-auto-check-upd", true);
-      s.default_cost_per_kg = Math.max(0, getNum("st-cost-kg", 60));
+      s.default_cost_per_kg = Math.max(0, Math.min(100000, getNum("st-cost-kg", 60)));
       s.currency = document.getElementById("st-currency").value || "PLN";
-      s.energy_cost_per_kwh = Math.max(0, getNum("st-kwh-day", 1.15));
+      s.energy_cost_per_kwh = Math.max(0, Math.min(1000, getNum("st-kwh-day", 1.15)));
       s.energy_night_tariff_enabled = getChk("st-night-enabled", false);
-      s.night_energy_cost_per_kwh = Math.max(0, getNum("st-kwh-night", 0.75));
+      s.night_energy_cost_per_kwh = Math.max(0, Math.min(1000, getNum("st-kwh-night", 0.75)));
       s.energy_night_rate_kwh = s.night_energy_cost_per_kwh;
       s.energy_night_start = document.getElementById("st-night-start")?.value || "22:00";
       s.energy_night_end = document.getElementById("st-night-end")?.value || "06:00";
-      s.printer_avg_watts = Math.max(0, getNum("st-watts", 95));
-      s.machine_depreciation_pln_h = Math.max(0, getNum("st-depr", 1.5));
-      s.labor_rate_pln_h = Math.max(0, getNum("st-labor", 40));
-      s.printer_purchase_price_pln = Math.max(0, getNum("st-pr-price", 899));
+      s.printer_avg_watts = Math.max(0, Math.min(50000, getNum("st-watts", 95)));
+      s.machine_depreciation_pln_h = Math.max(0, Math.min(10000, getNum("st-depr", 1.5)));
+      s.labor_rate_pln_h = Math.max(0, Math.min(10000, getNum("st-labor", 40)));
+      s.printer_purchase_price_pln = Math.max(0, Math.min(10000000, getNum("st-pr-price", 899)));
+      s.ui_theme = (document.getElementById("st-ui-theme")?.value || "dark").toLowerCase();
+      s.ui_density = (document.getElementById("st-ui-density")?.value || "comfortable").toLowerCase();
+      s.temp_unit = (document.getElementById("st-temp-unit")?.value || "C").toUpperCase();
+      s.pei_wash_interval_prints = Math.max(0, Math.min(1000, Math.round(getNum("st-pei-wash-interval", 15))));
+      s.auto_archive_empty_g = Math.max(0, Math.min(100, getNum("st-auto-archive-empty", 0)));
+      s.default_spool_tare_g = Math.max(0, Math.min(2000, getNum("st-def-spool-tare", 250)));
+      s.default_filament_diameter_mm = Math.max(1.0, Math.min(3.5, getNum("st-def-fil-diam", 1.75)));
+      s.quote_default_margin_pct = Math.max(0, Math.min(500, getNum("st-quote-margin", 30)));
+      s.quote_default_vat_pct = Math.max(0, Math.min(100, getNum("st-quote-vat", 23)));
+      s.quote_default_waste_pct = Math.max(0, Math.min(100, getNum("st-quote-waste", 10)));
+      s.quote_default_risk_pct = Math.max(0, Math.min(100, getNum("st-quote-risk", 5)));
       s.bed_cooled_temp_c = Math.max(20, Math.min(80, getNum("st-bed-cool", 35)));
-      s.low_spool_grams = Math.max(0, getNum("st-low-spool", 100));
+      s.low_spool_grams = Math.max(0, Math.min(50000, getNum("st-low-spool", 100)));
       s.low_spool_threshold_g = s.low_spool_grams;
-      s.reorder_lead_days = Math.max(1, Math.min(30, getNum("st-reorder-days", 5)));
+      s.reorder_lead_days = Math.max(1, Math.min(365, Math.round(getNum("st-reorder-days", 5))));
       s.waste_multiplier_pct = Math.max(0, Math.min(15, getNum("st-waste-mult-pct", 2.0)));
       s.per_print_overhead_g = Math.max(0, Math.min(25, getNum("st-per-print-overhead", 1.5)));
       s.auto_calibrate_waste_factor = getChk("st-auto-cal-waste", true);
       s.gamification_enabled = getChk("st-gamif-on", true);
-      s.dry_days_pa_tpu = Math.max(1, getNum("st-dry-pa-tpu", 3));
-      s.dry_days_petg_abs = Math.max(1, getNum("st-dry-petg", 7));
-      s.dry_days_pla = Math.max(1, getNum("st-dry-pla", 30));
+      s.dry_days_pa_tpu = Math.max(1, Math.min(3650, Math.round(getNum("st-dry-pa-tpu", 3))));
+      s.dry_days_petg_abs = Math.max(1, Math.min(3650, Math.round(getNum("st-dry-petg", 7))));
+      s.dry_days_pla = Math.max(1, Math.min(3650, Math.round(getNum("st-dry-pla", 30))));
       s.haptic_enabled = getChk("st-haptic", true);
       s.bg_watch = getChk("st-bg-watch", true);
       s.quiet_hours_enabled = getChk("st-quiet-night", false);
@@ -14426,7 +14553,15 @@
       s.notify_bed_cooled = getChk("st-notif-bed", true);
       s.notify_drying_reminder = getChk("st-notif-drying", true);
       s.notify_low_spool = getChk("st-notif-low-spool", true);
+      s.notify_maintenance_due = getChk("st-notif-maint", true);
+      s.notify_ams_humidity = getChk("st-notif-ams-hum", true);
+      s.notify_stage_changes = getChk("st-notif-stages", true);
+      s.notify_progress_milestones = getChk("st-notif-milestones", true);
+      s.notify_printer_offline = getChk("st-notif-offline", true);
+      s.notify_printer_online = getChk("st-notif-online", true);
       s.notify_sound = getChk("st-notif-sound", true);
+      s.maintenance_warn_before_hours = Math.max(0, Math.min(500, getNum("st-maint-warn-h", 5)));
+      s.ams_humidity_alert_pct = Math.max(10, Math.min(95, Math.round(getNum("st-ams-hum-pct", 35))));
       s.ai_guard_enabled = getChk("st-ai-on", true);
       s.ai_guard_auto_pause = getChk("st-ai-pause", false);
       s.ai_guard_auto_light = getChk("st-ai-autolight", true);
@@ -14435,8 +14570,15 @@
       s.smart_plug_enabled = getChk("st-plug-enabled", false);
       s.smart_plug_type = document.getElementById("st-plug-type").value || "shelly";
       const nextPlugIp = (document.getElementById("st-plug-ip")?.value || "").trim();
+      const nextPlugUser = (document.getElementById("st-plug-user")?.value || "").trim();
+      const nextPlugPass = (document.getElementById("st-plug-pass")?.value || "").trim();
+      const nextPlugDevId = (document.getElementById("st-plug-devid")?.value || "").trim();
+      const nextPlugLocalKey = (document.getElementById("st-plug-local-key")?.value || "").trim();
       s.smart_plug_ip = nextPlugIp;
+      s.smart_plug_user = nextPlugUser;
+      s.smart_plug_device_id = nextPlugDevId;
       s.smart_plug_off_nozzle_c = Math.max(20, Math.min(120, getNum("st-plug-off-noz", 50)));
+      applyMobAppearance(s);
       s.cloud_sync_enabled = getChk("st-cloud-sync-on", true);
       s.auto_create_rfid_spools = getChk("st-auto-rfid", true);
       const nextNtfy = (document.getElementById("st-ntfy-topic")?.value || "").trim();
@@ -14497,7 +14639,26 @@
         notify_bed_cooled: s.notify_bed_cooled,
         notify_drying_reminder: s.notify_drying_reminder,
         notify_low_spool: s.notify_low_spool,
+        notify_maintenance_due: s.notify_maintenance_due,
+        notify_ams_humidity: s.notify_ams_humidity,
+        notify_stage_changes: s.notify_stage_changes,
+        notify_progress_milestones: s.notify_progress_milestones,
+        notify_printer_offline: s.notify_printer_offline,
+        notify_printer_online: s.notify_printer_online,
         notify_sound: s.notify_sound,
+        maintenance_warn_before_hours: s.maintenance_warn_before_hours,
+        ams_humidity_alert_pct: s.ams_humidity_alert_pct,
+        ui_theme: s.ui_theme,
+        ui_density: s.ui_density,
+        temp_unit: s.temp_unit,
+        pei_wash_interval_prints: s.pei_wash_interval_prints,
+        auto_archive_empty_g: s.auto_archive_empty_g,
+        default_spool_tare_g: s.default_spool_tare_g,
+        default_filament_diameter_mm: s.default_filament_diameter_mm,
+        quote_default_margin_pct: s.quote_default_margin_pct,
+        quote_default_vat_pct: s.quote_default_vat_pct,
+        quote_default_waste_pct: s.quote_default_waste_pct,
+        quote_default_risk_pct: s.quote_default_risk_pct,
         ai_guard_enabled: s.ai_guard_enabled,
         ai_guard_auto_pause: s.ai_guard_auto_pause,
         ai_guard_auto_light: s.ai_guard_auto_light,
@@ -14514,10 +14675,14 @@
       // Pair-auth-only settings (smart_plug_*, webhooks, Gemini key): send separately ONLY when paired & changed!
       if (String(store.pc_pair_token || "").trim()) {
         const privPatch = {};
-        if (s.smart_plug_enabled !== prevPlugEn || s.smart_plug_type !== prevPlugType || nextPlugIp !== prevPlugIp) {
+        if (s.smart_plug_enabled !== prevPlugEn || s.smart_plug_type !== prevPlugType || nextPlugIp !== prevPlugIp || nextPlugUser || nextPlugPass || nextPlugDevId || nextPlugLocalKey) {
           privPatch.smart_plug_enabled = s.smart_plug_enabled;
           privPatch.smart_plug_type = s.smart_plug_type;
           privPatch.smart_plug_ip = nextPlugIp;
+          if (nextPlugUser) privPatch.smart_plug_user = nextPlugUser;
+          if (nextPlugPass) privPatch.smart_plug_password = nextPlugPass;
+          if (nextPlugDevId) privPatch.smart_plug_device_id = nextPlugDevId;
+          if (nextPlugLocalKey) privPatch.smart_plug_local_key = nextPlugLocalKey;
         }
         if (nextNtfy !== prevNtfy) privPatch.ntfy_topic = nextNtfy;
         if (nextDiscord !== prevDiscord) privPatch.discord_webhook_url = nextDiscord;
@@ -14529,6 +14694,31 @@
 
       saveCfgAndReconnect(true);
       closeSettingsModal();
+    }
+
+    function applyMobAppearance(st) {
+      const s = st || store.settings || {};
+      const th = String(s.ui_theme || "dark").toLowerCase();
+      const dn = String(s.ui_density || "comfortable").toLowerCase();
+      document.documentElement.dataset.theme = ["dark", "oled", "light"].includes(th) ? th : "dark";
+      document.documentElement.dataset.density = ["comfortable", "compact"].includes(dn) ? dn : "comfortable";
+    }
+
+    async function clearGeminiKeyFromMobile() {
+      const pl = isMobPl();
+      if (!confirm(pl ? "Usunąć zapisany klucz Gemini API z telefonu i PC?" : "Clear saved Gemini API key on phone and PC?")) return;
+      store.paired_gemini_api_key = "";
+      if (store.settings) {
+        store.settings.gemini_vision_configured = false;
+        store.settings.gemini_api_key_set = false;
+      }
+      persist();
+      if (String(store.pc_pair_token || "").trim()) {
+        await callPcIfReachable("PATCH", "/api/settings", { clear_gemini_api_key: true }, { force: true }).catch(() => {});
+      }
+      const gkEl = document.getElementById("st-gemini-key");
+      if (gkEl) { gkEl.value = ""; gkEl.placeholder = pl ? "AIzaSy… (sparowany PC / skan lokalny)" : "AIzaSy… (paired PC / local scan)"; }
+      mobToast(pl ? "🗑️ Klucz Gemini API został usunięty" : "🗑️ Gemini API key cleared");
     }
 
     function isMobGamifEnabled() {
@@ -20368,7 +20558,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.95";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.4.0";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21090,8 +21280,8 @@
       { id: "m_calc_vol", ico: "⚡", en: "Volumetric Flow Speed Calculator (mm³/s)", pl: "Kalkulator Max Volumetric Speed (mm³/s)", catEn: "Calc", catPl: "Kalkulator", kw: "volumetric speed mm3/s kalkulator przeplyw hotend", run: () => _openMobCalcFocus("mcs-vol-s") },
       { id: "m_calc_bolts", ico: "📏", en: "Metric Bolts & Heat-Set Inserts (M2–M6)", pl: "Tabela otworów pod śruby i inserty M2–M6", catEn: "Calc", catPl: "Kalkulator", kw: "bolts inserts sruby gwinty inserty m2 m3 m4 m5 m6", run: () => _openMobCalcFocus("mcs-bolt-sel") },
       { id: "m_calc_ams", ico: "🎨", en: "AMS Batch & Purge (Poop) Simulator", pl: "Symulator kosztu odpadu AMS (Poop / Purge)", catEn: "Calc", catPl: "Kalkulator", kw: "ams purge poop odpad kalkulator koszt kopie", run: () => _openMobCalcFocus("mcs-ams-copies") },
-      { id: "m_gs_presets", ico: "🎛️", en: "G-code Studio: 94 Presets & Z-Hop (.3mf / .gcode)", pl: "G-code Studio: 94 Presety i Z-Hop (.3mf / .gcode)", catEn: "G-code", catPl: "G-code", kw: "gcode studio presety modyfikator turbo start poop saver sport m600 z-offset zhop z-hop spiral slope normal lift", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("presets"); } },
-      { id: "m_gs_nozzles", ico: "🔩", en: "G-code Studio: 120 Nozzle & 24 Filament Profiles", pl: "G-code Studio: 120 Profili dysz i 24 Filamenty", catEn: "G-code", catPl: "G-code", kw: "profile dysz 0.2 0.4 0.6 0.8 filamenty tuned porownanie bambu", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("nozzles"); } },
+      { id: "m_gs_presets", ico: "🎛️", en: "G-code Studio: 97 Presets & Z-Hop (.3mf / .gcode)", pl: "G-code Studio: 97 Presetów i Z-Hop (.3mf / .gcode)", catEn: "G-code", catPl: "G-code", kw: "gcode studio presety modyfikator turbo start poop saver sport m600 z-offset zhop z-hop spiral slope normal lift", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("presets"); } },
+      { id: "m_gs_nozzles", ico: "🔩", en: "G-code Studio: 124 Nozzle & 27 Filament Profiles", pl: "G-code Studio: 124 Profile dysz i 27 Filamentów", catEn: "G-code", catPl: "G-code", kw: "profile dysz 0.2 0.4 0.6 0.8 filamenty tuned porownanie bambu", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("nozzles"); } },
       { id: "m_gs_melodies", ico: "🎵", en: "G-code Studio: M1006 Printer Melodies", pl: "G-code Studio: Melodie drukarki M1006", catEn: "G-code", catPl: "G-code", kw: "melodies melodie dzwieki m1006 mario star wars nokia tetris glosnik", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("melodies"); } },
       { id: "m_gs_wizard", ico: "🧙", en: "G-code Studio: Printer Profile Wizard & Z-Hop", pl: "G-code Studio: Kreator profilu drukarki i Z-Hop", catEn: "G-code", catPl: "G-code", kw: "wizard kreator profilu drukarki staly gcode zhop z-hop chlodzenie mqtt", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("wizard"); } },
       { id: "m_gs_dups", ico: "🧹", en: "Profile Manager, Duplicate Cleaner & Temp Tower", pl: "Menedżer profili, Usuwanie duplikatów i Wieża Temp.", catEn: "G-code", catPl: "G-code", kw: "duplikaty duplicates menedzer profili wieza temperatur temp tower", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("tools"); } },
@@ -21206,6 +21396,42 @@
       setT("sm-auto-vrfid-lbl", pl ? "📡 Wirtualny RFID: zapisz kolor, temp. i K-factor do AMS przez MQTT" : "📡 Virtual RFID: also push color, temps & K-factor to AMS via MQTT");
       setT("mob-amslite-btn-unlock", pl ? "🔓 Odblokuj AMS Lite (0 g)" : "🔓 AMS Lite 0 g Unlock");
       setT("mob-amslite-btn-rst", pl ? "↩️ Przywróć RFID" : "↩️ Restore RFID");
+      setT("mset-tab-fleet", pl ? "🖨️ Flota" : "🖨️ Fleet");
+      setT("mset-tab-alerts", pl ? "🔔 Alerty" : "🔔 Alerts");
+      setT("mset-tab-rates", pl ? "💰 Stawki" : "💰 Rates");
+      setT("mset-tab-backup", pl ? "💾 Kopie" : "💾 Backup");
+      setT("lbl-mob-night-en", pl ? "🌙 Aktywuj dwustrefową taryfę nocną prądu" : "🌙 Enable Night Tariff electricity rate");
+      setT("lbl-mob-night-start", pl ? "Początek taryfy nocnej" : "Night tariff start");
+      setT("lbl-mob-night-end", pl ? "Koniec taryfy nocnej" : "Night tariff end");
+      setT("hdr-mob-v84-appear", pl ? "🎨 Wygląd, Jednostki i Domyślne Szpuli / Wyceny" : "🎨 Appearance, Units & Spool/Quote Defaults");
+      setT("lbl-mob-theme", pl ? "Motyw" : "Theme");
+      setT("lbl-mob-density", pl ? "Gęstość" : "Density");
+      setT("lbl-mob-temp-u", pl ? "Temp." : "Temp");
+      setT("lbl-mob-pei-int", pl ? "Przypomnienie mycia PEI (wydruki)" : "PEI Wash Reminder (prints)");
+      setT("lbl-mob-auto-arch", pl ? "Auto-archiwizacja pustej ≤ (g, 0=wył.)" : "Auto-archive empty ≤ (g, 0=off)");
+      setT("lbl-mob-def-tare", pl ? "Domyślna tara szpuli (g)" : "Default spool tare (g)");
+      setT("lbl-mob-def-diam", pl ? "Domyślna średnica (mm)" : "Default diameter (mm)");
+      setT("lbl-mob-q-margin", pl ? "Domyślna marża (%)" : "Quote margin (%)");
+      setT("lbl-mob-q-vat", pl ? "Domyślny VAT (%)" : "Quote VAT (%)");
+      setT("lbl-mob-q-waste", pl ? "Domyślny odpad (%)" : "Quote waste (%)");
+      setT("lbl-mob-q-risk", pl ? "Domyślne ryzyko (%)" : "Quote risk (%)");
+      setT("lbl-mob-n-low", pl ? "🧵 Alerty niskiego poziomu szpuli" : "🧵 Low spool alerts");
+      setT("lbl-mob-n-maint", pl ? "🔧 Alerty zbliżającego się serwisu" : "🔧 Maintenance due alerts");
+      setT("lbl-mob-n-hum", pl ? "💧 Alerty wysokiej wilgotności AMS" : "💧 AMS high humidity alerts");
+      setT("lbl-mob-n-stages", pl ? "📐 Etapy druku (1. warstwa)" : "📐 Print stages (1st layer)");
+      setT("lbl-mob-n-miles", pl ? "⏳ Kamienie milowe (25/50/75%)" : "⏳ Progress milestones (25/50/75%)");
+      setT("lbl-mob-n-off", pl ? "🔴 Drukarka przeszła w Offline" : "🔴 Printer offline alerts");
+      setT("lbl-mob-n-on", pl ? "🟢 Drukarka wróciła Online" : "🟢 Printer back online alerts");
+      setT("lbl-mob-n-snd", pl ? "🔊 Dźwięk powiadomień" : "🔊 Notification alert sound");
+      setT("lbl-mob-maint-warn", pl ? "Ostrzeżenie przed serwisem (godz.)" : "Service warning (hours before)");
+      setT("lbl-mob-ams-hum", pl ? "Próg wilgotności AMS (% RH)" : "AMS humidity threshold (% RH)");
+      setT("lbl-mob-gemini-key", pl ? "Klucz Google Gemini Vision API (opcj.)" : "Gemini Vision API Key (optional)");
+      setT("lbl-mob-plug-noz", pl ? "Bezpieczna temp. dyszy dla Auto-Off (°C)" : "Safe nozzle cutoff temp for Night Auto-Off (°C)");
+      setT("lbl-mob-plug-user", pl ? "Tapo Email / Użytkownik (opcj.)" : "Tapo Email / User (optional)");
+      setT("lbl-mob-plug-pass", pl ? "Hasło Tapo (opcj.)" : "Tapo Password (optional)");
+      setT("lbl-mob-plug-devid", pl ? "Tuya Device ID (opcj.)" : "Tuya Device ID (optional)");
+      setT("lbl-mob-plug-lkey", pl ? "Tuya Local Key (opcj.)" : "Tuya Local Key (optional)");
+      applyMobAppearance(store.settings);
     }
 
     async function refreshMobDryerFeedList() {

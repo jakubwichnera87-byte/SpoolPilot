@@ -1,8 +1,8 @@
-# 🟢 SpoolPilot v8.3.73 — Universal Multi-Vendor 3D Printer & Filament Command Center
+# 🟢 SpoolPilot v8.4.0 — Universal Multi-Vendor 3D Printer & Filament Command Center
 
-> 🌐 **Languages & Changelogs:** **🇬🇧 English (Default)** | 🇵🇱 **[Polski Przewodnik (README_PL.md)](README_PL.md)** | 📋 **[Changelog (EN)](CHANGELOG.md)** | 📋 **[Historia zmian (PL)](CHANGELOG_PL.md)** | 📖 **[Pełna Dokumentacja PL](docs/DOKUMENTACJA_PL.md)**
+> 🌐 **Languages & Docs:** **🇬🇧 English (Default)** | 🇵🇱 **[Polski Przewodnik (README_PL.md)](README_PL.md)** | 📋 **[Changelog (EN)](CHANGELOG.md)** | 📋 **[Historia zmian (PL)](CHANGELOG_PL.md)** | 🗺️ **[Roadmap](ROADMAP.md)** | 📖 **[Pełna Dokumentacja PL](docs/DOKUMENTACJA_PL.md)**
 
-[![Stable Release](https://img.shields.io/badge/stable-v8.3.73-00ae42?style=for-the-badge)](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest)
+[![Stable Release](https://img.shields.io/badge/stable-v8.4.0-00ae42?style=for-the-badge)](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest)
 [![Alpha Channel](https://img.shields.io/badge/alpha-rolling-f59e0b?style=for-the-badge)](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/alpha-latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20%7C%20Android%20%7C%20Stream%20Deck%20%7C%20Web-0ea5e9?style=for-the-badge)](#elgato-stream-deck-plugin)
 [![Drivers](https://img.shields.io/badge/Drivers-Bambu%20Lab%20%E2%80%A2%20Moonraker%20%E2%80%A2%20PrusaLink%20%E2%80%A2%20OctoPrint-22c55e?style=for-the-badge)](#supported-printers--protocols-compatibility-matrix)
@@ -11,19 +11,14 @@
 **SpoolPilot** (formerly *BambuSpool*) is an open-source, local-first **Universal 3D Printing & Filament Command Center** for **Windows 11**, **Web**, **Android**, and **Elgato Stream Deck**.
 
 ### 📥 Downloads (Stable & Alpha)
-- **Stable (`v8.3.73` — recommended):** [Download latest release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) — `SpoolPilot_Setup_v8.3.73.exe` (Windows), `SpoolPilot-v8.3.73.apk` (Android), `SpoolPilot-StreamDeck-v8.3.73.streamDeckPlugin` (Stream Deck).
+- **Stable (`v8.4.0` — recommended):** [Download latest release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) — `SpoolPilot_Setup_v8.4.0.exe` (Windows), `SpoolPilot-v8.4.0.apk` (Android), `SpoolPilot-StreamDeck-v8.4.0.streamDeckPlugin` (Stream Deck).
 - **Alpha (rolling pre-release):** [Download `alpha-latest`](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/alpha-latest) — experimental builds from `auto-alpha`. Switch between Stable and Alpha anytime inside **Settings → Updates**.
 
-### ✨ Highlights in v8.3.x (up to v8.3.73)
-- **Real 3× LAN MQTT LED Blink on Print Finish & Upgraded Anti-Ooze Clean Tip (v8.3.73):** Physically flashes the Bambu A1 / A1 mini / P1S / X1C camera/chamber LED 3× via LAN MQTT (`ledctrl`) on print finish (triggered automatically by the G-code Studio preset or Settings → Workshop toggle); Anti-Ooze now evacuates `-12 mm @ F600` before `M620 S255` cut (or `-8 mm` without AMS unload) and waits for real `M109 S140` solidification before 3× wiper snaps.
-- **Skip-Object Live Tracking, Waste & Overhead Loss Model, 3-State Runout Risk & Self-Calibrating Weigh-In (v8.3.66):** Mid-print Bambu Lab Skip Object (`skipped_objects`) subtracts only unprinted layers and tracks live usage monotonically via persistent skip snapshots; configurable `per_print_overhead_g` (`1.5 g`) + `waste_multiplier_pct` (`2.0%`) cover prime lines/purge and cancelled prints; dynamic per-spool weigh drift margin (`5–30 g`) drives 🟢 Safe / 🟡 Tight / 🔴 Shortage badges on PC, Android, and Pre-Flight `.3mf`; weighing spools auto-calibrates your waste factor with outlier-protected EMA smoothing.
-- **Universal Live Omnibox 2.0, Unified Flow Ratio Ecosystem & Smooth Ring Cooling (v8.3.65):** Top search bar (`Ctrl+K` on PC + Android) indexes 50+ app features, 52 Cheat Sheet guides, Print Doctor, G-code Studio presets **and live spools/history/queue/orders/library** with typo-tolerant PL↔EN matching; end-to-end `Flow Ratio` & `PA K-Factor` support spans 3-mode calculators, 1-click `BambuStudio.conf` import, Pre-Flight `.3mf` mismatch alerts, and material-accurate slicer exports; G-code Studio post-print cooling glides continuously along a 15%-inset ring over the actual plastic.
-- **Cleaner PC & Android UI (zero features removed):** Single-row PC topbar with a compact **Tools ▾** menu, **Spools** split into **Inventory | Shopping List** sub-tabs on both PC and Android, compact spool cards with `⋯` menus, sticky Settings category filters, compact Android header, and 2-column readable Statistics KPIs.
-- **G-Code Filament Accounting & Usage Correction:** Reads Bambu/slicer G-code directly to deduct exact extruded grams per spool (even on cancelled prints, skipped objects, AMS backup switches, and mid-print swaps), tracks purge/prime-tower waste, and includes **✏️ Correct usage** in History plus quick net-gram edits without a scale.
-- **Pace-Corrected Colour-Change Timeline:** Shows the full multi-colour change schedule with real-time print-pace correction (`±N% pace`), next swap countdown, target AMS slot, and clock time on PC, Android, and the Android lock screen (including over 4G/5G LTE).
-- **Filament Shopping List & Refill Tracking (PC + Android Offline):** Add low spools or pick from 638 catalog colours (including Bambu Lab PETG Basic), toggle **With spool / ♻️ Refill**, share as text, and mark **✅ Bought** to add new full spools to inventory — with offline sync from Android.
-- **Offline Phone Statistics (`History → 📊 Statistics`):** 7 / 30 / 90 / 365 day and all-time trends, print success rate, filament & energy cost, waste analytics, most-used colours/materials, printing streaks, and how many weeks your current stock will last.
-- **Android Background Watch & Permanent-Key In-App Updater:** Keeps live print progress & notifications active even when the app is closed, and updates directly inside the Android and Windows apps with pre-update backups and SHA-256 verification.
+### ✨ Highlights in v8.4.0
+- **G-code Studio v8.4.0 Power Suite (PC + Offline Android):** Adds 6 major additive tools alongside the 97 presets, 124 nozzle profiles (0.2–0.8 mm), 27 tuned filaments, 12 M1006 melodies, and 5 Wizard templates: **Calibration Tower Suite** (PA K-Factor, Flow %, Speed %, Fan % with Z-height ruler tables), **Deep G-code Layer X-Ray & Safety Inspector** (SVG thermal/fan/speed charts + 10 hardware safety checks), **Multi-Layer Event Planner** (multiple pauses, M600 swaps, beeps, temp/speed/fan triggers), **Custom M1006 Melody Composer & RTTTL Importer** (100% offline Web Audio preview), **Live Factory-vs-Custom Diff View** in Wizard + **Profile Diff**, and a searchable offline **Bambu Lab G-code Cheat Sheet**.
+- **Full Windows PC & Android Settings / Feature Parity + Workshop Themes:** Live Dashboard camera viewer, Chamber LED toggle, 4-speed selector, `🧼 Washed PEI` reminder threshold, Maintenance lead-time alerts, AMS Humidity alert threshold, saved Quote Calculator defaults (Margin/VAT/Waste/Risk), New Spool tare & diameter defaults, Auto-Archive empty spools, °C/°F temperature unit, and **Workshop Themes (`Dark` / `OLED Pure Black` / `Light`) + Compact Density** on both Windows and Android.
+- **1-Click Smart 0g Auto-Refill, AMS Dryer Feed Bypass, Virtual RFID & Cloud-Safe Mode:** Seamless automatic spool-change continuity even on Cloud-locked Bambu firmware (`HMS 0500_0500_0001_0007`), reliable Bambu Cloud Filament Manager v2 sync, and bulletproof offline-PC Android persistence.
+- **Zero-Double-Deduction G-Code Accounting & Skip-Object Live Tracking:** Reads Bambu/slicer G-code directly to deduct exact extruded grams per spool (including cancelled prints, skipped objects, AMS backup switches, and mid-print swaps), tracks purge/prime-tower waste, and self-calibrates weigh-in drift with outlier-protected EMA smoothing.
 
 <p align="center">
   <img src="docs/screenshots/01_pc_dashboard.png" alt="SpoolPilot — Universal PC Command Center (Live Multi-Vendor Telemetry, Active Spool & AI Spaghetti Guard)" width="100%" />
@@ -59,7 +54,7 @@ Open **Settings → + Add Printer** and click **🔍 Auto-Scan Local Wi-Fi** (a 
 
 ## 🖨️ Supported Printers & Protocols Compatibility Matrix
 
-SpoolPilot ships with **43+ built-in printer presets** in a **60-Second Add-Printer Wizard** with a live **Test Connection** verifier:
+SpoolPilot ships with **45 built-in printer presets** in a **60-Second Add-Printer Wizard** with a live **Test Connection** verifier:
 
 | Ecosystem / Protocol | Driver Badge | Supported Printer Families | Live Telemetry | Pause / Resume / Stop | Spool Tracking & Deduction | AI Spaghetti Guard |
 | :--- | :---: | :--- | :---: | :---: | :---: | :---: |
@@ -101,7 +96,7 @@ SpoolPilot ships with **43+ built-in printer presets** in a **60-Second Add-Prin
 ## 🎛️ Elgato Stream Deck Plugin
 
 SpoolPilot includes an official **Elgato Stream Deck SDK v2 plugin (`com.spoolpilot.sdPlugin`)** for **Windows & macOS** supporting Stream Deck **Mini**, **MK.2**, **XL**, **Neo**, **Stream Deck+ (Encoders & Touch Strip)**, **Mobile**, and **Pedal**:
-- **1-Second Installation:** Download `SpoolPilot-StreamDeck-v8.3.73.streamDeckPlugin` from [GitHub Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) (or run `python integrations/streamdeck/build_plugin.py`) and double-click it.
+- **1-Second Installation:** Download `SpoolPilot-StreamDeck-v8.4.0.streamDeckPlugin` from [GitHub Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) (or run `python integrations/streamdeck/build_plugin.py`) and double-click it.
 - **Live WebSocket + LAN Support:** Connects to `http://127.0.0.1:8090` by default (with configurable LAN URLs in Property Inspector).
 
 <p align="center">
@@ -121,7 +116,7 @@ SpoolPilot includes an official **Elgato Stream Deck SDK v2 plugin (`com.spoolpi
 
 ## 📱 Android Companion App (`120 Hz` • 4 Home-Screen Widgets • 1-Scan QR Pairing)
 
-`SpoolPilot-v8.3.73.apk` pairs in 1 scan from the PC topbar (`Tools → 📱 Pair Phone`), updates directly inside the app (permanent release signing key), includes **4 home-screen widgets**, and switches seamlessly between three network modes:
+`SpoolPilot-v8.4.0.apk` pairs in 1 scan from the PC topbar (`Tools → 📱 Pair Phone`), updates directly inside the app (permanent release signing key), includes **4 home-screen widgets**, and switches seamlessly between three network modes:
 1. 🏠 **Home Wi-Fi LAN (`http://192.168.x.x:8090`)** — Sub-second PC sync, live telemetry across Bambu / Klipper / PrusaLink / OctoPrint, NFC/QR spool scanning, kitchen-scale weighing, shopping list, and offline statistics.
 2. 🛡️ **Optional Tailscale VPN (`http://100.x.y.z:8090`)** — Full remote access to your home PC and camera snapshots over 4G/5G without opening router ports.
 3. 🌍 **Standalone 4G/5G LTE** — Direct Bambu Cloud & TLS MQTT telemetry with Background Watch, lock-screen progress & colour-change notifications, offline operation queue, and AI label scanning on the go.
@@ -147,16 +142,16 @@ python -m venv .venv
 ## 📦 Building Release Binaries (`Stream Deck` + `APK` + `Windows Setup`)
 
 ```powershell
-# 1. Build & validate Elgato Stream Deck Plugin -> dist\SpoolPilot-StreamDeck-v8.3.73.streamDeckPlugin
+# 1. Build & validate Elgato Stream Deck Plugin -> dist\SpoolPilot-StreamDeck-v8.4.0.streamDeckPlugin
 .\.venv\Scripts\python.exe .\integrations\streamdeck\build_plugin.py
 
-# 2. Build & sign clean Android Companion APK -> dist\SpoolPilot-v8.3.73.apk
+# 2. Build & sign clean Android Companion APK -> dist\SpoolPilot-v8.4.0.apk
 .\build_apk.ps1
 
 # 3. Build Windows 11 Portable App -> dist\SpoolPilot\SpoolPilot.exe
 .\.venv\Scripts\pyinstaller.exe --noconfirm .\build\SpoolPilot.spec
 
-# 4. Build Windows Installer (Inno Setup 6) -> dist\SpoolPilot_Setup_v8.3.73.exe
+# 4. Build Windows Installer (Inno Setup 6) -> dist\SpoolPilot_Setup_v8.4.0.exe
 iscc .\installer.iss
 ```
 
@@ -181,5 +176,8 @@ Run the automated test suite:
 - 🇵🇱 **[Polski Przewodnik — README_PL.md](README_PL.md)**
 - 📋 **[Full Changelog (English) — CHANGELOG.md](CHANGELOG.md)**
 - 📋 **[Pełna Historia Zmian (Polski) — CHANGELOG_PL.md](CHANGELOG_PL.md)**
+- 🗺️ **[Roadmap — ROADMAP.md](ROADMAP.md)**
+- 🤝 **[Contributing Guide — CONTRIBUTING.md](CONTRIBUTING.md)**
+- 🔒 **[Security Policy — SECURITY.md](SECURITY.md)**
 - 📖 **[Comprehensive Technical Documentation (PL)](docs/DOKUMENTACJA_PL.md)**
 - 🐙 **[GitHub Release & Publishing Guide (PL)](docs/INSTRUKCJA_GITHUB.md)**

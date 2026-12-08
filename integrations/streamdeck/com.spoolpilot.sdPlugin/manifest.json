@@ -2,9 +2,9 @@
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "UUID": "com.spoolpilot",
   "Name": "SpoolPilot",
-  "Version": "8.3.95.0",
+  "Version": "8.4.0.0",
   "Author": "SpoolPilot Open-Source",
-  "URL": "https://github.com",
+  "URL": "https://github.com/jakubwichnera87-byte/SpoolPilot",
   "Description": "Universal 3D Printer & Filament Command Center for Stream Deck: live print progress, temperatures, filament spool/AMS monitor, chamber LED, safe long-press pause/resume, and 1-tap AI Spaghetti Guard across Bambu Lab, Klipper/Moonraker, PrusaLink, and OctoPrint.",
   "Category": "SpoolPilot 3D Printing",
   "CategoryIcon": "imgs/category_icon",
@@ -13,8 +13,7 @@
   "PropertyInspectorPath": "pi/pi.html",
   "SDKVersion": 2,
   "Nodejs": {
-    "Version": "20",
-    "Debug": "enabled"
+    "Version": "20"
   },
   "Software": {
     "MinimumVersion": "6.4"

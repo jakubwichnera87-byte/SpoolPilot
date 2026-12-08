@@ -4,6 +4,26 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.4.0] - 2026-12-08
+
+### Dodano
+- **G-code Studio v8.4.0 — Addytywny Pakiet Narzędzi (`backend/gcode_studio/`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`, `gcode_studio_offline.js`):**
+  - **Pakiet Wież Kalibracyjnych** (`calibration_towers.py` + `POST /api/gcode-studio/tools/calibration-tower`): Pressure Advance K-Factor (`M900 K`), Flow Rate (`M221 S`), Prędkość (`M220 S`) i Wentylator (`M106 P1`) dla `.3mf` oraz `.gcode` wraz z gotową tabelą linijki Z.
+  - **Inspektor Warstw X-Ray & Audyt 10 Reguł Bezpieczeństwa** (`gcode_inspector.py` + `POST /api/gcode-studio/tools/inspect-layers`): wykresy SVG dla dyszy, stołu, wentylatora i prędkości, dziennik pauz/zmian narzędzi i 10 dwujęzycznych kontroli bezpieczeństwa.
+  - **Planer Zdarzeń Wielowarstwowych** (`layer_events.py` + `POST /api/gcode-studio/tools/inject-layer-events`): planowanie wielu pauz (`M400 U1`), zmian koloru (`M600`), sygnałów (`M1006`) i zmian temp/prędkości/wentylatora na wybranych warstwach lub wysokościach Z.
+  - **Kompozytor Melodii M1006 & Importer RTTTL** (`melody_composer.py` + 100% offline na Androidzie) z odsłuchem Web Audio.
+  - **Podgląd Diff vs Fabryczny** + oszczędność czasu w Kreatorze, porównywarka profili użytkownika (`POST /api/gcode-studio/profiles/diff`) oraz przeszukiwalna **Ściągawka G-code Bambu Lab offline**.
+- **14 Nowych Ustawień i Motywów Warsztatowych (Windows PC + Android):**
+  - Motywy interfejsu (`Ciemny Grafit`, `OLED Czysta Czerń`, `Jasny Warsztat`), gęstość (`Komfortowa` / `Kompaktowa`), jednostki temperatur (`°C`/`°F`), przypomnienie mycia PEI (`pei_wash_interval_prints`), alert serwisowy + wyprzedzenie (`maintenance_warn_before_hours`), alert wilgotności AMS (`ams_humidity_alert_pct` + `notify_ams_humidity`), domyślne stawki Kalkulatora Wycen (`marża`/`VAT`/`odpad`/`ryzyko`), domyślna tara i średnica nowej szpuli, auto-archiwizacja pustych szpul (`auto_archive_empty_g`) oraz pełne pola Smart Plug Tapo/Tuya i czyszczenie klucza Gemini na Androidzie.
+- **Spójność GitHuba i Dokumentacji:** Dodano `CONTRIBUTING.md` i `SECURITY.md`, zaktualizowano `README.md`, `README_PL.md`, `ROADMAP.md`, `docs/DOKUMENTACJA_PL.md` i `docs/INSTRUKCJA_GITHUB.md` do v8.4.0.
+
+### Naprawiono
+- **CI, Ostrzeżenia Teardownu i Błędy Międzywarstwowe:**
+  - Wyeliminowano ostrzeżenia `aiosqlite` `RuntimeError: Event loop is closed` poprzez bezpieczne anulowanie w `get_db()` i śledzenie zadań w `PrinterHub`.
+  - Zaktualizowano wszystkie workflowy GitHub Actions do wersji zgodnych z Node 24 (`checkout@v6`, `setup-python@v6`, `setup-node@v6` + Node 22, `setup-java@v5`, `upload-artifact@v6`, `download-artifact@v7`), dodano kontrolę spójności wersji i bramkę Zero-Polish-Leak EN do `ci.yml`, naprawiono dynamiczną nazwę pliku w `installer.iss` i `manifest.json` Stream Decka.
+  - Naprawiono ucinanie wyników Analizatora Plików w G-code Studio, formatowanie wyniku Test CLI w Kreatorze, wczytywanie `available_printers` na Androidzie oraz dynamiczne liczniki katalogu (`97`/`124`/`27`).
+  - Uzupełniono tłumaczenia EN/PL na Windows i Androidzie, naprawiono nadpisywanie języka PC przez `#mob-lang`, ujednolicono domyślne wartości na Androidzie (`0.75`/`100 g`) i dodano ścisłą walidację enum/HH:MM/webhook w `PATCH /api/settings`.
+
 ## [8.3.95] - 2026-12-08
 
 ### Dodano

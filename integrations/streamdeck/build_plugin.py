@@ -1,8 +1,8 @@
 """
-SpoolPilot v8.1.0 — Elgato Stream Deck Plugin Icon Generator, Manifest Validator & `.streamDeckPlugin` Packager.
+SpoolPilot — Elgato Stream Deck Plugin Icon Generator, Manifest Validator & `.streamDeckPlugin` Packager.
 
 Generates crisp @1x/@2x PNG assets, validates `com.spoolpilot.sdPlugin/manifest.json` against Elgato SDK v2 rules,
-and packages `dist/SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin` ready for double-click installation & GitHub Releases.
+and packages `dist/SpoolPilot-StreamDeck-v<version>.streamDeckPlugin` ready for double-click installation & GitHub Releases.
 """
 
 from __future__ import annotations
@@ -18,7 +18,20 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
 PLUGIN_DIR = HERE / "com.spoolpilot.sdPlugin"
 DIST_DIR = REPO_ROOT / "dist"
-OUTPUT_ARCHIVE = DIST_DIR / "SpoolPilot-StreamDeck-v8.3.95.streamDeckPlugin"
+
+
+def _resolve_manifest_semver() -> str:
+    try:
+        raw = json.loads((PLUGIN_DIR / "manifest.json").read_text(encoding="utf-8")).get("Version", "8.4.0.0")
+        parts = [p for p in str(raw).split(".") if p.isdigit()]
+        if len(parts) >= 3:
+            return ".".join(parts[:3])
+    except Exception:
+        pass
+    return "8.4.0"
+
+
+OUTPUT_ARCHIVE = DIST_DIR / f"SpoolPilot-StreamDeck-v{_resolve_manifest_semver()}.streamDeckPlugin"
 
 REQUIRED_ACTIONS: dict[str, list[str]] = {
     "com.spoolpilot.progress": ["Keypad", "Encoder"],

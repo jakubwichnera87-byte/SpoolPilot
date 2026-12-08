@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v8.3.95)"
+        description: "Release tag (e.g. v8.4.0)"
         required: true
         type: string
 
@@ -23,7 +23,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Resolve release tag & version
         id: meta
@@ -49,7 +49,7 @@ jobs:
           fi
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -58,14 +58,30 @@ jobs:
           python -m pip install --upgrade pip
           pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
 
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v6
         with:
-          node-version: "20"
+          node-version: "22"
 
-      - name: Python syntax check
+      - name: Python syntax & release version parity check
+        env:
+          REL_VER: ${{ steps.meta.outputs.version }}
         run: |
-          python -m py_compile run_server.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py integrations/streamdeck/build_plugin.py scripts/build_apk_linux.py
+          python -m py_compile run_server.py desktop_app.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py integrations/streamdeck/build_plugin.py scripts/build_apk_linux.py
+          python - << 'EOF'
+          import json, os, re
+          from pathlib import Path
+          from backend.main import app
+          ver = os.environ["REL_VER"]
+          assert app.version == ver, f"backend/main.py version {app.version} != tag version {ver}"
+          desk_m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', Path("desktop_app.py").read_text(encoding="utf-8"))
+          assert desk_m and desk_m.group(1) == ver, f"desktop_app.py mismatch: {desk_m}"
+          man_m = re.search(r'android:versionName="([^"]+)"', Path("android/AndroidManifest.xml").read_text(encoding="utf-8"))
+          assert man_m and man_m.group(1) == ver, f"AndroidManifest.xml mismatch: {man_m}"
+          sd_man = json.loads(Path("integrations/streamdeck/com.spoolpilot.sdPlugin/manifest.json").read_text(encoding="utf-8"))
+          assert sd_man["Version"].startswith(ver + "."), f"Stream Deck manifest mismatch: {sd_man['Version']}"
+          print(f"Release version parity verified for v{ver}!")
+          EOF
 
       - name: Validate JS bundles (PC Frontend + Android WebView + Stream Deck Plugin)
         run: |
@@ -73,13 +89,14 @@ jobs:
           node --check frontend/i18n.js
           node --check frontend/studio_guides_extra.js
           node --check frontend/gcode_studio.js
+          node --check android/assets/www/gcode_studio_offline.js
           node --check android/assets/www/gcode_studio_mobile.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/svg_renderer.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/plugin.js
           node --check integrations/streamdeck/com.spoolpilot.sdPlugin/pi/pi.js
           python - << 'EOF'
-          import re, subprocess, tempfile
+          import os, re, subprocess, tempfile
           from pathlib import Path
           html = Path("android/assets/www/index.html").read_text(encoding="utf-8")
           scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S | re.I)
@@ -87,7 +104,11 @@ jobs:
           with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
               tf.write("\n;\n".join(scripts))
               tmp_js = tf.name
-          subprocess.run(["node", "--check", tmp_js], check=True)
+          try:
+              subprocess.run(["node", "--check", tmp_js], check=True)
+          finally:
+              if os.path.exists(tmp_js):
+                  os.unlink(tmp_js)
           print("Android inline JS validated cleanly!")
           EOF
 
@@ -105,11 +126,11 @@ jobs:
 
       - name: Build Stream Deck Stable Plugin
         run: |
-          python integrations/streamdeck/build_plugin.py
+          python integrations/streamdeck/build_plugin.py --output "dist/SpoolPilot-StreamDeck-${{ steps.meta.outputs.tag }}.streamDeckPlugin"
           test -f "dist/SpoolPilot-StreamDeck-${{ steps.meta.outputs.tag }}.streamDeckPlugin"
 
       - name: Upload Stream Deck Stable Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: streamdeck-stable
           path: dist/SpoolPilot-StreamDeck-${{ steps.meta.outputs.tag }}.streamDeckPlugin
@@ -121,10 +142,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -176,7 +197,7 @@ jobs:
           }
 
       - name: Upload Windows Stable Installer Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: windows-stable
           path: dist/SpoolPilot_Setup_${{ needs.verify-stable.outputs.tag }}.exe
@@ -188,10 +209,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -201,7 +222,7 @@ jobs:
           pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: "temurin"
           java-version: "21"
@@ -238,7 +259,7 @@ jobs:
           test -f "dist/SpoolPilot-${TAG}.apk"
 
       - name: Upload Android Stable APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: android-stable
           path: dist/SpoolPilot-${{ needs.verify-stable.outputs.tag }}.apk
@@ -250,12 +271,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Download all 3 cloud-built stable artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: ./release_assets
           merge-multiple: true
@@ -296,7 +317,7 @@ jobs:
                   notes += downloads
           else:
               try:
-                  prev = subprocess.check_output(["git", "describe", "--tags", "--abbrev=0", "HEAD^"], text=True, stderr=subprocess.DEVNULL).strip()
+                  prev = subprocess.check_output(["git", "describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD^"], text=True, stderr=subprocess.DEVNULL).strip()
                   rng = f"{prev}..HEAD"
               except subprocess.CalledProcessError:
                   prev, rng = "", "-n 15"

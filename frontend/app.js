@@ -1262,7 +1262,9 @@ function renderPrinterLive(pr) {
 
       if (finBanner) {
         const peiCnt = Number(state.dashboard?.settings?.prints_since_pei_wash || 0);
-        const peiBadge = peiCnt > 0 ? `<span class="slot-tag">🧼 PEI: ${peiCnt}</span>` : "";
+        const peiInt = Number(state.dashboard?.settings?.pei_wash_interval_prints ?? 15);
+        const peiDue = peiInt > 0 && peiCnt >= peiInt;
+        const peiBadge = peiCnt > 0 ? `<span class="slot-tag${peiDue ? " warn" : ""}" style="${peiDue ? "background:rgba(245,158,11,.22);color:#fbbf24;border:1px solid rgba(245,158,11,.45)" : ""}">🧼 PEI: ${peiCnt}${peiInt > 0 ? "/" + peiInt : ""}${peiDue ? (isPlLang() ? " — UMYJ!" : " — WASH!") : ""}</span>` : "";
         finBanner.className = "finished-plate-banner cooling-mode";
         finBanner.innerHTML = `
           <div>❄️ <strong>${esc(lastJob)}</strong> — ${esc(_t("live.finish_cooling", { cur: bedTemp.toFixed(1), target: Math.round(cdTarget), min: estMin }))} ${peiBadge}</div>
@@ -1295,7 +1297,9 @@ function renderPrinterLive(pr) {
 
       if (finBanner) {
         const peiCnt = Number(state.dashboard?.settings?.prints_since_pei_wash || 0);
-        const peiBadge = peiCnt > 0 ? `<span class="slot-tag">🧼 PEI: ${peiCnt}</span>` : "";
+        const peiInt = Number(state.dashboard?.settings?.pei_wash_interval_prints ?? 15);
+        const peiDue = peiInt > 0 && peiCnt >= peiInt;
+        const peiBadge = peiCnt > 0 ? `<span class="slot-tag${peiDue ? " warn" : ""}" style="${peiDue ? "background:rgba(245,158,11,.22);color:#fbbf24;border:1px solid rgba(245,158,11,.45)" : ""}">🧼 PEI: ${peiCnt}${peiInt > 0 ? "/" + peiInt : ""}${peiDue ? (isPlLang() ? " — UMYJ!" : " — WASH!") : ""}</span>` : "";
         finBanner.className = "finished-plate-banner";
         finBanner.innerHTML = `
           <div>✅ <span>${esc(_t("live.last_finished", "Last finished:"))}</span> <strong>${esc(lastJob)}</strong> ${peiBadge}</div>
@@ -2777,6 +2781,7 @@ function renderDashboard(data) {
     }
     $("#sel-live-speed").disabled = Boolean(data.mqtt_write_blocked);
   }
+  if (typeof applyWorkshopAppearance === "function") applyWorkshopAppearance(s);
   if (activeFormId !== "form-settings") {
     $("#inp-default-cost").value = s.default_cost_per_kg;
     $("#inp-energy-cost").value = s.energy_cost_per_kwh;
@@ -2823,6 +2828,17 @@ function renderDashboard(data) {
         ? (isPlLang() ? "✓ Zapisany token (zostaw puste aby zachować)" : "✓ Saved token (leave blank to keep)")
         : "Optional bearer token";
     }
+    if ($("#sel-ui-theme")) $("#sel-ui-theme").value = (s.ui_theme || "dark").toLowerCase();
+    if ($("#sel-ui-density")) $("#sel-ui-density").value = (s.ui_density || "comfortable").toLowerCase();
+    if ($("#sel-temp-unit")) $("#sel-temp-unit").value = (s.temp_unit || "C").toUpperCase();
+    if ($("#inp-pei-wash-interval")) $("#inp-pei-wash-interval").value = s.pei_wash_interval_prints ?? 15;
+    if ($("#inp-auto-archive-empty")) $("#inp-auto-archive-empty").value = s.auto_archive_empty_g ?? 0;
+    if ($("#inp-def-spool-tare")) $("#inp-def-spool-tare").value = s.default_spool_tare_g ?? 250;
+    if ($("#inp-def-fil-diam")) $("#inp-def-fil-diam").value = s.default_filament_diameter_mm ?? 1.75;
+    if ($("#inp-quote-def-margin")) $("#inp-quote-def-margin").value = s.quote_default_margin_pct ?? 30;
+    if ($("#inp-quote-def-vat")) $("#inp-quote-def-vat").value = s.quote_default_vat_pct ?? 23;
+    if ($("#inp-quote-def-waste")) $("#inp-quote-def-waste").value = s.quote_default_waste_pct ?? 10;
+    if ($("#inp-quote-def-risk")) $("#inp-quote-def-risk").value = s.quote_default_risk_pct ?? 5;
   }
   if (activeFormId !== "form-studio-autosync") {
     syncStudioAutoSyncUI(s);
@@ -2854,12 +2870,16 @@ function renderDashboard(data) {
     $("#chk-notif-bed").checked = s.notify_bed_cooled;
     $("#chk-notif-drying").checked = s.notify_drying_reminder;
     if ($("#chk-notif-low-spool")) $("#chk-notif-low-spool").checked = s.notify_low_spool !== false;
+    if ($("#chk-notif-maint")) $("#chk-notif-maint").checked = s.notify_maintenance_due !== false;
+    if ($("#chk-notif-ams-hum")) $("#chk-notif-ams-hum").checked = s.notify_ams_humidity !== false;
     if ($("#chk-notif-printer-offline")) $("#chk-notif-printer-offline").checked = s.notify_printer_offline !== false;
     if ($("#chk-notif-printer-online")) $("#chk-notif-printer-online").checked = s.notify_printer_online !== false;
     $("#inp-bed-cooled-temp").value = s.bed_cooled_temp_c;
     if ($("#inp-dry-days-pa-tpu")) $("#inp-dry-days-pa-tpu").value = s.dry_days_pa_tpu ?? 3;
     $("#inp-dry-days-petg").value = s.dry_days_petg_abs ?? s.dry_days_petg_tpu ?? 7;
     $("#inp-dry-days-pla").value = s.dry_days_pla;
+    if ($("#inp-maint-warn-h")) $("#inp-maint-warn-h").value = s.maintenance_warn_before_hours ?? 5;
+    if ($("#inp-ams-hum-pct")) $("#inp-ams-hum-pct").value = s.ams_humidity_alert_pct ?? 35;
     if ($("#chk-quiet-hours")) $("#chk-quiet-hours").checked = Boolean(s.quiet_hours_enabled);
     if ($("#inp-quiet-start")) $("#inp-quiet-start").value = s.quiet_hours_start || "22:00";
     if ($("#inp-quiet-end")) $("#inp-quiet-end").value = s.quiet_hours_end || "07:00";
@@ -8567,7 +8587,7 @@ function syncStudioAutoSyncUI(sOverride = null, studioRes = null) {
   const statusTxt = pl
     ? `Auto-Sync: ${autoOn ? `🟢 Aktywny (co ${intervalMin} min)` : "⚪ Wyłączony"} • Ostatni zapis: ${lastSync ? fmtDate(lastSync) : "—"} • Profile w Bambu Studio: ${profCount}`
     : `Auto-Sync: ${autoOn ? `🟢 Active (every ${intervalMin} min)` : "⚪ Disabled"} • Last sync: ${lastSync ? fmtDate(lastSync) : "—"} • Bambu Studio presets: ${profCount}`;
-  const cloudNote = !autoOn && s.bambu_cloud_token_set !== false
+  const cloudNote = !autoOn && Boolean(state.dashboard?.cloud?.authenticated)
     ? (pl ? " • Wagi w Bambu Handy/Studio (chmura) nadal aktualizują się automatycznie" : " • Weights in Bambu Handy/Studio (cloud) still update automatically")
     : "";
   if ($("#studio-autosync-status-tab")) $("#studio-autosync-status-tab").textContent = statusTxt + cloudNote;
@@ -10501,6 +10521,14 @@ window.openQuoteModal = async (title = "", grams = 50, durationSec = 3600) => {
   if (state.dashboard?.settings?.default_cost_per_kg) {
     $("#qt-fil-rate").value = state.dashboard.settings.default_cost_per_kg;
   }
+  const qSet = state.dashboard?.settings || {};
+  if ($("#qt-margin") && qSet.quote_default_margin_pct != null) $("#qt-margin").value = qSet.quote_default_margin_pct;
+  if ($("#qt-waste") && qSet.quote_default_waste_pct != null) $("#qt-waste").value = qSet.quote_default_waste_pct;
+  if ($("#qt-risk") && qSet.quote_default_risk_pct != null) $("#qt-risk").value = qSet.quote_default_risk_pct;
+  if ($("#qt-vat") && qSet.quote_default_vat_pct != null) {
+    const vStr = String(Math.round(Number(qSet.quote_default_vat_pct)));
+    if (Array.from($("#qt-vat").options).some((o) => o.value === vStr)) $("#qt-vat").value = vStr;
+  }
   openModal("modal-quote");
   await recalculateQuoteLive();
 };
@@ -12242,7 +12270,10 @@ async function openNewSpoolModal() {
   if ($("#spool-subtype")) $("#spool-subtype").value = "";
   if ($("#spool-label-weight")) $("#spool-label-weight").value = "1000";
   if ($("#spool-remaining")) $("#spool-remaining").value = "1000";
-  if ($("#spool-core-weight")) $("#spool-core-weight").value = "250";
+  const defTare = state.dashboard?.settings?.default_spool_tare_g ?? 250;
+  const defDiam = state.dashboard?.settings?.default_filament_diameter_mm ?? 1.75;
+  if ($("#spool-core-weight")) $("#spool-core-weight").value = String(defTare);
+  if ($("#spool-diameter")) $("#spool-diameter").value = String(defDiam);
   if ($("#spool-cost")) $("#spool-cost").value = "";
   if ($("#spool-notes")) $("#spool-notes").value = "";
   if ($("#spool-flow-ratio")) $("#spool-flow-ratio").value = "";
@@ -13122,16 +13153,41 @@ async function runPrinterConnectionTest(payload, resultBoxId) {
   }
 }
 
+function applyWorkshopAppearance(s) {
+  if (!s) return;
+  const theme = String(s.ui_theme || localStorage.getItem("sp_ui_theme") || "dark").toLowerCase();
+  const density = String(s.ui_density || localStorage.getItem("sp_ui_density") || "comfortable").toLowerCase();
+  const cleanTheme = ["dark", "oled", "light"].includes(theme) ? theme : "dark";
+  const cleanDensity = ["comfortable", "compact"].includes(density) ? density : "comfortable";
+  document.documentElement.dataset.theme = cleanTheme;
+  document.documentElement.dataset.density = cleanDensity;
+  try {
+    localStorage.setItem("sp_ui_theme", cleanTheme);
+    localStorage.setItem("sp_ui_density", cleanDensity);
+  } catch {}
+}
+
+window.fmtTemp = (tempC, digits = 0) => {
+  const n = Number(tempC);
+  if (!Number.isFinite(n)) return "—";
+  const unit = String(state.dashboard?.settings?.temp_unit || "C").toUpperCase();
+  if (unit === "F") return `${((n * 9) / 5 + 32).toFixed(digits)}°F`;
+  return `${n.toFixed(digits)}°C`;
+};
+
 document.addEventListener("DOMContentLoaded", () => {
+  applyWorkshopAppearance({});
   // Instant 0ms language initialization (English default for fresh installs without clobbering server language!)
   if (typeof window.applyLanguage === "function") {
     const savedLang = localStorage.getItem("bs_lang");
     window.applyLanguage(savedLang || "en", false, Boolean(savedLang));
   }
+  if (typeof localizePcVirtualRfidHub === "function") localizePcVirtualRfidHub();
 
   populateSort28Selects();
 
   window.addEventListener("bs-lang-changed", () => {
+    if (typeof localizePcVirtualRfidHub === "function") localizePcVirtualRfidHub();
     // 1. Advance monotonic language generation so ALL in-flight fetches from prior language are discarded
     state._langGen += 1;
 
@@ -13668,7 +13724,7 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "calc_bolts_inserts", ico: "📏", en: "Metric Bolt & Heat-Set Insert Hole Sizes (M2–M6)", pl: "Tabela otworów pod śruby i inserty mosiężne na gorąco (M2–M6)", catEn: "Calculator", catPl: "Kalkulator", kw: "bolts screws heat-set inserts sruby gwinty inserty otwory m2 m2.5 m3 m4 m5 m6", run: () => _openCalcBoxPc("#cs-bolt-sel") },
     { id: "calc_ams_purge", ico: "🎨", en: "AMS Batch & Purge (Poop) Cost Simulator", pl: "Symulator kosztu odpadu AMS (Poop / Purge na pełnym stole)", catEn: "Calculator", catPl: "Kalkulator", kw: "ams batch purge poop odpad wielokolorowy kalkulator koszt kopie", run: () => _openCalcBoxPc("#cs-ams-copies") },
     { id: "calc_mat_compare", ico: "⚖️", en: "Filament Material Comparator (PLA vs PETG vs ABS vs TPU vs CF)", pl: "Porównywarka materiałów 3D (PLA / PETG / ABS / ASA / TPU / PA-CF)", catEn: "Calculator", catPl: "Kalkulator", kw: "porownywarka materialow compare pla petg abs asa tpu cf temperatura wytrzymałość", run: () => _openCalcBoxPc("#cs-cmp-a") },
-    { id: "gs_presets", ico: "🎛️", en: "G-code Studio: 86 Presets & .3mf/.gcode Modifier", pl: "G-code Studio: 86 Presetów i modyfikator .3mf/.gcode", catEn: "G-code Studio", catPl: "G-code Studio", kw: "gcode studio presety modyfikator turbo start poop saver z-offset sport m600", run: () => _openGcodeStudioView("presets") },
+    { id: "gs_presets", ico: "🎛️", en: "G-code Studio: 97 Presets & .3mf/.gcode Modifier", pl: "G-code Studio: 97 Presetów i modyfikator .3mf/.gcode", catEn: "G-code Studio", catPl: "G-code Studio", kw: "gcode studio presety modyfikator turbo start poop saver z-offset sport m600", run: () => _openGcodeStudioView("presets") },
     { id: "gs_profiles120", ico: "🔩", en: "G-code Studio: 124 Nozzle & 27 Filament Profiles (0.20mm @ 0.6mm, Bambu TPU)", pl: "G-code Studio: 124 Profile dysz i 27 Filamentów (0.20mm na 0.6mm, Bambu TPU)", catEn: "G-code Studio", catPl: "G-code Studio", kw: "profile dysz 0.2 0.20 0.4 0.6 0.8 filamenty tuned tpu ams 95a 90a porownanie bambu", run: () => _openGcodeStudioView("profiles120") },
     { id: "gs_wizard", ico: "🧙", en: "G-code Studio: Custom Printer Profile Wizard", pl: "G-code Studio: Kreator własnego profilu drukarki", catEn: "G-code Studio", catPl: "G-code Studio", kw: "wizard kreator profilu drukarki start end gcode staly", run: () => _openGcodeStudioView("wizard") },
     { id: "gs_manager_dups", ico: "🧹", en: "Bambu Profile Manager & Duplicate Cleaner", pl: "Menedżer profili Bambu Studio i Usuwanie duplikatów", catEn: "G-code Studio", catPl: "G-code Studio", kw: "duplikaty duplicates menedzer profili czyszczenie usun kopia zip", run: () => _openGcodeStudioView("manager") },
@@ -15050,36 +15106,44 @@ window.reopenPrintInStudio = async (printId) => {
 
   $("#form-notifications").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const bedCoolVal = Math.max(20, Math.min(80, Number($("#inp-bed-cooled-temp").value || 35)));
-    if ($("#inp-workshop-bed-cool-temp")) $("#inp-workshop-bed-cool-temp").value = String(bedCoolVal);
-    await api("/api/settings", {
-      method: "PATCH",
-      body: JSON.stringify({
-        notify_windows_toast: $("#chk-notif-win").checked,
-        notify_browser: $("#chk-notif-browser").checked,
-        notify_sound: $("#chk-notif-sound").checked,
-        notify_print_finish: $("#chk-notif-finish").checked,
-        notify_print_failed: $("#chk-notif-failed").checked,
-        notify_stage_changes: $("#chk-notif-stages").checked,
-        notify_progress_milestones: $("#chk-notif-milestones").checked,
-        notify_bed_cooled: $("#chk-notif-bed").checked,
-        notify_drying_reminder: $("#chk-notif-drying").checked,
-        notify_low_spool: Boolean($("#chk-notif-low-spool")?.checked ?? true),
-        notify_printer_offline: Boolean($("#chk-notif-printer-offline")?.checked ?? true),
-        notify_printer_online: Boolean($("#chk-notif-printer-online")?.checked ?? true),
-        bed_cooled_temp_c: bedCoolVal,
-        dry_days_pa_tpu: Math.max(1, Number($("#inp-dry-days-pa-tpu")?.value || 3)),
-        dry_days_petg_abs: Number($("#inp-dry-days-petg").value) || 7,
-        dry_days_pla: Math.max(1, Number($("#inp-dry-days-pla").value || 30)),
-        quiet_hours_enabled: Boolean($("#chk-quiet-hours")?.checked),
-        quiet_hours_start: $("#inp-quiet-start")?.value || "22:00",
-        quiet_hours_end: $("#inp-quiet-end")?.value || "07:00",
-        ntfy_topic: $("#inp-ntfy-topic").value.trim(),
-        discord_webhook_url: $("#inp-discord-webhook").value.trim(),
-      }),
-    });
-    toast(isPlLang() ? "🔔 Zapisano ustawienia powiadomień oraz Ciszy Nocnej!" : "🔔 Saved notification & Quiet Hours settings!");
-    loadDashboard();
+    try {
+      const bedCoolVal = Math.max(20, Math.min(80, Number($("#inp-bed-cooled-temp").value || 35)));
+      if ($("#inp-workshop-bed-cool-temp")) $("#inp-workshop-bed-cool-temp").value = String(bedCoolVal);
+      await api("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({
+          notify_windows_toast: $("#chk-notif-win").checked,
+          notify_browser: $("#chk-notif-browser").checked,
+          notify_sound: $("#chk-notif-sound").checked,
+          notify_print_finish: $("#chk-notif-finish").checked,
+          notify_print_failed: $("#chk-notif-failed").checked,
+          notify_stage_changes: $("#chk-notif-stages").checked,
+          notify_progress_milestones: $("#chk-notif-milestones").checked,
+          notify_bed_cooled: $("#chk-notif-bed").checked,
+          notify_drying_reminder: $("#chk-notif-drying").checked,
+          notify_low_spool: Boolean($("#chk-notif-low-spool")?.checked ?? true),
+          notify_maintenance_due: Boolean($("#chk-notif-maint")?.checked ?? true),
+          notify_ams_humidity: Boolean($("#chk-notif-ams-hum")?.checked ?? true),
+          notify_printer_offline: Boolean($("#chk-notif-printer-offline")?.checked ?? true),
+          notify_printer_online: Boolean($("#chk-notif-printer-online")?.checked ?? true),
+          bed_cooled_temp_c: bedCoolVal,
+          dry_days_pa_tpu: Math.max(1, Math.min(3650, Math.round(Number($("#inp-dry-days-pa-tpu")?.value || 3)))),
+          dry_days_petg_abs: Number($("#inp-dry-days-petg").value) > 0 ? Math.min(3650, Math.round(Number($("#inp-dry-days-petg").value))) : 7,
+          dry_days_pla: Math.max(1, Math.min(3650, Math.round(Number($("#inp-dry-days-pla").value || 30)))),
+          maintenance_warn_before_hours: Math.max(0, Math.min(500, Number($("#inp-maint-warn-h")?.value ?? 5))),
+          ams_humidity_alert_pct: Math.max(10, Math.min(95, Math.round(Number($("#inp-ams-hum-pct")?.value ?? 35)))),
+          quiet_hours_enabled: Boolean($("#chk-quiet-hours")?.checked),
+          quiet_hours_start: $("#inp-quiet-start")?.value || "22:00",
+          quiet_hours_end: $("#inp-quiet-end")?.value || "07:00",
+          ntfy_topic: $("#inp-ntfy-topic").value.trim(),
+          discord_webhook_url: $("#inp-discord-webhook").value.trim(),
+        }),
+      });
+      toast(isPlLang() ? "🔔 Zapisano ustawienia powiadomień oraz Ciszy Nocnej!" : "🔔 Saved notification & Quiet Hours settings!");
+      loadDashboard();
+    } catch (err) {
+      toast(err.message || "Notification settings error", "error");
+    }
   });
 
   $("#spool-catalog-color-search").addEventListener("change", (e) => {
@@ -15652,22 +15716,30 @@ window.reopenPrintInStudio = async (printId) => {
       const nightEnabled = nightChk
         ? Boolean(nightChk.checked)
         : Boolean(state.dashboard?.settings?.energy_night_tariff_enabled);
+      const _numOr = (sel, def) => {
+        const el = $(sel);
+        if (!el || String(el.value ?? "").trim() === "") return def;
+        const n = Number(el.value);
+        return Number.isFinite(n) ? n : def;
+      };
+      const uiThemeVal = ($("#sel-ui-theme")?.value || "dark").toLowerCase();
+      const uiDensityVal = ($("#sel-ui-density")?.value || "comfortable").toLowerCase();
       await api("/api/settings", {
         method: "PATCH",
         body: JSON.stringify({
-          default_cost_per_kg: Number($("#inp-default-cost").value),
-          energy_cost_per_kwh: Number($("#inp-energy-cost").value),
-          energy_night_rate_kwh: Number($("#inp-energy-night-cost")?.value ?? 0.75),
+          default_cost_per_kg: Math.max(0, _numOr("#inp-default-cost", 60)),
+          energy_cost_per_kwh: Math.max(0, _numOr("#inp-energy-cost", 1.15)),
+          energy_night_rate_kwh: Math.max(0, _numOr("#inp-energy-night-cost", 0.75)),
           energy_night_tariff_enabled: nightEnabled,
           energy_night_start: $("#inp-energy-night-start")?.value || "22:00",
           energy_night_end: $("#inp-energy-night-end")?.value || "06:00",
-          printer_avg_watts: Number($("#inp-avg-watts").value),
-          machine_depreciation_pln_h: Number($("#inp-depr-rate").value),
-          printer_purchase_price_pln: Math.max(0, Number($("#inp-printer-price")?.value ?? 899)),
-          labor_rate_pln_h: Number($("#inp-labor-rate").value),
+          printer_avg_watts: Math.max(0, _numOr("#inp-avg-watts", 95)),
+          machine_depreciation_pln_h: Math.max(0, _numOr("#inp-depr-rate", 1.5)),
+          printer_purchase_price_pln: Math.max(0, _numOr("#inp-printer-price", 899)),
+          labor_rate_pln_h: Math.max(0, _numOr("#inp-labor-rate", 40)),
           low_spool_threshold_g: Math.max(0, $("#inp-low-spool-threshold")?.value !== "" ? Number($("#inp-low-spool-threshold").value) : 100),
-          per_print_overhead_g: Math.max(0, Math.min(25, Number($("#inp-per-print-overhead")?.value ?? 1.5))),
-          waste_multiplier_pct: Math.max(0, Math.min(15, Number($("#inp-waste-mult-pct")?.value ?? 2.0))),
+          per_print_overhead_g: Math.max(0, Math.min(25, _numOr("#inp-per-print-overhead", 1.5))),
+          waste_multiplier_pct: Math.max(0, Math.min(15, _numOr("#inp-waste-mult-pct", 2.0))),
           auto_calibrate_waste_factor: Boolean($("#chk-auto-cal-waste")?.checked ?? true),
           currency: $("#sel-currency")?.value || "PLN",
           csv_delimiter: $("#sel-csv-delimiter")?.value || ";",
@@ -15679,16 +15751,28 @@ window.reopenPrintInStudio = async (printId) => {
           watch_windows_downloads: $("#chk-watch-downloads")?.checked ?? true,
           auto_open_caught_in_studio: $("#chk-auto-open-studio")?.checked ?? false,
           studio_inject_ams_spools: $("#chk-inject-spools")?.checked ?? true,
-          cloud_sync_interval_sec: Number($("#inp-sync-interval").value),
+          cloud_sync_interval_sec: Math.max(5, Math.min(86400, Math.round(_numOr("#inp-sync-interval", 60)))),
           cloud_sync_enabled: $("#chk-cloud-sync").checked,
           auto_create_rfid_spools: $("#chk-auto-rfid").checked,
           start_with_windows: Boolean($("#chk-start-with-windows")?.checked ?? true),
           close_to_tray: Boolean($("#chk-close-to-tray")?.checked ?? true),
           search_bilingual_enabled: Boolean($("#chk-search-bilingual")?.checked ?? true),
           search_default_sort: $("#sel-search-default-sort")?.value || "smart",
+          ui_theme: uiThemeVal,
+          ui_density: uiDensityVal,
+          temp_unit: ($("#sel-temp-unit")?.value || "C").toUpperCase(),
+          pei_wash_interval_prints: Math.max(0, Math.min(1000, Math.round(_numOr("#inp-pei-wash-interval", 15)))),
+          auto_archive_empty_g: Math.max(0, Math.min(100, _numOr("#inp-auto-archive-empty", 0))),
+          default_spool_tare_g: Math.max(0, Math.min(2000, _numOr("#inp-def-spool-tare", 250))),
+          default_filament_diameter_mm: Math.max(1.0, Math.min(3.5, _numOr("#inp-def-fil-diam", 1.75))),
+          quote_default_margin_pct: Math.max(0, Math.min(500, _numOr("#inp-quote-def-margin", 30))),
+          quote_default_vat_pct: Math.max(0, Math.min(100, _numOr("#inp-quote-def-vat", 23))),
+          quote_default_waste_pct: Math.max(0, Math.min(100, _numOr("#inp-quote-def-waste", 10))),
+          quote_default_risk_pct: Math.max(0, Math.min(100, _numOr("#inp-quote-def-risk", 5))),
           ...((($("#inp-thingiverse-token")?.value || "").trim()) ? { thingiverse_api_token: $("#inp-thingiverse-token").value.trim() } : {}),
         }),
       });
+      applyWorkshopAppearance({ ui_theme: uiThemeVal, ui_density: uiDensityVal });
       toast(isPlLang() ? "✅ Zapisano stawki wyceny, walutę, progi szpul i automatyzację!" : "✅ Saved pricing rates, currency, thresholds & automation!");
       loadDashboard();
     } catch (err) {
@@ -15843,7 +15927,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.95";
+    const curVer = info?.current_version || "8.4.0";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
@@ -16173,7 +16257,7 @@ window.reopenPrintInStudio = async (printId) => {
       const scanLbl = [sp.brand, sp.material, sp.color_name].filter(Boolean).join(" ") || "Spool";
       const modelBit = data.model ? ` • ${data.model}` : "";
       if (st) st.textContent = `✅ ${scanLbl} (${Math.round((sp.confidence || 0.9) * 100)}%${modelBit})`;
-      toast(`✅ AI Label Scan: ${scanLbl}`);
+      toast(isPlLang() ? `✅ Skan etykiety AI: ${scanLbl}` : `✅ AI Label Scan: ${scanLbl}`);
     } catch (err) {
       if (st) st.textContent = `⚠️ ${err.message}`;
       toast(err.message, "error");

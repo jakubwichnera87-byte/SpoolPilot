@@ -1,58 +1,43 @@
-# 🐙 Instrukcja Publikacji Projektu BambuSpool na GitHubie (Krok po Kroku)
+# 🐙 Instrukcja Publikacji i Wydań SpoolPilot na GitHubie (v8.4.0)
 
-Lokalne repozytorium Git zostało skonfigurowane i zabezpieczone tak, aby **żadne prywatne hasła, tokeny Bambu Cloud, numery seryjne ani baza wydruków (`data/bambuspool.db`) nigdy nie trafiły na serwery GitHuba**.
+Repozytorium **SpoolPilot** jest w pełni zautomatyzowane przez **GitHub Actions** oraz zabezpieczone wielowarstwową bramką bezpieczeństwa, dzięki czemu **żadne prywatne hasła, tokeny Bambu Cloud, numery seryjne, klucze podpisujące (`.keystore`) ani lokalne bazy danych (`*.db`) nigdy nie trafią na GitHuba**.
 
 ---
 
-## Sposób 1 (Najprostszy — 60 sekund): Automatyczny Kreator PowerShell
+## 1. Automatyczna Fabryka Wydań Stable (`v*`)
 
-W głównym katalogu projektu uruchom przygotowany skrypt:
+Wypchnięcie tagu `vX.Y.Z` na GitHuba automatycznie uruchamia workflow `.github/workflows/stable-release.yml`, który:
+1. Przeprowadza **Security Gate** (brak śledzonych plików `.db`, `.sqlite`, `.keystore`, `.jks`, `seed_bundle.json`, `data/`, `.agents/`).
+2. Weryfikuje spójność wersji między `backend/main.py`, `desktop_app.py`, `android/AndroidManifest.xml`, `installer.iss` i `integrations/streamdeck/com.spoolpilot.sdPlugin/manifest.json`.
+3. Uruchamia pełną walidację składni Python + JS, bramkę `scripts/qa_browser_audit.py --static-only` (Zero-Polish-Leak EN Gate) oraz pełny pakiet testów `pytest` na odizolowanej bazie tymczasowej.
+4. Buduje w chmurze wszystkie 3 artefakty:
+   - `SpoolPilot_Setup_vX.Y.Z.exe` — instalator Windows 10/11 (PyInstaller + Inno Setup 6)
+   - `SpoolPilot-vX.Y.Z.apk` — podpisana stałym kluczem aplikacja Android (SDK 34, czysta baza seed)
+   - `SpoolPilot-StreamDeck-vX.Y.Z.streamDeckPlugin` — wtyczka Elgato Stream Deck SDK v2
+5. Publikuje wydanie na [GitHub Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest) używając notatek z `docs/releases/vX.Y.Z.md`.
 
+### Jak wypuścić nowe wydanie Stable:
 ```powershell
-# Przejdź do katalogu sklonowanego / rozpakowanego projektu BambuSpool:
-cd .\bambuspool
-.\Publikuj-Na-GitHub.ps1
-```
-
-Co zrobi kreator `Publikuj-Na-GitHub.ps1`?
-1. Automatycznie przeskanuje listę śledzonych plików Git pod kątem braku sekretów, baz `.db` i kluczy `.keystore`.
-2. Przed dołączeniem paczki `dist\BambuSpool-Android.apk` do wydania GitHub Release automatycznie rozpakuje w pamięci archiwum ZIP i sprawdzi `assets/www/seed_bundle.json`, natychmiast blokując publikację, gdyby w środku znajdował się jakikolwiek `token` Bambu Cloud, `access_code`, numer seryjny lub historia wydruków.
-3. Sprawdzi autoryzację w narzędziu **GitHub CLI (`gh`)** — w razie potrzeby otworzy w przeglądarce bezpieczną stronę logowania GitHub jednym kodem.
-4. Zapyta o nazwę repozytorium (domyślnie `BambuSpool-Ultimate`) oraz widoczność:
-   - 🔒 **Prywatne (`Private`)** — widoczne tylko dla właściciela i zaproszonych osób,
-   - 🌍 **Publiczne (`Public`)** — gotowe do publikacji jako projekt Open Source / Portfolio (100% bez prywatnych ścieżek i danych!).
-5. Utworzy repozytorium na koncie GitHub, wypchnie gałąź `main` i zapyta, czy od razu utworzyć oficjalne wydanie **GitHub Release `v7.0.0`** z instalatorem `BambuSpool-Setup.exe` oraz czystą paczką `BambuSpool-Android.apk`.
-
----
-
-## Sposób 2 (Ręczny): Przez stronę GitHub.com + terminal Git
-
-1. Wejdź na [https://github.com/new](https://github.com/new), wpisz nazwę np. `BambuSpool-Ultimate`, wybierz **Private** lub **Public** (**nie** zaznaczaj „Add a README file”, ponieważ kompletne `README.md` ze zrzutami ekranu jest już w projekcie) i kliknij **Create repository**.
-2. W oknie PowerShell w głównym katalogu projektu wykonaj:
-   ```powershell
-   git remote add origin https://github.com/TWOJ_LOGIN/BambuSpool-Ultimate.git
-   git branch -M main
-   git push -u origin main
-   ```
-
----
-
-## Jak zapisywać kolejne zmiany na GitHubie w przyszłości?
-
-Po wprowadzeniu zmian w kodzie wystarczy wykonać 3 komendy:
-```powershell
-git add .
-git commit -m "Opis zmian"
-git push
+git add -A
+git commit -m "feat: opis zmian (v8.4.0)"
+git push origin main
+git tag -a v8.4.0 -m "SpoolPilot v8.4.0"
+git push origin v8.4.0
 ```
 
 ---
 
-## Co jest automatycznie chronione przez `.gitignore` oraz kreator Release?
+## 2. Kanał Rolling Alpha (`auto-alpha`)
+
+Push na gałąź `auto-alpha` uruchamia `.github/workflows/alpha-release.yml`, aktualizując ruchomy pre-release `alpha-latest` bez naruszania stabilnego wydania `Latest`.
+
+---
+
+## 3. Co jest automatycznie chronione przez `.gitignore` i CI Security Gate?
 
 | Chroniony zasób | Mechanizm ochrony |
 | :--- | :--- |
-| `data/` oraz `*.db*` | Zawiera lokalną bazę SQLite z tokenem Bambu Cloud, kodem dostępu LAN drukarki i historią wydruków — całkowicie ignorowane przez Git. |
-| `android/assets/www/seed_bundle.json` | Plik generowany z odizolowanej, pustej bazy tymczasowej podczas `.\build_apk.ps1` i dodatkowo weryfikowany skryptem `Assert-CleanApkForRelease` przed wysyłką na GitHub Releases. |
-| `build_tools/` oraz `*.keystore` | Narzędzia kompilatora Android SDK/JDK oraz klucz kryptograficzny podpisu aplikacji. |
-| `dist/`, `build/*`, `.venv/` | Duże binaria `.exe` / `.apk` (publikowane w sekcji **GitHub Releases**, a nie w drzewie źródeł). |
+| `data/`, `*.db*`, `*.sqlite*` | Lokalna baza SQLite z tokenami, kodami LAN i historią wydruków — wykluczona w `.gitignore` i blokowana przez CI. |
+| `android/assets/www/seed_bundle.json` | Generowany w locie z odizolowanej pustej bazy podczas `scripts/build_apk_linux.py` / `build_apk.ps1`. |
+| `*.keystore`, `*.jks` | Klucz podpisujący APK przechowywany wyłącznie w GitHub Actions Secrets (`ANDROID_KEYSTORE_B64`). |
+| `dist/`, `build/*`, `.venv/`, `.agents/` | Binaria oraz pliki robocze wykluczone z Gita. |

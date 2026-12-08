@@ -4,6 +4,26 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.4.0] - 2026-12-08
+
+### Added
+- **G-code Studio v8.4.0 Additive Power Suite (`backend/gcode_studio/`, `frontend/gcode_studio.js`, `android/assets/www/gcode_studio_mobile.js`, `gcode_studio_offline.js`):**
+  - Added **Calibration Tower Suite** (`calibration_towers.py` + `POST /api/gcode-studio/tools/calibration-tower`) supporting Pressure Advance K-Factor (`M900 K`), Flow Rate (`M221 S`), Print Speed (`M220 S`), and Part Cooling Fan (`M106 P1`) towers on `.3mf` and `.gcode` with Z-height ruler tables.
+  - Added **Deep G-code Layer X-Ray & 10-Rule Hardware Safety Inspector** (`gcode_inspector.py` + `POST /api/gcode-studio/tools/inspect-layers`) with inline SVG Nozzle/Bed/Fan/Speed sparklines, pause/toolchange event logs, and 10 safety checks.
+  - Added **Multi-Layer Event Planner** (`layer_events.py` + `POST /api/gcode-studio/tools/inject-layer-events`) to schedule multiple pauses, M600 swaps, beeps, temp/speed/fan changes, or safe custom commands at Layer `#` or `Z mm`.
+  - Added **Custom M1006 Melody Composer & RTTTL Ringtone Importer** (`melody_composer.py` + `POST /api/gcode-studio/melodies/parse-rtttl` + 100% offline Android JS mirror) with live Web Audio preview.
+  - Added **Live Factory-vs-Custom Diff View** + `saved_sec` badge in Wizard, **Profile Diff** (`POST /api/gcode-studio/profiles/diff`), and searchable 100% offline **Bambu Lab G-code Cheat Sheet** (`gcode_reference.py` + `GET /api/gcode-studio/reference`).
+- **14 New Workshop Settings & Themes (Windows PC + Android Parity):**
+  - Added Workshop Themes (`Dark Slate`, `OLED Pure Black`, `Workshop Light`), UI Density (`Comfortable` / `Compact`), Temperature Unit (`°C`/`°F`), PEI Wash Reminder interval (`pei_wash_interval_prints`), Maintenance Due alert toggle + lead warning (`maintenance_warn_before_hours`), AMS High Humidity alert (`ams_humidity_alert_pct` + `notify_ams_humidity`), Saved Quote Defaults (`margin`/`VAT`/`waste`/`risk`), New Spool Defaults (`tare`/`diameter`), Auto-Archive Empty Spools (`auto_archive_empty_g`), and Android Tapo/Tuya Smart Plug fields + Clear Gemini Key.
+- **Repository & Documentation Completeness:** Added `CONTRIBUTING.md` and `SECURITY.md`, updated `README.md`, `README_PL.md`, `ROADMAP.md`, `docs/DOKUMENTACJA_PL.md`, and `docs/INSTRUKCJA_GITHUB.md` to v8.4.0.
+
+### Fixed
+- **CI, Teardown Warnings & Cross-Layer Bugs:**
+  - Eliminated `aiosqlite` `RuntimeError: Event loop is closed` teardown thread warnings via cancellation-safe `get_db()` and tracked `PrinterHub` background tasks.
+  - Upgraded all GitHub Actions workflows to Node 24-compatible actions (`checkout@v6`, `setup-python@v6`, `setup-node@v6` + Node 22, `setup-java@v5`, `upload-artifact@v6`, `download-artifact@v7`), added cross-file version parity & Static EN Gate to `ci.yml`, fixed `installer.iss` dynamic filename and Stream Deck `manifest.json`.
+  - Fixed G-code Studio File Analyzer truncation (now displays all metrics + safety warnings), Wizard CLI test output formatting, Android `available_printers` loading, and dynamic catalog counts (`97`/`124`/`27`).
+  - Fixed EN/PL i18n gaps on Windows & Android, fixed Android `#mob-lang` overwriting PC language, aligned Android defaults (`0.75`/`100 g`), and added strict enum/HH:MM/webhook validation in `PATCH /api/settings`.
+
 ## [8.3.95] - 2026-12-08
 
 ### Added

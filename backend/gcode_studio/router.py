@@ -1112,3 +1112,227 @@ async def create_temp_tower(
         "download_url": f"/api/gcode-studio/download/{token}",
         "bambu_connect_url": bc_url,
     }
+
+
+# ---------------------------------------------------------------------------
+# v8.4.0 100% Additive G-code Studio Power Tools (Zero Touches to Existing)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/reference")
+async def get_gcode_reference() -> dict[str, Any]:
+    from .calibration_towers import TOWER_MODES
+    from .gcode_reference import BAMBU_GCODE_REFERENCE
+    from .melody_composer import RTTTL_STARTER_PRESETS
+
+    return {
+        "ok": True,
+        "commands": BAMBU_GCODE_REFERENCE,
+        "rtttl_presets": RTTTL_STARTER_PRESETS,
+        "tower_modes": TOWER_MODES,
+    }
+
+
+class ParseRtttlReq(BaseModel):
+    rtttl: str = Field(..., min_length=4, max_length=2500)
+    volume_pct: int = Field(80, ge=5, le=100)
+    tempo_scale: float = Field(1.0, ge=0.4, le=2.5)
+    transpose_semitones: int = Field(0, ge=-24, le=24)
+
+
+@router.post("/melodies/parse-rtttl")
+async def parse_custom_rtttl_melody(req: ParseRtttlReq) -> dict[str, Any]:
+    from .melody_composer import parse_rtttl_to_m1006
+
+    try:
+        return parse_rtttl_to_m1006(
+            req.rtttl,
+            volume_pct=req.volume_pct,
+            tempo_scale=req.tempo_scale,
+            transpose_semitones=req.transpose_semitones,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/tools/calibration-tower")
+async def create_calibration_tower(
+    mode: str = Form("pa_k"),
+    start_val: float = Form(0.010),
+    end_val: float = Form(0.060),
+    step_val: float = Form(0.005),
+    step_height_mm: float = Form(5.0),
+    base_height_mm: float = Form(1.0),
+    library_model_id: int | None = Form(None),
+    file: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    from urllib.parse import quote
+    from .calibration_towers import inject_calibration_tower
+
+    cleanup_in: Path | None = None
+    if file is not None and file.filename:
+        in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
+        cleanup_in = in_path
+    elif library_model_id:
+        in_path, orig_name = await _resolve_library_file(library_model_id)
+    else:
+        raise HTTPException(status_code=400, detail="Provide a .3mf/.gcode upload or library_model_id.")
+
+    try:
+        raw_bytes = await asyncio.to_thread(in_path.read_bytes)
+        out_bytes, meta = await asyncio.to_thread(
+            inject_calibration_tower,
+            raw_bytes,
+            orig_name,
+            mode,
+            float(start_val),
+            float(end_val),
+            float(step_val),
+            float(step_height_mm),
+            float(base_height_mm),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        if cleanup_in and cleanup_in.exists():
+            try:
+                cleanup_in.unlink()
+            except OSError:
+                pass
+
+    out_ext = in_path.suffix.lower()
+    out_name = _safe_filename(f"{Path(orig_name).stem}_{meta['mode']}_tower{out_ext}", f"cal_tower{out_ext}")
+    out_path = _out_dir() / f"ct_{secrets.token_hex(8)}_{out_name}"
+    await asyncio.to_thread(out_path.write_bytes, out_bytes)
+    token = _register_download(out_path, out_name)
+    bc_url = (
+        f"bambu-connect://import-file?path={quote(str(out_path.resolve()), safe='')}"
+        f"&name={quote(out_name, safe='')}&version=1.0.0"
+    )
+    meta.update(
+        {
+            "output_filename": out_name,
+            "download_token": token,
+            "download_url": f"/api/gcode-studio/download/{token}",
+            "bambu_connect_url": bc_url,
+        }
+    )
+    return meta
+
+
+@router.post("/tools/inspect-layers")
+async def inspect_layers_xray(
+    printer_profile: str = Form("a1"),
+    library_model_id: int | None = Form(None),
+    file: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    from .gcode_inspector import inspect_gcode_layers
+
+    cleanup_in: Path | None = None
+    if file is not None and file.filename:
+        in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
+        cleanup_in = in_path
+    elif library_model_id:
+        in_path, orig_name = await _resolve_library_file(library_model_id)
+    else:
+        raise HTTPException(status_code=400, detail="Provide a .gcode or sliced .gcode.3mf upload.")
+
+    try:
+        raw_bytes = await asyncio.to_thread(in_path.read_bytes)
+        return await asyncio.to_thread(inspect_gcode_layers, raw_bytes, orig_name, printer_profile)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        if cleanup_in and cleanup_in.exists():
+            try:
+                cleanup_in.unlink()
+            except OSError:
+                pass
+
+
+@router.post("/tools/inject-layer-events")
+async def inject_multi_layer_events(
+    events_json: str = Form(...),
+    library_model_id: int | None = Form(None),
+    file: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    from urllib.parse import quote
+    from .layer_events import inject_layer_events
+
+    try:
+        events = json.loads(events_json)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid events_json: {exc}") from exc
+
+    cleanup_in: Path | None = None
+    if file is not None and file.filename:
+        in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
+        cleanup_in = in_path
+    elif library_model_id:
+        in_path, orig_name = await _resolve_library_file(library_model_id)
+    else:
+        raise HTTPException(status_code=400, detail="Provide a .3mf/.gcode upload or library_model_id.")
+
+    try:
+        raw_bytes = await asyncio.to_thread(in_path.read_bytes)
+        out_bytes, meta = await asyncio.to_thread(inject_layer_events, raw_bytes, orig_name, events)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        if cleanup_in and cleanup_in.exists():
+            try:
+                cleanup_in.unlink()
+            except OSError:
+                pass
+
+    out_ext = in_path.suffix.lower()
+    out_name = _safe_filename(f"{Path(orig_name).stem}_events{out_ext}", f"events{out_ext}")
+    out_path = _out_dir() / f"ev_{secrets.token_hex(8)}_{out_name}"
+    await asyncio.to_thread(out_path.write_bytes, out_bytes)
+    token = _register_download(out_path, out_name)
+    bc_url = (
+        f"bambu-connect://import-file?path={quote(str(out_path.resolve()), safe='')}"
+        f"&name={quote(out_name, safe='')}&version=1.0.0"
+    )
+    meta.update(
+        {
+            "output_filename": out_name,
+            "download_token": token,
+            "download_url": f"/api/gcode-studio/download/{token}",
+            "bambu_connect_url": bc_url,
+        }
+    )
+    return meta
+
+
+class ProfileDiffReq(BaseModel):
+    path_a: str
+    path_b: str
+
+
+@router.post("/profiles/diff")
+async def diff_user_profiles(req: ProfileDiffReq) -> dict[str, Any]:
+    pa = _validate_user_profile_path(req.path_a)
+    pb = _validate_user_profile_path(req.path_b)
+    if not pa.is_file() or not pb.is_file():
+        raise HTTPException(status_code=404, detail="One or both profile files do not exist.")
+    try:
+        da = json.loads(pa.read_text(encoding="utf-8", errors="replace"))
+        db = json.loads(pb.read_text(encoding="utf-8", errors="replace"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to parse profile JSON: {exc}") from exc
+
+    all_keys = sorted(set(da.keys()) | set(db.keys()))
+    diffs = []
+    for k in all_keys:
+        va, vb = da.get(k), db.get(k)
+        if va != vb:
+            diffs.append({"key": k, "val_a": va, "val_b": vb})
+    return {
+        "ok": True,
+        "name_a": da.get("name") or pa.name,
+        "name_b": db.get("name") or pb.name,
+        "total_keys": len(all_keys),
+        "diff_count": len(diffs),
+        "diffs": diffs,
+    }

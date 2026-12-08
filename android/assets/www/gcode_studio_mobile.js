@@ -790,9 +790,11 @@
       ? `<span class="badge">🟢 ${esc(tr("Online (PC)", "Online (PC)"))}</span>`
       : `<span class="badge warn">📴 ${esc(tr("Offline", "Offline"))}</span>`;
 
+    const pCnt = (ms.catalog?.presets || []).length || 97;
+    const nCnt = (ms.catalog?.process_profiles || []).length || 124;
     const tabs = [
       { id: "presets", lbl: `🎛️ ${tr("Presety", "Presets")}` },
-      { id: "nozzles", lbl: `🔩 ${tr("Dysze 120", "120 Nozzles")}` },
+      { id: "nozzles", lbl: `🔩 ${tr(`Dysze ${nCnt}`, `${nCnt} Nozzles`)}` },
       { id: "melodies", lbl: `🎵 ${tr("Melodie", "Melodies")}` },
       { id: "wizard", lbl: `🧙 ${tr("Kreator", "Wizard")}` },
       { id: "tools", lbl: `🔧 ${tr("Profile & Narzędzia", "Profiles & Tools")}` },
@@ -803,7 +805,7 @@
         <div class="row" style="gap:8px;margin-bottom:10px;align-items:center">
           <div style="min-width:0;flex:1">
             <strong style="font-size:0.94rem;display:block">⚙️ ${esc(tr("G-code & Profile Studio", "G-code & Profile Studio"))}</strong>
-            <div class="muted" style="font-size:0.71rem">${esc(tr("86 presetów • 120 profili dysz • Melodie M1006", "86 presets • 120 nozzle profiles • M1006 Melodies"))}</div>
+            <div class="muted" style="font-size:0.71rem">${esc(tr(`${pCnt} presetów • ${nCnt} profili dysz • Narzędzia v8.4`, `${pCnt} presets • ${nCnt} nozzle profiles • v8.4 Tools`))}</div>
           </div>
           ${statusBadge}
           <button type="button" class="btn btn-sm" onclick="initMobGcodeStudio(true)">🔄</button>
@@ -1486,8 +1488,9 @@
       ? effMgr.profiles.machine.map((p) => ({ name: p.name, path: p.path }))
       : (c.user_printer_profiles || []);
 
-    const printers = Array.isArray(c.base_printers) && c.base_printers.length
-      ? c.base_printers.slice()
+    const rawPrinters = c.available_printers || c.base_printers;
+    const printers = Array.isArray(rawPrinters) && rawPrinters.length
+      ? rawPrinters.slice()
       : DEFAULT_BASE_PRINTERS.slice();
     if (cfg.base_printer && !printers.includes(cfg.base_printer)) printers.unshift(cfg.base_printer);
 
@@ -2122,6 +2125,7 @@
         <button type="button" class="btn ${ms.online ? "btn-p" : ""} btn-sm" style="width:100%" onclick="mobGsTempTower()">🌡️ ${esc(ms.online ? tr("Wygeneruj wieżę", "Generate Tower") : tr("Wygeneruj wieżę (wymaga PC)", "Generate Tower (requires PC)"))}</button>
         ${ms.tempTowerRes && ms.online ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-c btn-sm" style="max-width:100%;overflow:hidden;text-overflow:ellipsis" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.tempTowerRes.download_url))}, ${esc(JSON.stringify(ms.tempTowerRes.output_filename))}, false)">⬇️ ${esc(ms.tempTowerRes.output_filename)}</button><button type="button" class="btn btn-sm" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.tempTowerRes.download_url))}, ${esc(JSON.stringify(ms.tempTowerRes.output_filename))}, true)">📤 ${esc(tr("Udostępnij", "Share"))}</button></div>` : ""}
       </div>
+      ${renderMobV840PowerToolsHtml(lib3mf)}
     `;
   }
 
@@ -2338,5 +2342,189 @@
       mobToast(tr("Wygenerowano wieżę temperatur!", "Temp tower ready!"));
       renderMobGcodeStudio();
     } catch (err) { mobToast(err.message, true); }
+  };
+
+  // =========================================================================
+  // v8.4.0 100% ADDITIVE ANDROID G-CODE STUDIO POWER TOOLS (OFFLINE + PC)
+  // 1. Calibration Tower Suite (PA K / Flow / Speed / Fan)
+  // 2. Offline RTTTL Custom M1006 Composer (Pure JS + Web Audio)
+  // 3. Offline Searchable Bambu Lab G-code Cheat Sheet
+  // =========================================================================
+  ms.v84CalMode = "pa_k";
+  ms.v84CalStart = "0.010";
+  ms.v84CalEnd = "0.060";
+  ms.v84CalStep = "0.005";
+  ms.v84CalRes = null;
+  ms.v84Rtttl = "WorkshopChime:d=8,o=5,b=160:c,e,g,4c6";
+  ms.v84RtttlGcode = "";
+  ms.v84RefQ = "";
+
+  function mobParseRtttlOffline(rawStr) {
+    const parts = String(rawStr || "").trim().split(":");
+    if (parts.length < 3) throw new Error(tr("Nieprawidłowy format RTTTL (Nazwa:d=4,o=5,b=120:nuty)", "Invalid RTTTL format (Name:d=4,o=5,b=120:notes)"));
+    const name = parts[0].trim() || "Custom";
+    let dDef = 4, oDef = 5, bpm = 120;
+    parts[1].split(",").forEach((kv) => {
+      const [k, v] = kv.trim().toLowerCase().split("=");
+      const iv = parseInt(v, 10);
+      if (k === "d" && iv > 0) dDef = iv;
+      if (k === "o" && iv >= 3 && iv <= 7) oDef = iv;
+      if (k === "b" && iv >= 30 && iv <= 400) bpm = iv;
+    });
+    const semi = { c: 0, "c#": 1, d: 2, "d#": 3, e: 4, f: 5, "f#": 6, g: 7, "g#": 8, a: 9, "a#": 10, b: 11, h: 11 };
+    const wholeMs = (60000 / bpm) * 4;
+    const notes = [];
+    const lines = [`; SpoolPilot Custom Melody: ${name}`, "M1006 S1"];
+    parts.slice(2).join(":").split(",").slice(0, 100).forEach((tok) => {
+      const m = tok.trim().toLowerCase().match(/^(\d+)?([a-hp]#?)(\.?)(\d)?(\.?)$/);
+      if (!m) return;
+      const div = parseInt(m[1] || String(dDef), 10) || dDef;
+      let msVal = wholeMs / div;
+      if (m[3] || m[5]) msVal *= 1.5;
+      const dur10 = Math.max(2, Math.min(250, Math.round(msVal / 10)));
+      if (m[2] === "p") {
+        notes.push({ freq: 0, durMs: dur10 * 10 });
+        lines.push(`M1006 A0 B${dur10} L0`);
+        return;
+      }
+      const sVal = semi[m[2]];
+      if (sVal === undefined) return;
+      const oct = parseInt(m[4] || String(oDef), 10) || oDef;
+      const midi = Math.max(48, Math.min(96, (oct + 1) * 12 + sVal));
+      const bNote = Math.max(24, Math.min(72, midi - 24));
+      const freq = 440 * Math.pow(2, (midi - 69) / 12);
+      notes.push({ freq, durMs: dur10 * 10 });
+      lines.push(`M1006 A${bNote} B${dur10} L80`);
+    });
+    lines.push("M1006 W");
+    return { name, gcode: lines.join("\n"), notes };
+  }
+
+  function renderMobV840PowerToolsHtml(lib3mf) {
+    const off = window.GCODE_STUDIO_OFFLINE || {};
+    const refList = off.gcode_reference || [];
+    const rtttlPresets = off.rtttl_presets || [];
+    const q = (ms.v84RefQ || "").trim().toLowerCase();
+    const filteredRef = refList.filter((item) => !q || `${item.cmd} ${item.title_en} ${item.title_pl} ${item.desc_en} ${item.desc_pl}`.toLowerCase().includes(q));
+    const pl = isPl();
+
+    return `
+      <div class="card">
+        <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🧪 ${esc(tr("Wieże Kalibracyjne v8.4 (PA K / Flow / Prędkość / Went.)", "Calibration Towers v8.4 (PA K / Flow / Speed / Fan)"))}</strong>
+        <div class="mob-gs-chips" style="margin-bottom:6px">
+          <button type="button" class="mob-gs-chip ${ms.v84CalMode === "pa_k" ? "act" : ""}" onclick="mobGsV84CalMode('pa_k','0.010','0.060','0.005')">PA K</button>
+          <button type="button" class="mob-gs-chip ${ms.v84CalMode === "flow" ? "act" : ""}" onclick="mobGsV84CalMode('flow','92','108','2')">Flow %</button>
+          <button type="button" class="mob-gs-chip ${ms.v84CalMode === "speed" ? "act" : ""}" onclick="mobGsV84CalMode('speed','60','160','20')">Speed %</button>
+          <button type="button" class="mob-gs-chip ${ms.v84CalMode === "fan" ? "act" : ""}" onclick="mobGsV84CalMode('fan','0','100','20')">Fan %</button>
+        </div>
+        <div class="grid3" style="gap:6px;margin-bottom:6px">
+          <input type="number" step="any" class="inp" value="${esc(ms.v84CalStart)}" oninput="mobGsV84SetField('v84CalStart',this.value)" placeholder="Start" />
+          <input type="number" step="any" class="inp" value="${esc(ms.v84CalEnd)}" oninput="mobGsV84SetField('v84CalEnd',this.value)" placeholder="End" />
+          <input type="number" step="any" class="inp" value="${esc(ms.v84CalStep)}" oninput="mobGsV84SetField('v84CalStep',this.value)" placeholder="Step" />
+        </div>
+        <select id="mob-cal-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz .3mf / .gcode z biblioteki PC", "Pick .3mf / .gcode from PC Library"))} —</option>${lib3mf}</select>
+        <input type="file" id="mob-cal-file" accept=".3mf,.gcode" class="inp" style="margin-bottom:6px" />
+        <button type="button" class="btn ${ms.online ? "btn-p" : ""} btn-sm" style="width:100%" onclick="mobGsV84RunCalTower()">🧪 ${esc(ms.online ? tr("Generuj wieżę + linijkę Z", "Generate Tower + Z-Ruler") : tr("Wymaga PC Online", "Requires PC Online"))}</button>
+        ${ms.v84CalRes && ms.online ? `<div style="margin-top:6px"><button type="button" class="btn btn-c btn-sm" style="width:100%;margin-bottom:4px" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.v84CalRes.download_url))}, ${esc(JSON.stringify(ms.v84CalRes.output_filename))}, false)">⬇️ ${esc(ms.v84CalRes.output_filename)}</button><div class="muted" style="font-size:0.7rem">${(ms.v84CalRes.bands || []).map((b) => `<b>#${b.step}</b> ${b.z_from_mm}–${b.z_to_mm}mm: ${esc(b.display)}`).join(" • ")}</div></div>` : ""}
+      </div>
+
+      <div class="card">
+        <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🎹 ${esc(tr("Kompozytor M1006 / RTTTL (100% Offline)", "M1006 / RTTTL Composer (100% Offline)"))}</strong>
+        ${rtttlPresets.length ? `<div class="mob-gs-chips" style="margin-bottom:6px">${rtttlPresets.map((p) => `<button type="button" class="mob-gs-chip" onclick="mobGsV84LoadRtttl(${esc(JSON.stringify(p.rtttl))})">${esc(pl ? p.name_pl : p.name_en)}</button>`).join("")}</div>` : ""}
+        <input type="text" class="inp" value="${esc(ms.v84Rtttl)}" oninput="mobGsV84SetField('v84Rtttl',this.value)" style="margin-bottom:6px" />
+        <div class="grid2" style="gap:6px">
+          <button type="button" class="btn btn-p btn-sm" onclick="mobGsV84PlayRtttl()">▶ ${esc(tr("Kompiluj i graj", "Compile & Play"))}</button>
+          <button type="button" class="btn btn-sm" onclick="mobGsV84CopyRtttl()">📋 ${esc(tr("Kopiuj M1006", "Copy M1006"))}</button>
+        </div>
+        ${ms.v84RtttlGcode ? `<textarea class="inp" readonly style="margin-top:6px;min-height:90px;font-family:monospace;font-size:0.68rem">${esc(ms.v84RtttlGcode)}</textarea>` : ""}
+      </div>
+
+      <div class="card">
+        <strong style="font-size:0.86rem;display:block;margin-bottom:6px">📚 ${esc(tr("Ściągawka G-code Bambu Lab (100% Offline)", "Bambu Lab G-code Cheat Sheet (100% Offline)"))}</strong>
+        <input type="search" class="inp" value="${esc(ms.v84RefQ)}" placeholder="${esc(tr("Szukaj np. M1006, M400, G29…", "Search e.g. M1006, M400, G29…"))}" oninput="mobGsV84SetRefQ(this.value)" style="margin-bottom:6px" />
+        <div id="mob-gs-v84-ref-list" style="display:grid;gap:6px;max-height:260px;overflow:auto">
+          ${buildMobV84RefListHtml(filteredRef)}
+        </div>
+      </div>
+    `;
+  }
+
+  function buildMobV84RefListHtml(list) {
+    const pl = isPl();
+    if (!list.length) return `<div class="muted">${esc(tr("Brak pasujących komend.", "No matching commands."))}</div>`;
+    return list.slice(0, 25).map((item) => `
+      <div style="padding:7px;border-radius:8px;background:var(--elev);border-left:3px solid ${item.safety === "danger" ? "#ef4444" : (item.safety === "caution" ? "#f59e0b" : "#22c55e")}">
+        <div class="row"><code style="font-weight:700;font-size:0.78rem">${esc(item.cmd)}</code><button type="button" class="btn btn-sm" style="min-height:26px;padding:2px 8px" onclick="mobGsV84CopySnippet(${esc(JSON.stringify(item.snippet))})">📋</button></div>
+        <div style="font-size:0.76rem;font-weight:600;margin-top:2px">${esc(pl ? item.title_pl : item.title_en)}</div>
+        <div class="muted" style="font-size:0.69rem">${esc(pl ? item.desc_pl : item.desc_en)}</div>
+      </div>
+    `).join("");
+  }
+
+  window.mobGsV84SetField = function (key, val) {
+    ms[key] = val;
+  };
+  window.mobGsV84SetRefQ = function (val) {
+    ms.v84RefQ = String(val || "");
+    const el = document.getElementById("mob-gs-v84-ref-list");
+    if (!el) return;
+    const refList = (window.GCODE_STUDIO_OFFLINE || {}).gcode_reference || [];
+    const q = ms.v84RefQ.trim().toLowerCase();
+    el.innerHTML = buildMobV84RefListHtml(refList.filter((item) => !q || `${item.cmd} ${item.title_en} ${item.title_pl} ${item.desc_en} ${item.desc_pl}`.toLowerCase().includes(q)));
+  };
+  window.mobGsV84CalMode = function (mode, s, e, st) {
+    ms.v84CalMode = mode; ms.v84CalStart = s; ms.v84CalEnd = e; ms.v84CalStep = st; ms.v84CalRes = null;
+    renderMobGcodeStudio();
+  };
+  window.mobGsV84RunCalTower = async function () {
+    if (!ms.online) return mobToast(tr("Wymaga połączenia z PC.", "PC connection required."), true);
+    const file = document.getElementById("mob-cal-file")?.files?.[0];
+    const libId = document.getElementById("mob-cal-lib")?.value || "";
+    if (!file && !libId) return mobToast(tr("Wybierz .3mf lub .gcode.", "Choose a .3mf or .gcode file."), true);
+    const fd = new FormData();
+    fd.append("mode", ms.v84CalMode);
+    fd.append("start_val", ms.v84CalStart);
+    fd.append("end_val", ms.v84CalEnd);
+    fd.append("step_val", ms.v84CalStep);
+    if (file) fd.append("file", file); else fd.append("library_model_id", libId);
+    try {
+      ms.v84CalRes = await apiPc("/api/gcode-studio/tools/calibration-tower", { method: "POST", body: fd });
+      mobToast(tr("✅ Wieża kalibracyjna gotowa!", "✅ Calibration tower ready!"));
+      renderMobGcodeStudio();
+    } catch (err) { mobToast(err.message, true); }
+  };
+  window.mobGsV84LoadRtttl = function (r) { ms.v84Rtttl = r; mobGsV84PlayRtttl(); };
+  window.mobGsV84PlayRtttl = function () {
+    try {
+      const parsed = mobParseRtttlOffline(ms.v84Rtttl);
+      ms.v84RtttlGcode = parsed.gcode;
+      renderMobGcodeStudio();
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        let t0 = ctx.currentTime + 0.03;
+        parsed.notes.forEach((n) => {
+          const dur = Math.max(0.02, n.durMs / 1000);
+          if (n.freq > 0) {
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = "triangle"; osc.frequency.value = n.freq;
+            g.gain.setValueAtTime(0.18, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+            osc.connect(g); g.connect(ctx.destination);
+            osc.start(t0); osc.stop(t0 + dur);
+          }
+          t0 += dur + 0.015;
+        });
+      }
+    } catch (err) { mobToast(err.message, true); }
+  };
+  window.mobGsV84CopyRtttl = function () {
+    if (!ms.v84RtttlGcode) mobGsV84PlayRtttl();
+    if (ms.v84RtttlGcode && navigator.clipboard) {
+      navigator.clipboard.writeText(ms.v84RtttlGcode).then(() => mobToast(tr("📋 Skopiowano M1006!", "📋 Copied M1006!"))).catch(() => {});
+    }
+  };
+  window.mobGsV84CopySnippet = function (txt) {
+    if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => mobToast(tr("📋 Skopiowano!", "📋 Copied!"))).catch(() => {});
   };
 })();

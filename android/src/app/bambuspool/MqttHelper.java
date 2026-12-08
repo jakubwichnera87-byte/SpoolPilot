@@ -404,7 +404,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(port == 443 ? host : (host + ":" + port)).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/8.3.95\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.4.0\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");
