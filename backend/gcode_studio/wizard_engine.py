@@ -646,7 +646,7 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
             target_temp=cfg.cool_target_temp,
         )
         changes.extend(hyb_notes)
-    if use_live_mqtt_sweep:
+    elif use_live_mqtt_sweep:
         end_g, cp_notes = _apply_cool_park_center(
             end_g,
             is_raw_gcode=False,

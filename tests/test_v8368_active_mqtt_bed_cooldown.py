@@ -174,7 +174,7 @@ def test_wizard_cool_park_center_overrides_side_park_and_roundtrips(tmp_path: Pa
         base_printer="Bambu Lab A1 mini 0.4 nozzle",
         cool_park_center=True,
         cool_target_temp=41,
-        wait_bed_cool=True,
+        wait_bed_cool=False,
         wait_bed_cool_temp="39",
         present_print=True,
         end_showcase_pose=True,
@@ -192,6 +192,26 @@ def test_wizard_cool_park_center_overrides_side_park_and_roundtrips(tmp_path: Pa
     assert "(Preset) Present print" not in eg
     assert "Showcase Pose" not in eg
     assert "M140 S55" not in eg
+
+    # Hybrid Dual-Mode (BOTH wait_bed_cool + cool_park_center ON): runs timed G-code + emits MQTT top-up & suppresses Showcase Pose!
+    cfg_hyb = WizardConfig(
+        base_printer="Bambu Lab A1 mini 0.4 nozzle",
+        cool_park_center=True,
+        cool_target_temp=41,
+        wait_bed_cool=True,
+        wait_bed_cool_temp="39",
+        present_print=True,
+        end_showcase_pose=True,
+        end_bed_mode="warm_55",
+        auto_eject=False,
+    )
+    eg_hyb = build_wizard_gcodes(cfg_hyb)["machine_end_gcode"]
+    assert "Unified Post-Print Cooling" in eg_hyb
+    assert "; (Preset) Hybrid Dual-Mode Bed Cooling (G-code Cloud-Safe + Live LAN MQTT) TARGET=41" in eg_hyb
+    assert "ZHOVER=" in eg_hyb
+    assert "(Preset) Present print" not in eg_hyb
+    assert "Showcase Pose" not in eg_hyb
+    assert "M140 S55" not in eg_hyb
 
     prof = tmp_path / "Test Cool Center.json"
     prof.write_text(
