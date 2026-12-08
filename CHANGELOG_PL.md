@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.90] - 2026-12-08
+
+### Naprawiono
+- **Poprawne wyświetlanie aktywnej szpuli podczas rozładowania/chłodzenia po druku i druku z uchwytu zewnętrznego (`backend/main.py`, `backend/printer_hub.py`, `android/assets/www/index.html`):**
+  - Naprawiono błąd, w którym `_compute_active_print_filament()` po rozładowaniu filamentu (`M621 S255` → `tray_now = 255` podczas końcowego chłodzenia nad modelem) lub przy nieprzypisanej szpuli zewnętrznej przeskakiwało na `Slot A1` i wyświetlało fałszywy alarm braku filamentu.
+  - Dodano ścisłą kolejność wykrywania: aktywny slot (z blokadą zarówno dla slotów AMS, jak i External), ostatni fizycznie drukujący slot z sesji (`sess.active_trays_seen[-1]`), `ams_mapping` (w tym fallback pojedynczego slotu w `plan_slots_to_trays`) oraz zabezpieczenie koloru z pliku `.3mf` — plus zapamiętywanie `_lastPrintingTrayNow` w aplikacji Android.
+
 ## [8.3.89] - 2026-12-08
 
 ### Naprawiono

@@ -412,6 +412,10 @@ def plan_slots_to_trays(
         for s in parsed_slots:
             idx = max(0, int(s.slot_id) - 1)
             pair = decode_tray_index(ams_mapping[idx]) if idx < len(ams_mapping) else None
+            if pair is None and len(parsed_slots) == 1:
+                uniq_valid = list(dict.fromkeys(p for p in (decode_tray_index(v) for v in ams_mapping) if p is not None))
+                if len(uniq_valid) == 1:
+                    pair = uniq_valid[0]
             if pair is None:
                 plan = {}
                 break

@@ -4,6 +4,13 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.90] - 2026-12-08
+
+### Fixed
+- **Live Active Spool Display During Post-Print Unload/Cooling & External Spool Prints (`backend/main.py`, `backend/printer_hub.py`, `android/assets/www/index.html`):**
+  - Fixed `_compute_active_print_filament()` falling back to `Slot A1` (and triggering false runout shortage alerts) when `tray_now = 255` (filament unloaded during End G-code cooling or mid-swap) or when printing from an unassigned External Spool.
+  - Added strict priority resolution via live `active_slot` (AMS + External locked), `sess.active_trays_seen[-1]`, `ams_mapping` (with single-slot offset fallback in `plan_slots_to_trays`), and `.3mf` color-mismatch guard, plus `_lastPrintingTrayNow` tracking on Android standalone live MQTT.
+
 ## [8.3.89] - 2026-12-08
 
 ### Fixed
