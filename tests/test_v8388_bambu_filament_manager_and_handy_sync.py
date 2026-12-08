@@ -363,3 +363,77 @@ def test_android_filament_manager_pagination_post_put_and_delete_behavioral():
     assert out["del1"]["ok"] is True
     assert out["del2"]["ok"] is True
     assert out["hasZeroFallback"] is True
+
+
+def test_v8389_offline_pc_persistence_backpatch_and_wifi_lan_cloud_fallback():
+    """Verify v8.3.89 offline-PC fixes:
+    1) POST to Bambu Cloud back-patches `cloud_spool_id` into queued `spool_create` in `store.pending_ops` & calls `persist(true)`.
+    2) `queueOrPushOp` persists immediately (`persist(true)`) for ALL offline ops & `MainActivity.onPause()` flushes persist.
+    3) Delete/Finish/Quick-Deduct call Bambu Cloud with `{ force: true }` AFTER confirming PC is unreachable (even on stale `wifi_lan`).
+    """
+    html = ANDROID_HTML.read_text(encoding="utf-8")
+    java = (ROOT / "android" / "src" / "app" / "bambuspool" / "MainActivity.java").read_text(encoding="utf-8")
+
+    # Static guards
+    assert "persist(isSpoolDel);" not in html
+    assert "deleteSpoolInBambuCloud(deletedCloudId, sp, { force: true })" in html
+    assert "deleteSpoolInBambuCloud(deletedCloudId, targetSp, { force: true })" in html
+    assert "deleteSpoolInBambuCloud(cloudId, targetSp, { force: true })" in html
+    assert "pushSpoolWeightToBambuCloud(sp, { force: true })" in html
+    assert "if(typeof flushPersistNow==='function')flushPersistNow();" in java
+
+    # Behavioral Node.js check: back-patch cloud_spool_id into queued spool_create + immediate persist(true)
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not on PATH")
+
+    start_idx = html.index("function parseHexRgb6(")
+    end_idx = html.index("function normMobAmsType(", start_idx)
+    block = html[start_idx:end_idx]
+
+    harness = f"""
+    let __cloudFilamentsCache = {{ ts: 0, host: "", hits: null, inflight: null }};
+    let lastActiveConnMode = "wifi_lan"; // Simulate stale wifi_lan right after PC shutdown!
+    const persistCalls = [];
+    const persist = (imm) => {{ persistCalls.push(Boolean(imm)); }};
+    const newSp = {{ id: -50, client_uuid: "cu-offline-50", brand: "Sunlu", material: "PLA", subtype: "", color_name: "Red", hex: "#FF0000", label_weight: 1000, weight_used: 0, remaining_g: 1000 }};
+    const store = {{
+      cloud: {{ token: "mob_tok", region: "global" }},
+      spools: [newSp],
+      archived_spools: [],
+      deleted_cloud_spool_ids: [],
+      pending_ops: [
+        {{ op_id: "op1", kind: "spool_create", spool_id: -50, client_temp_id: -50, client_uuid: "cu-offline-50", spool_data: {{ brand: "Sunlu", client_uuid: "cu-offline-50" }}, _payload: {{ brand: "Sunlu", client_uuid: "cu-offline-50" }} }}
+      ]
+    }};
+    const _nextMobTempId = () => -99;
+    const makeMobOpId = () => "op_x";
+    async function httpAsync(method, url, body, token) {{
+      if (method === "GET") return {{ ok: true, status: 200, body: JSON.stringify({{ hits: [] }}) }};
+      if (method === "POST") return {{ ok: true, status: 200, body: JSON.stringify({{ id: 9876 }}) }};
+      if (method === "DELETE") return {{ ok: true, status: 200, body: "{{}}" }};
+      return {{ ok: true, status: 200, body: "{{}}" }};
+    }}
+    {block}
+    (async () => {{
+      const pRes = await pushSpoolWeightToBambuCloud(newSp, {{ force: true }});
+      const dRes = await deleteSpoolInBambuCloud(9876, newSp, {{ force: true }});
+      console.log(JSON.stringify({{
+        pRes,
+        dRes,
+        opCid: store.pending_ops[0].cloud_spool_id,
+        opDataCid: store.pending_ops[0].spool_data.cloud_spool_id,
+        opPayloadCid: store.pending_ops[0]._payload.cloud_spool_id,
+        immediatePersisted: persistCalls.includes(true)
+      }}));
+    }})();
+    """
+    proc = subprocess.run([node, "-e", harness], capture_output=True, text=True, check=True)
+    out = json.loads(proc.stdout.strip())
+    assert out["pRes"]["created"] is True
+    assert out["dRes"]["ok"] is True, f"force: true must bypass stale wifi_lan: {out}"
+    assert out["opCid"] == 9876
+    assert out["opDataCid"] == 9876
+    assert out["opPayloadCid"] == 9876
+    assert out["immediatePersisted"] is True
+

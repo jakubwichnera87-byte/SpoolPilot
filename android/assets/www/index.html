@@ -397,7 +397,7 @@
       display: none !important;
     }
     /* ==========================================================================
-       v8.3.88 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       v8.3.89 Android Clarity, Simplicity & Readability Overhaul (100% Features)
        ========================================================================== */
     :root {
       --bg: #090e15;
@@ -2429,7 +2429,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.88",
+      getAppVersion: () => "8.3.89",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3167,7 +3167,20 @@
             const directId = Number(parsed?.id || parsed?.data?.id || 0);
             if (directId > 0) {
               sp.cloud_spool_id = directId;
-              persist();
+              // Back-patch any queued offline spool_create op so PC wakeup links the exact cloud_spool_id!
+              if (Array.isArray(store.pending_ops)) {
+                store.pending_ops.forEach(op => {
+                  if (!op || op.kind !== "spool_create") return;
+                  const sameUuid = sp.client_uuid && (op.client_uuid === sp.client_uuid || op.spool_data?.client_uuid === sp.client_uuid);
+                  const sameId = sp.id != null && Number(op.spool_id ?? op.client_temp_id) === Number(sp.id);
+                  if (sameUuid || sameId) {
+                    op.cloud_spool_id = directId;
+                    if (op.spool_data && typeof op.spool_data === "object") op.spool_data.cloud_spool_id = directId;
+                    if (op._payload && typeof op._payload === "object") op._payload.cloud_spool_id = directId;
+                  }
+                });
+              }
+              persist(true);
               return { ok: true, created: true, id: directId, netWeight: netW };
             }
           } catch (_) {}
@@ -4462,7 +4475,7 @@
       if (!method || !path) {
         if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
         store.pending_ops.push({ ...opWithId, _method: method || null, _path: path || null, _payload: payload, _ts: Date.now() });
-        persist(isSpoolDel);
+        persist(true);
         flushPendingOpsToPc(true).catch(() => {});
         return { ok: false, queued: true };
       }
@@ -4473,7 +4486,7 @@
         if (!r || !r.ok) {
           if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
           store.pending_ops.push({ ...opWithId, _method: method, _path: path, _payload: payload, _ts: Date.now() });
-          persist(isSpoolDel);
+          persist(true);
           return { ok: false, queued: true };
         }
         return r;
@@ -8914,20 +8927,24 @@
       if (deletedCloudId) {
         if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
         if (!store.deleted_cloud_spool_ids.includes(deletedCloudId)) store.deleted_cloud_spool_ids.push(deletedCloudId);
-        deleteSpoolInBambuCloud(deletedCloudId, sp);
       }
       arch.splice(idx, 1);
       persist(true);
       if (!skipConfirm) vibrateIfEnabled();
       renderSpoolsInventory();
       renderMobMyShopping();
+      let pcDeletedArch = false;
       if (idNum > 0) {
-        await queueOrPushOp(
+        const delRes = await queueOrPushOp(
           { kind: "spool_delete", spool_id: idNum, permanent: true, cloud_spool_id: deletedCloudId },
           "DELETE",
           `/api/spools/${encodeURIComponent(idNum)}?permanent=true`,
           null
         );
+        pcDeletedArch = Boolean(delRes && delRes.ok);
+      }
+      if (deletedCloudId && !pcDeletedArch) {
+        deleteSpoolInBambuCloud(deletedCloudId, sp, { force: true });
       }
       if (!skipConfirm) {
         showMobToast(pl ? `🗑️ Trwale usunięto szpulę #${idNum} z archiwum.` : `🗑️ Permanently deleted spool #${idNum} from archive.`);
@@ -11027,7 +11044,7 @@
               if (idx >= 0) pushSpoolWeightToBambuCloud(store.spools[idx], { force: true });
             }
           }
-          persist();
+          persist(true);
         } else {
           const localId = _nextMobTempId();
           const clientUuid = makeMobOpId();
@@ -11057,7 +11074,7 @@
             pushSpoolWeightToBambuCloud(newSpool, { force: true });
           }
           store.spools.push(newSpool);
-          persist();
+          persist(true);
         }
         vibrateIfEnabled();
         closeSpoolEditorModal();
@@ -11096,7 +11113,6 @@
       if (deletedCloudId) {
         if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
         if (!store.deleted_cloud_spool_ids.includes(deletedCloudId)) store.deleted_cloud_spool_ids.push(deletedCloudId);
-        deleteSpoolInBambuCloud(deletedCloudId, targetSp);
       }
       store.spools = (store.spools || []).filter(s => String(s.id) !== String(editId));
       if (targetSp && Number.isFinite(editNum) && editNum > 0) {
@@ -11141,9 +11157,12 @@
           }
         }
         persist(true);
+        if (deletedCloudId) deleteSpoolInBambuCloud(deletedCloudId, targetSp, { force: true });
       } else {
         persist(true);
-        queueOrPushOp({ kind: "spool_delete", spool_id: editNum, cloud_spool_id: deletedCloudId }, "DELETE", `/api/spools/${encodeURIComponent(editId)}`, null);
+        queueOrPushOp({ kind: "spool_delete", spool_id: editNum, cloud_spool_id: deletedCloudId }, "DELETE", `/api/spools/${encodeURIComponent(editId)}`, null)
+          .then(r => { if (deletedCloudId && (!r || !r.ok)) deleteSpoolInBambuCloud(deletedCloudId, targetSp, { force: true }); })
+          .catch(() => { if (deletedCloudId) deleteSpoolInBambuCloud(deletedCloudId, targetSp, { force: true }); });
       }
       vibrateIfEnabled();
       closeSpoolEditorModal();
@@ -11298,7 +11317,6 @@
       if (cloudId) {
         if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
         if (!store.deleted_cloud_spool_ids.includes(cloudId)) store.deleted_cloud_spool_ids.push(cloudId);
-        deleteSpoolInBambuCloud(cloudId, targetSp);
       }
 
       const archivedCopy = {
@@ -11389,18 +11407,21 @@
         }
       }
       // Offline / standalone local EMA self-calibration (reconciled authoritatively when PC reconnects)
-      if (!pcResponded && store.settings?.auto_calibrate_waste_factor !== false) {
-        const localWc = computeSelfCalibratedWastePctMob(
-          store.settings?.waste_multiplier_pct ?? 2.0,
-          expectedRawRemG,
-          0.0,
-          sinceWeighG
-        );
-        if (localWc.updated) {
-          applyWasteCalibrationToStore(localWc);
-          calMsg = pl
-            ? ` • 🧠 Straty: ${localWc.old_waste_pct}% → ${localWc.new_waste_pct}%`
-            : ` • 🧠 Loss: ${localWc.old_waste_pct}% → ${localWc.new_waste_pct}%`;
+      if (!pcResponded) {
+        if (cloudId) deleteSpoolInBambuCloud(cloudId, targetSp, { force: true });
+        if (store.settings?.auto_calibrate_waste_factor !== false) {
+          const localWc = computeSelfCalibratedWastePctMob(
+            store.settings?.waste_multiplier_pct ?? 2.0,
+            expectedRawRemG,
+            0.0,
+            sinceWeighG
+          );
+          if (localWc.updated) {
+            applyWasteCalibrationToStore(localWc);
+            calMsg = pl
+              ? ` • 🧠 Straty: ${localWc.old_waste_pct}% → ${localWc.new_waste_pct}%`
+              : ` • 🧠 Loss: ${localWc.old_waste_pct}% → ${localWc.new_waste_pct}%`;
+          }
         }
       }
       const shellMsg = !targetSp.is_refill ? (pl ? " • +1 pusta szpula" : " • +1 empty spool") : "";
@@ -11731,7 +11752,7 @@
       sp.remaining_grams = sp.remaining_g;
       sp.grams_used_since_last_weigh = 0;
       sp.last_weighed_at = new Date().toISOString();
-      persist();
+      persist(true);
       const weighRes = await queueOrPushOp(
         { kind: "weigh", spool_id: sp.id, measured_gross_g: gross, core_weight_g: tare },
         "POST",
@@ -12973,6 +12994,7 @@
         p.grams_deducted = true;
         const planSum = p.slot_breakdown.reduce((acc, b) => acc + Number(b?.planned_grams ?? b?.grams ?? 0), 0);
         let totalCost = 0;
+        const touchedQuickSpools = [];
         p.slot_breakdown = p.slot_breakdown.map(b => {
           const bPlan = Number(b?.planned_grams ?? b?.grams ?? 0);
           const ratio = planSum > 0 ? (bPlan / planSum) : (1 / p.slot_breakdown.length);
@@ -12987,11 +13009,12 @@
             const lw = Math.max(50, Number(sp.label_weight || 1000));
             sp.remaining_g = Number(Math.max(0, lw - sp.weight_used).toFixed(1));
             sp.remaining_grams = sp.remaining_g;
-            pushSpoolWeightToBambuCloud(sp);
+            touchedQuickSpools.push(sp);
           }
           return { ...b, grams: gPart, cost_pln: cPart };
         });
         if (totalCost > 0) p.cost_pln = totalCost;
+        p._touchedQuickSpools = touchedQuickSpools;
       } else {
         const firstSlotSpId = Array.isArray(p.slot_breakdown) && p.slot_breakdown[0]?.spool_id ? Number(p.slot_breakdown[0].spool_id) : null;
         if (firstSlotSpId) targetSpool = (store.spools || []).find(s => Number(s.id) === firstSlotSpId);
@@ -13020,12 +13043,14 @@
           if (Array.isArray(p.slot_breakdown) && p.slot_breakdown[0]) {
             p.slot_breakdown[0] = { ...p.slot_breakdown[0], grams: targetG, cost_pln: p.cost_pln };
           }
-          pushSpoolWeightToBambuCloud(targetSpool);
+          p._touchedQuickSpools = [targetSpool];
         }
       }
+      const cloudSpoolsToPush = Array.isArray(p._touchedQuickSpools) ? p._touchedQuickSpools : [];
+      delete p._touchedQuickSpools;
       p.total_cost_pln = Number((Number(p.cost_pln || 0) + Number(p.energy_cost_pln || 0)).toFixed(2));
       store.waste_summary = null;
-      persist();
+      persist(true);
       __dirtyTabs.spools = true;
       __dirtyTabs.live = true;
       renderPrintsHistoryList();
@@ -13049,7 +13074,13 @@
         hasRealId ? "POST" : null,
         hasRealId ? `/api/prints/${encodeURIComponent(p.id)}/quick-deduct` : null,
         hasRealId ? deductPayload : null
-      );
+      ).then(r => {
+        if (!r || !r.ok) {
+          cloudSpoolsToPush.forEach(sp => { pushSpoolWeightToBambuCloud(sp, { force: true }); });
+        }
+      }).catch(() => {
+        cloudSpoolsToPush.forEach(sp => { pushSpoolWeightToBambuCloud(sp, { force: true }); });
+      });
     }
 
     function renderPrintsHistoryList() {
@@ -19695,7 +19726,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.88";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.89";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

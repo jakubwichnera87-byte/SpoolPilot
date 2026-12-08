@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.89] - 2026-12-08
+
+### Naprawiono
+- **Niezawodny zapis offline na Androidzie przy wyłączonym PC i synchronizacja z Bambu Handy (`android/assets/www/index.html`, `android/src/app/bambuspool/MainActivity.java`):**
+  - Wymuszono natychmiastowy zapis na dysk `persist(true)` dla każdej operacji kolejkowanej offline (`queueOrPushOp`, zapis szpuli, ważenie, szybkie odjęcie) oraz dodano wywołanie `flushPersistNow()` w `MainActivity.onPause()`, dzięki czemu natychmiastowe ubicie aplikacji nie traci ostatniej zmiany.
+  - Przeniesiono wywołania `deleteSpoolInBambuCloud(..., { force: true })` i `pushSpoolWeightToBambuCloud(..., { force: true })` za potwierdzenie niedostępności PC w `queueOrPushOp`, dzięki czemu nieaktualny stan `"wifi_lan"` tuż po wyłączeniu PC nie pomija już zapisu w Bambu Handy.
+  - Dodano automatyczne dopisywanie `cloud_spool_id` zwróconego przez `POST` do oczekującego wpisu `spool_create` w `store.pending_ops`, eliminując wyścigi ID po ponownym włączeniu PC.
+
 ## [8.3.88] - 2026-12-07
 
 ### Naprawiono

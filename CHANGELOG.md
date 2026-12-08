@@ -4,6 +4,14 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.89] - 2026-12-08
+
+### Fixed
+- **Bulletproof Offline-PC Android Persistence & Bambu Handy Sync (`android/assets/www/index.html`, `android/src/app/bambuspool/MainActivity.java`):**
+  - Enforced immediate `persist(true)` on every offline queued operation (`queueOrPushOp`, spool save, weigh-in, quick-deduct) and added `flushPersistNow()` inside `MainActivity.onPause()` so swipe-killing the app immediately after an offline edit never drops queued changes.
+  - Triggered Bambu Cloud `deleteSpoolInBambuCloud(..., { force: true })` and `pushSpoolWeightToBambuCloud(..., { force: true })` **after** `queueOrPushOp` confirms the PC is unreachable so a stale `wifi_lan` state right after turning off the PC never skips Bambu Handy sync.
+  - Back-patched returned `cloud_spool_id` from Bambu Cloud `POST` directly into pending offline `spool_create` operations in `store.pending_ops` for deterministic PC wakeup reconciliation.
+
 ## [8.3.88] - 2026-12-07
 
 ### Fixed

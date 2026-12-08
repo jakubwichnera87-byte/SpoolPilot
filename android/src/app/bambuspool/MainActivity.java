@@ -475,6 +475,11 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     @Override
     protected void onPause() {
         disableNfcReader();
+        if (webView != null) {
+            try {
+                webView.evaluateJavascript("if(typeof flushPersistNow==='function')flushPersistNow();", null);
+            } catch (Exception ignored) {}
+        }
         super.onPause();
     }
 
@@ -1658,7 +1663,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.88";
+            return "8.3.89";
         }
 
         @JavascriptInterface
