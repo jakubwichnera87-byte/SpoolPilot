@@ -212,7 +212,7 @@ def open_in_slicer(
     paths: list[Path] = []
     for raw_p in raw_inputs:
         s_raw = str(raw_p).strip()
-        if any(ch in s_raw for ch in ("\x00", "\r", "\n")) or s_raw.startswith("-"):
+        if any(ch in s_raw for ch in ("\x00", "\r", "\n")) or s_raw.startswith("-") or s_raw.startswith(("\\\\", "//")):
             return {
                 "ok": False,
                 "slicer_id": chosen,
@@ -227,8 +227,17 @@ def open_in_slicer(
                 "slicer_name": slicer_name,
                 "error": f"CLI flag-like filename rejected: {cand.name}",
             }
-        rp = cand.resolve()
-        if not rp.name.startswith("-") and rp.is_file() and rp.suffix.lower() in STUDIO_OPEN_EXTS:
+        try:
+            rp = cand.resolve()
+            is_valid_file = not rp.name.startswith("-") and rp.is_file() and rp.suffix.lower() in STUDIO_OPEN_EXTS
+        except OSError as exc:
+            return {
+                "ok": False,
+                "slicer_id": chosen,
+                "slicer_name": slicer_name,
+                "error": f"Invalid or inaccessible model path: {exc}",
+            }
+        if is_valid_file:
             paths.append(rp)
 
     if raw_inputs and not paths:
@@ -586,7 +595,11 @@ def export_spools_to_orcaslicer(
     unchanged_count = 0
     removed_orphans = 0
     for f_dir, eff_uid in target_entries:
-        f_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            f_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.debug("OrcaSlicer preset directory not writable (%s): %s", f_dir, exc)
+            continue
         prepared: list[tuple[str, str, dict[str, Any]]] = []
         canonical_stems: set[str] = set()
         for sp in active_spools:
@@ -762,7 +775,10 @@ def export_spools_to_prusaslicer(
 
     cfg_dir = base_appdata / "PrusaSlicer"
     fil_dir = cfg_dir / "filament"
-    fil_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        fil_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return {"ok": False, "slicer": "prusaslicer", "written": 0, "error": f"Cannot create PrusaSlicer folder: {exc}"}
     try:
         (fil_dir / "SpoolPilot_Config_Bundle.ini").unlink(missing_ok=True)
     except OSError:

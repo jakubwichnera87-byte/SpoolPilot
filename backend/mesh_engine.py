@@ -92,13 +92,16 @@ evaluate_bed_fit = evaluate_a1_mini_fit
 
 
 def estimate_print_from_volume(volume_cm3: float, area_cm2: float, material: str = "PLA") -> tuple[float, int]:
-    if volume_cm3 <= 0.001:
+    if not math.isfinite(volume_cm3) or volume_cm3 <= 0.001:
         return 0.0, 0
+    safe_area = area_cm2 if (math.isfinite(area_cm2) and area_cm2 > 0.0) else 0.0
     dens = MATERIAL_DENSITY_G_CM3.get(material.upper().strip().partition(" ")[0], 1.24)
     # Typical FDM shell (~0.85 mm average wall/top/bottom) + 16% sparse infill + ~6% purge/skirt
-    shell_cm3 = min(volume_cm3, max(0.0, area_cm2 * 0.085))
+    shell_cm3 = min(volume_cm3, max(0.0, safe_area * 0.085))
     interior_cm3 = max(0.0, volume_cm3 - shell_cm3) * 0.16
     extruded_cm3 = (shell_cm3 + interior_cm3) * 1.06
+    if not math.isfinite(extruded_cm3) or extruded_cm3 > 1e9:
+        return 0.0, 0
     grams = round(max(0.5, extruded_cm3 * dens), 1)
     # Effective A1 Mini volumetric throughput including start bed-leveling (~390s) + travels (~9.5 mm3/s)
     seconds = int(390 + (extruded_cm3 * 1000.0) / 9.5)
@@ -158,24 +161,30 @@ def _read_stl_triangles(path: Path) -> list[tuple[tuple[float, float, float], tu
 
 
 def _read_obj_triangles(path: Path) -> list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]]:
-    verts: list[tuple[float, float, float]] = []
+    verts: list[tuple[float, float, float] | None] = []
     tris: list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]] = []
     with path.open("r", encoding="utf-8", errors="ignore") as f:
         for line in f:
             s = line.strip()
-            if s.startswith("v "):
-                parts = s.split()
+            if not s or s.startswith("#"):
+                continue
+            parts = s.split()
+            tag = parts[0]
+            if tag == "v":
                 if len(parts) >= 4:
                     try:
                         vx, vy, vz = float(parts[1]), float(parts[2]), float(parts[3])
                         if math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vz):
                             verts.append((vx, vy, vz))
+                        else:
+                            verts.append(None)
                     except ValueError:
-                        continue
-            elif s.startswith("f "):
-                parts = s.split()[1:]
+                        verts.append(None)
+                else:
+                    verts.append(None)
+            elif tag == "f":
                 idxs = []
-                for p in parts:
+                for p in parts[1:]:
                     tok = p.split("/")[0].strip()
                     if not tok:
                         continue
@@ -187,7 +196,9 @@ def _read_obj_triangles(path: Path) -> list[tuple[tuple[float, float, float], tu
                 for k in range(1, len(idxs) - 1):
                     i0, i1, i2 = idxs[0], idxs[k], idxs[k + 1]
                     if 0 <= i0 < len(verts) and 0 <= i1 < len(verts) and 0 <= i2 < len(verts):
-                        tris.append((verts[i0], verts[i1], verts[i2]))
+                        v0, v1, v2 = verts[i0], verts[i1], verts[i2]
+                        if v0 is not None and v1 is not None and v2 is not None:
+                            tris.append((v0, v1, v2))
     return tris
 
 
@@ -210,6 +221,58 @@ def _read_zip_member_capped(zf: zipfile.ZipFile, name: str, max_bytes: int) -> b
         return None
 
 
+_3MF_UNIT_MM: dict[str, float] = {
+    "micron": 0.001,
+    "millimeter": 1.0,
+    "centimeter": 10.0,
+    "inch": 25.4,
+    "foot": 304.8,
+    "meter": 1000.0,
+}
+
+_IDENTITY_3MF_MAT: tuple[float, ...] = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+
+
+def _parse_3mf_transform(raw: str | None) -> tuple[float, ...]:
+    if not raw:
+        return _IDENTITY_3MF_MAT
+    parts = raw.strip().split()
+    if len(parts) != 12:
+        return _IDENTITY_3MF_MAT
+    try:
+        vals = tuple(float(x) for x in parts)
+    except ValueError:
+        return _IDENTITY_3MF_MAT
+    return vals if all(math.isfinite(v) for v in vals) else _IDENTITY_3MF_MAT
+
+
+def _mul_3mf_mat(a: tuple[float, ...], b: tuple[float, ...]) -> tuple[float, ...]:
+    """Row-vector affine matrix composition (v * a) * b per 3MF Core Spec."""
+    return (
+        a[0] * b[0] + a[1] * b[3] + a[2] * b[6],
+        a[0] * b[1] + a[1] * b[4] + a[2] * b[7],
+        a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
+        a[3] * b[0] + a[4] * b[3] + a[5] * b[6],
+        a[3] * b[1] + a[4] * b[4] + a[5] * b[7],
+        a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
+        a[6] * b[0] + a[7] * b[3] + a[8] * b[6],
+        a[6] * b[1] + a[7] * b[4] + a[8] * b[7],
+        a[6] * b[2] + a[7] * b[5] + a[8] * b[8],
+        a[9] * b[0] + a[10] * b[3] + a[11] * b[6] + b[9],
+        a[9] * b[1] + a[10] * b[4] + a[11] * b[7] + b[10],
+        a[9] * b[2] + a[10] * b[5] + a[11] * b[8] + b[11],
+    )
+
+
+def _apply_3mf_mat(p: tuple[float, float, float], m: tuple[float, ...], scale: float) -> tuple[float, float, float] | None:
+    x = (p[0] * m[0] + p[1] * m[3] + p[2] * m[6] + m[9]) * scale
+    y = (p[0] * m[1] + p[1] * m[4] + p[2] * m[7] + m[10]) * scale
+    z = (p[0] * m[2] + p[1] * m[5] + p[2] * m[8] + m[11]) * scale
+    if math.isfinite(x) and math.isfinite(y) and math.isfinite(z):
+        return (x, y, z)
+    return None
+
+
 def _read_3mf_triangles(path: Path) -> list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]]:
     tris: list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]] = []
     try:
@@ -217,7 +280,14 @@ def _read_3mf_triangles(path: Path) -> list[tuple[tuple[float, float, float], tu
             model_files = [n for n in zf.namelist() if n.lower().endswith(".model")]
             cum_bytes = 0
             max_cum_bytes = 128 * 1024 * 1024
-            for mf in model_files[:8]:
+
+            def _norm_model_path(p_str: str) -> str:
+                return p_str.strip().lstrip("/").replace("\\", "/").lower()
+
+            parsed_models: dict[str, tuple[float, dict[str, list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]]], dict[str, list[tuple[str | None, str, tuple[float, ...]]]], list[tuple[str, tuple[float, ...]]]]] = {}
+            ordered_keys: list[str] = []
+
+            for mf in model_files[:128]:
                 budget = min(64 * 1024 * 1024, max_cum_bytes - cum_bytes)
                 if budget <= 0:
                     break
@@ -225,33 +295,112 @@ def _read_3mf_triangles(path: Path) -> list[tuple[tuple[float, float, float], tu
                 if not xml_bytes:
                     continue
                 cum_bytes += len(xml_bytes)
-                root = ET.fromstring(xml_bytes)
-                for mesh in root.iter():
-                    if not mesh.tag.endswith("mesh"):
-                        continue
-                    v_list: list[tuple[float, float, float] | None] = []
-                    for child in mesh:
-                        if child.tag.endswith("vertices"):
-                            for v in child:
-                                if v.tag.endswith("vertex"):
-                                    vx = float(v.attrib.get("x", 0))
-                                    vy = float(v.attrib.get("y", 0))
-                                    vz = float(v.attrib.get("z", 0))
-                                    if math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vz):
-                                        v_list.append((vx, vy, vz))
-                                    else:
-                                        v_list.append(None)
-                        elif child.tag.endswith("triangles") and v_list:
-                            n_v = len(v_list)
-                            for t in child:
-                                if t.tag.endswith("triangle"):
-                                    i1 = int(t.attrib.get("v1", 0))
-                                    i2 = int(t.attrib.get("v2", 0))
-                                    i3 = int(t.attrib.get("v3", 0))
-                                    if 0 <= i1 < n_v and 0 <= i2 < n_v and 0 <= i3 < n_v:
-                                        p1, p2, p3 = v_list[i1], v_list[i2], v_list[i3]
-                                        if p1 is not None and p2 is not None and p3 is not None:
-                                            tris.append((p1, p2, p3))
+                try:
+                    root = ET.fromstring(xml_bytes)
+                except Exception:
+                    continue
+                unit_name = str(root.attrib.get("unit") or "millimeter").strip().lower()
+                unit_scale = _3MF_UNIT_MM.get(unit_name, 1.0)
+                obj_meshes: dict[str, list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]]] = {}
+                obj_comps: dict[str, list[tuple[str | None, str, tuple[float, ...]]]] = {}
+                build_items: list[tuple[str, tuple[float, ...]]] = []
+
+                for elem in root.iter():
+                    if elem.tag.endswith("object"):
+                        oid = str(elem.attrib.get("id") or "")
+                        for child in elem:
+                            if child.tag.endswith("mesh"):
+                                v_list: list[tuple[float, float, float] | None] = []
+                                m_tris: list[tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]] = []
+                                for mchild in child:
+                                    if mchild.tag.endswith("vertices"):
+                                        for v in mchild:
+                                            if v.tag.endswith("vertex"):
+                                                try:
+                                                    vx = float(v.attrib.get("x", 0))
+                                                    vy = float(v.attrib.get("y", 0))
+                                                    vz = float(v.attrib.get("z", 0))
+                                                    if math.isfinite(vx) and math.isfinite(vy) and math.isfinite(vz):
+                                                        v_list.append((vx, vy, vz))
+                                                    else:
+                                                        v_list.append(None)
+                                                except (TypeError, ValueError):
+                                                    v_list.append(None)
+                                    elif mchild.tag.endswith("triangles") and v_list:
+                                        n_v = len(v_list)
+                                        for t in mchild:
+                                            if t.tag.endswith("triangle"):
+                                                try:
+                                                    i1 = int(t.attrib.get("v1", 0))
+                                                    i2 = int(t.attrib.get("v2", 0))
+                                                    i3 = int(t.attrib.get("v3", 0))
+                                                except (TypeError, ValueError):
+                                                    continue
+                                                if 0 <= i1 < n_v and 0 <= i2 < n_v and 0 <= i3 < n_v:
+                                                    p1, p2, p3 = v_list[i1], v_list[i2], v_list[i3]
+                                                    if p1 is not None and p2 is not None and p3 is not None:
+                                                        m_tris.append((p1, p2, p3))
+                                if m_tris:
+                                    obj_meshes.setdefault(oid, []).extend(m_tris)
+                            elif child.tag.endswith("components"):
+                                for comp in child:
+                                    if comp.tag.endswith("component"):
+                                        cid = str(comp.attrib.get("objectid") or "")
+                                        cpath = None
+                                        for ak, av in comp.attrib.items():
+                                            if ak == "path" or ak.endswith("}path"):
+                                                cpath = _norm_model_path(av)
+                                                break
+                                        cmat = _parse_3mf_transform(comp.attrib.get("transform"))
+                                        if cid:
+                                            obj_comps.setdefault(oid, []).append((cpath, cid, cmat))
+                    elif elem.tag.endswith("build"):
+                        for item in elem:
+                            if item.tag.endswith("item"):
+                                iid = str(item.attrib.get("objectid") or "")
+                                imat = _parse_3mf_transform(item.attrib.get("transform"))
+                                if iid:
+                                    build_items.append((iid, imat))
+
+                mkey = _norm_model_path(mf)
+                parsed_models[mkey] = (unit_scale, obj_meshes, obj_comps, build_items)
+                ordered_keys.append(mkey)
+
+            def _emit_object(mkey: str, oid: str, mat: tuple[float, ...], scale: float, depth: int = 0) -> None:
+                if depth > 12 or mkey not in parsed_models:
+                    return
+                _, meshes_map, comps_map, _ = parsed_models[mkey]
+                for p1, p2, p3 in meshes_map.get(oid, ()):
+                    q1 = _apply_3mf_mat(p1, mat, scale)
+                    q2 = _apply_3mf_mat(p2, mat, scale)
+                    q3 = _apply_3mf_mat(p3, mat, scale)
+                    if q1 is not None and q2 is not None and q3 is not None:
+                        tris.append((q1, q2, q3))
+                for cpath, cid, cmat in comps_map.get(oid, ()):
+                    target_mkey = cpath if (cpath and cpath in parsed_models) else mkey
+                    _emit_object(target_mkey, cid, _mul_3mf_mat(cmat, mat), scale, depth + 1)
+
+            used_build = False
+            for mkey in ordered_keys:
+                unit_scale, _, _, build_items = parsed_models[mkey]
+                if build_items:
+                    used_build = True
+                    for iid, imat in build_items:
+                        _emit_object(mkey, iid, imat, unit_scale, 0)
+
+            if not used_build or not tris:
+                for mkey in ordered_keys:
+                    unit_scale, meshes_map, _, _ = parsed_models[mkey]
+                    for m_tris in meshes_map.values():
+                        if unit_scale == 1.0:
+                            tris.extend(m_tris)
+                        else:
+                            for p1, p2, p3 in m_tris:
+                                q1 = _apply_3mf_mat(p1, _IDENTITY_3MF_MAT, unit_scale)
+                                q2 = _apply_3mf_mat(p2, _IDENTITY_3MF_MAT, unit_scale)
+                                q3 = _apply_3mf_mat(p3, _IDENTITY_3MF_MAT, unit_scale)
+                                if q1 is not None and q2 is not None and q3 is not None:
+                                    tris.append((q1, q2, q3))
     except Exception as exc:
         logger.debug("3MF mesh parse fallback for %s: %s", path.name, exc)
     return tris
@@ -336,11 +485,14 @@ def compute_mesh_stats(
         cz = ux * vy - uy * vx
         area2 += math.sqrt(cx * cx + cy * cy + cz * cz)
 
-    dx = round(max(0.0, max_x - min_x), 1)
-    dy = round(max(0.0, max_y - min_y), 1)
-    dz = round(max(0.0, max_z - min_z), 1)
-    vol_cm3 = round(abs(vol6) / 6000.0, 2)
-    area_cm2 = round(area2 / 200.0, 2)
+    dx_raw = max_x - min_x
+    dy_raw = max_y - min_y
+    dz_raw = max_z - min_z
+    dx = round(max(0.0, dx_raw), 1) if math.isfinite(dx_raw) else 0.0
+    dy = round(max(0.0, dy_raw), 1) if math.isfinite(dy_raw) else 0.0
+    dz = round(max(0.0, dz_raw), 1) if math.isfinite(dz_raw) else 0.0
+    vol_cm3 = round(abs(vol6) / 6000.0, 2) if math.isfinite(vol6) else 0.0
+    area_cm2 = round(area2 / 200.0, 2) if math.isfinite(area2) else 0.0
 
     est_g, est_s = estimate_print_from_volume(vol_cm3, area_cm2, material)
     if is_sliced and sliced_grams > 0:
@@ -379,6 +531,8 @@ def render_isometric_mesh_thumbnail(path: Path, out_png: Path, accent_rgb: tuple
     cy = (min(ys) + max(ys)) * 0.5
     cz = (min(zs) + max(zs)) * 0.5
     span = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs), 1.0)
+    if not (math.isfinite(cx) and math.isfinite(cy) and math.isfinite(cz) and math.isfinite(span) and span > 0.0):
+        return False
 
     size = 320
     img = Image.new("RGB", (size, size), (15, 22, 32))
@@ -420,15 +574,21 @@ def render_isometric_mesh_thumbnail(path: Path, out_png: Path, accent_rgb: tuple
         nx = uy * vz - uz * vy
         ny = uz * vx - ux * vz
         nz = ux * vy - uy * vx
-        nlen = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
-        dot = abs((nx * lx + ny * ly + nz * lz) / nlen)
-        shade = 0.34 + 0.66 * dot
+        nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if not math.isfinite(nlen) or nlen <= 0.0:
+            dot = 0.5
+        else:
+            raw_dot = abs((nx * lx + ny * ly + nz * lz) / nlen)
+            dot = raw_dot if math.isfinite(raw_dot) else 0.5
+        shade = max(0.0, min(1.0, 0.34 + 0.66 * dot))
         col = (
-            min(255, int(accent_rgb[0] * shade + 18)),
-            min(255, int(accent_rgb[1] * shade + 22)),
-            min(255, int(accent_rgb[2] * shade + 26)),
+            min(255, max(0, int(accent_rgb[0] * shade + 18))),
+            min(255, max(0, int(accent_rgb[1] * shade + 22))),
+            min(255, max(0, int(accent_rgb[2] * shade + 26))),
         )
         avg_depth = (p0[2] + p1[2] + p2[2]) / 3.0
+        if not (math.isfinite(avg_depth) and all(math.isfinite(c) for pt in (p0, p1, p2) for c in pt[:2])):
+            continue
         faces.append((avg_depth, [(p0[0], p0[1]), (p1[0], p1[1]), (p2[0], p2[1])], col))
 
     faces.sort(key=lambda x: x[0], reverse=True)
@@ -630,7 +790,13 @@ def build_smart_studio_3mf(
         raw_cost = sp.get("effective_cost_per_kg")
         if raw_cost is None:
             raw_cost = sp.get("cost_per_kg")
-        fil_costs.append(str(round(max(0.0, float(raw_cost) if raw_cost is not None else 60.0), 2)))
+        try:
+            cv = float(raw_cost) if raw_cost is not None else 60.0
+            if not math.isfinite(cv):
+                cv = 60.0
+        except (TypeError, ValueError):
+            cv = 60.0
+        fil_costs.append(str(round(max(0.0, cv), 2)))
         fil_settings.append(preset)
 
         mat_def_flow = 0.94 if mat == "PETG" else default_flows_by_mat.get(mat, 0.98)

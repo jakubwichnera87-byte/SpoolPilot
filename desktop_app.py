@@ -41,7 +41,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "8.3.92"
+APP_VERSION = "8.3.93"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 
@@ -77,13 +77,17 @@ def _maybe_migrate_legacy_appdata(legacy_home: Path, target_home: Path) -> None:
     import sqlite3
 
     target_db.parent.mkdir(parents=True, exist_ok=True)
-    src = sqlite3.connect(str(legacy_db), timeout=10.0)
-    dst = sqlite3.connect(str(target_db), timeout=10.0)
+    src = None
+    dst = None
     try:
+        src = sqlite3.connect(str(legacy_db), timeout=10.0)
+        dst = sqlite3.connect(str(target_db), timeout=10.0)
         src.backup(dst)
     finally:
-        dst.close()
-        src.close()
+        if dst is not None:
+            dst.close()
+        if src is not None:
+            src.close()
     for sub in ("photos", "thumbnails"):
         src_sub = legacy_home / "data" / sub
         dst_sub = target_home / "data" / sub
@@ -471,6 +475,8 @@ class DesktopController:
         self._server_thread: threading.Thread | None = None
         self.owns_server = False
         self.quitting = False
+        self._shutdown_lock = threading.Lock()
+        self._shutdown_done = False
         self.base_icon: Image.Image | None = None
         self.js_api = DesktopJsApi(self)
 
@@ -631,6 +637,10 @@ class DesktopController:
         webbrowser.open(self.app_url)
 
     def _shutdown_backend_gracefully(self) -> None:
+        with self._shutdown_lock:
+            if self._shutdown_done:
+                return
+            self._shutdown_done = True
         if self.tray is not None:
             try:
                 self.tray.stop()
@@ -646,7 +656,7 @@ class DesktopController:
                     pass
 
     def quit_app(self, *_args, from_closing: bool = False) -> None:
-        if self.quitting and from_closing:
+        if self.quitting:
             return
         self.quitting = True
         if not from_closing:
@@ -658,6 +668,10 @@ class DesktopController:
                         pass
         self._shutdown_backend_gracefully()
         if not from_closing:
+            try:
+                logging.shutdown()
+            except Exception:
+                pass
             os._exit(0)
 
     def _tray_live_updater_loop(self) -> None:

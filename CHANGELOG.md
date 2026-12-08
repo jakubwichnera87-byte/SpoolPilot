@@ -4,6 +4,31 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.93] - 2026-12-08
+
+### Fixed
+- **Pass-2 Deep Audit Across All Remaining Modules — 40 Verified Security, Driver, 3MF/Mesh, Updater, Camera, Desktop, Android & Stream Deck Fixes:**
+  - **Security & SSRF Hardening (`backend/lan_discovery.py`, `backend/preflight_and_spoolman.py`, `backend/notifier.py`, `backend/slicer_bridge.py`, `backend/drivers/base.py`, `backend/updater.py`):**
+    - Locked down `discover_lan_printers(custom_targets=...)` to bounded private/loopback IPs and valid ports with semaphore/timeout, validated SSDP `Location` IPs, and closed `_probe_bambu_tls` sockets in `finally:`.
+    - Blocked query/fragment `/api/v1/spool` bypasses and metadata/link-local/multicast IPs in `fetch_spoolman_live_spools`.
+    - Blocked trailing-dot metadata/localhost and shorthand IPv4 (`127.1`) SSRF bypasses in `notifier.py` and offloaded DNS checks to `asyncio.to_thread` so notifications never block the event loop.
+    - Rejected Windows UNC/SMB paths (`\\host\share`) and handled invalid path `OSError` in `open_in_slicer`; guarded OrcaSlicer/PrusaSlicer `mkdir` errors so remaining slicers still export.
+    - Stripped `X-Api-Key`/`Authorization` on cross-host HTTP redirects in camera snapshot fetching (`backend/drivers/base.py`), rejected empty-host URLs in `normalize_host_and_base_url`, and fixed `boundary=---` MJPEG frame truncation.
+    - Enforced `Content-Length` truncation verification and redirect-limit errors (preventing stale `.part` promotion) in `_stream_verified_download`, and cleaned up partial `pre_update_backup_*.zip` on failure.
+  - **Multi-Vendor Printer Drivers, Camera & Desktop App (`backend/drivers/bambu_driver.py`, `backend/drivers/octoprint_driver.py`, `backend/camera_stream.py`, `desktop_app.py`):**
+    - Added `_hub_matches_printer()` guard to `BambuPrinterDriver.pause()`/`resume()`/`stop()`/`get_slots()` so multi-printer setups never control the wrong printer; fixed stale `RUNNING` state when offline and IPv6 host matching.
+    - Fixed `OctoPrintDriver.get_status()` classifying `"Offline after error"` as `OFFLINE` (`online=False`) instead of `online=True, state="FAILED"`.
+    - Prevented port 6000 single-socket contention during the 8s idle grace window in `CameraBroadcaster`, fixed `stream_mjpeg` missed-wakeup stalls during `yield`, and percent-encoded `access_code` / bracketed IPv6 in RTSPS URLs.
+    - Made `DesktopController._shutdown_backend_gracefully()` idempotent/thread-safe with `logging.shutdown()` before tray exit, and closed leaked SQLite handle in `_maybe_migrate_legacy_appdata`.
+  - **3MF/OBJ Mesh Engine, AMS Swap, Model Hub & Recommendations (`backend/mesh_engine.py`, `backend/ams_swap.py`, `backend/preflight_and_spoolman.py`, `backend/model_hub.py`, `backend/recommendation_engine.py`):**
+    - Upgraded `_read_3mf_triangles()` to honor `<model unit>`, `<build>/<component>` 4×3 affine transforms, >8 object files, and per-model/vertex error isolation; fixed tab-delimited OBJ parsing & vertex index preservation on bad `v` lines; guarded infinite-coordinate `OverflowError`/`ValueError` crashes and `cost_per_kg=""`/`nan` in `build_smart_studio_3mf`.
+    - Fixed multi-plate `.gcode.3mf` Plate 2+ gram calibration in `ams_swap.py` and `preflight_and_spoolman.py`, preserved `safety_margin_g=0.0`, handled corrupt/encrypted ZIP members cleanly, and fixed shadowed `PAHT` density (`1.18`).
+    - Sanitized MakerWorld filenames on Windows (`:`, `?`, `*`, `<`, `>`), fixed `0g` per-slot filament cost/readiness fallback, added engineering materials (`PA`, `PC`, etc.) to `passes_pro_filters_24`, excluded archived spools in `enrich_model_pro_metadata`, forwarded `design_id` in `import_from_any_3d_url`, and fixed `KeyError`/`TypeError` & returned `taste_profile` in `recommendation_engine.py`.
+  - **Android `MqttHelper.java`, Desktop `gcode_studio.js` & Stream Deck (`pi.js`, `pi.html`, `svg_renderer.js`):**
+    - Included non-default `:port` in `Host` header and skipped body reads on `HEAD`/`204`/`304`/`1xx` responses in `MqttHelper.httpsViaDirectIpSni`.
+    - Eliminated duplicate concurrent `/profiles` fetches with `mgrSeq` sequencing, cleared stale `mgrEditing`/`wizEditingPath` after cleanup, and fixed `gsSelectMelody()` vs `gsSetMelodyVol()` race in `frontend/gcode_studio.js`.
+    - Fixed Stream Deck PI Server URL reset/leak, focused-input clobbering, disconnect AMS label reset, `min` alignment, and non-numeric `NaN%` guards in `svg_renderer.js`.
+
 ## [8.3.92] - 2026-12-08
 
 ### Fixed

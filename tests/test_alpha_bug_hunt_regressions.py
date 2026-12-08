@@ -272,7 +272,7 @@ def test_cloud_sync_fuzzy_match_scoped_by_printer_id(isolated_client, monkeypatc
 
 def test_mesh_engine_handles_malformed_obj_and_stl(tmp_path: Path):
     obj_p = tmp_path / "bad.obj"
-    obj_p.write_text("v 0 0 0\nv 1 0 0\nv bad nan 1\nv 0 1 0\nf //1 2 3\nf 1 2 3\n", encoding="utf-8")
+    obj_p.write_text("v 0 0 0\nv 1 0 0\nv bad nan 1\nv 0 1 0\nf //1 2 3\nf 1 2 4\n", encoding="utf-8")
     tris_obj = load_mesh_triangles(obj_p)
     assert len(tris_obj) == 1
 

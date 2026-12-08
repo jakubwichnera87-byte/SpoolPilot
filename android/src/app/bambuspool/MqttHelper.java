@@ -403,8 +403,8 @@ public final class MqttHelper {
 
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
-            req.append("Host: ").append(host).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/8.3.92\r\n");
+            req.append("Host: ").append(port == 443 ? host : (host + ":" + port)).append("\r\n");
+            req.append("User-Agent: SpoolPilot-Android/8.3.93\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");
@@ -457,7 +457,13 @@ public final class MqttHelper {
             }
 
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            if (chunked) {
+            boolean noBody = "HEAD".equalsIgnoreCase(method)
+                || statusCode == 204
+                || statusCode == 304
+                || (statusCode >= 100 && statusCode < 200);
+            if (noBody) {
+                // RFC 9112 §6.3: HEAD / 1xx / 204 / 304 responses carry no message body
+            } else if (chunked) {
                 while (true) {
                     String rawSzLine = readAsciiLine(in);
                     if (rawSzLine == null) break;

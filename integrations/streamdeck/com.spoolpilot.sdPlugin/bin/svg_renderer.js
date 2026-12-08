@@ -112,11 +112,16 @@ function renderProgressKeySvg(snapshot, flashPhase = 0) {
   const ai = snapshot.aiGuard || {};
   const aiAlert = ai.enabled !== false && String(ai.status || "").toLowerCase() === "alert";
 
+  const finiteNum = (v, fb = 0) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fb;
+  };
   if (aiAlert) {
     const bright = flashPhase % 2 === 0;
     const bgFill = bright ? "#B91C1C" : "#3B0707";
     const ringStroke = bright ? "#FCA5A5" : "#EF4444";
-    const score = Math.round(Number(ai.anomaly_score || ai.spaghetti_score || 90));
+    const rawSc = ai.anomaly_score != null ? ai.anomaly_score : ai.spaghetti_score;
+    const score = Math.max(0, Math.min(100, Math.round(finiteNum(rawSc, 90))));
     const svgAlert = `<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144">
       <rect width="144" height="144" rx="22" fill="${bgFill}"/>
       <rect x="4" y="4" width="136" height="136" rx="18" fill="none" stroke="${ringStroke}" stroke-width="4"/>
@@ -173,7 +178,9 @@ function renderProgressEncoderFeedback(snapshot, flashPhase = 0) {
   const pct = Math.max(0, Math.min(100, Math.round(Number(p.progress_pct) || 0)));
 
   if (aiAlert) {
-    const score = Math.round(Number(ai.anomaly_score || ai.spaghetti_score || 90));
+    const rawSc = ai.anomaly_score != null ? ai.anomaly_score : ai.spaghetti_score;
+    const numSc = Number(rawSc);
+    const score = Math.max(0, Math.min(100, Math.round(Number.isFinite(numSc) ? numSc : 90)));
     return {
       title: flashPhase % 2 === 0 ? "🚨 AI SPAGHETTI!" : `⚠️ ANOMALY ${score}%`,
       value: "Tap strip to re-scan",
@@ -303,7 +310,9 @@ function cycleSlotMode(currentMode, ticks = 1) {
 
 function resolveSpoolView(snapshot, slotMode, customLowGrams = 100) {
   const mode = normalizeSlotMode(slotMode);
-  const lowThr = Math.max(10, Number(customLowGrams || snapshot?.lowSpoolThresholdG || 100));
+  const rawLow = Number(customLowGrams);
+  const snapLow = Number(snapshot?.lowSpoolThresholdG);
+  const lowThr = Math.max(10, Number.isFinite(rawLow) && rawLow > 0 ? rawLow : (Number.isFinite(snapLow) && snapLow > 0 ? snapLow : 100));
   if (!snapshot || !snapshot.serverReachable) {
     return { reachable: false, mode, header: mode === "active" ? "ACTIVE" : mode.replace("ams_", "AMS "), spool: null, lowThr };
   }
@@ -516,8 +525,13 @@ function renderAiGuardKeySvg(snapshot, isInspecting = false) {
   }
   const ai = snapshot.aiGuard || {};
   const rawStatus = String(ai.status || "idle").toLowerCase();
-  const score = Math.round(
-    Math.max(Number(ai.anomaly_score || 0), Number(ai.spaghetti_score || 0), Number(ai.blob_score || 0))
+  const safeScore = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const score = Math.max(
+    0,
+    Math.min(100, Math.round(Math.max(safeScore(ai.anomaly_score), safeScore(ai.spaghetti_score), safeScore(ai.blob_score))))
   );
   const engineTxt = String(ai.engine || "cv_v2").toLowerCase().includes("gemini") ? "GEMINI 3" : "CV v2";
 

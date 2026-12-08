@@ -412,8 +412,12 @@ def _is_safe_external_push_url(url: str, *, discord_only: bool = False) -> bool:
     except Exception:
         return False
     scheme = (parsed.scheme or "").lower()
-    host = (parsed.hostname or "").strip().lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
+        return False
+    try:
+        _ = parsed.port
+    except ValueError:
         return False
     if discord_only:
         if scheme != "https":
@@ -432,6 +436,14 @@ def _is_safe_external_push_url(url: str, *, discord_only: bool = False) -> bool:
         return True
     except ValueError:
         pass
+    # Catch shorthand IPv4 literals (e.g. 127.1, 0, 2130706433)
+    try:
+        sh_ip = ipaddress.IPv4Address(socket.inet_aton(host))
+        if sh_ip.is_loopback or sh_ip.is_link_local or sh_ip.is_unspecified or sh_ip.is_multicast:
+            return False
+        return True
+    except OSError:
+        pass
     try:
         infos = socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
         for info in infos:
@@ -439,8 +451,7 @@ def _is_safe_external_push_url(url: str, *, discord_only: bool = False) -> bool:
             if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
                 return False
     except Exception:
-        # Allow DNS failure to fail naturally in httpx unless it's a clearly disallowed literal host
-        pass
+        return False
     return True
 
 
@@ -455,7 +466,7 @@ async def _send_external_pushes(
         if ntfy_topic.strip():
             topic = ntfy_topic.strip().strip("/")
             url = topic if topic.lower().startswith(("http://", "https://")) else f"https://ntfy.sh/{topic}"
-            if _is_safe_external_push_url(url, discord_only=False):
+            if await asyncio.to_thread(_is_safe_external_push_url, url, False):
                 prio = "4" if severity in ("warning", "error") else "3"
                 try:
                     await client.post(

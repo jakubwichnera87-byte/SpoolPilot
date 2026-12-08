@@ -1490,13 +1490,15 @@ def match_model_against_spools(
         fil_cost = 0.0
         primary_label = ""
         allocated_by_spool: dict[int, float] = {}
+        raw_fil_sum = sum(max(0.0, float(f.get("grams") or 0.0)) for f in fils)
+        fallback_each_g = (wg / len(fils)) if (raw_fil_sum <= 0.0 and wg > 0.0) else 0.0
 
         def _avail(sp: dict[str, Any]) -> float:
             base_av = float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0))
             return max(0.0, base_av - allocated_by_spool.get(int(sp["id"]), 0.0))
 
         for f in fils:
-            fg = max(0.0, float(f.get("grams") or 0.0))
+            fg = max(0.0, float(f.get("grams") or 0.0)) or fallback_each_g
             want_mat = str(f.get("type") or "PLA").strip()
             want_col = str(f.get("color") or "")
             mat_spools = [
@@ -1809,8 +1811,9 @@ def enrich_model_pro_metadata(
     if raw_rating <= 0 and eff_rating > 0:
         item["rating"] = eff_rating
 
-    ams_spools = [s for s in spools if s.get("assigned_slots") and float(s.get("free_after_queue_g", s.get("remaining_g") or 0)) > 5]
-    pool = ams_spools or [s for s in spools if float(s.get("free_after_queue_g", s.get("remaining_g") or 0)) > 5]
+    active_spools_enr = [s for s in (spools or []) if not s.get("archived")]
+    ams_spools = [s for s in active_spools_enr if s.get("assigned_slots") and float(s.get("free_after_queue_g", s.get("remaining_g") or 0)) > 5]
+    pool = ams_spools or [s for s in active_spools_enr if float(s.get("free_after_queue_g", s.get("remaining_g") or 0)) > 5]
     ams_pct = 0
     if pool:
         if fils:
@@ -1843,8 +1846,8 @@ def enrich_model_pro_metadata(
     item["ams_palette_badge"] = f"🎨 {ams_pct}% AMS" if ams_pct >= 75 else ""
 
     sk_pct = 0.0
-    if wg > 0 and spools:
-        for sp in spools:
+    if wg > 0 and active_spools_enr:
+        for sp in active_spools_enr:
             avail = float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0))
             if avail >= wg and 8.0 <= avail <= 300.0:
                 use_ratio = (wg / avail) * 100.0
@@ -1934,6 +1937,9 @@ def passes_pro_filters_24(
                 return False
         elif m_up == "PLA":
             if fils and not any("PLA" in str(f.get("type") or "PLA").upper() for f in fils):
+                return False
+        else:
+            if m_up not in combined_mat:
                 return False
 
     if min_grams > 0 and wg < min_grams:
@@ -2585,8 +2591,10 @@ async def inspect_makerworld_design(
             raw_av = float(sp.get("free_after_queue_g", sp.get("remaining_g") or 0.0))
             return max(0.0, raw_av - allocated_by_spool.get(int(sp["id"]), 0.0))
 
+        raw_fil_sum = sum(max(0.0, float(f.get("usedG") or 0.0)) for f in fils)
+        fallback_each_g = (weight_g / len(fils)) if (fils and raw_fil_sum <= 0.0 and weight_g > 0.0) else 0.0
         for f in fils:
-            fg = max(0.0, float(f.get("usedG") or 0.0))
+            fg = max(0.0, float(f.get("usedG") or 0.0)) or fallback_each_g
             ftype = (f.get("type") or "PLA").strip()
             fcol = hex6(f.get("color") or "#00AE42")
 
@@ -2699,7 +2707,10 @@ async def download_and_open_makerworld_instance(
             if not isinstance(info, dict):
                 return {"ok": False, "error": "Unexpected MakerWorld download response format."}
             dl_url = info.get("url") or ""
-            fname = Path(info.get("name") or f"makerworld_{clean_iid}.3mf").name
+            raw_fname = Path(str(info.get("name") or f"makerworld_{clean_iid}.3mf")).name
+            fname = re.sub(r"[^A-Za-z0-9._ -]", "_", raw_fname).strip().lstrip(".")
+            if not fname or fname in (".", ".."):
+                fname = f"makerworld_{clean_iid}.3mf"
             if not fname.lower().endswith(".3mf"):
                 fname += ".3mf"
             if not dl_url:
@@ -2727,7 +2738,10 @@ async def download_and_open_makerworld_instance(
         )
         return d_path, ing
 
-    dest, ingested = await asyncio.to_thread(_save_and_ingest)
+    try:
+        dest, ingested = await asyncio.to_thread(_save_and_ingest)
+    except OSError as exc:
+        return {"ok": False, "error": f"Failed to save downloaded MakerWorld file: {exc}"}
     fname = dest.name
 
     launched = False
@@ -3225,6 +3239,7 @@ async def import_from_any_3d_url(
                 open_studio=open_studio,
                 active_spools=active_spools,
                 design_title=info.get("title") or "",
+                design_id=design_id,
             )
 
         # 2. Printables Model URL

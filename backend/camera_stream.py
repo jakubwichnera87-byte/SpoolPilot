@@ -58,6 +58,7 @@ class CameraBroadcaster:
         self._ip: str = ""
         self._code: str = ""
         self._protocol: str = "tls_6000"
+        self._active_tls_ip: str = ""
 
     def configure(self, ip_address: str, access_code: str, protocol: str | None = None) -> None:
         target_changed = False
@@ -126,20 +127,22 @@ class CameraBroadcaster:
                 return self._frame
 
             # Bambu A1/A1 Mini permits only 1 TCP socket on port 6000: if the live MJPEG worker
-            # is actively streaming for viewers on this IP, wait for its next frame instead of opening a competing socket.
-            if (
+            # is actively streaming (or still holding the socket during its 8s idle grace window) on this IP,
+            # wait for its next frame instead of opening a competing socket.
+            worker_holding_port = (
                 eff_proto == "tls_6000"
-                and self._viewers > 0
+                and (self._viewers > 0 or self._active_tls_ip == ip_address)
                 and self._worker_task is not None
                 and not self._worker_task.done()
                 and self._ip == ip_address
-            ):
+            )
+            if worker_holding_port:
                 deadline = time.monotonic() + max(1.0, float(timeout))
                 while time.monotonic() < deadline:
                     if self._frame and self._frame_ip == ip_address:
                         if not force_refresh or self._frame_mono > req_mono:
                             return self._frame
-                    if self._viewers <= 0:
+                    if self._viewers <= 0 and self._active_tls_ip != ip_address:
                         break
                     rem = deadline - time.monotonic()
                     if rem <= 0:
@@ -147,13 +150,13 @@ class CameraBroadcaster:
                     try:
                         await asyncio.wait_for(self._frame_ev.wait(), timeout=min(rem, 2.0))
                     except asyncio.TimeoutError:
-                        if self._worker_task is None or self._worker_task.done() or self._viewers <= 0:
+                        if self._worker_task is None or self._worker_task.done() or (self._viewers <= 0 and self._active_tls_ip != ip_address):
                             break
                 if self._frame and self._frame_ip == ip_address and (not force_refresh or self._frame_mono > req_mono):
                     return self._frame
-                # If worker is still actively serving/connecting for live viewers on port 6000,
+                # If worker is still actively serving/connecting on port 6000,
                 # never open a competing socket (Bambu A1/A1 Mini only allows 1 connection on port 6000).
-                if self._viewers > 0 and self._worker_task is not None and not self._worker_task.done():
+                if (self._viewers > 0 or self._active_tls_ip == ip_address) and self._worker_task is not None and not self._worker_task.done():
                     return self._frame if self._frame_ip == ip_address else None
 
             if eff_proto == "rtsps_322":
@@ -208,14 +211,15 @@ class CameraBroadcaster:
             while True:
                 if self._ip != ip_address:
                     break
-                try:
-                    await asyncio.wait_for(self._frame_ev.wait(), timeout=8.0)
-                except asyncio.TimeoutError:
-                    if self._ip != ip_address:
-                        break
-                    self._ensure_worker()
-                    if not self._frame:
-                        continue
+                if not (self._frame and self._frame_ip == ip_address and self._frame_id != last_sent_id):
+                    try:
+                        await asyncio.wait_for(self._frame_ev.wait(), timeout=8.0)
+                    except asyncio.TimeoutError:
+                        if self._ip != ip_address:
+                            break
+                        self._ensure_worker()
+                        if not self._frame:
+                            continue
                 if self._ip != ip_address:
                     break
                 if self._frame and self._frame_ip == ip_address and self._frame_id != last_sent_id:
@@ -287,6 +291,7 @@ class CameraBroadcaster:
                     asyncio.open_connection(conn_ip, 6000, ssl=_ssl_ctx()),
                     timeout=10.0,
                 )
+                self._active_tls_ip = conn_ip
                 writer.write(_build_auth_packet(conn_code))
                 await writer.drain()
                 logger.info("Opened live camera stream from A1 Mini (%s:6000)", conn_ip)
@@ -316,6 +321,8 @@ class CameraBroadcaster:
                 logger.debug("Camera stream reconnect (%s): %s", self._ip, exc)
                 await asyncio.sleep(2.5)
             finally:
+                if self._active_tls_ip == conn_ip:
+                    self._active_tls_ip = ""
                 if writer is not None:
                     try:
                         writer.close()
@@ -359,7 +366,11 @@ class CameraBroadcaster:
         """Grab a single JPEG frame over RTSPS port 322 (X1 / X1C / X1E / H2D) via ffmpeg, or fallback safely."""
         ffmpeg_bin = shutil.which("ffmpeg")
         if ffmpeg_bin:
-            rtsps_url = f"rtsps://bblp:{access_code}@{ip_address}:322/streaming/live/1"
+            from urllib.parse import quote as _url_quote
+
+            enc_code = _url_quote(str(access_code or ""), safe="")
+            host_fmt = f"[{ip_address}]" if (":" in ip_address and not ip_address.startswith("[")) else ip_address
+            rtsps_url = f"rtsps://bblp:{enc_code}@{host_fmt}:322/streaming/live/1"
             proc: asyncio.subprocess.Process | None = None
             try:
                 proc = await asyncio.create_subprocess_exec(

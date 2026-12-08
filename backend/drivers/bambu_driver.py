@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..bambu_hardware import get_printer_spec
 from ..camera_stream import camera_broadcaster
-from .base import BADGE_VERIFIED, BasePrinterDriver, PrinterTelemetry
+from .base import BADGE_VERIFIED, BasePrinterDriver, PrinterTelemetry, normalize_host_and_base_url
 
 if TYPE_CHECKING:
     from ..printer_hub import PrinterHub
@@ -26,6 +26,18 @@ class BambuPrinterDriver(BasePrinterDriver):
         self._hub = hub
         self._spec = get_printer_spec(self.model_code)
 
+    def _hub_matches_printer(self) -> bool:
+        if self._hub is None:
+            return False
+        st = self._hub.state or {}
+        st_ip_raw = str(st.get("ip_address") or "").strip()
+        st_sn = str(st.get("serial_number") or "").strip()
+        st_host = normalize_host_and_base_url(st_ip_raw, 0, self.default_port)[0].strip().lower() if st_ip_raw else ""
+        my_host = (self.host or "").strip().lower()
+        same_host = bool(my_host and st_host and st_host == my_host)
+        same_serial = bool(self.serial_number and st_sn and st_sn.upper() == self.serial_number.strip().upper())
+        return same_host or same_serial
+
     async def get_status(self) -> PrinterTelemetry:
         tel = PrinterTelemetry(
             driver_type=self.driver_type,
@@ -33,11 +45,7 @@ class BambuPrinterDriver(BasePrinterDriver):
             supports_ams=True,
             supports_chamber_light=True,
         )
-        st_ip_raw = str(self._hub.state.get("ip_address") or "").strip() if self._hub is not None else ""
-        st_sn = str(self._hub.state.get("serial_number") or "").strip() if self._hub is not None else ""
-        same_host = bool(self.host and st_ip_raw and (st_ip_raw == self.host or st_ip_raw.split("://")[-1].split(":")[0].split("/")[0] == self.host))
-        same_serial = bool(self.serial_number and st_sn and st_sn.upper() == self.serial_number.strip().upper())
-        if self._hub is not None and (same_host or same_serial):
+        if self._hub_matches_printer():
             st = self._hub.state
             tel.online = bool(
                 st.get("printer_online")
@@ -45,8 +53,9 @@ class BambuPrinterDriver(BasePrinterDriver):
                 or st.get("lan_connected")
                 or st.get("cloud_mqtt_connected")
             )
-            tel.state = str(st.get("gcode_state") or ("IDLE" if tel.online else "OFFLINE"))
-            tel.raw_state = tel.state
+            raw_gstate = str(st.get("gcode_state") or "")
+            tel.raw_state = raw_gstate or ("IDLE" if tel.online else "OFFLINE")
+            tel.state = (raw_gstate or "IDLE") if tel.online else "OFFLINE"
             tel.progress_pct = int(st.get("progress_pct") or 0)
             tel.layer = int(st.get("current_layer") or 0)
             tel.total_layers = int(st.get("total_layers") or 0)
@@ -154,22 +163,22 @@ class BambuPrinterDriver(BasePrinterDriver):
         return False, f"Bambu MQTT rejected credentials (code {result_box['rc']} — verify LAN Access Code)."
 
     async def pause(self) -> tuple[bool, str]:
-        if self._hub is not None:
+        if self._hub_matches_printer():
             return await self._hub._bambu_print_action("pause")
-        return False, "Bambu MQTT hub session is not active."
+        return False, "Bambu MQTT hub session is not active for this printer."
 
     async def resume(self) -> tuple[bool, str]:
-        if self._hub is not None:
+        if self._hub_matches_printer():
             return await self._hub._bambu_print_action("resume")
-        return False, "Bambu MQTT hub session is not active."
+        return False, "Bambu MQTT hub session is not active for this printer."
 
     async def stop(self) -> tuple[bool, str]:
-        if self._hub is not None:
+        if self._hub_matches_printer():
             return await self._hub._bambu_print_action("stop")
-        return False, "Bambu MQTT hub session is not active."
+        return False, "Bambu MQTT hub session is not active for this printer."
 
     async def get_slots(self) -> list[dict[str, Any]]:
-        if self._hub is not None:
+        if self._hub_matches_printer():
             return list((self._hub.state.get("ams_trays") or {}).values())
         return []
 

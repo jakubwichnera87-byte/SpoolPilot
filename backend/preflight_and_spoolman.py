@@ -30,7 +30,11 @@ def _finite_nonneg(val: Any) -> float:
     return fv if (math.isfinite(fv) and fv > 0.0) else 0.0
 
 
-def _parse_gcode_multifilament_fallback(file_path: Path, parsed: Parsed3MF) -> Parsed3MF:
+def _parse_gcode_multifilament_fallback(
+    file_path: Path,
+    parsed: Parsed3MF,
+    wanted_plate: int | None = None,
+) -> Parsed3MF:
     """Enhance Parsed3MF with PrusaSlicer / OrcaSlicer / Creality Print G-code headers if slice_info.config is missing."""
     needs_meta = bool(parsed.slots) and any(not (s.filament_type or "").strip() for s in parsed.slots)
     if parsed.slots and not needs_meta:
@@ -40,7 +44,15 @@ def _parse_gcode_multifilament_fallback(file_path: Path, parsed: Parsed3MF) -> P
             gcodes = [n for n in zf.namelist() if n.lower().endswith(".gcode")]
             if not gcodes:
                 return parsed
-            entry = sorted(gcodes)[0]
+            target_plate = wanted_plate if wanted_plate is not None else getattr(parsed, "plate_index", None)
+            entry = None
+            if target_plate is not None:
+                want_name = f"metadata/plate_{int(target_plate)}.gcode"
+                entry = next((n for n in gcodes if n.lower() == want_name), None)
+            if entry is None:
+                entry = next((n for n in gcodes if n.lower() == "metadata/plate_1.gcode"), None)
+            if entry is None:
+                entry = sorted(gcodes)[0]
             head_chunks: list[bytes] = []
             head_len = 0
             tail_buf = b""
@@ -192,7 +204,7 @@ def run_preflight_check_3mf(
 ) -> dict[str, Any]:
     """Compare sliced `.3mf` per-filament gram requirements against loaded AMS/mounted spools & shelf inventory."""
     parsed = parse_3mf_file(file_path, wanted_plate=wanted_plate)
-    parsed = _parse_gcode_multifilament_fallback(file_path, parsed)
+    parsed = _parse_gcode_multifilament_fallback(file_path, parsed, wanted_plate=wanted_plate)
 
     if not parsed.slots:
         raise ValueError("No sliced filament usage found in .3mf file (slice the model first in Bambu Studio / OrcaSlicer / PrusaSlicer).")
@@ -641,6 +653,8 @@ async def fetch_spoolman_live_spools(
     base_url: str,
     http_client: httpx.AsyncClient | None = None,
 ) -> list[dict[str, Any]]:
+    import ipaddress
+    import socket
     from urllib.parse import urlparse
 
     clean_base = (base_url or "").strip().rstrip("/")
@@ -660,8 +674,43 @@ async def fetch_spoolman_live_spools(
         raise ValueError("Spoolman URL must be a valid http:// or https:// URL.")
     if parsed_u.username is not None or parsed_u.password is not None or "@" in (parsed_u.netloc or ""):
         raise ValueError("Spoolman URL must not contain embedded credentials.")
+    if parsed_u.query or parsed_u.fragment:
+        raise ValueError("Spoolman URL must not include query parameters or fragments.")
 
-    api_url = clean_base if clean_base.endswith("/api/v1/spool") else f"{clean_base}/api/v1/spool"
+    host = parsed_u.hostname.strip().lower().rstrip(".")
+    if host in ("metadata.google.internal", "169.254.169.254", "0.0.0.0"):
+        raise ValueError("Blocked unsafe Spoolman host.")
+    try:
+        lit_ip = ipaddress.ip_address(host)
+        if lit_ip.is_link_local or lit_ip.is_unspecified or lit_ip.is_multicast:
+            raise ValueError("Blocked unsafe Spoolman IP address.")
+    except ValueError as ip_exc:
+        if "Blocked unsafe" in str(ip_exc):
+            raise
+        # Check shorthand IPv4 (e.g. 169.254.43518) and DNS resolution when no mock client injected
+        try:
+            packed = socket.inet_aton(host)
+            sh_ip = ipaddress.IPv4Address(packed)
+            if sh_ip.is_link_local or sh_ip.is_unspecified or sh_ip.is_multicast:
+                raise ValueError("Blocked unsafe Spoolman IP address.")
+        except OSError:
+            if http_client is None:
+                try:
+                    import asyncio
+                    port_num = parsed_u.port or (443 if parsed_u.scheme.lower() == "https" else 80)
+                    infos = await asyncio.to_thread(socket.getaddrinfo, host, port_num, type=socket.SOCK_STREAM)
+                    for info in infos:
+                        res_ip = ipaddress.ip_address(info[4][0])
+                        if res_ip.is_link_local or res_ip.is_unspecified or res_ip.is_multicast:
+                            raise ValueError("Blocked unsafe Spoolman host (resolved to restricted IP).")
+                except ValueError:
+                    raise
+                except Exception:
+                    pass
+
+    norm_path = (parsed_u.path or "").rstrip("/")
+    final_path = norm_path if norm_path.endswith("/api/v1/spool") else f"{norm_path}/api/v1/spool"
+    api_url = f"{parsed_u.scheme.lower()}://{parsed_u.netloc}{final_path}"
 
     own_client = http_client is None
     if own_client:

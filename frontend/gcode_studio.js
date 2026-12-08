@@ -41,6 +41,8 @@
     wizOverrides: {},
     // Profile manager view
     mgrData: null,
+    mgrLoading: false,
+    mgrSeq: 0,
     mgrTab: "machine", // machine | filament | process
     mgrSearch: "",
     mgrHideBambuSpool: true,
@@ -401,7 +403,7 @@
     if (view === "wizard" && !gs.wizPreview) {
       refreshWizardPreview();
     }
-    if (view === "manager" && !gs.mgrData) {
+    if (view === "manager" && !gs.mgrData && !gs.mgrLoading) {
       loadProfileManager();
     }
   };
@@ -1760,8 +1762,12 @@
   // VIEW 4: BAMBU STUDIO PROFILE MANAGER (FULL IN-PLACE EDITING)
   // =========================================================================
   async function loadProfileManager() {
+    const seq = ++gs.mgrSeq;
+    gs.mgrLoading = true;
     try {
-      gs.mgrData = await gsFetch("/api/gcode-studio/profiles");
+      const nextData = await gsFetch("/api/gcode-studio/profiles");
+      if (seq !== gs.mgrSeq) return;
+      gs.mgrData = nextData;
       if (gs.mgrData && gs.mgrData.profiles) {
         const allValidPaths = new Set();
         ["machine", "filament", "process"].forEach((k) => {
@@ -1770,6 +1776,13 @@
         gs.mgrSelectedPaths.forEach((p) => {
           if (!allValidPaths.has(p)) gs.mgrSelectedPaths.delete(p);
         });
+        if (gs.mgrEditing && !allValidPaths.has(gs.mgrEditing.path)) {
+          gs.mgrEditing = null;
+        }
+        if (gs.wizEditingPath && !allValidPaths.has(gs.wizEditingPath)) {
+          gs.wizEditingPath = null;
+          gs.wizEditingName = "";
+        }
         if (gs.catalog) {
           gs.catalog.user_printer_profiles = (gs.mgrData.profiles.machine || []).map((p) => ({
             name: p.name,
@@ -1779,7 +1792,9 @@
       }
       if (gs.subView === "manager") renderGcodeStudio();
     } catch (err) {
-      showToast(err.message, "error");
+      if (seq === gs.mgrSeq) showToast(err.message, "error");
+    } finally {
+      if (seq === gs.mgrSeq) gs.mgrLoading = false;
     }
   }
 
@@ -1952,7 +1967,7 @@
   function renderManagerView(container) {
     if (!gs.mgrData) {
       container.innerHTML = `<div class="card"><div class="muted-line">${esc(tr("Wczytywanie profili Bambu Studio…", "Loading Bambu Studio profiles…"))}</div></div>`;
-      loadProfileManager();
+      if (!gs.mgrLoading) loadProfileManager();
       return;
     }
     const d = gs.mgrData;
@@ -2580,8 +2595,10 @@
   }
 
   window.gsSelectMelody = async function (key) {
+    clearTimeout(gs.melTimer);
     gs.melodyKey = key;
     gs.melodyGcode = "";
+    if (gs.subView === "tools") renderGcodeStudio();
     const seq = ++gs.melSeq;
     try {
       const res = await gsFetch("/api/gcode-studio/melodies/gcode", {

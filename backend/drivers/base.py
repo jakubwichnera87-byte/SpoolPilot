@@ -66,8 +66,12 @@ def normalize_host_and_base_url(ip_or_url: str, port: int = 0, default_port: int
 
     if "://" in raw:
         parsed = urlparse(raw)
-        scheme = parsed.scheme or "http"
+        scheme = (parsed.scheme or "http").lower()
+        if scheme not in ("http", "https"):
+            scheme = "http"
         host = parsed.hostname or ""
+        if not host:
+            return "", int(port or 0) or default_port, ""
         path = (parsed.path or "").rstrip("/")
         try:
             parsed_port = parsed.port
@@ -227,71 +231,82 @@ class BasePrinterDriver(ABC):
             if not url:
                 continue
             try:
-                target_host = (urlparse(url).hostname or "").strip().lower()
-                same_host = bool(self.host and target_host and target_host == self.host.strip().lower())
-                req_headers: dict[str, str] = {}
-                for hk, hv in (headers or {}).items():
-                    hkl = hk.lower()
-                    if hkl == "accept" and "json" in str(hv).lower():
-                        continue
-                    if not same_host and hkl in ("x-api-key", "authorization"):
-                        continue
-                    req_headers[hk] = hv
-                req_headers.setdefault("Accept", "image/*,*/*;q=0.8")
-                req_auth = auth if same_host else None
-                async with httpx.AsyncClient(timeout=self.timeout_sec, follow_redirects=True, verify=False) as client:
-                    async with client.stream("GET", url, headers=req_headers, auth=req_auth) as resp:
-                        if resp.status_code != 200:
-                            continue
-                        ct_raw = resp.headers.get("content-type") or ""
-                        ct = ct_raw.lower()
-                        if "multipart/x-mixed-replace" in ct:
-                            m_b = re.search(r'boundary\s*=\s*"?([^";\s]+)"?', ct_raw, re.IGNORECASE)
-                            boundary_bytes = (b"--" + m_b.group(1).lstrip("-").encode("ascii", errors="ignore")) if m_b else b""
-                            buf = bytearray()
-                            async for chunk in resp.aiter_bytes(chunk_size=16384):
-                                buf.extend(chunk)
-                                start = buf.find(b"\xff\xd8")
-                                if start >= 0:
-                                    if boundary_bytes:
-                                        next_b = buf.find(boundary_bytes, start + 2)
-                                        if next_b > start:
-                                            part = bytes(buf[start:next_b])
-                                            end_rel = part.rfind(b"\xff\xd9")
-                                            if end_rel > 0:
-                                                return part[: end_rel + 2]
-                                        # Also honor per-part Content-Length if present so we don't stall waiting for frame #2
-                                        hdr_raw = bytes(buf[:start])
-                                        m_cl = re.search(rb"content-length\s*:\s*(\d+)", hdr_raw, re.IGNORECASE)
-                                        if m_cl:
-                                            part_len = int(m_cl.group(1))
-                                            if 2 <= part_len <= 10 * 1024 * 1024 and len(buf) >= start + part_len:
-                                                part = bytes(buf[start : start + part_len])
+                cur_url = url
+                async with httpx.AsyncClient(timeout=self.timeout_sec, follow_redirects=False, verify=False) as client:
+                    for _hop in range(5):
+                        target_host = (urlparse(cur_url).hostname or "").strip().lower()
+                        same_host = bool(self.host and target_host and target_host == self.host.strip().lower())
+                        req_headers: dict[str, str] = {}
+                        for hk, hv in (headers or {}).items():
+                            hkl = hk.lower()
+                            if hkl == "accept" and "json" in str(hv).lower():
+                                continue
+                            if not same_host and hkl in ("x-api-key", "authorization"):
+                                continue
+                            req_headers[hk] = hv
+                        req_headers.setdefault("Accept", "image/*,*/*;q=0.8")
+                        req_auth = auth if same_host else None
+                        async with client.stream("GET", cur_url, headers=req_headers, auth=req_auth) as resp:
+                            if resp.status_code in (301, 302, 303, 307, 308):
+                                loc = (resp.headers.get("location") or "").strip()
+                                if not loc:
+                                    break
+                                from urllib.parse import urljoin
+                                cur_url = urljoin(cur_url, loc)
+                                continue
+                            if resp.status_code != 200:
+                                break
+                            ct_raw = resp.headers.get("content-type") or ""
+                            ct = ct_raw.lower()
+                            if "multipart/x-mixed-replace" in ct:
+                                m_b = re.search(r'boundary\s*=\s*"?([^";\s]+)"?', ct_raw, re.IGNORECASE)
+                                b_tok = m_b.group(1).lstrip("-") if m_b else ""
+                                boundary_bytes = (b"--" + b_tok.encode("ascii", errors="ignore")) if b_tok else b""
+                                buf = bytearray()
+                                async for chunk in resp.aiter_bytes(chunk_size=16384):
+                                    buf.extend(chunk)
+                                    start = buf.find(b"\xff\xd8")
+                                    if start >= 0:
+                                        if boundary_bytes:
+                                            next_b = buf.find(boundary_bytes, start + 2)
+                                            if next_b > start:
+                                                part = bytes(buf[start:next_b])
                                                 end_rel = part.rfind(b"\xff\xd9")
                                                 if end_rel > 0:
                                                     return part[: end_rel + 2]
-                                    else:
-                                        end = buf.find(b"\xff\xd9", start + 2)
-                                        if end > start:
-                                            return bytes(buf[start : end + 2])
-                                if len(buf) > 2 * 1024 * 1024:
-                                    break
-                            start = buf.find(b"\xff\xd8")
-                            if start >= 0:
-                                end_last = buf.rfind(b"\xff\xd9", start + 2)
-                                if end_last > start:
-                                    return bytes(buf[start : end_last + 2])
-                        else:
-                            raw_buf = bytearray()
-                            max_snap = 10 * 1024 * 1024
-                            async for chunk in resp.aiter_bytes(chunk_size=32768):
-                                raw_buf.extend(chunk)
-                                if len(raw_buf) > max_snap:
-                                    raw_buf.clear()
-                                    break
-                            jpg = ensure_jpeg_bytes(bytes(raw_buf)) if raw_buf else None
-                            if jpg:
-                                return jpg
+                                            # Also honor per-part Content-Length if present so we don't stall waiting for frame #2
+                                            hdr_raw = bytes(buf[:start])
+                                            m_cl = re.search(rb"content-length\s*:\s*(\d+)", hdr_raw, re.IGNORECASE)
+                                            if m_cl:
+                                                part_len = int(m_cl.group(1))
+                                                if 2 <= part_len <= 10 * 1024 * 1024 and len(buf) >= start + part_len:
+                                                    part = bytes(buf[start : start + part_len])
+                                                    end_rel = part.rfind(b"\xff\xd9")
+                                                    if end_rel > 0:
+                                                        return part[: end_rel + 2]
+                                        else:
+                                            end = buf.find(b"\xff\xd9", start + 2)
+                                            if end > start:
+                                                return bytes(buf[start : end + 2])
+                                    if len(buf) > 2 * 1024 * 1024:
+                                        break
+                                start = buf.find(b"\xff\xd8")
+                                if start >= 0:
+                                    end_last = buf.rfind(b"\xff\xd9", start + 2)
+                                    if end_last > start:
+                                        return bytes(buf[start : end_last + 2])
+                            else:
+                                raw_buf = bytearray()
+                                max_snap = 10 * 1024 * 1024
+                                async for chunk in resp.aiter_bytes(chunk_size=32768):
+                                    raw_buf.extend(chunk)
+                                    if len(raw_buf) > max_snap:
+                                        raw_buf.clear()
+                                        break
+                                jpg = ensure_jpeg_bytes(bytes(raw_buf)) if raw_buf else None
+                                if jpg:
+                                    return jpg
+                            break
             except Exception:
                 continue
         return None

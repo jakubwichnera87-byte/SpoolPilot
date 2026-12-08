@@ -4,6 +4,31 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.93] - 2026-12-08
+
+### Naprawiono
+- **2. runda głębokiego audytu wszystkich pozostałych modułów — 40 potwierdzonych poprawek bezpieczeństwa, sterowników, 3MF/Mesh, aktualizatora, kamery, aplikacji desktopowej, Androida i Stream Decka:**
+  - **Bezpieczeństwo i SSRF (`backend/lan_discovery.py`, `backend/preflight_and_spoolman.py`, `backend/notifier.py`, `backend/slicer_bridge.py`, `backend/drivers/base.py`, `backend/updater.py`):**
+    - Zabezpieczono `discover_lan_printers(custom_targets=...)` (tylko prywatne/loopback IP, limit celów/portów, semafor i timeout), zwalidowano adresy `Location` z SSDP oraz zamknięto gniazda `_probe_bambu_tls` w `finally:`.
+    - Zablokowano obejścia `/api/v1/spool` przez query/fragment oraz adresy metadanych/link-local/multicast w `fetch_spoolman_live_spools`.
+    - Zablokowano obejścia SSRF z końcową kropką (`metadata.google.internal.`, `sub.localhost.`) i skróconym IPv4 (`127.1`) w `notifier.py` oraz przeniesiono DNS do `asyncio.to_thread` (koniec z blokowaniem pętli zdarzeń).
+    - Zablokowano ścieżki sieciowe UNC/SMB (`\\host\share`) i błędy `OSError` w `open_in_slicer` oraz zabezpieczono eksport OrcaSlicer/PrusaSlicer przed błędami `mkdir`.
+    - Usunięto wyciek nagłówków `X-Api-Key`/`Authorization` przy przekierowaniach kamery na inny host (`drivers/base.py`), odrzucono puste hosty w `normalize_host_and_base_url` i poprawiono `boundary=---` w MJPEG.
+    - Dodano weryfikację `Content-Length`, obsługę limitu przekierowań (bez promocji starego `.part`) i sprzątanie niepełnych archiwów w `updater.py`.
+  - **Sterowniki drukarek, Kamera i Desktop (`backend/drivers/bambu_driver.py`, `backend/drivers/octoprint_driver.py`, `backend/camera_stream.py`, `desktop_app.py`):**
+    - Dodano sprawdzanie `_hub_matches_printer()` w `BambuPrinterDriver.pause/resume/stop/get_slots` (brak sterowania złą drukarką w konfiguracjach wielodrukarkowych), naprawiono stan `OFFLINE` i dopasowanie IPv6.
+    - Naprawiono klasyfikację `"Offline after error"` w `OctoPrintDriver` jako `OFFLINE` (`online=False`) zamiast `online=True, state="FAILED"`.
+    - Wyeliminowano konflikt pojedynczego gniazda portu 6000 w 8-sekundowym oknie bezczynności w `CameraBroadcaster`, naprawiono 8 s przycięcia `stream_mjpeg` oraz kodowanie `access_code` i IPv6 w RTSPS.
+    - Zabezpieczono równoległe zamykanie w `DesktopController._shutdown_backend_gracefully()` blokadą z `logging.shutdown()` i domknięto uchwyt SQLite w `_maybe_migrate_legacy_appdata`.
+  - **Silnik 3MF/OBJ, AMS Swap, Model Hub i Rekomendacje (`backend/mesh_engine.py`, `backend/ams_swap.py`, `backend/preflight_and_spoolman.py`, `backend/model_hub.py`, `backend/recommendation_engine.py`):**
+    - Rozszerzono `_read_3mf_triangles()` o jednostki `<model unit>`, transformacje `<build>/<component>`, obsługę >8 obiektów i izolację błędów; naprawiono OBJ z tabulatorami i przesuwanie indeksów wierzchołków; zabezpieczono przed `OverflowError`/`ValueError` dla ekstremalnych współrzędnych i `cost_per_kg=""`/`nan`.
+    - Naprawiono kalibrację gramów dla płyt 2+ w wielopłytowych `.gcode.3mf` (`ams_swap.py`, `preflight_and_spoolman.py`), zachowano `safety_margin_g=0.0`, obsłużono uszkodzone/zaszyfrowane ZIP-y oraz poprawiono gęstość `PAHT` (`1.18`).
+    - Dodano sanityzację nazw plików MakerWorld na Windows, fallback podziału `weight_g / len(fils)` przy braku gramów per slot, filtrowanie materiałów inżynierskich (`PA`, `PC`), wykluczenie zarchiwizowanych szpul w `enrich_model_pro_metadata`, przekazanie `design_id` w `import_from_any_3d_url` oraz naprawy `KeyError`/`TypeError` i `taste_profile` w `recommendation_engine.py`.
+  - **Android `MqttHelper.java`, Desktop `gcode_studio.js` i Stream Deck (`pi.js`, `pi.html`, `svg_renderer.js`):**
+    - Dodano niestandardowy `:port` w nagłówku `Host` i pomijanie body dla odpowiedzi `HEAD`/`204`/`304`/`1xx` w `MqttHelper.httpsViaDirectIpSni`.
+    - Wyeliminowano wielokrotne równoległe wywołania `/profiles` (`mgrSeq`), czyszczenie usuniętych ścieżek z edytora/kreatora oraz wyścig `gsSelectMelody()` vs `gsSetMelodyVol()`.
+    - Naprawiono reset/wyciek `serverUrl`, nadpisywanie aktywnych pól i reset etykiet AMS po rozłączeniu w PI Stream Decka oraz ochronę przed `NaN%` w `svg_renderer.js`.
+
 ## [8.3.92] - 2026-12-08
 
 ### Naprawiono

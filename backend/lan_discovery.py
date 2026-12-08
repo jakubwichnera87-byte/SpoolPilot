@@ -292,6 +292,7 @@ def _bambu_model_from_serial(serial_number: str) -> tuple[str, str, int, int, in
 
 async def _probe_bambu_tls(ip: str, port: int = 8883) -> dict[str, Any] | None:
     """Read-only TLS handshake check on :8883 to confirm a Bambu Lab LAN broker without sending MQTT packets."""
+    writer = None
     try:
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
@@ -312,11 +313,6 @@ async def _probe_bambu_tls(ip: str, port: int = 8883) -> dict[str, Any] | None:
                         is_bambu_cert = True
                     elif has_bambu_org:
                         is_bambu_cert = True
-        except Exception:
-            pass
-        writer.close()
-        try:
-            await writer.wait_closed()
         except Exception:
             pass
         if not is_bambu_cert:
@@ -344,6 +340,13 @@ async def _probe_bambu_tls(ip: str, port: int = 8883) -> dict[str, Any] | None:
         }
     except Exception:
         return None
+    finally:
+        if writer is not None:
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
+            except Exception:
+                pass
 
 
 def _ssdp_scan_bambu_sync(timeout_sec: float = 1.4) -> list[dict[str, Any]]:
@@ -399,10 +402,17 @@ def _ssdp_scan_bambu_sync(timeout_sec: float = 1.4) -> list[dict[str, Any]]:
                         k, v = line.split(":", 1)
                         hdrs[k.strip().lower()] = v.strip()
                 loc_ip = hdrs.get("location") or ip
-                if loc_ip.startswith("http"):
+                if loc_ip.lower().startswith("http"):
                     m_ip = re.search(r"(\d+\.\d+\.\d+\.\d+)", loc_ip)
-                    if m_ip:
-                        loc_ip = m_ip.group(1)
+                    loc_ip = m_ip.group(1) if m_ip else ip
+                try:
+                    loc_addr = ipaddress.IPv4Address(loc_ip.strip())
+                    if loc_addr.is_loopback or loc_addr.is_link_local or loc_addr.is_unspecified or loc_addr.is_multicast:
+                        loc_ip = ip
+                    else:
+                        loc_ip = str(loc_addr)
+                except ValueError:
+                    loc_ip = ip
                 raw_sn = (hdrs.get("usn") or "").strip()
                 if "::" in raw_sn:
                     raw_sn = raw_sn.split("::", 1)[0]
@@ -454,24 +464,52 @@ async def discover_lan_printers(
 
     async with httpx.AsyncClient(follow_redirects=False) as client:
         if custom_targets:
-            # Deterministic fast probing against caller-provided targets (used in live mock QA tests)
-            async def _probe_custom(t: dict[str, Any]) -> None:
-                ip = str(t.get("ip") or t.get("host") or "127.0.0.1").strip()
-                ports = t.get("ports") or ([int(t["port"])] if t.get("port") else [7125, 80, 5000, 8883])
-                for p in ports:
-                    port = int(p)
-                    for fn in (_probe_moonraker, _probe_prusalink, _probe_octoprint):
-                        res = await fn(client, ip, port)
-                        if res:
-                            discovered[res["id"]] = res
-                            break
-                    else:
-                        if port == 8883 or t.get("driver_type") == "bambu":
-                            bres = await _probe_bambu_tls(ip, port)
-                            if bres:
-                                discovered[bres["id"]] = bres
+            # Deterministic fast probing against validated, bounded LAN/loopback targets (SSRF-safe)
+            sem = asyncio.Semaphore(16)
 
-            await asyncio.gather(*[_probe_custom(t) for t in custom_targets], return_exceptions=True)
+            async def _probe_custom(t: Any) -> None:
+                if not isinstance(t, dict):
+                    return
+                raw_ip = str(t.get("ip") or t.get("host") or "127.0.0.1").strip()
+                try:
+                    addr = ipaddress.ip_address(raw_ip)
+                except ValueError:
+                    return
+                if not (addr.is_private or addr.is_loopback) or addr.is_link_local or addr.is_multicast or addr.is_unspecified:
+                    return
+                ip = str(addr)
+                raw_ports = t.get("ports") or ([t["port"]] if t.get("port") is not None else [7125, 80, 5000, 8883])
+                if not isinstance(raw_ports, (list, tuple)):
+                    raw_ports = [raw_ports]
+                valid_ports: list[int] = []
+                for rp in list(raw_ports)[:16]:
+                    try:
+                        pnum = int(rp)
+                        if 1 <= pnum <= 65535:
+                            valid_ports.append(pnum)
+                    except (TypeError, ValueError):
+                        continue
+                async with sem:
+                    for port in valid_ports:
+                        for fn in (_probe_moonraker, _probe_prusalink, _probe_octoprint):
+                            res = await fn(client, ip, port)
+                            if res:
+                                discovered[res["id"]] = res
+                                break
+                        else:
+                            if port == 8883 or t.get("driver_type") == "bambu":
+                                bres = await _probe_bambu_tls(ip, port)
+                                if bres:
+                                    discovered[bres["id"]] = bres
+
+            bounded_targets = list(custom_targets)[:32]
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*[_probe_custom(t) for t in bounded_targets], return_exceptions=True),
+                    timeout=max(2.0, float(timeout_sec or 2.6) * 2.5),
+                )
+            except asyncio.TimeoutError:
+                pass
             elapsed = round(time.monotonic() - t0, 2)
             items = list(discovered.values())
             return {

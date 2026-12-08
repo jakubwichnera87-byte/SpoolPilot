@@ -1106,7 +1106,7 @@ def build_offline_curated_recommendations(
                 None,
             ),
         )
-        fil_cost_kg = float(match_sp["effective_cost_per_kg"]) if match_sp else default_cost_kg
+        fil_cost_kg = float((match_sp.get("effective_cost_per_kg") or match_sp.get("cost_per_kg") or default_cost_kg) if match_sp else default_cost_kg)
         self_pln = round((bp["grams"] / 1000.0) * fil_cost_kg * 1.08 + (bp["mins"] / 60.0) * 0.12, 2)
         t_info = THEME_BY_ID.get(bp["theme"], TASTE_THEMES[0])
         ex_list = next((x["examples"] for x in taste["all_themes"] if x["id"] == bp["theme"]), [])
@@ -1574,7 +1574,7 @@ async def get_personalized_recommendations(
             "👑 Boss / Quest", int(second_quest.get("xp") or second_quest.get("xp_bonus") or 250), max_items=18
         )
     ) if gamification_enabled else []
-    max_g_spool = float(selected_spool["remaining_g"]) if selected_spool else 0.0
+    max_g_spool = float(selected_spool.get("remaining_g") or 0.0) if selected_spool else 0.0
     lane_spools = _collect_lane(
         sp_raw, "spool_match", spool_lane_reason,
         "🧵 Pod Twoje Szpule" if is_pl else "🧵 Spool Match", 135, max_items=34, max_grams_cap=max_g_spool
@@ -1727,7 +1727,7 @@ async def get_personalized_recommendations(
         "total_live_recommendations": len(all_items_interleaved),
         "total_blueprints_count": len(offline_bundle["smart_blueprints"]),
         "dismissed_count": len(dismissed),
-        "taste_profile": offline_bundle["taste_profile"],
+        "taste_profile": {k: v for k, v in taste.items() if not k.startswith("_")},
         "gamification": rpg,
         "departments": offline_bundle["departments"],
         "categories_48": offline_bundle["categories_48"],

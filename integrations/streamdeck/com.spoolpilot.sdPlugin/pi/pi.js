@@ -36,19 +36,20 @@ function updateContextVisibility() {
   }
 }
 
-function populateFormFields() {
+function populateFormFields(opts = {}) {
+  const activeEl = document.activeElement;
   const srvInput = document.getElementById("inp-server-url");
-  if (srvInput) {
+  if (srvInput && activeEl !== srvInput && opts.includeServerUrl !== false) {
     srvInput.value = globalSettings.serverUrl || actionSettings.serverUrl || "http://127.0.0.1:8090";
   }
 
   const slotSel = document.getElementById("sel-slot-mode");
-  if (slotSel) {
+  if (slotSel && activeEl !== slotSel) {
     slotSel.value = actionSettings.slotMode || "active";
   }
 
   const lowInp = document.getElementById("inp-low-grams");
-  if (lowInp) {
+  if (lowInp && activeEl !== lowInp) {
     const rawLow = Number(actionSettings.lowSpoolGrams);
     lowInp.value = Number.isFinite(rawLow) && rawLow >= 10 ? rawLow : 100;
   }
@@ -57,25 +58,23 @@ function populateFormFields() {
   const holdLbl = document.getElementById("lbl-hold-sec");
   const rawMs = Number(actionSettings.holdDurationMs);
   const ms = Number.isFinite(rawMs) && rawMs >= 500 ? rawMs : 1200;
-  if (holdRange) holdRange.value = String(ms);
-  if (holdLbl) holdLbl.textContent = (ms / 1000).toFixed(1) + " s";
+  if (holdRange && activeEl !== holdRange) holdRange.value = String(ms);
+  if (holdLbl && activeEl !== holdRange) holdLbl.textContent = (ms / 1000).toFixed(1) + " s";
 }
 
 function saveActionSettings() {
   const slotSel = document.getElementById("sel-slot-mode");
   const lowInp = document.getElementById("inp-low-grams");
   const holdRange = document.getElementById("rng-hold-ms");
-  const srvInput = document.getElementById("inp-server-url");
 
   if (actionUUID === "com.spoolpilot.spool") {
     actionSettings.slotMode = slotSel ? slotSel.value : "active";
-    actionSettings.lowSpoolGrams = Math.max(10, Number(lowInp?.value || 100));
+    const parsedLow = Number(lowInp?.value);
+    actionSettings.lowSpoolGrams = Number.isFinite(parsedLow) ? Math.max(10, Math.min(500, parsedLow)) : 100;
   }
   if (actionUUID === "com.spoolpilot.pause") {
-    actionSettings.holdDurationMs = Math.max(500, Number(holdRange?.value || 1200));
-  }
-  if (srvInput && srvInput.value.trim()) {
-    actionSettings.serverUrl = srvInput.value.trim();
+    const parsedHold = Number(holdRange?.value);
+    actionSettings.holdDurationMs = Number.isFinite(parsedHold) ? Math.max(500, Math.min(3000, parsedHold)) : 1200;
   }
 
   sendMsg({
@@ -88,7 +87,9 @@ function saveActionSettings() {
 function saveAndTestServerUrl() {
   const srvInput = document.getElementById("inp-server-url");
   const urlVal = (srvInput?.value || "http://127.0.0.1:8090").trim() || "http://127.0.0.1:8090";
+  if (srvInput) srvInput.value = urlVal;
   globalSettings.serverUrl = urlVal;
+  actionSettings.serverUrl = urlVal;
 
   sendMsg({
     event: "setGlobalSettings",
@@ -122,11 +123,18 @@ function applyPluginLiveStatus(statusPayload) {
     detail.textContent = "Waiting for SpoolPilot desktop/server…";
   }
 
-  if (Array.isArray(statusPayload.amsSlots) && statusPayload.amsSlots.length) {
-    const slotSel = document.getElementById("sel-slot-mode");
-    if (slotSel) {
+  const slotSel = document.getElementById("sel-slot-mode");
+  if (slotSel) {
+    const opts = Array.from(slotSel.options);
+    const hasLiveSlots = Boolean(statusPayload.connected && Array.isArray(statusPayload.amsSlots) && statusPayload.amsSlots.length);
+    if (!hasLiveSlots) {
+      for (let i = 1; i <= 4; i++) {
+        const opt = opts.find((o) => o.value === `ams_${i}`);
+        if (opt) opt.textContent = `AMS Slot ${i} (A${i})`;
+      }
+    } else {
       statusPayload.amsSlots.forEach((sl) => {
-        const opt = slotSel.querySelector(`option[value="${sl.slot_key}"]`);
+        const opt = opts.find((o) => o.value === sl.slot_key);
         if (opt && sl.label) {
           opt.textContent = `AMS Slot ${sl.index} — ${sl.label}`;
         }
@@ -170,10 +178,10 @@ window.connectElgatoStreamDeckSocket = function (
       const msg = JSON.parse(evt.data);
       if (msg.event === "didReceiveGlobalSettings") {
         globalSettings = msg.payload?.settings || {};
-        populateFormFields();
+        populateFormFields({ includeServerUrl: true });
       } else if (msg.event === "didReceiveSettings") {
         actionSettings = msg.payload?.settings || {};
-        populateFormFields();
+        populateFormFields({ includeServerUrl: false });
       } else if (msg.event === "sendToPropertyInspector") {
         applyPluginLiveStatus(msg.payload);
       }

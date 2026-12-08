@@ -629,13 +629,16 @@ def create_pre_update_zip_backup() -> Path:
                 zf.write(snap_tmp, arcname="bambuspool.db")
             else:
                 zf.writestr("EMPTY_DB_MARKER.txt", "Created pre-update safety archive before first DB write.")
+        # Verify zip integrity before returning!
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            bad = zf.testzip()
+            if bad is not None:
+                raise RuntimeError(f"Pre-update safety backup failed integrity test: {bad}")
+    except Exception:
+        zip_path.unlink(missing_ok=True)
+        raise
     finally:
         snap_tmp.unlink(missing_ok=True)
-    # Verify zip integrity before returning!
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        bad = zf.testzip()
-        if bad is not None:
-            raise RuntimeError(f"Pre-update safety backup failed integrity test: {bad}")
     return zip_path
 
 
@@ -658,8 +661,11 @@ async def _stream_verified_download(
         http_client = httpx.AsyncClient(timeout=180.0, follow_redirects=False)
 
     try:
+        tmp_path.unlink(missing_ok=True)
         current_url = download_url
         hops = 0
+        expected_total = 0
+        downloaded = 0
         while hops < 5:
             hops += 1
             if not is_allowed_download_url(current_url):
@@ -677,7 +683,10 @@ async def _stream_verified_download(
                     current_url = loc
                     continue
                 resp.raise_for_status()
-                total = int(resp.headers.get("content-length") or 0)
+                try:
+                    expected_total = max(0, int(resp.headers.get("content-length") or 0))
+                except (TypeError, ValueError):
+                    expected_total = 0
                 downloaded = 0
                 with open(tmp_path, "wb") as fh:
                     async for chunk in resp.aiter_bytes(chunk_size=65536):
@@ -686,18 +695,22 @@ async def _stream_verified_download(
                         fh.write(chunk)
                         hasher.update(chunk)
                         downloaded += len(chunk)
-                        pct = round((downloaded / total) * 100.0, 1) if total > 0 else 0.0
+                        pct = round((downloaded / expected_total) * 100.0, 1) if expected_total > 0 else 0.0
                         _set_status(
                             status="downloading",
                             downloaded_bytes=downloaded,
-                            total_bytes=total,
+                            total_bytes=expected_total,
                             downloaded_mb=round(downloaded / (1024 * 1024), 2),
-                            total_mb=round(total / (1024 * 1024), 2),
+                            total_mb=round(expected_total / (1024 * 1024), 2),
                             progress_pct=pct,
                         )
                 break
+        else:
+            raise RuntimeError("Too many redirects while downloading update.")
         if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
             raise RuntimeError("Downloaded update file is empty.")
+        if expected_total > 0 and downloaded != expected_total:
+            raise RuntimeError(f"Incomplete update download ({downloaded} of {expected_total} bytes).")
         if want_sha and hasher.hexdigest() != want_sha:
             raise RuntimeError("SHA-256 of the downloaded file does not match the digest published on GitHub.")
         tmp_path.replace(dest_path)

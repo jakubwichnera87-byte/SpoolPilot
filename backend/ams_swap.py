@@ -26,6 +26,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from typing import Any
 
 # Default filament densities (g/cm^3) for 1.75 mm filament when G-code doesn't specify density
@@ -57,7 +58,7 @@ _M621_S_RE = re.compile(r"^(\s*M621\s+S)(\d+)([A-Za-z]?)(.*)$")
 
 def _density_for_material(mat: str) -> float:
     up = str(mat or "PLA").upper().strip()
-    for prefix, dens in _MATERIAL_DENSITY_G_CM3.items():
+    for prefix, dens in sorted(_MATERIAL_DENSITY_G_CM3.items(), key=lambda kv: len(kv[0]), reverse=True):
         if up.startswith(prefix):
             return dens
     return 1.24
@@ -87,20 +88,39 @@ def _pick_plate_gcode_member(zf: zipfile.ZipFile, plate_index: int | None = None
     return gcode_members[0]
 
 
-def _extract_slicer_slot_grams(zf: zipfile.ZipFile, source_tool_idx: int) -> tuple[float | None, str, str]:
-    """Return `(used_g_from_slice_info, material_type, color_hex)` for 1-based slot `source_tool_idx + 1`."""
+def _extract_slicer_slot_grams(
+    zf: zipfile.ZipFile,
+    source_tool_idx: int,
+    plate_index: int | None = None,
+) -> tuple[float | None, str, str]:
+    """Return `(used_g_from_slice_info, material_type, color_hex)` for 1-based slot `source_tool_idx + 1` on `plate_index`."""
     if "Metadata/slice_info.config" not in zf.namelist():
         return None, "PLA", "#FFFFFF"
     try:
         raw = zf.read("Metadata/slice_info.config").decode("utf-8", errors="ignore")
         root = ET.fromstring(raw)
         target_id = str(int(source_tool_idx) + 1)
-        for fil in root.findall(".//plate/filament"):
-            if str(fil.get("id") or "") == target_id:
-                ug = float(fil.get("used_g") or 0.0)
-                mat = (fil.get("type") or "PLA").strip() or "PLA"
-                col = (fil.get("color") or "#FFFFFF").strip() or "#FFFFFF"
-                return (ug if math.isfinite(ug) and ug > 0 else None), mat, col
+        plates = root.findall(".//plate")
+        selected_plate = None
+        if plate_index is not None:
+            want_idx = str(int(plate_index))
+            for pl in plates:
+                for md in pl.findall("metadata"):
+                    if md.get("key") == "index" and str(md.get("value") or "").strip() == want_idx:
+                        selected_plate = pl
+                        break
+                if selected_plate is not None:
+                    break
+        search_plates = [selected_plate] if selected_plate is not None else plates
+        for pl in search_plates:
+            if pl is None:
+                continue
+            for fil in pl.findall("filament"):
+                if str(fil.get("id") or "") == target_id:
+                    ug = float(fil.get("used_g") or 0.0)
+                    mat = (fil.get("type") or "PLA").strip() or "PLA"
+                    col = (fil.get("color") or "#FFFFFF").strip() or "#FFFFFF"
+                    return (ug if math.isfinite(ug) and ug > 0 else None), mat, col
     except Exception:
         pass
     return None, "PLA", "#FFFFFF"
@@ -227,29 +247,40 @@ def analyze_3mf_for_spool_finisher(
     plate_index: int | None = None,
 ) -> dict[str, Any]:
     """Analyze a sliced `.gcode.3mf` and compute the exact cutover layer before the source spool runs dry."""
-    remaining_g = max(0.0, float(remaining_g or 0.0))
-    safety_margin_g = max(0.0, min(50.0, float(safety_margin_g or 6.0)))
+    try:
+        rem_f = float(remaining_g if remaining_g is not None else 0.0)
+        remaining_g = max(0.0, rem_f) if math.isfinite(rem_f) else 0.0
+    except (TypeError, ValueError):
+        remaining_g = 0.0
+    try:
+        margin_f = 6.0 if safety_margin_g is None else float(safety_margin_g)
+        safety_margin_g = max(0.0, min(50.0, margin_f)) if math.isfinite(margin_f) else 6.0
+    except (TypeError, ValueError):
+        safety_margin_g = 6.0
     source_tool_idx = max(0, min(15, int(source_tool_idx or 0)))
 
     try:
-        zf = zipfile.ZipFile(io.BytesIO(content), "r")
-    except zipfile.BadZipFile:
-        return {"ok": False, "status": "invalid_zip", "error": "Invalid .3mf / ZIP archive."}
+        with zipfile.ZipFile(io.BytesIO(content), "r") as zf:
+            plate_member = _pick_plate_gcode_member(zf, plate_index=plate_index)
+            if not plate_member:
+                return {
+                    "ok": False,
+                    "status": "unsliced_3mf",
+                    "error": "This .3mf file does not contain sliced G-code (Metadata/plate_*.gcode). Export a sliced .gcode.3mf from Bambu Studio first.",
+                }
 
-    with zf:
-        plate_member = _pick_plate_gcode_member(zf, plate_index=plate_index)
-        if not plate_member:
-            return {
-                "ok": False,
-                "status": "unsliced_3mf",
-                "error": "This .3mf file does not contain sliced G-code (Metadata/plate_*.gcode). Export a sliced .gcode.3mf from Bambu Studio first.",
-            }
-
-        slicer_g, src_mat, src_col = _extract_slicer_slot_grams(zf, source_tool_idx)
-        density = _density_for_material(src_mat)
-        gcode_text = zf.read(plate_member).decode("utf-8", errors="replace")
-        lines = gcode_text.splitlines()
-        scan = _scan_gcode_layers(lines, source_tool_idx, density, slicer_g)
+            resolved_plate_idx = plate_index
+            if resolved_plate_idx is None:
+                m_pl = re.search(r"plate_(\d+)\.gcode$", plate_member, re.IGNORECASE)
+                if m_pl:
+                    resolved_plate_idx = int(m_pl.group(1))
+            slicer_g, src_mat, src_col = _extract_slicer_slot_grams(zf, source_tool_idx, plate_index=resolved_plate_idx)
+            density = _density_for_material(src_mat)
+            gcode_text = zf.read(plate_member).decode("utf-8", errors="replace")
+            lines = gcode_text.splitlines()
+            scan = _scan_gcode_layers(lines, source_tool_idx, density, slicer_g)
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, EOFError, OSError):
+        return {"ok": False, "status": "invalid_zip", "error": "Invalid, encrypted, or corrupted .3mf / ZIP archive."}
 
     total_source_g = float(scan["total_source_g"])
     total_layers = int(scan["total_layers"])
