@@ -156,7 +156,7 @@ class SmartPlugManager:
             elif ptype == "webhook":
                 info = {
                     "reachable": True,
-                    "is_on": bool(self.state.get("is_on", True)),
+                    "is_on": True if self.state.get("is_on") is None else bool(self.state.get("is_on")),
                     "power_watts": float(self.state.get("power_watts") or 0.0),
                     "voltage_v": float(self.state.get("voltage_v") or 230.0),
                     "today_kwh": float(self.state.get("today_kwh") or 0.0),

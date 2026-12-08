@@ -397,7 +397,7 @@
       display: none !important;
     }
     /* ==========================================================================
-       v8.3.90 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       v8.3.91 Android Clarity, Simplicity & Readability Overhaul (100% Features)
        ========================================================================== */
     :root {
       --bg: #090e15;
@@ -2429,7 +2429,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.90",
+      getAppVersion: () => "8.3.91",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3095,7 +3095,9 @@
         const region = String(store.cloud?.region || "global").trim().toLowerCase();
         const baseHost = (region === "cn" || region === "china") ? "https://api.bambulab.cn" : "https://api.bambulab.com";
         const hits = (await fetchCloudFilamentInventoryHits(baseHost, token)) || [];
-        const matched = matchSpoolInCloudHits(sp, hits);
+        const claimedIds = (opts && opts.claimedIds instanceof Set) ? opts.claimedIds : null;
+        const matched = matchSpoolInCloudHits(sp, hits, claimedIds);
+        if (matched && matched.id && claimedIds) claimedIds.add(Number(matched.id));
 
         const labelW = Math.max(50, Math.round(Number(sp.label_weight || matched?.totalNetWeight || 1000)));
         const remRaw = (sp.remaining_g !== undefined && sp.remaining_g !== null)
@@ -3167,6 +3169,7 @@
             const directId = Number(parsed?.id || parsed?.data?.id || 0);
             if (directId > 0) {
               sp.cloud_spool_id = directId;
+              if (claimedIds) claimedIds.add(directId);
               // Back-patch any queued offline spool_create op so PC wakeup links the exact cloud_spool_id!
               if (Array.isArray(store.pending_ops)) {
                 store.pending_ops.forEach(op => {
@@ -4467,6 +4470,16 @@
     let _inFlightSpoolOpsCount = 0;
     let _inFlightSpoolDelCount = 0;
 
+    function safeJsonParse(raw, fallback = {}) {
+      if (raw === null || raw === undefined || raw === "") return fallback;
+      try {
+        const parsed = JSON.parse(raw);
+        return (parsed === null || parsed === undefined) ? fallback : parsed;
+      } catch (_) {
+        return fallback;
+      }
+    }
+
     async function queueOrPushOp(op, method, path, payload) {
       const opWithId = { op_id: makeMobOpId(), ts: new Date().toISOString(), ...op };
       const kindStr = String(opWithId.kind || "");
@@ -4478,6 +4491,16 @@
         persist(true);
         flushPendingOpsToPc(true).catch(() => {});
         return { ok: false, queued: true };
+      }
+      // Preserve strict FIFO ordering: if older queued ops exist, flush them first so newer direct REST mutations
+      // are never overwritten later by a stale queued op!
+      if (Array.isArray(store.pending_ops) && store.pending_ops.length > 0) {
+        try { await flushPendingOpsToPc(true); } catch (_) {}
+        if (Array.isArray(store.pending_ops) && store.pending_ops.length > 0) {
+          store.pending_ops.push({ ...opWithId, _method: method, _path: path, _payload: payload, _ts: Date.now() });
+          persist(true);
+          return { ok: false, queued: true };
+        }
       }
       if (isSpoolOp) _inFlightSpoolOpsCount++;
       if (isSpoolDel) _inFlightSpoolDelCount++;
@@ -7499,7 +7522,7 @@
       box.innerHTML = `<div class="muted">${escM(tM("connecting"))}</div>`;
       const r = await callPcIfReachable("GET", "/api/sdcard/files?folder=timelapse", null, { force: true });
       if (!r.ok) { box.innerHTML = `<div class="muted">${isMobPl() ? "Karta SD (FTPS) wymaga domowego Wi-Fi lub Tailscale." : "SD Card (FTPS) requires home Wi-Fi or Tailscale."}</div>`; return; }
-      lastSdFilesCache = (JSON.parse(r.body || "{}").files) || [];
+      lastSdFilesCache = (safeJsonParse(r.body, {}).files) || [];
       box.innerHTML = lastSdFilesCache.length
         ? lastSdFilesCache.slice(0, 6).map((f, idx) => `
           <div class="row" style="margin-top:6px">
@@ -7537,8 +7560,11 @@
     async function refreshLibraryMobile() {
       const r = await callPcIfReachable("GET", "/api/library", null, { force: true });
       if (r.ok) {
-        store.library = (JSON.parse(r.body || "{}").items) || [];
-        persist();
+        const parsedLib = safeJsonParse(r.body, null);
+        if (parsedLib && Array.isArray(parsedLib.items)) {
+          store.library = parsedLib.items;
+          persist();
+        }
       }
       renderMobileLibrary();
     }
@@ -7615,8 +7641,11 @@
       }
       const r = await callPcIfReachable("GET", "/api/queue", null, { force: true });
       if (r.ok) {
-        store.queue = (JSON.parse(r.body || "{}").items) || [];
-        persist();
+        const parsedQ = safeJsonParse(r.body, null);
+        if (parsedQ && Array.isArray(parsedQ.items)) {
+          store.queue = parsedQ.items;
+          persist();
+        }
       }
       renderMobileQueue();
     }
@@ -7767,15 +7796,25 @@
       q.title = nextTitle.trim() || q.title;
       q.estimated_grams = Math.max(0, parseFloat(nextGrams) || 0);
       q.estimated_seconds = Math.max(0, Math.round((parseFloat(nextHrs) || 0) * 3600));
-      persist();
+      const patchBody = { title: q.title, estimated_grams: q.estimated_grams, estimated_seconds: q.estimated_seconds };
       if (Number(q.id) > 0) {
-        const patchBody = { title: q.title, estimated_grams: q.estimated_grams, estimated_seconds: q.estimated_seconds };
+        persist();
         queueOrPushOp(
           { kind: "queue_patch", queue_id: Number(q.id), queue_data: patchBody },
           "PATCH",
           `/api/queue/${encodeURIComponent(q.id)}`,
           patchBody
         );
+      } else {
+        // Update queued offline queue_add payload in place so edits made offline aren't lost on PC reconnect!
+        const pendingAdd = (store.pending_ops || []).find(
+          op => op && op.kind === "queue_add" && Number(op._temp_queue_id) === Number(q.id)
+        );
+        if (pendingAdd) {
+          if (pendingAdd._payload && typeof pendingAdd._payload === "object") Object.assign(pendingAdd._payload, patchBody);
+          if (pendingAdd.queue_data && typeof pendingAdd.queue_data === "object") Object.assign(pendingAdd.queue_data, patchBody);
+        }
+        persist(true);
       }
       renderMobileQueue();
     }
@@ -7957,7 +7996,7 @@
     async function openMobile3DViewer(id) {
       const r = await callPcIfReachable("GET", `/api/library/${encodeURIComponent(id)}/mesh`, null, { force: true });
       if (!r.ok) { alert(isMobPl() ? "Podgląd siatki 3D wymaga domowego Wi-Fi lub Tailscale." : "3D mesh preview requires home Wi-Fi or Tailscale."); return; }
-      const d = JSON.parse(r.body || "{}");
+      const d = safeJsonParse(r.body, {});
       if (!d.ok || !d.triangles?.length) { alert(isMobPl() ? "Brak siatki trójkątów w tym pliku." : "No triangle mesh found in this file."); return; }
       m3d.tris = d.triangles;
       m3d.dims = d.dims || [100, 100, 50];
@@ -16798,7 +16837,12 @@
 
       if (pcRes.ok) {
         try {
-          const d = JSON.parse(pcRes.body || "{}");
+          const d = safeJsonParse(pcRes.body, null);
+      if (!d || typeof d !== "object") {
+        document.getElementById("m-any-url").value = webUrl;
+        Bridge.openExternalUrl(webUrl);
+        return;
+      }
           if (mySeq !== recLoadSeq || myLangGen !== _mobLangGen) return;
           if (d.taste_profile) store.taste_profile = d.taste_profile;
           if (d.gamification) store.gamification = d.gamification;
@@ -17617,7 +17661,7 @@
         const pcRes = await callPcIfReachable("GET", `/api/models/search?${qsParts.join("&")}`, null, { force: true });
         if (myLangGen !== _mobLangGen) return;
         if (pcRes.ok) {
-          newBatch = (JSON.parse(pcRes.body || "{}").items) || [];
+          newBatch = (safeJsonParse(pcRes.body, {}).items) || [];
         }
       }
       if (!newBatch.length) {
@@ -17658,7 +17702,7 @@
       const pcDisc = await callPcIfReachable("GET", `/api/discover?category=${encodeURIComponent(catId)}`, null, { force: true });
       if (myLangGen !== _mobLangGen) return;
       if (pcDisc.ok) {
-        const d = JSON.parse(pcDisc.body || "{}");
+        const d = safeJsonParse(pcDisc.body, {});
         mobSearchRawItems = d.trending_models || [];
       } else {
         mobSearchRawItems = await fetchModelsFromEnginesDirect(cat.mw_q, "all", 1);
@@ -17681,7 +17725,12 @@
         Bridge.openExternalUrl(webUrl);
         return;
       }
-      const d = JSON.parse(pcRes.body || "{}");
+      const d = safeJsonParse(pcRes.body, null);
+      if (!d || typeof d !== "object") {
+        document.getElementById("m-any-url").value = webUrl;
+        Bridge.openExternalUrl(webUrl);
+        return;
+      }
       lastInspectedPrintables = d;
       const m = document.getElementById("mw-modal"), body = document.getElementById("mwm-body");
       m.classList.remove("hidden");
@@ -17711,7 +17760,11 @@
       body.innerHTML = `<div class="muted">${escM(tM("connecting"))}</div>`;
       const r = await httpAsync("GET", `https://api.bambulab.com/v1/design-service/design/${encodeURIComponent(designId)}`, "", store.cloud.token || "");
       if (!r || !r.ok) { body.innerHTML = `<div class="muted">HTTP ${escM(r?.status || 0)}</div>`; return; }
-      const d = JSON.parse(r.body || "{}");
+      const d = safeJsonParse(r.body, null);
+      if (!d || typeof d !== "object") {
+        body.innerHTML = `<div class="muted">${isMobPl() ? "Nieprawidłowa odpowiedź serwera MakerWorld." : "Invalid response from MakerWorld."}</div>`;
+        return;
+      }
       lastInspectedMw = d;
       document.getElementById("mwm-title").textContent = "🟢 " + (d.title || "MakerWorld");
       const insts = (d.instances || []).slice(0, 8);
@@ -17745,7 +17798,7 @@
       if (!u) return;
       const r = await callPcIfReachable("POST", "/api/library/import-url", { url: u, open_studio: true }, { force: true });
       if (r.ok) {
-        const d = JSON.parse(r.body || "{}");
+        const d = safeJsonParse(r.body, {});
         alert(`🚀 Slicer: ${d.filename || "model"}`);
         document.getElementById("m-any-url").value = "";
       } else alert(isMobPl() ? "Brak połączenia z domowym PC — dodaj link do Kolejki lub połącz z Wi-Fi / Tailscale." : "Home PC unreachable — add link to Queue or connect via Wi-Fi / Tailscale.");
@@ -18468,8 +18521,9 @@
         }
         const pcOnly = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: manualClick });
         if (pcOnly && pcOnly.ok) {
-          if (allFlushed || !store.pending_ops?.length) {
-            mergeBundleIntoStore(JSON.parse(pcOnly.body || "{}"), { fromPc: true });
+          const parsedBundle = safeJsonParse(pcOnly.body, null);
+          if (parsedBundle && typeof parsedBundle === "object" && (allFlushed || !store.pending_ops?.length)) {
+            mergeBundleIntoStore(parsedBundle, { fromPc: true });
           }
           persist();
           applyMobLang(getMobLang());
@@ -18923,14 +18977,23 @@
       }
       // Autonomous Filament Manager v2 Sync when PC is unreachable!
       if (!syncedWithPc && lastActiveConnMode !== "wifi_lan" && lastActiveConnMode !== "tailscale") {
+        const activeSpools = (store.spools || []).filter(sp => sp && !sp.archived);
+        const claimedIds = new Set();
         if (manualClick) {
-          for (const sp of (store.spools || [])) {
-            if (sp && !sp.archived) {
-              pushSpoolWeightToBambuCloud(sp);
-            }
+          // Process already-linked spools first so unlinked spools can never claim another spool's cloud_spool_id
+          const ordered = activeSpools.slice().sort((a, b) => (Number(b.cloud_spool_id) > 0 ? 1 : 0) - (Number(a.cloud_spool_id) > 0 ? 1 : 0));
+          for (const sp of ordered) {
+            await pushSpoolWeightToBambuCloud(sp, { claimedIds }).catch(() => {});
           }
         } else if (deductedSpoolsMap.size > 0) {
-          deductedSpoolsMap.forEach(sp => { pushSpoolWeightToBambuCloud(sp); });
+          const deductedSet = new Set(deductedSpoolsMap.values());
+          activeSpools.forEach(s => {
+            if (!deductedSet.has(s) && Number(s.cloud_spool_id) > 0) claimedIds.add(Number(s.cloud_spool_id));
+          });
+          const orderedDed = Array.from(deductedSet).sort((a, b) => (Number(b.cloud_spool_id) > 0 ? 1 : 0) - (Number(a.cloud_spool_id) > 0 ? 1 : 0));
+          for (const sp of orderedDed) {
+            await pushSpoolWeightToBambuCloud(sp, { claimedIds }).catch(() => {});
+          }
         }
       }
       if (manualClick) {
@@ -19739,7 +19802,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.90";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.91";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

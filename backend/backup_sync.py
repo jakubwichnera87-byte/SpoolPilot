@@ -1757,9 +1757,13 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 "ntfy_topic",
                 "smart_plug_ip",
                 "smart_plug_user",
+                "smart_plug_password",
+                "smart_plug_local_key",
+                "smart_plug_device_id",
                 "smart_plug_pass",
                 "smart_plug_key",
                 "gemini_api_key",
+                "thingiverse_api_token",
             ):
                 allowed_setting_keys.discard(_blocked_key)
             for sk, sv in settings_in.items():

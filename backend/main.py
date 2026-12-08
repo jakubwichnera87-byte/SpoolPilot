@@ -311,8 +311,8 @@ async def _run_studio_filament_sync(force: bool = False) -> dict[str, Any]:
 
 def _trigger_studio_filament_autosync() -> None:
     try:
-        loop = asyncio.get_running_loop()
-        loop.create_task(_run_studio_filament_sync(force=False))
+        asyncio.get_running_loop()
+        _track_bg_task(_run_studio_filament_sync(force=False), name="studio-filament-autosync")
     except RuntimeError:
         pass
 
@@ -575,6 +575,31 @@ async def _poll_windows_downloads_watcher() -> None:
             launch_bambu_studio_smart_plate([x["file_path"] for x in saved[:6]], active_spools, inject_spools=inject, printer_spec=p_spec)
 
 
+async def _read_upload_capped(
+    upload: UploadFile,
+    max_bytes: int,
+    *,
+    status_code: int = 400,
+    detail: str | None = None,
+) -> bytes:
+    """Read an UploadFile in chunks without exceeding max_bytes in memory."""
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 1024 * 1024
+    while True:
+        chunk = await upload.read(chunk_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=status_code,
+                detail=detail or f"File too large (max {max(1, max_bytes // (1024 * 1024))} MB).",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 
 
@@ -677,11 +702,14 @@ async def lifespan(_app: FastAPI):
         stop_ev.set()
         sync_task.cancel()
         guard_task.cancel()
-        await asyncio.gather(sync_task, guard_task, return_exceptions=True)
+        bg_snapshot = [t for t in list(_BACKGROUND_TASKS) if not t.done()]
+        for bt in bg_snapshot:
+            bt.cancel()
+        await asyncio.gather(sync_task, guard_task, *bg_snapshot, return_exceptions=True)
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.3.90", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="8.3.91", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -4811,6 +4839,31 @@ class SpoolUndoFinishRequest(BaseModel):
     previous_waste_last_calibrated_at: str | None = None
     previous_waste_last_drift_g: float | None = None
 
+    @field_validator("previous_weight_used_g")
+    @classmethod
+    def _v_prev_used(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 100000.0, "previous_weight_used_g")
+
+    @field_validator("previous_grams_used_since_last_weigh")
+    @classmethod
+    def _v_prev_since_weigh(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 100000.0, "previous_grams_used_since_last_weigh")
+
+    @field_validator("previous_waste_multiplier_pct")
+    @classmethod
+    def _v_prev_waste_pct(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 0.0, 15.0, "previous_waste_multiplier_pct")
+
+    @field_validator("previous_waste_last_drift_g")
+    @classmethod
+    def _v_prev_drift(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, -50000.0, 50000.0, "previous_waste_last_drift_g")
+
+    @field_validator("previous_waste_calibration_samples")
+    @classmethod
+    def _v_prev_samples(cls, v: int | None) -> int | None:
+        return _check_int_bounds(v, 0, 1000000, "previous_waste_calibration_samples")
+
 
 @app.post("/api/spools/{spool_id}/finish")
 async def finish_spool(spool_id: int, skip_calibration: bool = False):
@@ -7214,11 +7267,14 @@ async def studio_open(payload: StudioOpenRequest):
 
 @app.post("/api/studio/analyze-3mf")
 async def studio_analyze_3mf(file: UploadFile = File(...)):
-    content = await file.read()
+    content = await _read_upload_capped(
+        file,
+        120 * 1024 * 1024,
+        status_code=413,
+        detail="The .3mf file exceeds the 120 MB limit",
+    )
     if not content or len(content) < 64:
         raise HTTPException(status_code=400, detail="Empty or corrupted .3mf file")
-    if len(content) > 120 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="The .3mf file exceeds the 120 MB limit")
     conn = await get_db()
     try:
         spools, _, settings = await _load_serialized_spools(conn)
@@ -8396,7 +8452,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.90.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.91.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     apk_url = f"{urls['lan_url']}/download/apk"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
@@ -8498,10 +8554,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 @app.get("/api/downloads/info")
 async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.90.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.90.exe", "SpoolPilot_Setup_v8.3.72.exe", "SpoolPilot_Setup_v8.3.71.exe", "SpoolPilot_Setup_v8.3.70.exe", "SpoolPilot_Setup_v8.3.69.exe", "SpoolPilot_Setup_v8.3.68.exe", "SpoolPilot_Setup_v8.3.67.exe", "SpoolPilot_Setup_v8.3.66.exe", "SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.91.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.91.exe", "SpoolPilot_Setup_v8.3.72.exe", "SpoolPilot_Setup_v8.3.71.exe", "SpoolPilot_Setup_v8.3.70.exe", "SpoolPilot_Setup_v8.3.69.exe", "SpoolPilot_Setup_v8.3.68.exe", "SpoolPilot_Setup_v8.3.67.exe", "SpoolPilot_Setup_v8.3.66.exe", "SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.90.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.72.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.71.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.70.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.69.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.68.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.67.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.66.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.65.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.64.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.63.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.62.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.61.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.46.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.45.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.44.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.43.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.42.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.41.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.40.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.39.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.38.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.37.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.36.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.35.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.34.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.33.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.32.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.31.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.30.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.29.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.28.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
+    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.3.91.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.72.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.71.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.70.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.69.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.68.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.67.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.66.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.65.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.64.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.63.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.62.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.61.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.46.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.45.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.44.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.43.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.42.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.41.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.40.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.39.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.38.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.37.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.36.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.35.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.34.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.33.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.32.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.31.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.30.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.29.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.28.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
 
     conn = await get_db()
     try:
@@ -8535,24 +8591,24 @@ async def get_downloads_info(request: Request):
 
 @app.get("/download/apk")
 async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.90.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
+    apk_path = _resolve_dist_artifact("SpoolPilot-v8.3.91.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
     if not apk_path.is_file():
         raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
     return FileResponse(
         apk_path,
-        filename="SpoolPilot-v8.3.90.apk",
+        filename="SpoolPilot-v8.3.91.apk",
         media_type="application/vnd.android.package-archive",
     )
 
 
 @app.get("/download/setup")
 async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.90.exe", "SpoolPilot_Setup_v8.3.72.exe", "SpoolPilot_Setup_v8.3.71.exe", "SpoolPilot_Setup_v8.3.70.exe", "SpoolPilot_Setup_v8.3.69.exe", "SpoolPilot_Setup_v8.3.68.exe", "SpoolPilot_Setup_v8.3.67.exe", "SpoolPilot_Setup_v8.3.66.exe", "SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
+    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.3.91.exe", "SpoolPilot_Setup_v8.3.72.exe", "SpoolPilot_Setup_v8.3.71.exe", "SpoolPilot_Setup_v8.3.70.exe", "SpoolPilot_Setup_v8.3.69.exe", "SpoolPilot_Setup_v8.3.68.exe", "SpoolPilot_Setup_v8.3.67.exe", "SpoolPilot_Setup_v8.3.66.exe", "SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
     if not setup_path.is_file():
         raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
     return FileResponse(
         setup_path,
-        filename="SpoolPilot_Setup_v8.3.90.exe",
+        filename="SpoolPilot_Setup_v8.3.91.exe",
         media_type="application/octet-stream",
     )
 
@@ -9764,6 +9820,12 @@ async def patch_settings(payload: dict[str, Any], request: Request):
                 ai_guard_toggled = val_str.strip().lower() in ("true", "1", "yes", "on")
         if k == "studio_auto_sync_spools":
             studio_keys_touched = True
+
+    if payload.get("clear_gemini_api_key") is True and not is_pair_auth:
+        raise HTTPException(
+            status_code=403,
+            detail="Clearing 'gemini_api_key' requires local PC access or a paired mobile token.",
+        )
 
     ui_lang = "en"
     conn = await get_db()
@@ -12247,9 +12309,12 @@ async def api_scan_spool_label(
     file: UploadFile = File(...),
     barcode_hint: str = Form(""),
 ):
-    content = await file.read()
-    if len(content) > 15 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="Image too large (max 15 MB).")
+    content = await _read_upload_capped(
+        file,
+        15 * 1024 * 1024,
+        status_code=400,
+        detail="Image too large (max 15 MB).",
+    )
     mime = (file.content_type or "image/jpeg").lower()
     if mime not in ("image/jpeg", "image/png", "image/webp"):
         ext = Path(file.filename or "").suffix.lower()
@@ -12331,9 +12396,12 @@ async def api_preflight_check_3mf(
             )
         if file is None:
             raise HTTPException(status_code=400, detail="Upload a sliced .3mf file or specify library_model_id.")
-        content = await file.read()
-        if len(content) > 120 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail=".3mf file too large (max 120 MB).")
+        content = await _read_upload_capped(
+            file,
+            120 * 1024 * 1024,
+            status_code=400,
+            detail=".3mf file too large (max 120 MB).",
+        )
         return await loop.run_in_executor(
             None,
             run_preflight_check_3mf_bytes,
@@ -12385,7 +12453,12 @@ async def api_import_spoolman(
 
     try:
         if file is not None:
-            content = await file.read()
+            content = await _read_upload_capped(
+                file,
+                20 * 1024 * 1024,
+                status_code=413,
+                detail="Spoolman import file too large (max 20 MB).",
+            )
             fname = (file.filename or "").lower()
             stripped = content.lstrip(b"\xef\xbb\xbf \t\r\n")
             if fname.endswith(".csv") or (not fname.endswith(".json") and stripped[:1] not in (b"[", b"{")):
@@ -12481,10 +12554,17 @@ class AmsAutoRefillBridgeRequest(BaseModel):
 class PauseSpoolSwapRequest(BaseModel):
     old_spool_id: int | None = None
     new_spool_id: int
-    ams_id: int = Field(0, ge=0, le=3)
+    ams_id: int = Field(0, ge=0, le=255)
     slot_id: int = Field(0, ge=0, le=3)
     finish_old_spool: bool = True
     progress_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+
+    @field_validator("ams_id")
+    @classmethod
+    def _v_swap_ams_id(cls, v: int) -> int:
+        if v not in (0, 1, 2, 3, 254, 255) and not (128 <= v <= 135):
+            raise ValueError("ams_id must be 0..3 (AMS), 128..135 (AMS HT), or 254/255 (External)")
+        return v
 
 
 async def _get_active_printer_row(conn):
@@ -12524,8 +12604,13 @@ async def api_ams_spool_finisher_analyze(
 ):
     from .ams_swap import analyze_3mf_for_spool_finisher
 
-    raw = await file.read()
-    if not raw or len(raw) > 250 * 1024 * 1024:
+    raw = await _read_upload_capped(
+        file,
+        250 * 1024 * 1024,
+        status_code=400,
+        detail="Empty or oversized .3mf file (max 250 MB).",
+    )
+    if not raw:
         raise HTTPException(status_code=400, detail="Empty or oversized .3mf file (max 250 MB).")
 
     eff_rem_g = float(remaining_g) if remaining_g is not None else None
@@ -12579,8 +12664,13 @@ async def api_ams_spool_finisher_build(
 ):
     from .ams_swap import build_3mf_spool_finisher
 
-    raw = await file.read()
-    if not raw or len(raw) > 250 * 1024 * 1024:
+    raw = await _read_upload_capped(
+        file,
+        250 * 1024 * 1024,
+        status_code=400,
+        detail="Empty or oversized .3mf file (max 250 MB).",
+    )
+    if not raw:
         raise HTTPException(status_code=400, detail="Empty or oversized .3mf file (max 250 MB).")
 
     eff_rem_g = float(remaining_g) if remaining_g is not None else None
@@ -13989,6 +14079,10 @@ async def api_ams_lite_unlock(payload: AmsLiteUnlockRequest):
     )
 
     mode = str(payload.mode or "auto_refill").lower().strip()
+    if mode not in ("auto_refill", "virtual_rfid"):
+        raise HTTPException(status_code=400, detail=f"Invalid mode: {mode!r}. Expected 'auto_refill' or 'virtual_rfid'.")
+    if mode == "virtual_rfid" and payload.spool_id is None:
+        raise HTTPException(status_code=400, detail="spool_id is required when mode is 'virtual_rfid'.")
     if mode == "auto_refill" and payload.source_ams_id == payload.backup_ams_id and payload.source_slot_id == payload.backup_slot_id:
         raise HTTPException(status_code=400, detail="Source slot and backup slot must be different.")
 

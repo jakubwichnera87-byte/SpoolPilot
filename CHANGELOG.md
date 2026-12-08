@@ -4,6 +4,25 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.91] - 2026-12-08
+
+### Fixed
+- **Full-Project Deep Bug Audit & 35 Hardening Fixes Across Backend, Printer Hub, Cloud, G-code Studio, PC UI, Android & Stream Deck:**
+  - **Printer Hub & Accounting (`backend/printer_hub.py`, `backend/bambu_cloud.py`, `backend/bambu_ftp.py`, `backend/ai_guard.py`, `backend/smart_plug.py`):**
+    - Fixed `wait_for_finalizations()` cancelling slow in-flight print finalization tasks on timeout (`asyncio.wait` instead of `asyncio.wait_for(gather)`), preventing silently dropped spool deductions on REST printers with slow/unreachable webcams.
+    - Fixed mid-print spool swaps on REST/non-3MF single-spool prints deducting 0g when the finished old spool was archived, and fixed split ratio math on cancelled prints (`swap_pct / max_progress`).
+    - Fixed Cloud MQTT 180s handover leaving the printer frozen as `ONLINE` on reconnect errors, and fixed Cloud-only MQTT watchdog stopping `pushall` probes after the first offline transition.
+    - Fixed `_fetch_and_parse_active_3mf()` race dropping `settings_json`/`objects_json` or leaking temp `.3mf` files, guarded `_maybe_auto_restore_ams_refill_spoof()` by active `printer_id` and MQTT send success before clearing DB, fixed H2D dual-nozzle `nozzle_2_target` staying stuck when turned off (`0°C`), fixed AMS HT/External slot labels & empty-string fallback in `_check_filament_mismatch()`.
+    - Preserved `-CF`/`-GF` material variants and longest-key-first matching in Bambu Cloud Filament Manager ID resolution, sent `TYPE I` and restored `PROT P`/`PROT C` fallback on `error_perm` in `bambu_ftp.py`, reset AI Guard alert cooldown in `reset_session()`, and fixed webhook smart-plug initial `is_on` status.
+  - **Backend Security, Validation & Lifecycle (`backend/main.py`, `backend/db.py`, `backend/backup_sync.py`):**
+    - Enforced `is_pair_auth` on `PATCH /api/settings` `clear_gemini_api_key`, fixed misspelled secret blocklist keys (`smart_plug_password`, `smart_plug_local_key`, `smart_plug_device_id`, `thingiverse_api_token`) in JSON bundle import, allowed `ams_id=255` (External) & `128..135` (AMS HT) in `PauseSpoolSwapRequest`, added finite/range validation to `SpoolUndoFinishRequest`, capped chunked upload reads across 6 endpoints (`_read_upload_capped`), rejected invalid/incomplete `virtual_rfid` requests in `/api/ams/lite-unlock`, added `cloud_deleted` to `db.py` schema/migrations, and tracked/cancelled all background `asyncio` tasks on shutdown.
+  - **G-code Studio (`backend/gcode_studio/engine.py`, `backend/gcode_studio/router.py`, `android/assets/www/gcode_studio_offline.js`):**
+    - Added full `raw_max_z` ceiling & `by object` collision guards to raw `.gcode` Anti-Ooze Clean Tip (no unchecked `G91; G1 Z3.0` or `F30000` snaps on tall/unknown/by-object raw files), excluded `sync_info = delete` tombstones from superseded profile scans, fixed case-only profile renames on Windows (`old_j.name != new_j.name`), and wired `mode="safe"` filtering in `POST /api/gcode-studio/install-process`.
+  - **PC Frontend, Android WebView, Android Java & Stream Deck (`frontend/index.html`, `frontend/app.js`, `android/assets/www/index.html`, `android/assets/www/gcode_studio_mobile.js`, `android/src/app/bambuspool/MainActivity.java`, `PrintProgressService.java`, `integrations/streamdeck/.../bin/core.js`):**
+    - Aligned `#inp-workshop-bed-cool-temp` `max="80"` with Notifications so `#form-settings` is never silently blocked by collapsed HTML5 validation.
+    - Made Android offline Bambu Cloud spool pushes sequential with shared `claimedIds` (preventing duplicate `cloud_spool_id` binding and `httpPool` storms), enforced FIFO flushing in `queueOrPushOp()`, preserved offline edits to temp-ID Print Queue jobs, guarded 10 HTTP `JSON.parse()` calls with `safeJsonParse()`, and updated mobile G-code Studio melody volume live preview & playback.
+    - Persisted SAF export content to a cache temp file across Android Activity recreation, wrapped legacy `requestPermissions()` in `runOnUiThread()` with `CacheFileProvider` sharing fallback on Android 8–9, returned boolean FGS status from `PrintProgressService.promoteForeground()`, and fixed Stream Deck WebSocket reconnection + non-destructive `testConnection` when changing Server URL.
+
 ## [8.3.90] - 2026-12-08
 
 ### Fixed

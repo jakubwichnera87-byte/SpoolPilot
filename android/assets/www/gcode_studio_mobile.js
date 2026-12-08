@@ -1662,7 +1662,7 @@
               <select class="inp" style="flex:1;min-width:0;margin:0" onchange="mobGsWizSet('start_melody', this.value, true)">
                 ${optHtml(melOpts, cfg.start_melody)}
               </select>
-              ${startMelObj ? `<button type="button" class="btn btn-sm btn-c" onclick="mobGsPlayMelody(${esc(JSON.stringify(startMelObj.key))}, ${Number(cfg.start_melody_volume || 100)})">▶</button>` : ""}
+              ${startMelObj ? `<button type="button" class="btn btn-sm btn-c" onclick="mobGsPlayWizMelody('start', ${esc(JSON.stringify(startMelObj.key))})">▶</button>` : ""}
             </div>
           </div>
           <div>
@@ -1675,7 +1675,7 @@
               <select class="inp" style="flex:1;min-width:0;margin:0" onchange="mobGsWizSet('end_melody', this.value, true)">
                 ${optHtml(melOpts, cfg.end_melody)}
               </select>
-              ${endMelObj ? `<button type="button" class="btn btn-sm btn-c" onclick="mobGsPlayMelody(${esc(JSON.stringify(endMelObj.key))}, ${Number(cfg.end_melody_volume || 100)})">▶</button>` : ""}
+              ${endMelObj ? `<button type="button" class="btn btn-sm btn-c" onclick="mobGsPlayWizMelody('end', ${esc(JSON.stringify(endMelObj.key))})">▶</button>` : ""}
             </div>
           </div>
           <div>
@@ -1802,6 +1802,12 @@
       }
     }
   };
+  let _mobWizVolTimer = null;
+  window.mobGsPlayWizMelody = function (which, key) {
+    const volKey = which === "start" ? "start_melody_volume" : "end_melody_volume";
+    const vol = Number((ms.wizCfg && ms.wizCfg[volKey]) || 100);
+    window.mobGsPlayMelody(key, vol);
+  };
   window.mobGsWizVol = function (key, lblId, val) {
     if (!ms.wizCfg) return;
     ms.wizCfg[key] = val;
@@ -1812,6 +1818,12 @@
       ms.wizPreview = buildMobOfflineWizPreview(ms.wizCfg);
       const ta = document.getElementById("mob-wiz-code-ta");
       if (ta && !ms.wizManualEdit) ta.value = (ms.wizPreview.gcodes || {})[ms.wizCodeTab] || "";
+    } else {
+      if (_mobWizVolTimer) clearTimeout(_mobWizVolTimer);
+      _mobWizVolTimer = setTimeout(() => {
+        _mobWizVolTimer = null;
+        if (ms.online) mobGsRefreshWizard();
+      }, 220);
     }
   };
   window.mobGsWizTab = function (t) { ms.wizCodeTab = t; renderMobGcodeStudio(); };

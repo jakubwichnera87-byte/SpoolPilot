@@ -110,6 +110,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     private Uri pendingCameraCaptureUri = null;
     private volatile String pendingSafWriteContent = null;
     private volatile String pendingSafWriteFileName = null;
+    private volatile String pendingSafWriteTempName = null;
     private NfcAdapter nfcAdapter;
     private TextToSpeech tts;
     private volatile boolean ttsReady = false;
@@ -236,6 +237,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 try { pendingCameraCaptureUri = Uri.parse(savedCam); } catch (Exception ignored) {}
             }
             pendingSafWriteFileName = savedInstanceState.getString("pendingSafWriteFileName", null);
+            pendingSafWriteTempName = savedInstanceState.getString("pendingSafWriteTempName", null);
         }
         Window w = getWindow();
         if (w != null) {
@@ -492,6 +494,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         if (pendingSafWriteFileName != null) {
             outState.putString("pendingSafWriteFileName", pendingSafWriteFileName);
         }
+        if (pendingSafWriteTempName != null) {
+            outState.putString("pendingSafWriteTempName", pendingSafWriteTempName);
+        }
     }
 
     @Override
@@ -563,34 +568,50 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         super.onActivityResult(requestCode, resultCode, data);
         launchingChildActivity = false;
         if (requestCode == REQ_SAF_CREATE_DOC) {
-            final String content = pendingSafWriteContent;
+            String content = pendingSafWriteContent;
             final String fname = pendingSafWriteFileName;
+            final String tmpName = pendingSafWriteTempName;
             pendingSafWriteContent = null;
             pendingSafWriteFileName = null;
-            if (resultCode == RESULT_OK && data != null && data.getData() != null && content != null) {
-                Uri uri = data.getData();
-                try {
-                    OutputStream rawOs = null;
-                    try {
-                        rawOs = getContentResolver().openOutputStream(uri, "wt");
+            pendingSafWriteTempName = null;
+            File tmpSafFile = (tmpName != null && tmpName.matches("^spoolpilot_saf_[0-9]+\\.tmp$"))
+                ? new File(getCacheDir(), tmpName)
+                : null;
+            try {
+                if (content == null && tmpSafFile != null && tmpSafFile.isFile()) {
+                    try (InputStream fis = new java.io.FileInputStream(tmpSafFile)) {
+                        content = MqttHelper.readStreamUtf8(fis);
                     } catch (Exception ignored) {}
-                    if (rawOs == null) rawOs = getContentResolver().openOutputStream(uri);
-                    if (rawOs != null) {
-                        try (OutputStream os = rawOs) {
-                            os.write(content.getBytes(StandardCharsets.UTF_8));
-                            os.flush();
+                }
+                if (resultCode == RESULT_OK && data != null && data.getData() != null && content != null) {
+                    Uri uri = data.getData();
+                    try {
+                        OutputStream rawOs = null;
+                        try {
+                            rawOs = getContentResolver().openOutputStream(uri, "wt");
+                        } catch (Exception ignored) {}
+                        if (rawOs == null) rawOs = getContentResolver().openOutputStream(uri);
+                        if (rawOs != null) {
+                            try (OutputStream os = rawOs) {
+                                os.write(content.getBytes(StandardCharsets.UTF_8));
+                                os.flush();
+                            }
+                            triggerShortVibration();
+                            String msg = (fname != null ? fname + " -> " : "") + uri.toString();
+                            sendToJs("window.onNativeExportResult && window.onNativeExportResult(true, " + jsQuote(msg) + ")");
+                            return;
                         }
-                        triggerShortVibration();
-                        String msg = (fname != null ? fname + " -> " : "") + uri.toString();
-                        sendToJs("window.onNativeExportResult && window.onNativeExportResult(true, " + jsQuote(msg) + ")");
+                    } catch (Exception e) {
+                        sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("SAF write error: " + e.getMessage()) + ")");
                         return;
                     }
-                } catch (Exception e) {
-                    sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("SAF write error: " + e.getMessage()) + ")");
-                    return;
+                }
+                sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("File save cancelled") + ")");
+            } finally {
+                if (tmpSafFile != null && tmpSafFile.exists()) {
+                    try { tmpSafFile.delete(); } catch (Exception ignored) {}
                 }
             }
-            sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("File save cancelled") + ")");
         } else if (requestCode == REQ_SAF_OPEN_BACKUP) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 Uri uri = data.getData();
@@ -751,8 +772,11 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             String seg = uri.getLastPathSegment();
             if (seg == null) return null;
             if (seg.equals(UPDATE_APK_NAME)) return new File(ctx.getCacheDir(), seg);
-            if (!seg.matches("^spoolpilot_scan_[0-9]+\\.jpg$")) return null;
-            return new File(ctx.getCacheDir(), seg);
+            if (seg.matches("^spoolpilot_scan_[0-9]+\\.jpg$")) return new File(ctx.getCacheDir(), seg);
+            if (seg.matches("^spoolpilot_share_[A-Za-z0-9._-]{1,120}$") && !seg.contains("..")) {
+                return new File(ctx.getCacheDir(), seg);
+            }
+            return null;
         }
 
         @Override
@@ -782,6 +806,13 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         public String getType(Uri uri) {
             String seg = uri != null ? uri.getLastPathSegment() : null;
             if (UPDATE_APK_NAME.equals(seg)) return "application/vnd.android.package-archive";
+            if (seg != null && seg.startsWith("spoolpilot_share_")) {
+                String low = seg.toLowerCase(Locale.ROOT);
+                if (low.endsWith(".json")) return "application/json";
+                if (low.endsWith(".csv")) return "text/csv";
+                if (low.endsWith(".txt") || low.endsWith(".gcode")) return "text/plain";
+                return "application/octet-stream";
+            }
             return "image/jpeg";
         }
 
@@ -1166,7 +1197,14 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                         baseDir.mkdirs();
                     }
                 } else {
-                    requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 102);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE"}, 102);
+                            } catch (Exception ignored) {}
+                        }
+                    });
                     baseDir = new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "SpoolPilot");
                     baseDir.mkdirs();
                 }
@@ -1193,6 +1231,22 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     values.put(MediaStore.MediaColumns.MIME_TYPE, safeMime);
                     contentUri = getContentResolver().insert(MediaStore.Files.getContentUri("external"), values);
                 } catch (Exception ignored) {}
+                if (contentUri == null && dst.isFile()) {
+                    // Android 8-9 fallback when WRITE_EXTERNAL_STORAGE isn't granted: serve via CacheFileProvider for sharing
+                    try {
+                        String safeShareSeg = "spoolpilot_share_" + cleanName.replaceAll("[^A-Za-z0-9._-]", "_");
+                        if (safeShareSeg.length() > 135) safeShareSeg = safeShareSeg.substring(0, 135);
+                        File shareCache = new File(getCacheDir(), safeShareSeg);
+                        try (InputStream fis = new java.io.FileInputStream(dst);
+                             FileOutputStream sfos = new FileOutputStream(shareCache, false)) {
+                            byte[] cbuf = new byte[16384];
+                            int cn;
+                            while ((cn = fis.read(cbuf)) > 0) sfos.write(cbuf, 0, cn);
+                            sfos.flush();
+                        }
+                        contentUri = Uri.parse("content://" + CacheFileProvider.AUTHORITY + "/" + shareCache.getName());
+                    } catch (Exception ignored) {}
+                }
                 return new SavedFileResult(true, dst.getAbsolutePath(), contentUri, null);
             }
         } catch (Exception e) {
@@ -1663,7 +1717,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.90";
+            return "8.3.91";
         }
 
         @JavascriptInterface
@@ -1890,8 +1944,19 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         public void saveExportViaSafPicker(final String fileName, final String mimeType, final String utf8Content) {
             final String cleanName = sanitizeFileName(fileName, "bambuspool_backup.json");
             final String safeMime = (mimeType == null || mimeType.trim().isEmpty()) ? "application/octet-stream" : mimeType.trim();
-            pendingSafWriteContent = utf8Content != null ? utf8Content : "";
+            final String safeContent = utf8Content != null ? utf8Content : "";
+            pendingSafWriteContent = safeContent;
             pendingSafWriteFileName = cleanName;
+            String tmpName = "spoolpilot_saf_" + System.currentTimeMillis() + ".tmp";
+            pendingSafWriteTempName = null;
+            try {
+                File tmpSaf = new File(getCacheDir(), tmpName);
+                try (FileOutputStream fos = new FileOutputStream(tmpSaf, false)) {
+                    fos.write(safeContent.getBytes(StandardCharsets.UTF_8));
+                    fos.flush();
+                }
+                pendingSafWriteTempName = tmpName;
+            } catch (Exception ignored) {}
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {

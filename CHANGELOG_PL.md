@@ -4,6 +4,25 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.91] - 2026-12-08
+
+### Naprawiono
+- **Kompleksowy audyt całego projektu i naprawa 35 błędów (Backend, Printer Hub, Chmura, FTPS, G-code Studio, PC UI, Android i Stream Deck):**
+  - **Printer Hub, Chmura, FTPS, AI Guard i Smart Plug (`backend/printer_hub.py`, `backend/bambu_cloud.py`, `backend/bambu_ftp.py`, `backend/ai_guard.py`, `backend/smart_plug.py`):**
+    - Naprawiono `wait_for_finalizations()` — zastąpiono `asyncio.wait_for(gather)` przez `asyncio.wait`, dzięki czemu timeout (np. przy wolnej kamerze na drukarce REST) nie anuluje już finalizacji wydruku i nie gubi odliczenia filamentu.
+    - Naprawiono podmianę szpuli w trakcie druku na drukarkach REST/bez `.3mf` (nie gubi już gramów gdy stara szpula jest zarchiwizowana oraz poprawnie dzieli gramy proporcjonalnie do `max_progress` przy anulowanych wydrukach).
+    - Naprawiono zamrażanie statusu `ONLINE` po nieudanym handoverze Cloud MQTT (180 s) oraz zatrzymanie sondowania `pushall` po pierwszym wyłączeniu drukarki w trybie Cloud-only.
+    - Naprawiono wyścig w `_fetch_and_parse_active_3mf()` (zapis `settings_json`/`objects_json` i brak wycieku plików tymczasowych `.3mf`), dodano walidację `printer_id` i sukcesu zapisu MQTT w `_maybe_auto_restore_ams_refill_spoof()` przed czyszczeniem bazy, naprawiono odczyt `nozzle_2_target = 0°C` dla drukarki H2D oraz etykiety slotów AMS HT/External i fallback pustych stringów w `_check_filament_mismatch()`.
+    - Zachowano warianty `-CF`/`-GF` i dopasowanie od najdłuższego klucza w Bambu Cloud Filament Manager, dodano `TYPE I` i fallback `PROT P`/`PROT C` po `error_perm` w `bambu_ftp.py`, wyczyszczono cooldown alertów w `AICameraGuard.reset_session()` i naprawiono stan `is_on` wtyczki Webhook.
+  - **Bezpieczeństwo, walidacja i cykl życia zadań (`backend/main.py`, `backend/db.py`, `backend/backup_sync.py`):**
+    - Wymuszono `is_pair_auth` dla `clear_gemini_api_key` w `PATCH /api/settings`, naprawiono bloklistę sekretów w imporcie JSON (`smart_plug_password`, `smart_plug_local_key`, `smart_plug_device_id`, `thingiverse_api_token`), odblokowano `ams_id=255` (External) i `128..135` (AMS HT) w `PauseSpoolSwapRequest`, dodano walidację skończoności/zakresu w `SpoolUndoFinishRequest`, wprowadzono strumieniowy limit rozmiaru uploadów (`_read_upload_capped`), zablokowano błędny fallback w `/api/ams/lite-unlock`, dodano kolumnę `cloud_deleted` do bazowego schematu `db.py` i podpięto czyste anulowanie zadań `asyncio` przy zamykaniu.
+  - **G-code Studio (`backend/gcode_studio/engine.py`, `backend/gcode_studio/router.py`, `android/assets/www/gcode_studio_offline.js`):**
+    - Dodano pełną ochronę sufitu `raw_max_z` i trybu `by object` w trybie surowego `.gcode` dla Anti-Ooze Clean Tip (brak niekontrolowanego `G91; G1 Z3.0` i ruchów `F30000` na wysokich/nieznanych modelach), wykluczono nagrobki `sync_info = delete` w skanowaniu duplikatów profili, naprawiono zmianę wielkości liter nazw profili na Windows (`old_j.name != new_j.name`) oraz podpięto filtrowanie `mode="safe"` w `POST /api/gcode-studio/install-process`.
+  - **Frontend PC, Android WebView, Android Java i Stream Deck (`frontend/index.html`, `frontend/app.js`, `android/assets/www/index.html`, `android/assets/www/gcode_studio_mobile.js`, `android/src/app/bambuspool/MainActivity.java`, `PrintProgressService.java`, `integrations/streamdeck/.../bin/core.js`):**
+    - Wyrównano limit `max="80"` na `#inp-workshop-bed-cool-temp` (koniec z cichym blokowaniem zapisu `#form-settings` przy ustawieniach 66–80°C).
+    - Uszeregowano wysyłkę wag do Bambu Cloud z współdzielonym `claimedIds` (brak kolizji `cloud_spool_id` i przeciążenia `httpPool`), wymuszono kolejność FIFO w `queueOrPushOp()`, naprawiono zapis offline edycji nowych zadań Kolejki Druku, zabezpieczono 10 wywołań `JSON.parse()` przez `safeJsonParse()` oraz naprawiono suwaki głośności melodii w mobilnym G-code Studio.
+    - Zabezpieczono eksport SAF przed ubiciem aktywności Androida (plik tymczasowy w `cacheDir`), przeniesiono `requestPermissions()` na wątek UI z fallbackiem udostępniania przez `CacheFileProvider` na Androidzie 8–9, poprawiono flagę `idleWatching` po błędzie `startForeground()` w `PrintProgressService` oraz naprawiono przełączanie WebSocketa i bezpieczne `testConnection` we wtyczce Stream Deck.
+
 ## [8.3.90] - 2026-12-08
 
 ### Naprawiono

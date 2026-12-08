@@ -550,6 +550,7 @@ class PrinterHub:
         self._deferred_finalizations: list[tuple[ActivePrintSession, str]] = []
         self._finalizing_tasks: set[asyncio.Task[Any]] = set()
         self._finalizing_print_ids: set[int] = set()
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._inside_mqtt_lock: bool = False
         self._pending_offline_reattach_sec: float = 0.0
         self._ams_mapping_mono: float = 0.0
@@ -1831,7 +1832,7 @@ class PrinterHub:
         live_tray = (self.state.get("ams_trays") or {}).get(key) or {}
         is_rfid_locked = bool(live_tray.get("is_rfid") or live_tray.get("tag_uid") or live_tray.get("tray_uuid"))
 
-        slot_lbl = f"{chr(ord('A') + int(ams_id))}{int(slot_id) + 1}"
+        slot_lbl = format_slot_label(int(ams_id), int(slot_id), self.state.get("ams_type", "ams_lite"))
         if not is_rfid_locked:
             sent = await self.send_ams_filament_setting(
                 ams_id=ams_id,
@@ -2594,6 +2595,12 @@ class PrinterHub:
             await self.wait_for_finalizations(timeout=15.0)
         except Exception as exc:
             logger.debug("Shutdown wait_for_finalizations ended early: %s", exc)
+        bg_pending = [t for t in list(self._bg_tasks) if not t.done()]
+        for t in bg_pending:
+            t.cancel()
+        if bg_pending:
+            await asyncio.gather(*bg_pending, return_exceptions=True)
+        self._bg_tasks.clear()
 
     @staticmethod
     def _close_mqtt_client(client: mqtt.Client | None) -> None:
@@ -2753,6 +2760,9 @@ class PrinterHub:
                     mode="cloud_mqtt",
                     max_duration_sec=180.0 if ip else None,
                 )
+
+            if self._mqtt_client is None and self.state.get("printer_online"):
+                self._mark_disconnected()
 
             if not self._stop_event.is_set() and not self._reconnect_event.is_set():
                 await asyncio.sleep(5.0 if auth_fail_streak < 3 else 15.0)
@@ -3065,7 +3075,7 @@ class PrinterHub:
                                     keep_broker=True,
                                     broadcast=True,
                                 )
-                        elif last_rx <= 0.0 and (now_m - float(session_meta["last_probe_mono"] or conn_m)) >= 45.0:
+                        elif (now_m - max(float(session_meta["last_probe_mono"] or 0.0), last_rx, conn_m)) >= 45.0:
                             session_meta["last_probe_mono"] = now_m
                             self._request_initial_push(client, serial)
                     else:
@@ -3397,11 +3407,18 @@ class PrinterHub:
         task.add_done_callback(lambda t: self._finalizing_tasks.discard(t))
         return task
 
+    def _spawn_bg_task(self, coro: Any, name: str | None = None) -> asyncio.Task[Any]:
+        """Spawn a tracked background task so Python never GCs it mid-run and stop() can cancel/await it cleanly."""
+        task = asyncio.create_task(coro, name=name)
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+        return task
+
     async def wait_for_finalizations(self, timeout: float = 30.0) -> None:
-        """Await any background detached print-finalization tasks cleanly."""
+        """Await any background detached print-finalization tasks cleanly without cancelling timed-out tasks."""
         pending = [t for t in list(self._finalizing_tasks) if not t.done()]
         if pending:
-            await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), timeout=timeout)
+            await asyncio.wait(pending, timeout=timeout)
 
     async def _handle_mqtt_payload_locked(self, data: dict[str, Any]) -> None:
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -3496,10 +3513,11 @@ class PrinterHub:
                         raw_t = ext_head.get("temp")
                         cur_t: float | None = None
                         tar_t: float | None = None
-                        if isinstance(raw_t, int) and raw_t > 65535:
+                        has_explicit_tar = any(ext_head.get(tk) is not None for tk in ("target_temp", "temp_target", "tar"))
+                        if isinstance(raw_t, int) and not isinstance(raw_t, bool) and (raw_t > 65535 or not has_explicit_tar):
                             cur_t = round(float(raw_t & 0xFFFF), 1)
                             tar_t = round(float((raw_t >> 16) & 0xFFFF), 1)
-                        elif raw_t is not None:
+                        elif raw_t is not None and not isinstance(raw_t, bool):
                             cur_t = round(float(raw_t), 1)
                         for tk in ("target_temp", "temp_target", "tar"):
                             if ext_head.get(tk) is not None:
@@ -4622,12 +4640,12 @@ class PrinterHub:
             tray = trays.get(f"{pair[0]}:{pair[1]}") or {}
             if not tray.get("present"):
                 continue
-            want_type = (types[idx] if idx < len(types) else s_est.filament_type or "").upper()
+            want_type = (types[idx] if (idx < len(types) and types[idx]) else (s_est.filament_type or "")).upper()
             have_type = str(tray.get("tray_type") or "").upper()
             want_id = ga.filament_ids[idx] if idx < len(ga.filament_ids) else ""
             have_id = str(tray.get("tray_info_idx") or "")
             lbl = format_slot_label(pair[0], pair[1], self.state.get("ams_type", "ams_lite"))
-            want_name = names[idx] if idx < len(names) else want_type
+            want_name = names[idx] if (idx < len(names) and names[idx]) else want_type
             have_name = str(tray.get("tray_sub_brands") or have_type)
             if want_type and have_type and want_type != have_type:
                 problems.append((True, f"{lbl}: {have_name} ≠ {want_name}"))
@@ -4727,7 +4745,7 @@ class PrinterHub:
                 sess.ftps_attempted = True
                 if cur_gstate == "RUNNING":
                     sess.ftps_running_retried = True
-                asyncio.create_task(self._fetch_and_parse_active_3mf(sess))
+                self._spawn_bg_task(self._fetch_and_parse_active_3mf(sess), name="ftps-fetch-3mf")
             elif (
                 sess.ftps_attempted
                 and not sess.ftps_running_retried
@@ -4736,7 +4754,7 @@ class PrinterHub:
                 and sess.subtask_name
             ):
                 sess.ftps_running_retried = True
-                asyncio.create_task(self._fetch_and_parse_active_3mf(sess))
+                self._spawn_bg_task(self._fetch_and_parse_active_3mf(sess), name="ftps-fetch-3mf-retry")
 
         prefs = await self._get_prefs()
         is_pl = self._is_pl()
@@ -4913,7 +4931,7 @@ class PrinterHub:
         if closed_count > 0:
             logger.info("Reconciled %d orphaned 'printing' record(s) as '%s' (state=%s).", closed_count, resolved_status, initial_state)
             await self.broadcast("refresh")
-            asyncio.create_task(sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh")))
+            self._spawn_bg_task(sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh")), name="cloud-sync-orphan")
 
     async def _on_gcode_state_update(self, prev_state: str, new_state: str) -> None:
         active_states = {"RUNNING", "PAUSE", "PREPARE"}
@@ -4993,7 +5011,7 @@ class PrinterHub:
                 if new_state in ("FINISH", "FAILED"):
                     prefs_f = await self._get_prefs()
                     if bool(prefs_f.get("bambu_cloud_token")) and (prefs_f.get("cloud_sync_enabled") or "true").lower() == "true":
-                        asyncio.create_task(sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh")))
+                        self._spawn_bg_task(sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh")), name="cloud-sync-terminal")
                 if new_state == "FINISH":
                     prefs = await self._get_prefs()
                     is_pl = self._is_pl()
@@ -5181,7 +5199,7 @@ class PrinterHub:
         cloud_on = bool(prefs_o.get("bambu_cloud_token")) and (prefs_o.get("cloud_sync_enabled") or "true").lower() == "true"
         if orphan_titles and cloud_on:
             # Signed in to Bambu Cloud: the cloud task history fills the real usage in on the next sync.
-            asyncio.create_task(sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh")))
+            self._spawn_bg_task(sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh")), name="cloud-sync-reconcile")
         elif orphan_titles:
             # A job that ended while SpoolPilot was off (PC asleep/closed) and a new one has started since: its real
             # end is unknown here. Cloud sync fixes it automatically when signed in; otherwise ask the user.
@@ -5301,15 +5319,19 @@ class PrinterHub:
             sess.ftps_attempted = True
             if str(self.state.get("gcode_state") or "").upper() == "RUNNING":
                 sess.ftps_running_retried = True
-            asyncio.create_task(self._fetch_and_parse_active_3mf(sess))
+            self._spawn_bg_task(self._fetch_and_parse_active_3mf(sess), name="ftps-fetch-3mf")
 
     async def _fetch_and_parse_active_3mf(self, sess: ActivePrintSession, during_finalize: bool = False) -> None:
         if sess.ftps_in_flight:
+            return
+        if not during_finalize and sess.finalized and sess.parsed_3mf is not None:
             return
         sess.ftps_in_flight = True
         try:
             if not during_finalize:
                 await asyncio.sleep(4.0)
+            if not during_finalize and sess.finalized and sess.parsed_3mf is not None:
+                return
             if self._active_session is not sess and not sess.finalized:
                 return
             target_pid = sess.printer_id if sess.printer_id is not None else self.state.get("printer_id")
@@ -5368,8 +5390,7 @@ class PrinterHub:
                 sess.gcode = None
             if sess.gcode is not None and len(parsed.slots) >= 2:
                 sess.color_changes = list(sess.gcode.color_changes)
-            if not sess.finalized or during_finalize:
-                await self._after_gcode_analysis(sess, parsed, persist_only=during_finalize)
+            await self._after_gcode_analysis(sess, parsed, persist_only=(during_finalize or sess.finalized))
 
             if sess.gcode is not None and sess.skipped_objects:
                 self._backfill_skipped_snapshots(sess)
@@ -5964,8 +5985,22 @@ class PrinterHub:
                         if r_ms and r_ms["mounted_spool_id"] is not None:
                             msid = int(r_ms["mounted_spool_id"])
                     if msid:
-                        cur_sp_m = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(msid),))
+                        if int(msid) in sess.finished_swap_spools:
+                            cur_sp_m = await conn.execute("SELECT * FROM spools WHERE id = ?", (int(msid),))
+                        else:
+                            cur_sp_m = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(msid),))
                         spool = await cur_sp_m.fetchone()
+                    if spool is None and sess.mid_print_swaps:
+                        last_sw_id = sess.mid_print_swaps[-1].get("new_spool_id")
+                        if last_sw_id is not None:
+                            cur_sw_n = await conn.execute("SELECT * FROM spools WHERE id = ?", (int(last_sw_id),))
+                            spool = await cur_sw_n.fetchone()
+                    if spool is None and printer_id:
+                        cur_ms2 = await conn.execute("SELECT mounted_spool_id FROM printers WHERE id = ?", (printer_id,))
+                        r_ms2 = await cur_ms2.fetchone()
+                        if r_ms2 and r_ms2["mounted_spool_id"] is not None:
+                            cur_sp_m2 = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(r_ms2["mounted_spool_id"]),))
+                            spool = await cur_sp_m2.fetchone()
                 if spool is None and printer_id:
                     spool = await resolve_spool_for_slot(conn, printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
 
@@ -6006,7 +6041,8 @@ class PrinterHub:
                         sw_new = int(last_swap["new_spool_id"]) if (last_swap and last_swap.get("new_spool_id")) else None
                         if last_swap and sw_old and sw_new and sw_old != sw_new and sp_id in (sw_old, sw_new):
                             swap_pct = max(0.0, min(99.0, float(last_swap.get("progress_pct") or 0.0)))
-                            old_g = round(g_used * (swap_pct / 100.0), 2)
+                            denom_pct = 100.0 if outcome == "completed" else max(swap_pct, float(sess.max_progress or 0.0), 1.0)
+                            old_g = round(g_used * min(1.0, swap_pct / denom_pct), 2)
                             new_g = round(max(0.0, g_used - old_g), 2)
                             cur_old_sw = await conn.execute("SELECT * FROM spools WHERE id = ?", (sw_old,))
                             row_old_sw = await cur_old_sw.fetchone()
@@ -6479,7 +6515,7 @@ class PrinterHub:
 
         await self.broadcast("refresh")
         if drv_type == "bambu":
-            asyncio.create_task(self._delayed_cloud_sync())
+            self._spawn_bg_task(self._delayed_cloud_sync(), name="delayed-cloud-sync")
 
     async def _maybe_auto_restore_ams_refill_spoof(self, printer_id: int | None, is_pl: bool) -> bool:
         """If an AMS Auto-Refill Any-Color spoof was armed with auto_restore_on_finish=True,
@@ -6500,9 +6536,11 @@ class PrinterHub:
             rec_pid = parsed.get("printer_id")
             if rec_pid is not None and printer_id is not None and int(rec_pid) != int(printer_id):
                 return False
+            active_pid = self.state.get("printer_id")
+            target_pid = int(rec_pid) if rec_pid is not None else (int(printer_id) if printer_id is not None else None)
+            if target_pid is not None and active_pid is not None and int(active_pid) != target_pid:
+                return False
             rec = parsed
-            await set_setting(conn, "ams_refill_spoof_state", "")
-            await conn.commit()
         finally:
             await conn.close()
 
@@ -6514,9 +6552,9 @@ class PrinterHub:
         restore_lbl = str(
             rec.get("spoofed_label")
             or rec.get("backup_label")
-            or f"{chr(ord('A') + restore_ams)}{restore_slot + 1}"
+            or format_slot_label(restore_ams, restore_slot, self.state.get("ams_type", "ams_lite"))
         )
-        await self.send_ams_filament_setting(
+        ok_sent = await self.send_ams_filament_setting(
             ams_id=restore_ams,
             tray_id=restore_slot,
             tray_info_idx=str(rec.get("orig_tray_info_idx") or "GFL99"),
@@ -6525,6 +6563,19 @@ class PrinterHub:
             nozzle_temp_max=int(rec.get("orig_nozzle_temp_max") or 230),
             tray_type=str(rec.get("orig_type") or "PLA"),
         )
+        if not ok_sent:
+            logger.warning(
+                "Auto-restore AMS refill spoof on slot %s deferred (MQTT write failed or printer offline)",
+                restore_lbl,
+            )
+            return False
+
+        conn_clr = await get_db()
+        try:
+            await set_setting(conn_clr, "ams_refill_spoof_state", "")
+            await conn_clr.commit()
+        finally:
+            await conn_clr.close()
         if rec.get("rfid_disabled") and not self.has_any_bypass_on_ams(printer_id, restore_ams):
             await self.send_ams_user_setting(
                 ams_id=restore_ams,

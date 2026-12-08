@@ -541,8 +541,7 @@ public class PrintProgressService extends Service {
                 detachForeground(true);
                 cancelProgressNotif();
             } else {
-                idleWatching = true;
-                promoteForeground(buildWatchNotification());
+                idleWatching = promoteForeground(buildWatchNotification());
             }
         } else {
             promoteForeground(buildProgressNotification());
@@ -653,7 +652,7 @@ public class PrintProgressService extends Service {
         return null;
     }
 
-    private void promoteForeground(Notification notif) {
+    private boolean promoteForeground(Notification notif) {
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIF_PROGRESS_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
@@ -661,7 +660,10 @@ public class PrintProgressService extends Service {
                 startForeground(NOTIF_PROGRESS_ID, notif);
             }
             inForeground = true;
-        } catch (Exception ignored) {}
+            return true;
+        } catch (Exception ignored) {
+            return inForeground;
+        }
     }
 
     private void ensureChannels() {
@@ -1468,9 +1470,8 @@ public class PrintProgressService extends Service {
     /** Idle with the app closed and background watch on: stay connected behind a silent minimised notification. */
     void enterIdleWatch() {
         if (idleWatching && inForeground && running) return; // already showing the watch card (idle telemetry arrives every few s)
-        idleWatching = true;
         previewForced = false;
-        promoteForeground(buildWatchNotification());
+        idleWatching = promoteForeground(buildWatchNotification());
         if (!running) startMqttBackground();
     }
 

@@ -577,7 +577,11 @@ async def install_process_profiles(payload: InstallProcessRequest) -> dict[str, 
             raise HTTPException(status_code=400, detail=f"Unknown process preset_id(s): {', '.join(unknown[:5])}")
 
     def _run() -> tuple[list[str], bool]:
-        installed = eng.install_custom_process_profiles_to_bambu(payload.preset_ids, payload.nozzle)
+        installed = eng.install_custom_process_profiles_to_bambu(
+            payload.preset_ids,
+            payload.nozzle,
+            only_safe=(payload.mode == "safe"),
+        )
         return installed, eng.is_bambu_studio_running()
 
     try:

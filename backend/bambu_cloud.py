@@ -1723,7 +1723,7 @@ def _resolve_cloud_filament_id(vendor: str, fil_type: str, fil_name: str) -> str
     if "bambu" in v_low:
         if fn_up in _CLOUD_BAMBU_FILAMENT_IDS:
             return _CLOUD_BAMBU_FILAMENT_IDS[fn_up]
-        for k, code in _CLOUD_BAMBU_FILAMENT_IDS.items():
+        for k, code in sorted(_CLOUD_BAMBU_FILAMENT_IDS.items(), key=lambda kv: len(kv[0]), reverse=True):
             if k in fn_up:
                 return code
         return {
@@ -1762,6 +1762,9 @@ def _resolve_cloud_filament_id(vendor: str, fil_type: str, fil_name: str) -> str
             return "GFSNL03"
     if "SILK" in fn_up and ft_up == "PLA":
         return "GFL96"
+    for k, code in sorted(_CLOUD_GENERIC_FILAMENT_IDS.items(), key=lambda kv: len(kv[0]), reverse=True):
+        if k == fn_up or ("-" in k and k in fn_up):
+            return code
     return _CLOUD_GENERIC_FILAMENT_IDS.get(ft_up, "GFL99")
 
 
@@ -1780,7 +1783,11 @@ def _build_cloud_filament_fields(spool_row: Any) -> tuple[str, str, str, str, st
         else:
             fil_name = f"{fil_type} {sub}"
     else:
-        fil_name = f"{fil_type} Basic" if "bambu" in brand.lower() else fil_type
+        raw_up = raw_mat.upper()
+        if raw_up != fil_type.upper() and ("-" in raw_mat or raw_up.startswith(fil_type.upper())):
+            fil_name = raw_mat
+        else:
+            fil_name = f"{fil_type} Basic" if "bambu" in brand.lower() else fil_type
     # Non-Bambu vendors in Bambu Cloud use Genericvendor or known third-party vendor name
     known_vendors = {"bambu lab", "polymaker", "esun", "overture", "sunlu", "generic"}
     cloud_vendor = brand if brand.lower() in known_vendors else "Generic"

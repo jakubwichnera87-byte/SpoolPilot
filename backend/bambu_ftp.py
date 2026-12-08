@@ -181,6 +181,10 @@ def _download_3mf_sync(
             else:
                 ftp.prot_p()
             ftp.set_pasv(True)
+            try:
+                ftp.voidcmd("TYPE I")
+            except Exception:
+                pass
 
             had_data_error = False
             # 1. Direct path probes (fast SIZE check first)
@@ -304,9 +308,12 @@ def _download_3mf_sync(
             return None
 
         except ftplib.error_perm as auth_err:
-            logger.warning("FTPS login rejected by %s: %s", ip_address, auth_err)
             had_err = True
-            return None
+            if not control_ready:
+                logger.warning("FTPS login rejected by %s: %s", ip_address, auth_err)
+                return None
+            logger.debug("FTPS PROT/data perm error (skip_ssl=%s) on %s: %s — retrying alternate mode", skip_data_ssl, ip_address, auth_err)
+            continue
         except Exception as conn_err:
             had_err = True
             logger.debug("FTPS connection attempt (skip_ssl=%s) to %s failed: %s", skip_data_ssl, ip_address, conn_err)
@@ -356,6 +363,10 @@ def _list_sdcard_sync(ip_address: str, access_code: str, folder: str = "all") ->
             else:
                 ftp.prot_p()
             ftp.set_pasv(True)
+            try:
+                ftp.voidcmd("TYPE I")
+            except Exception:
+                pass
 
             items: list[dict[str, Any]] = []
             listed_any = False
@@ -434,6 +445,10 @@ def _download_arbitrary_sync(ip_address: str, access_code: str, remote_path: str
             else:
                 ftp.prot_p()
             ftp.set_pasv(True)
+            try:
+                ftp.voidcmd("TYPE I")
+            except Exception:
+                pass
             with dest_file.open("wb") as wf:
                 ftp.retrbinary(f"RETR {remote_path}", wf.write, blocksize=65536)
             if dest_file.is_file() and dest_file.stat().st_size > 0:

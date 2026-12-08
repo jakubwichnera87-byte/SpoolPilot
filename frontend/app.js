@@ -15460,7 +15460,7 @@ window.reopenPrintInStudio = async (printId) => {
           auto_clear_finished_after_cooldown: Boolean($("#chk-auto-clear-plate")?.checked),
           blink_led_on_finish: Boolean($("#chk-blink-led-finish")?.checked),
           active_fan_until_bed_cooled: Boolean($("#chk-active-fan-bed-cool")?.checked),
-          bed_cooled_temp_c: Math.max(20, Math.min(65, Number($("#inp-workshop-bed-cool-temp")?.value || 35))),
+          bed_cooled_temp_c: Math.max(20, Math.min(80, Number($("#inp-workshop-bed-cool-temp")?.value || 35))),
           auto_finish_photo: $("#chk-finish-photo").checked,
           watch_windows_downloads: $("#chk-watch-downloads")?.checked ?? true,
           auto_open_caught_in_studio: $("#chk-auto-open-studio")?.checked ?? false,
@@ -15618,7 +15618,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.90";
+    const curVer = info?.current_version || "8.3.91";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

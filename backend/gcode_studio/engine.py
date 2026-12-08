@@ -3377,7 +3377,13 @@ def _apply_auto_eject(
     return g, ["Dodano miękki Auto-Eject (bezpiecznik M17 Y0.3 + strażnik PLA/Textured PEI + blokada tyłu stołu + G28 Y)"]
 
 
-def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_printer: str = "") -> Tuple[str, List[str]]:
+def _apply_anti_ooze_clean_tip(
+    end_gcode: str,
+    is_raw_gcode: bool = False,
+    base_printer: str = "",
+    raw_max_z: Optional[float] = None,
+    raw_by_object: bool = False,
+) -> Tuple[str, List[str]]:
     """
     3-Stage Anti-Ooze Clean Tip (eliminates hanging string WITHOUT clogging the heatbreak or breaking AMS cut!):
     1) Crisp -1.8 mm snap-retract right after G92 E0 (matches any Bambu Studio E-0.4..0.9 F* retract).
@@ -3430,8 +3436,14 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
         return g, notes
 
     # Stage 2: Safe meltzone pressure relief (-3.0 mm @ F600, -4.8 mm total) at exact wiper_park RIGHT BEFORE M620 S255 cuts!
+    raw_must_guard = bool(raw_by_object or raw_max_z is None or raw_max_z > safe_ceiling)
     if is_raw_gcode:
-        pre_cut_z_guard = ""
+        if raw_must_guard:
+            pre_cut_z_guard = (
+                f"G1 Z{max_z:g} F1200 ; lift Z FIRST to full ceiling (tall/unknown/by-object raw gcode guard before wiper move)\n"
+            )
+        else:
+            pre_cut_z_guard = ""
     else:
         pre_cut_z_guard = (
             f"{{if print_sequence == \"by object\" || max_layer_z > {safe_ceiling:.1f}}}\n"
@@ -3456,20 +3468,26 @@ def _apply_anti_ooze_clean_tip(end_gcode: str, is_raw_gcode: bool = False, base_
 
     # Stage 3: Immediate heater OFF (M104 S0) + crisp 6s tip-freeze blast + collision-guarded Bambu F3000/F30000 wiper snap
     if is_raw_gcode:
-        z_lift_snippet = (
-            "G91\n"
-            "G1 Z3.0 F1200 ; safe +3mm relative clearance lift FIRST\n"
-            "G90\n"
-            f"G1 X{wiper_park:g} F3000 ; stay off-bed over purge chute\n"
-        )
-        wiper_snap_snippet = (
-            f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 1\n"
-            f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
-            f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 2\n"
-            f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
-            f"G1 X{wiper_snap:g} F18000 ; wiper snap 3\n"
-            f"G1 X{wiper_park:g} F3000 ; park over chute\n"
-        )
+        if raw_must_guard:
+            z_lift_snippet = (
+                f"G1 Z{max_z:g} F1200 ; lift Z FIRST to full ceiling (tall/unknown/by-object raw gcode 100pct collision-safe!)\n"
+                f"G1 X{wiper_park:g} F3000 ; stay parked off-bed over purge chute\n"
+            )
+            wiper_snap_snippet = ""
+        else:
+            safe_raw_z = min(float(raw_max_z) + 3.0, max_z)  # type: ignore[arg-type]
+            z_lift_snippet = (
+                f"G1 Z{safe_raw_z:.1f} F1200 ; lift +3mm above measured max Z (clamped to {max_z:g}mm ceiling)\n"
+                f"G1 X{wiper_park:g} F3000 ; stay off-bed over purge chute\n"
+            )
+            wiper_snap_snippet = (
+                f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 1\n"
+                f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
+                f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 2\n"
+                f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
+                f"G1 X{wiper_snap:g} F18000 ; wiper snap 3\n"
+                f"G1 X{wiper_park:g} F3000 ; park over chute\n"
+            )
     else:
         z_lift_snippet = (
             f"{{if print_sequence == \"by object\" || max_layer_z > {safe_ceiling:.1f}}}\n"
@@ -5086,7 +5104,18 @@ def apply_presets_to_gcode(
             pass  # Deferred until AFTER unified post-print cooling!
 
         elif pid == "anti_ooze_clean_tip":
-            text, notes = _apply_to_end_section(text, lambda s: _apply_anti_ooze_clean_tip(s, is_raw_gcode=True, base_printer=base_printer))
+            ao_raw_max_z = _extract_safe_raw_max_z(text)
+            ao_raw_by_obj = bool(re.search(r"print_sequence\s*=\s*by\s+object", text, re.IGNORECASE))
+            text, notes = _apply_to_end_section(
+                text,
+                lambda s: _apply_anti_ooze_clean_tip(
+                    s,
+                    is_raw_gcode=True,
+                    base_printer=base_printer,
+                    raw_max_z=ao_raw_max_z,
+                    raw_by_object=ao_raw_by_obj,
+                ),
+            )
             log.extend([f"[Anty-nitka] {n}" for n in notes])
 
         elif pid == "pause_at_layer":
@@ -6767,9 +6796,9 @@ def rename_user_bambu_profile(json_path: str, new_name: str) -> str:
         new_j = kdir / f"{new_name}.json"
         new_i = kdir / f"{new_name}.info"
         if same_file:
-            if old_j.exists() and old_j != new_j:
+            if old_j.exists() and old_j.name != new_j.name:
                 old_j.rename(new_j)
-            if old_i.exists() and old_i != new_i:
+            if old_i.exists() and old_i.name != new_i.name:
                 old_i.rename(new_i)
             new_j.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
             _write_updated_info_preserve_cloud(new_i, uid, base_id, now)
@@ -7203,7 +7232,11 @@ def find_all_duplicate_profiles() -> Dict[str, Any]:
                     )
 
     # 3. Superseded Tuned Filament profiles (old MVS number or old un-numbered "- Tuned")
-    fil_list = profs.get("filament", [])
+    # Exclude Bambu Cloud delete tombstones (sync_info = delete) so already-deleted profiles aren't re-flagged forever!
+    fil_list = [
+        f for f in profs.get("filament", [])
+        if str((f.get("info") or {}).get("sync_info") or "").strip().lower() != "delete"
+    ]
     installed_fil_names = {str(f.get("name", "")).strip() for f in fil_list}
     catalog_fil_names = {str(sp.get("bambu_name", "")).strip() for sp in FILAMENT_PRESET_SPECS.values()}
 
@@ -7258,7 +7291,10 @@ def find_all_duplicate_profiles() -> Dict[str, Any]:
                 )
 
     # 4. Superseded pre-v8.3.55 Process profiles ([1_3], [1_4], [1_5], "1. 0.20mm ...")
-    proc_list = profs.get("process", [])
+    proc_list = [
+        p for p in profs.get("process", [])
+        if str((p.get("info") or {}).get("sync_info") or "").strip().lower() != "delete"
+    ]
     installed_proc_names = {str(p.get("name", "")).strip() for p in proc_list}
     catalog_proc_names = {str(sp.get("bambu_name", "")).strip() for sp in PROCESS_PRESET_SPECS.values()}
     has_current_04_suite = sum(
@@ -7474,9 +7510,28 @@ def install_all_tuned_filaments_to_bambu(only_safe: bool = False, only_core: boo
     return _write_filament_profiles_to_bambu(ids)
 
 
+def _is_safe_process_preset(pid: str, spec: Dict[str, Any]) -> bool:
+    """Return True for conservative/balanced process presets (excluding aggressive draft/turbo/fast-express tiers)."""
+    low = pid.lower()
+    if any(tok in low for tok in ("turbo", "draft", "fast_express", "lightning")):
+        return False
+    ov = spec.get("process_ov") or {}
+    def _num(val: Any) -> float:
+        if isinstance(val, list) and val:
+            val = val[0]
+        try:
+            return float(val)
+        except (TypeError, ValueError):
+            return 0.0
+    if _num(ov.get("outer_wall_speed")) >= 180.0 or _num(ov.get("default_acceleration")) >= 7000.0:
+        return False
+    return True
+
+
 def install_custom_process_profiles_to_bambu(
     preset_ids: Optional[List[str]] = None,
     nozzle: Optional[str] = None,
+    only_safe: bool = False,
 ) -> List[str]:
     """Installs verified custom A1 mini / A1 print (process) profiles (0.2/0.4/0.6/0.8 mm nozzles) into Bambu Studio safely."""
     import time
@@ -7487,6 +7542,8 @@ def install_custom_process_profiles_to_bambu(
         ids = [pid for pid, sp in PROCESS_PRESET_SPECS.items() if sp.get("nozzle", "0.4") == nozzle]
     else:
         ids = list(PROCESS_PRESET_SPECS.keys())
+    if only_safe:
+        ids = [pid for pid in ids if pid in PROCESS_PRESET_SPECS and _is_safe_process_preset(pid, PROCESS_PRESET_SPECS[pid])]
 
     bs_root = _get_bambu_studio_root()
     sys_pdirs: List[Path] = []

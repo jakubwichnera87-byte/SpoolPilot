@@ -576,14 +576,12 @@ class SpoolPilotStreamDeckPlugin {
         const snap = await this._fetchStatusFromCandidate(cand);
         if (mySeq !== this._pollSeq || this.stopped) return false;
         if (snap) {
-          const urlChanged = this.resolvedBaseUrl !== cand;
           this.resolvedBaseUrl = cand;
           this.snapshot = snap;
           this.renderAllInstances();
           this._broadcastStatusToPI();
-          if (urlChanged || !this.backendWs || (this.backendWs.readyState !== 0 && this.backendWs.readyState !== 1)) {
-            this._connectBackendWebSocket(cand);
-          }
+          // Always ensure WS targets `cand` (_connectBackendWebSocket is a no-op if already connected to the same wsTarget).
+          this._connectBackendWebSocket(cand);
           return true;
         }
       } catch (_) {}
@@ -854,25 +852,41 @@ class SpoolPilotStreamDeckPlugin {
       this._sendStatusToPI(action, context);
     } else if (payload.cmd === "testConnection") {
       if (payload.serverUrl) {
-        this.globalSettings.serverUrl = sanitizeBaseUrl(payload.serverUrl);
-        this.resolvedBaseUrl = this.globalSettings.serverUrl;
+        const testUrl = sanitizeBaseUrl(payload.serverUrl);
+        let snap = null;
+        try {
+          snap = await this._fetchStatusFromCandidate(testUrl);
+        } catch (_) {}
+        if (snap) {
+          this.globalSettings.serverUrl = testUrl;
+          this.globalSettings.serverUrlCustomized = true;
+          this.resolvedBaseUrl = testUrl;
+          this.snapshot = snap;
+          this.renderAllInstances();
+          this._connectBackendWebSocket(testUrl);
+        } else {
+          // Do not overwrite working saved serverUrl on a failed test probe
+          this._sendStatusToPI(action, context, { connected: false, serverUrl: testUrl });
+          return;
+        }
+      } else {
+        await this.pollBackendOnce();
       }
-      await this.pollBackendOnce();
       this._sendStatusToPI(action, context);
     } else if (payload.cmd === "getStatus") {
       this._sendStatusToPI(action, context);
     }
   }
 
-  _sendStatusToPI(action, context) {
+  _sendStatusToPI(action, context, overrides = null) {
     if (!context) return;
     this.sendToHost({
       event: "sendToPropertyInspector",
       action,
       context,
       payload: {
-        connected: Boolean(this.snapshot?.serverReachable),
-        serverUrl: this.globalSettings.serverUrl || DEFAULT_SERVER_URL,
+        connected: overrides && "connected" in overrides ? Boolean(overrides.connected) : Boolean(this.snapshot?.serverReachable),
+        serverUrl: (overrides && overrides.serverUrl) || this.globalSettings.serverUrl || DEFAULT_SERVER_URL,
         resolvedUrl: this.resolvedBaseUrl,
         printerName: this.snapshot?.printer?.name || "",
         printerState: this.snapshot?.printer?.gcode_state || "OFFLINE",

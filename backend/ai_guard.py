@@ -294,6 +294,8 @@ class AICameraGuard:
         self._prev_frame_mono = 0.0
         self._prev_frame_job = ""
         self._consecutive_elevated = 0
+        self._last_alert_mono = 0.0
+        self._last_alert_job = ""
 
     def _analyze_cv_sync(self, jpeg_bytes: bytes, is_printing: bool, lang: str = "en") -> dict[str, Any]:
         is_pl = str(lang or "en").strip().lower() == "pl"

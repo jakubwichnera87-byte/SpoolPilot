@@ -403,7 +403,8 @@ CREATE TABLE IF NOT EXISTS processed_sync_ops (
 
 CREATE TABLE IF NOT EXISTS deleted_cloud_spools (
     cloud_spool_id INTEGER PRIMARY KEY,
-    deleted_at TEXT DEFAULT (datetime('now'))
+    deleted_at TEXT DEFAULT (datetime('now')),
+    cloud_deleted INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS deleted_cloud_tasks (
@@ -514,6 +515,9 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     ],
     "shopping_list": [
         ("refill_qty", "INTEGER DEFAULT NULL"),
+    ],
+    "deleted_cloud_spools": [
+        ("cloud_deleted", "INTEGER DEFAULT 0"),
     ],
 }
 
