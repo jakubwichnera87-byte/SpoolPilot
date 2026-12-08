@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.3.94 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.3.95 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.94</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.3.95</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -243,10 +243,20 @@
                     <span class="job-title" id="live-job-title">Ready for next print</span>
                     <span class="job-stage" id="live-job-stage">Waiting for print job</span>
                   </div>
-                  <div id="live-action-pills" class="live-driver-controls hidden">
-                    <button type="button" id="btn-act-pause" class="btn btn-secondary btn-sm" onclick="sendLiveDriverAction('pause')">⏸️ <span data-i18n="live.pause">Pause</span></button>
-                    <button type="button" id="btn-act-resume" class="btn btn-primary btn-sm hidden" onclick="sendLiveDriverAction('resume')">▶️ <span data-i18n="live.resume">Resume</span></button>
-                    <button type="button" id="btn-act-stop" class="btn btn-danger-ghost btn-sm" onclick="sendLiveDriverAction('stop')">⏹️ <span data-i18n="live.stop">Stop</span></button>
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <button type="button" id="btn-live-led" class="btn btn-ghost btn-sm" onclick="togglePcChamberLed()" data-i18n="live.led_btn">💡 LED</button>
+                    <button type="button" id="btn-live-cam-toggle" class="btn btn-ghost btn-sm" onclick="togglePcLiveCamera()" data-i18n="live.cam_btn">📷 Camera</button>
+                    <div id="live-action-pills" class="live-driver-controls hidden">
+                      <select id="sel-live-speed" class="input" style="width:auto;padding:3px 6px;font-size:0.78rem" onchange="setPcPrintSpeed(this.value)" title="Print Speed">
+                        <option value="1" data-i18n="speed.1">Silent (50%)</option>
+                        <option value="2" selected data-i18n="speed.2">Standard (100%)</option>
+                        <option value="3" data-i18n="speed.3">Sport (124%)</option>
+                        <option value="4" data-i18n="speed.4">Ludicrous (166%)</option>
+                      </select>
+                      <button type="button" id="btn-act-pause" class="btn btn-secondary btn-sm" onclick="sendLiveDriverAction('pause')">⏸️ <span data-i18n="live.pause">Pause</span></button>
+                      <button type="button" id="btn-act-resume" class="btn btn-primary btn-sm hidden" onclick="sendLiveDriverAction('resume')">▶️ <span data-i18n="live.resume">Resume</span></button>
+                      <button type="button" id="btn-act-stop" class="btn btn-danger-ghost btn-sm" onclick="sendLiveDriverAction('stop')">⏹️ <span data-i18n="live.stop">Stop</span></button>
+                    </div>
                   </div>
                 </div>
                 <div class="progress-track" style="margin:7px 0 6px">
@@ -269,6 +279,19 @@
               </div>
               <div class="job-pct" id="live-progress-pct">0%</div>
             </div>
+          </div>
+
+          <div id="live-camera-panel" class="hidden" style="margin-top:10px;border:1px solid var(--border);border-radius:10px;padding:10px;background:rgba(15,23,42,0.45)">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+              <strong style="font-size:0.84rem" data-i18n="live.cam_title">📷 Live Printer Camera</strong>
+              <div class="btn-row wrap">
+                <button type="button" class="btn btn-ghost btn-sm" onclick="refreshPcLiveCameraSnapshot()" data-i18n="live.cam_snap_btn">🔄 Snapshot</button>
+                <button type="button" id="btn-live-cam-stream" class="btn btn-secondary btn-sm" onclick="togglePcLiveCameraStream()" data-i18n="live.cam_stream_btn">▶️ MJPEG Stream</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="togglePcChamberLed()" data-i18n="live.led_btn">💡 LED</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="togglePcLiveCamera(false)">✕</button>
+              </div>
+            </div>
+            <img id="live-camera-img" alt="Printer Camera" style="width:100%;max-height:360px;object-fit:contain;border-radius:8px;background:#020617;display:block" />
           </div>
 
           <div id="live-finished-banner" class="finished-plate-banner hidden"></div>
@@ -1449,6 +1472,9 @@
                 <h2 data-i18n="maint.orders_title">💼 Friend / Client Orders &amp; Printer ROI Payoff Tracker (%)</h2>
                 <div class="muted-line" id="roi-summary-line" data-i18n="maint.orders_sub">Track how much your printer has paid for itself from quoted prints!</div>
               </div>
+              <div class="btn-row wrap">
+                <a href="/api/orders/export/csv" class="btn btn-secondary btn-sm" style="text-decoration:none" data-i18n="maint.orders_csv_btn">📊 Export Orders CSV</a>
+              </div>
             </div>
             <div class="progress-track" style="margin-bottom:12px">
               <div class="progress-fill" id="roi-progress-bar" style="width: 0%"></div>
@@ -1467,6 +1493,7 @@
               </div>
               <div class="btn-row">
                 <span class="state-badge running" id="maint-total-hours-badge" data-i18n="maint.total_hours_default">Runtime: 0.0 h</span>
+                <button type="button" id="btn-edit-hours-offset" class="btn btn-ghost btn-sm" onclick="editPcPrinterHoursOffset()" data-i18n="maint.edit_hours_btn">✏️ Hours Offset</button>
                 <button id="btn-add-maint" class="btn btn-secondary btn-sm" data-i18n="maint.custom_task">+ Custom Task</button>
               </div>
             </div>
@@ -1679,6 +1706,7 @@
               <div id="active-pr-test-result" class="conn-test-box hidden"></div>
               <div class="btn-row wrap">
                 <button type="button" id="btn-test-active-printer" class="btn btn-secondary btn-sm" data-i18n="wiz.test_btn">🔌 Test Connection</button>
+                <button type="button" id="btn-reconnect-active-printer" class="btn btn-ghost btn-sm" onclick="reconnectPcActivePrinter()" data-i18n="set.reconnect_btn">🔄 Reconnect</button>
                 <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.save_printer_btn">💾 Save Active Printer Configuration</button>
               </div>
             </form>
@@ -1700,6 +1728,7 @@
               <button id="btn-cloud-full-settings" class="btn btn-secondary btn-sm" data-i18n="set.cloud_full">📚 Full History</button>
               <button id="btn-refresh-access-code" class="btn btn-secondary btn-sm" data-i18n="set.cloud_code">🔑 Fetch Access Code</button>
               <button id="btn-open-cloud-login" class="btn btn-ghost btn-sm" data-i18n="set.cloud_change">Change Account</button>
+              <button type="button" id="btn-cloud-logout" class="btn btn-danger-ghost btn-sm hidden" onclick="logoutPcBambuCloud()" data-i18n="set.cloud_logout">🚪 Log Out</button>
             </div>
             <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
               <div style="min-width:220px;flex:1">
@@ -1746,14 +1775,19 @@
                 <summary data-i18n="set.rates_adv_summary">⚙️ Advanced: Night tariff, depreciation, labor, low-spool threshold &amp; automation</summary>
                 <div class="form-stack" style="margin-top:10px">
                   <div class="form-row three-col">
-                    <label><span data-i18n="set.night_rate_lbl">Electricity — night tariff (per kWh)</span><input type="number" min="0" step="0.01" id="inp-energy-night-cost" class="input" value="0.62" /></label>
+                    <label><span data-i18n="set.night_rate_lbl">Electricity — night tariff (per kWh)</span><input type="number" min="0" step="0.01" id="inp-energy-night-cost" class="input" value="0.75" /></label>
                     <label><span data-i18n="set.watts_lbl">Average printer power (W)</span><input type="number" min="0" step="1" id="inp-avg-watts" class="input" /></label>
                     <label><span data-i18n="set.depr_lbl">Printer depreciation (/hr)</span><input type="number" min="0" step="0.1" id="inp-depr-rate" class="input" value="1.5" /></label>
                   </div>
                   <div class="form-row three-col">
+                    <label><span data-i18n="set.printer_price_lbl">Printer purchase price (ROI)</span><input type="number" min="0" step="10" id="inp-printer-price" class="input" value="899" /></label>
+                    <label><span data-i18n="set.night_start_lbl">Night tariff start</span><input type="time" id="inp-energy-night-start" class="input" value="22:00" /></label>
+                    <label><span data-i18n="set.night_end_lbl">Night tariff end</span><input type="time" id="inp-energy-night-end" class="input" value="06:00" /></label>
+                  </div>
+                  <div class="form-row three-col">
                     <label><span data-i18n="set.labor_lbl">Manual labor (/hr)</span><input type="number" min="0" step="1" id="inp-labor-rate" class="input" value="40" /></label>
                     <label><span data-i18n="set.low_spool_lbl">Low-spool warning threshold (g)</span>
-                      <input type="number" min="0" max="950" step="1" id="inp-low-spool-threshold" class="input" value="120" />
+                      <input type="number" min="0" max="950" step="1" id="inp-low-spool-threshold" class="input" value="100" />
                     </label>
                     <label><span data-i18n="set.csv_delim_lbl">CSV column delimiter</span>
                       <select id="sel-csv-delimiter" class="input">
@@ -1784,6 +1818,21 @@
                   <label class="checkbox-row"><input type="checkbox" id="chk-inject-spools" /><span data-i18n="set.chk_inject_spools">🎨 Inject active AMS spools &amp; prices when opening .STL in slicer</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-cloud-sync" /><span><span data-i18n="set.chk_cloud_sync">☁️ Auto-sync Cloud (s):</span> <input type="number" min="15" id="inp-sync-interval" style="width:62px;padding:2px 5px" class="input" value="60" /></span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-rfid" /><span data-i18n="set.chk_auto_rfid">🏷️ Auto-add Bambu RFID spools</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-start-with-windows" checked /><span data-i18n="set.chk_start_win">🪟 Start SpoolPilot automatically with Windows (minimized to tray)</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-close-to-tray" checked /><span data-i18n="set.chk_close_tray">📥 Minimize to system tray when closing main window (uncheck to quit)</span></label>
+                  <div class="form-row three-col" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--border)">
+                    <label class="checkbox-row box-check"><input type="checkbox" id="chk-search-bilingual" checked /><span data-i18n="set.chk_search_bi">🌍 Bilingual 3D model search (PL+EN)</span></label>
+                    <label><span data-i18n="set.search_sort_lbl">Default 3D search sort</span>
+                      <select id="sel-search-default-sort" class="input">
+                        <option value="smart">Smart Match</option>
+                        <option value="popular">Popular</option>
+                        <option value="newest">Newest</option>
+                      </select>
+                    </label>
+                    <label><span data-i18n="set.thingiverse_lbl">Thingiverse API Token (optional)</span>
+                      <input type="password" id="inp-thingiverse-token" class="input" placeholder="Optional bearer token" />
+                    </label>
+                  </div>
                 </div>
               </details>
               <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="set.save_rates">💾 Save Rates &amp; Automation</button>
@@ -1813,22 +1862,27 @@
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-milestones" /><span data-i18n="set.n_milestones">⏳ Progress (25%, 50%, 75%)</span></label>
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-printer-offline" /><span data-i18n="set.n_printer_offline">🔴 Printer went Offline</span></label>
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-printer-online" /><span data-i18n="set.n_printer_online">🟢 Printer came back Online</span></label>
+                <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-low-spool" /><span data-i18n="set.n_low_spool">🧵 Low Spool Warning</span></label>
               </div>
               <details class="adv-settings-box">
                 <summary data-i18n="set.notif_adv_summary">⚙️ Advanced: Temperature/Drying Thresholds, Quiet Hours, ntfy.sh &amp; Discord Webhook</summary>
                 <div class="form-stack" style="margin-top:10px">
                   <div class="form-row three-col">
                     <label><span data-i18n="set.bed_cooled_lbl">Bed Cooled Threshold (°C)</span><input type="number" min="20" max="80" id="inp-bed-cooled-temp" class="input" value="35" /></label>
-                    <label><span data-i18n="set.dry_petg_lbl">Dry PETG/TPU every (days)</span><input type="number" min="1" max="365" id="inp-dry-days-petg" class="input" value="14" /></label>
-                    <label><span data-i18n="set.dry_pla_lbl">Dry PLA every (days)</span><input type="number" min="1" max="365" id="inp-dry-days-pla" class="input" value="30" /></label>
+                    <label><span data-i18n="set.dry_pa_lbl">Dry PA/Nylon/TPU every (days)</span><input type="number" min="1" max="365" id="inp-dry-days-pa-tpu" class="input" value="3" /></label>
+                    <label><span data-i18n="set.dry_petg_lbl">Dry PETG/ABS every (days)</span><input type="number" min="1" max="365" id="inp-dry-days-petg" class="input" value="7" /></label>
                   </div>
                   <div class="form-row three-col">
+                    <label><span data-i18n="set.dry_pla_lbl">Dry PLA every (days)</span><input type="number" min="1" max="365" id="inp-dry-days-pla" class="input" value="30" /></label>
                     <label class="checkbox-row box-check">
                       <input type="checkbox" id="chk-quiet-hours" />
                       <span data-i18n="set.quiet_chk">🌙 Quiet Hours — mute sounds &amp; TTS at night</span>
                     </label>
+                    <div></div>
+                  </div>
+                  <div class="form-row two-col">
                     <label><span data-i18n="set.quiet_from_lbl">Quiet Hours From</span>
-                      <input type="time" id="inp-quiet-start" class="input" value="23:00" />
+                      <input type="time" id="inp-quiet-start" class="input" value="22:00" />
                     </label>
                     <label><span data-i18n="set.quiet_to_lbl">Quiet Hours To</span>
                       <input type="time" id="inp-quiet-end" class="input" value="07:00" />
@@ -1876,10 +1930,11 @@
                       <input type="number" min="40" max="95" step="1" id="inp-ai-sens" class="input" value="72" />
                     </label>
                   </div>
-                  <label><span data-i18n="set.ai_gemini_lbl">Google Gemini Vision API Key (optional — multimodal judge)</span>
-                    <div style="display:flex;gap:8px;align-items:center">
-                      <input type="password" id="inp-gemini-key" class="input" style="flex:1" data-i18n-placeholder="set.ai_gemini_ph" placeholder="AIzaSy… (leave blank for 100% free local CV)" />
+                  <label><span data-i18n="set.ai_gemini_lbl">Google Gemini Vision API Key (optional — multimodal judge)</span> <span id="badge-gemini-key-saved" class="badge hidden" style="margin-left:6px">✓ Saved</span>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                      <input type="password" id="inp-gemini-key" class="input" style="flex:1;min-width:180px" data-i18n-placeholder="set.ai_gemini_ph" placeholder="AIzaSy… (leave blank for 100% free local CV)" />
                       <button type="button" id="btn-test-gemini-key" class="btn btn-secondary btn-sm" style="white-space:nowrap">🧪 Test Gemini API Key</button>
+                      <button type="button" id="btn-clear-gemini-key" class="btn btn-danger-ghost btn-sm hidden" onclick="clearPcGeminiKey()" data-i18n="set.ai_clear_key">🗑️ Clear Key</button>
                     </div>
                   </label>
                   <div id="gemini-key-test-result" class="conn-test-box hidden"></div>
@@ -1939,6 +1994,12 @@
                       <input type="password" id="inp-plug-key" class="input" />
                     </label>
                   </div>
+                  <div class="form-row two-col">
+                    <label><span data-i18n="set.plug_off_noz_lbl">Safe nozzle cutoff temp for Night Auto-Off (°C)</span>
+                      <input type="number" min="20" max="120" step="1" id="inp-plug-off-nozzle" class="input" value="50" />
+                    </label>
+                    <div></div>
+                  </div>
                 </div>
               </details>
               <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.plug_save">💾 Save Smart Plug Config</button>
@@ -1952,6 +2013,7 @@
                 <div class="muted-line" id="studio-autosync-status-set">—</div>
               </div>
               <div class="btn-row wrap">
+                <button type="button" id="btn-cleanup-studio-dups" class="btn btn-ghost btn-sm" onclick="cleanupPcStudioDuplicates()" data-i18n="slicer.cleanup_dups_btn">🧹 Clean Duplicates</button>
                 <button type="button" id="btn-export-all-slicers-set" class="btn btn-secondary btn-sm" data-i18n="slicer.export_all_btn">🎨 Export to All Slicers</button>
                 <button type="button" id="btn-sync-studio-now-set" class="btn btn-primary btn-sm" data-i18n="studio.autosync_now_btn">🔄 Sync Spools Now</button>
               </div>
@@ -1975,6 +2037,10 @@
               <div class="form-row two-col">
                 <label><span data-i18n="studio.autosync_interval">Sync interval (min)</span>
                   <input type="number" id="inp-studio-sync-interval-set" class="input" min="1" max="1440" step="1" value="15" />
+                </label>
+                <label class="checkbox-row box-check">
+                  <input type="checkbox" id="chk-export-all-slicers" checked />
+                  <span data-i18n="slicer.export_all_chk">Also export to OrcaSlicer / PrusaSlicer / Creality Print</span>
                 </label>
               </div>
               <button type="submit" class="btn btn-primary btn-sm" style="align-self:flex-start" data-i18n="studio.save_autosync_set_btn">💾 Save Slicer Sync Settings</button>
@@ -2063,36 +2129,40 @@
                 </label>
                 <label class="checkbox-row box-check" style="flex:1;min-width:260px">
                   <input type="checkbox" id="chk-backup-after-print" checked />
-                  <span><strong data-i18n="backup.after_print_chk">✅ Kopia po każdym ukończonym wydruku</strong></span>
+                  <span><strong data-i18n="backup.after_print_chk">✅ Backup after every finished print</strong></span>
+                </label>
+                <label class="checkbox-row box-check" style="flex:1;min-width:230px">
+                  <input type="checkbox" id="chk-backup-include-thumbs" />
+                  <span><strong data-i18n="backup.include_thumbs_chk">🖼️ Include print thumbnails in .zip</strong></span>
                 </label>
               </div>
 
               <details class="adv-settings-box">
-                <summary data-i18n="backup.adv_summary">⚙️ Zaawansowane: Harmonogram rotacji, folder NAS, Dropbox API i WebDAV</summary>
+                <summary data-i18n="backup.adv_summary">⚙️ Advanced: Rotation schedule, NAS folder, Dropbox API &amp; WebDAV</summary>
                 <div class="form-stack" style="margin-top:12px">
                   <div class="form-row three-col">
-                    <label><span data-i18n="backup.interval_lbl">Automatyczna kopia zapasowa co (godz.)</span>
-                      <input type="number" id="inp-backup-interval-h" class="input" min="1" max="720" step="1" value="12" />
+                    <label><span data-i18n="backup.interval_lbl">Auto-backup every (hours)</span>
+                      <input type="number" id="inp-backup-interval-h" class="input" min="1" max="720" step="1" value="24" />
                     </label>
-                    <label><span data-i18n="backup.keep_lbl">Liczba trzymanych kopii (rotacja starszych)</span>
-                      <input type="number" id="inp-backup-keep-count" class="input" min="1" max="200" step="1" value="15" />
+                    <label><span data-i18n="backup.keep_lbl">Backups to keep (rotation)</span>
+                      <input type="number" id="inp-backup-keep-count" class="input" min="1" max="200" step="1" value="10" />
                     </label>
                     <label><span data-i18n="backup.custom_dir_lbl">Custom additional backup folder (e.g. NAS / USB drive)</span>
                       <input type="text" id="inp-backup-custom-dir" class="input" placeholder="D:\Backups\SpoolPilot" />
                     </label>
                   </div>
-                  <label><span data-i18n="backup.dropbox_lbl">📦 Dropbox Access Token (opcjonalnie — bezpośredni upload API poza folderem lokalnym)</span>
-                    <input type="password" id="inp-dropbox-token" class="input" data-i18n-placeholder="backup.dropbox_ph" placeholder="sl.B... (zostaw puste jeśli używasz folderu Dropbox na dysku)" />
+                  <label><span data-i18n="backup.dropbox_lbl">📦 Dropbox Access Token (optional)</span> <span id="badge-dropbox-saved" class="badge hidden" style="margin-left:6px">✓ Saved</span>
+                    <input type="password" id="inp-dropbox-token" class="input" data-i18n-placeholder="backup.dropbox_ph" placeholder="sl.B... (leave blank to use local Dropbox folder)" />
                   </label>
                   <div class="form-row three-col">
                     <label><span data-i18n="backup.webdav_url_lbl">🗄️ WebDAV URL (NAS Synology / QNAP / Nextcloud)</span>
                       <input type="url" id="inp-webdav-url" class="input" placeholder="https://nextcloud.local/remote.php/dav/files/user/Backups" />
                     </label>
                     <label><span data-i18n="backup.webdav_user_lbl">WebDAV Login</span>
-                      <input type="text" id="inp-webdav-user" class="input" data-i18n-placeholder="backup.webdav_user_ph" placeholder="użytkownik" />
+                      <input type="text" id="inp-webdav-user" class="input" data-i18n-placeholder="backup.webdav_user_ph" placeholder="username" />
                     </label>
-                    <label><span data-i18n="backup.webdav_pass_lbl">WebDAV Hasło / App Password</span>
-                      <input type="password" id="inp-webdav-pass" class="input" data-i18n-placeholder="backup.webdav_pass_ph" placeholder="hasło aplikacji" />
+                    <label><span data-i18n="backup.webdav_pass_lbl">WebDAV Password / App Password</span> <span id="badge-webdav-saved" class="badge hidden" style="margin-left:6px">✓ Saved</span>
+                      <input type="password" id="inp-webdav-pass" class="input" data-i18n-placeholder="backup.webdav_pass_ph" placeholder="app password" />
                     </label>
                   </div>
                 </div>
@@ -2116,7 +2186,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.3.94 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.3.95 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -2529,6 +2599,12 @@
       <div class="modal-header"><h3 data-i18n="modal.cloud_title">☁️ Logowanie do Bambu Cloud</h3><button class="modal-close" data-close-modal="modal-cloud">✕</button></div>
       <div class="form-stack">
         <form id="form-cloud-login" class="form-stack">
+          <label><span data-i18n="modal.cloud_region">Cloud Region</span>
+            <select id="cloud-region" class="input">
+              <option value="global">Global (EU / US / World)</option>
+              <option value="cn">China Mainland (CN)</option>
+            </select>
+          </label>
           <label>E-mail<input type="email" id="cloud-email" class="input" required /></label>
           <label><span data-i18n="modal.cloud_pass">Hasło</span><input type="password" id="cloud-password" class="input" required /></label>
           <button type="submit" class="btn btn-primary" data-i18n="modal.cloud_login_btn">Zaloguj</button>

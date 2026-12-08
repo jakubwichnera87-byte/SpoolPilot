@@ -1126,6 +1126,13 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
     private void triggerShortVibration() {
         try {
+            try {
+                org.json.JSONObject root = new org.json.JSONObject(MqttHelper.loadStoreRaw(this));
+                org.json.JSONObject st = root.optJSONObject("settings");
+                if (st != null && !st.optBoolean("haptic_enabled", true)) {
+                    return;
+                }
+            } catch (Exception ignored) {}
             Vibrator vib = null;
             if (Build.VERSION.SDK_INT >= 31) {
                 VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
@@ -1733,7 +1740,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.94";
+            return "8.3.95";
         }
 
         @JavascriptInterface

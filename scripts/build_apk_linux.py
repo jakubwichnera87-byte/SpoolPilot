@@ -230,7 +230,7 @@ def _read_manifest_version_name() -> str:
     manifest_path = REPO_ROOT / "android" / "AndroidManifest.xml"
     raw = manifest_path.read_text(encoding="utf-8")
     m = re.search(r'android:versionName="([^"]+)"', raw)
-    return m.group(1).strip() if m else "8.3.94"
+    return m.group(1).strip() if m else "8.3.95"
 
 
 def _resolve_git_short_sha() -> str:

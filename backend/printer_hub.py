@@ -6547,6 +6547,17 @@ class PrinterHub:
         if not rec:
             return False
 
+        # In Cloud-Safe mode (or when MQTT writes are restricted), no printer-side spoof was sent via MQTT;
+        # clear the software spoof record cleanly when the print finishes so it doesn't stay stuck forever.
+        if rec.get("cloud_safe") or self.is_mqtt_write_restricted():
+            conn_clr = await get_db()
+            try:
+                await set_setting(conn_clr, "ams_refill_spoof_state", "")
+                await conn_clr.commit()
+            finally:
+                await conn_clr.close()
+            return True
+
         restore_ams = int(rec.get("spoofed_ams_id", rec.get("backup_ams_id", 0)))
         restore_slot = int(rec.get("spoofed_slot_id", rec.get("backup_slot_id", 1)))
         restore_lbl = str(

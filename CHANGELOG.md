@@ -4,6 +4,23 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.95] - 2026-12-08
+
+### Added
+- **Full Windows PC Settings & Feature Parity (`frontend/index.html`, `frontend/app.js`, `frontend/i18n.js`, `desktop_app.py`):**
+  - Added Dashboard Live Printer Camera viewer (`/api/camera/snapshot` + `/api/camera/stream`), `💡 LED` chamber light toggle, and Print Speed selector (`Silent`/`Standard`/`Sport`/`Ludicrous`).
+  - Added Bambu Cloud Logout, Cloud Region (`global`/`cn`), Manual Printer Reconnect, Maintenance Hours Offset editor, Orders CSV export, `🧼 Washed PEI` button + counter badge, and Slicer Duplicate Preset Cleanup.
+  - Exposed missing settings: `printer_purchase_price_pln`, `energy_night_start`/`end`, `dry_days_pa_tpu`, `notify_low_spool`, `smart_plug_off_nozzle_c`, `backup_include_thumbnails`, `export_all_slicers`, 3D Model Search preferences (`search_bilingual_enabled`, `search_default_sort`, `thingiverse_api_token`), `Clear Gemini API Key` + `✓ Saved` badges, and Windows Desktop toggles (`start_with_windows`, `close_to_tray`).
+- **Full Android Companion Settings & Feature Parity (`android/assets/www/index.html`, `backend/main.py`):**
+  - Expanded `/api/mobile/bundle` and Android Settings panes with Night Tariff toggle & hours, Print Automation toggles, Notification Event toggles + Quiet Hours start/end + paired webhooks/test alert, separate `dry_days_pa_tpu`, AI Guard advanced tuning + Test Gemini Key, Smart Plug enable + `kasa`/`webhook` + nozzle cutoff temp, Bambu MQTT Control Mode selector, Cloud/Slicer sync toggles, `csv_delimiter`, `auto_check_updates`, Orders CSV export, and remote PC `.zip` backup trigger.
+  - Added Stop Print (double-confirm), Print Speed selector, `🧼 Washed PEI`, Delete inactive Fleet Printer, Cloud Detect Printers / Access Code / Full History actions, Runtime Hours Offset edit, Slicer Calibration Import & Duplicate Cleanup, Spool Undo-Finish, and Print Detail Edit/Grams / Cloud Resync / `.3mf` Download / Studio Reopen / Restore-Grams on Delete.
+
+### Fixed
+- **Pass-4 Cross-Layer & Platform Bugs (`backend/main.py`, `printer_hub.py`, `desktop_app.py`, `frontend/app.js`, `android/`):**
+  - Fixed `POST /api/ams/auto-refill-bridge` missing `"rgba"` fallback and `"printer_id"` in `spoof_record`, fixed Cloud-Safe auto-clear in `PrinterHub._maybe_auto_restore_ams_refill_spoof`, fixed `PATCH /api/printers/{id}` empty `ip_address` wiping, and gated `POST /api/ams/lite-unlock` with HTTP 409 in Cloud-Safe mode.
+  - Fixed multi-AMS slot dropdowns (B1–D4 & AMS HT) on both Windows and Android, fixed `low_spool_threshold_g = 0` clamp, synchronized dual `bed_cooled_temp_c` inputs, made Windows tray menu language switch dynamically, and replaced hardcoded `36°C`/`35°C` cooling thresholds in `desktop_app.py` and `/mini-hud`.
+  - Fixed Android `#st-studio-sync` key (`studio_auto_sync_spools`), unpaired LAN HTTP 403 settings deadlock, `PrintProgressService` quiet hours + `notify_*` + live `bedTargetCooldownC` reload, `MainActivity.triggerShortVibration()` `haptic_enabled` check, offline settings queue coalescing, `armBedCooldown()` PC sync, and CSV delimiter support.
+
 ## [8.3.94] - 2026-12-08
 
 ### Fixed

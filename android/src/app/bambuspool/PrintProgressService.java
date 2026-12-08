@@ -613,6 +613,9 @@ public class PrintProgressService extends Service {
                 lastCloudCodeRefreshMs = 0L;
             }
 
+            // Always reload updated user prefs (bed cooldown target, notify flags, quiet hours) even if socket stays online!
+            reloadUserPrefsFromStore();
+
             // Keep an already-live, online MQTT socket alive when JS re-invokes connectMqttAuto() on open/resume!
             if (running && printerOnline && !credsChanged && mqttSocket != null && !mqttSocket.isClosed()) {
                 replayOnlineStateToUi();
@@ -790,10 +793,69 @@ public class PrintProgressService extends Service {
         return running && Thread.currentThread() == workerThread;
     }
 
+    private volatile boolean notifyPrintFinish = true;
+    private volatile boolean notifyPrintFailed = true;
+    private volatile boolean notifyBedCooled = true;
+    private volatile boolean notifySoundPref = true;
+    private volatile boolean quietHoursEnabled = false;
+    private volatile String quietHoursStart = "22:00";
+    private volatile String quietHoursEnd = "07:00";
+
+    private static boolean optBoolLoose(JSONObject obj, String key, boolean defVal) {
+        if (obj == null || !obj.has(key) || obj.isNull(key)) return defVal;
+        Object v = obj.opt(key);
+        if (v instanceof Boolean) return (Boolean) v;
+        if (v instanceof Number) return ((Number) v).intValue() != 0;
+        String s = String.valueOf(v).trim().toLowerCase(Locale.US);
+        if (s.equals("false") || s.equals("0") || s.equals("no") || s.equals("off")) return false;
+        if (s.equals("true") || s.equals("1") || s.equals("yes") || s.equals("on")) return true;
+        return defVal;
+    }
+
+    private void reloadUserPrefsFromStore() {
+        try {
+            JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(this));
+            JSONObject st = store.optJSONObject("settings");
+            if (st != null) {
+                double bc = st.optDouble("bed_cooled_temp_c", 35.0);
+                if (!Double.isNaN(bc) && bc >= 20.0 && bc <= 80.0) {
+                    bedTargetCooldownC = bc;
+                }
+                notifyPrintFinish = optBoolLoose(st, "notify_print_finish", true);
+                notifyPrintFailed = optBoolLoose(st, "notify_print_failed", true);
+                notifyBedCooled = optBoolLoose(st, "notify_bed_cooled", true);
+                notifySoundPref = optBoolLoose(st, "notify_sound", true);
+                quietHoursEnabled = optBoolLoose(st, "quiet_hours_enabled", false);
+                String qs = MqttHelper.optStr(st, "quiet_hours_start", "22:00").trim();
+                String qe = MqttHelper.optStr(st, "quiet_hours_end", "07:00").trim();
+                if (!qs.isEmpty()) quietHoursStart = qs;
+                if (!qe.isEmpty()) quietHoursEnd = qe;
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private boolean isQuietHoursNow() {
+        if (!quietHoursEnabled) return false;
+        try {
+            String[] sp = quietHoursStart.split(":");
+            String[] ep = quietHoursEnd.split(":");
+            int sMin = Integer.parseInt(sp[0]) * 60 + (sp.length > 1 ? Integer.parseInt(sp[1]) : 0);
+            int eMin = Integer.parseInt(ep[0]) * 60 + (ep.length > 1 ? Integer.parseInt(ep[1]) : 0);
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            int nowMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE);
+            if (sMin == eMin) return false;
+            if (sMin < eMin) return nowMin >= sMin && nowMin < eMin;
+            return nowMin >= sMin || nowMin < eMin;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private void runPersistentLoop() {
         mqttFailStreak = 0;
         while (isCurrentWorker()) {
             try {
+                reloadUserPrefsFromStore();
                 JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(this));
                 JSONObject pr = store.optJSONObject("printer");
                 JSONObject cl = store.optJSONObject("cloud");
@@ -1380,23 +1442,29 @@ public class PrintProgressService extends Service {
                         pct = 100;
                         etaMin = 0;
                         bedCooldownArmed = true;
-                        boolean pl = isPolishPref();
-                        fireHighAlert(
-                            pl ? "✅ Wydruk zakończony!" : "✅ Print completed!",
-                            pl
-                                ? ((jobName.isEmpty() ? "Model" : jobName) + " gotowy. Czekam aż stół ostygnie poniżej " + Math.round(bedTargetCooldownC) + "°C.")
-                                : ((jobName.isEmpty() ? "Model" : jobName) + " finished. Waiting for build plate to cool ≤ " + Math.round(bedTargetCooldownC) + "°C.")
-                        );
+                        reloadUserPrefsFromStore();
+                        if (notifyPrintFinish) {
+                            boolean pl = isPolishPref();
+                            fireHighAlert(
+                                pl ? "✅ Wydruk zakończony!" : "✅ Print completed!",
+                                pl
+                                    ? ((jobName.isEmpty() ? "Model" : jobName) + " gotowy. Czekam aż stół ostygnie poniżej " + Math.round(bedTargetCooldownC) + "°C.")
+                                    : ((jobName.isEmpty() ? "Model" : jobName) + " finished. Waiting for build plate to cool ≤ " + Math.round(bedTargetCooldownC) + "°C.")
+                            );
+                        }
                     } else if (wasActivePrint && "FAILED".equals(ns)) {
                         etaMin = 0;
                         bedCooldownArmed = false;
-                        boolean pl = isPolishPref();
-                        fireHighAlert(
-                            pl ? "⚠️ Wydruk zatrzymany / błąd!" : "⚠️ Print stopped / failed!",
-                            pl
-                                ? ("Sprawdź drukarkę " + printerName + " (" + jobName + ").")
-                                : ("Check printer " + printerName + " (" + jobName + ").")
-                        );
+                        reloadUserPrefsFromStore();
+                        if (notifyPrintFailed) {
+                            boolean pl = isPolishPref();
+                            fireHighAlert(
+                                pl ? "⚠️ Wydruk zatrzymany / błąd!" : "⚠️ Print stopped / failed!",
+                                pl
+                                    ? ("Sprawdź drukarkę " + printerName + " (" + jobName + ").")
+                                    : ("Check printer " + printerName + " (" + jobName + ").")
+                            );
+                        }
                     } else if (wasActivePrint && "IDLE".equals(ns)) {
                         etaMin = 0;
                         bedCooldownArmed = false;
@@ -1432,15 +1500,18 @@ public class PrintProgressService extends Service {
                 bedCooldownArmed = false;
                 previewForced = false;
                 etaMin = 0;
-                boolean pl = isPolishPref();
-                fireHighAlert(
-                    pl
-                        ? String.format(Locale.US, "❄️ Stół PEI wystygł (%.1f°C)!", bedTemp)
-                        : String.format(Locale.US, "❄️ Build plate cooled (%.1f°C)!", bedTemp),
-                    pl
-                        ? "Możesz bezpiecznie zdjąć wydruk ze stołu — drukarka gotowa na kolejny druk."
-                        : "Safe to remove print — build plate is ready for your next job."
-                );
+                reloadUserPrefsFromStore();
+                if (notifyBedCooled) {
+                    boolean pl = isPolishPref();
+                    fireHighAlert(
+                        pl
+                            ? String.format(Locale.US, "❄️ Stół PEI wystygł (%.1f°C)!", bedTemp)
+                            : String.format(Locale.US, "❄️ Build plate cooled (%.1f°C)!", bedTemp),
+                        pl
+                            ? "Możesz bezpiecznie zdjąć wydruk ze stołu — drukarka gotowa na kolejny druk."
+                            : "Safe to remove print — build plate is ready for your next job."
+                    );
+                }
                 if (uiListener == null && isBgWatchEnabled(this)) {
                     enterIdleWatch();
                 } else if (uiListener == null) {
@@ -1770,12 +1841,14 @@ public class PrintProgressService extends Service {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
+            boolean silentAlert = isQuietHoursNow() || !notifySoundPref;
             Intent openIntent = new Intent(this, MainActivity.class);
             PendingIntent openPi = PendingIntent.getActivity(
                 this, 9, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
+            String targetChannel = silentAlert ? CHANNEL_PROGRESS : CHANNEL_ALERTS;
             Notification.Builder b = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                ? new Notification.Builder(this, CHANNEL_ALERTS)
+                ? new Notification.Builder(this, targetChannel)
                 : new Notification.Builder(this);
             b.setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setContentTitle(title)
@@ -1784,6 +1857,9 @@ public class PrintProgressService extends Service {
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(openPi)
                 .setAutoCancel(true);
+            if (silentAlert) {
+                b.setOnlyAlertOnce(true);
+            }
             nm.notify(alertSeq.getAndIncrement(), b.build());
         } catch (Exception ignored) {}
     }

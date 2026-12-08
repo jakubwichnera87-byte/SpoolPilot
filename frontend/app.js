@@ -1261,10 +1261,15 @@ function renderPrinterLive(pr) {
       $("#live-fan").textContent = `${pr.cooling_fan_pct || 0}%`;
 
       if (finBanner) {
+        const peiCnt = Number(state.dashboard?.settings?.prints_since_pei_wash || 0);
+        const peiBadge = peiCnt > 0 ? `<span class="slot-tag">🧼 PEI: ${peiCnt}</span>` : "";
         finBanner.className = "finished-plate-banner cooling-mode";
         finBanner.innerHTML = `
-          <div>❄️ <strong>${esc(lastJob)}</strong> — ${esc(_t("live.finish_cooling", { cur: bedTemp.toFixed(1), target: Math.round(cdTarget), min: estMin }))}</div>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="clearPrinterPlate()">${esc(_t("live.clear_plate_early", "🧹 Zdjęto ze stołu"))}</button>
+          <div>❄️ <strong>${esc(lastJob)}</strong> — ${esc(_t("live.finish_cooling", { cur: bedTemp.toFixed(1), target: Math.round(cdTarget), min: estMin }))} ${peiBadge}</div>
+          <div class="btn-row wrap">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="clearPrinterPlate(false, false)">${esc(_t("live.clear_plate_early", "🧹 Cleared Plate"))}</button>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="clearPrinterPlate(false, true)">🧼 ${isPlLang() ? "Umyto PEI" : "Washed PEI"}</button>
+          </div>
         `;
       }
     } else {
@@ -1289,12 +1294,17 @@ function renderPrinterLive(pr) {
       $("#live-fan").textContent = `${pr.cooling_fan_pct || 0}%`;
 
       if (finBanner) {
+        const peiCnt = Number(state.dashboard?.settings?.prints_since_pei_wash || 0);
+        const peiBadge = peiCnt > 0 ? `<span class="slot-tag">🧼 PEI: ${peiCnt}</span>` : "";
         finBanner.className = "finished-plate-banner";
         finBanner.innerHTML = `
-          <div>✅ <span>${esc(_t("live.last_finished", "Ostatnio ukończono:"))}</span> <strong>${esc(lastJob)}</strong></div>
-          <button type="button" class="btn btn-primary btn-sm" onclick="clearPrinterPlate()">
-            ${esc(_t("live.clear_plate_btn", "🧹 Potwierdź zdjęcie ze stołu / Wyczyść"))}
-          </button>
+          <div>✅ <span>${esc(_t("live.last_finished", "Last finished:"))}</span> <strong>${esc(lastJob)}</strong> ${peiBadge}</div>
+          <div class="btn-row wrap">
+            <button type="button" class="btn btn-primary btn-sm" onclick="clearPrinterPlate(false, false)">
+              ${esc(_t("live.clear_plate_btn", "🧹 Cleared Plate"))}
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="clearPrinterPlate(false, true)">🧼 ${isPlLang() ? "Umyto PEI" : "Washed PEI"}</button>
+          </div>
         `;
       }
     }
@@ -1614,17 +1624,20 @@ window.sendLiveDriverAction = async (action) => {
   }
 };
 
-window.clearPrinterPlate = async (silent = false) => {
+window.clearPrinterPlate = async (silent = false, washedPei = false) => {
   const pr = state.dashboard?.printer || {};
   state.locallyClearedJobKey = String(pr.subtask_name || pr.gcode_file || "job");
   try {
-    await api("/api/printer/clear-plate", { method: "POST" });
+    await api("/api/printer/clear-plate", {
+      method: "POST",
+      body: JSON.stringify({ washed_pei: Boolean(washedPei) }),
+    });
   } catch (_) {}
   if (!silent) {
     toast(
-      isPlLang()
-        ? "🧹 Potwierdzono zdjęcie wydruku — stół oznaczony jako czysty i gotowy!"
-        : "🧹 Build plate marked clean and ready for your next print!"
+      washedPei
+        ? (isPlLang() ? "🧼 Zapisano mycie płyty PEI i wyzerowano licznik!" : "🧼 Recorded PEI wash and reset wash counter!")
+        : (isPlLang() ? "🧹 Potwierdzono zdjęcie wydruku — stół oznaczony jako czysty i gotowy!" : "🧹 Build plate marked clean and ready for your next print!")
     );
   }
   if (state.dashboard?.printer) {
@@ -1632,6 +1645,132 @@ window.clearPrinterPlate = async (silent = false) => {
     renderPrinterLive(state.dashboard.printer);
   }
   loadDashboard();
+};
+
+window.togglePcChamberLed = async () => {
+  state._pcLedOn = !Boolean(state._pcLedOn);
+  try {
+    await api("/api/printer/light", { method: "POST", body: JSON.stringify({ on: state._pcLedOn }) });
+    toast(state._pcLedOn ? (isPlLang() ? "💡 Włączono lampkę komory." : "💡 Chamber LED turned ON.") : (isPlLang() ? "💡 Wyłączono lampkę komory." : "💡 Chamber LED turned OFF."));
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.refreshPcLiveCameraSnapshot = () => {
+  const img = $("#live-camera-img");
+  if (!img) return;
+  state._pcCamStreaming = false;
+  img.src = `/api/camera/snapshot?t=${Date.now()}`;
+};
+
+window.togglePcLiveCameraStream = () => {
+  const img = $("#live-camera-img");
+  const btn = $("#btn-live-cam-stream");
+  if (!img) return;
+  state._pcCamStreaming = !Boolean(state._pcCamStreaming);
+  if (state._pcCamStreaming) {
+    img.src = `/api/camera/stream?t=${Date.now()}`;
+    if (btn) btn.textContent = isPlLang() ? "⏸️ Zatrzymaj MJPEG" : "⏸️ Stop MJPEG";
+  } else {
+    img.src = `/api/camera/snapshot?t=${Date.now()}`;
+    if (btn) btn.textContent = isPlLang() ? "▶️ Strumień MJPEG" : "▶️ MJPEG Stream";
+  }
+};
+
+window.togglePcLiveCamera = (forceOpen = null) => {
+  const panel = $("#live-camera-panel");
+  const img = $("#live-camera-img");
+  if (!panel) return;
+  const shouldOpen = forceOpen === null ? panel.classList.contains("hidden") : Boolean(forceOpen);
+  panel.classList.toggle("hidden", !shouldOpen);
+  if (shouldOpen) {
+    window.refreshPcLiveCameraSnapshot();
+  } else {
+    state._pcCamStreaming = false;
+    if (img) img.removeAttribute("src");
+  }
+};
+
+window.setPcPrintSpeed = async (level) => {
+  const lv = Number(level);
+  if (![1, 2, 3, 4].includes(lv)) return;
+  try {
+    await api("/api/printer/speed", { method: "POST", body: JSON.stringify({ level: lv }) });
+    toast(isPlLang() ? `⚡ Zmieniono prędkość druku (poziom ${lv}).` : `⚡ Print speed set (level ${lv}).`);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.logoutPcBambuCloud = async () => {
+  const pl = isPlLang();
+  if (!confirm(pl ? "Wylogować konto Bambu Cloud na tym PC?" : "Log out of Bambu Cloud on this PC?")) return;
+  try {
+    await api("/api/cloud/logout", { method: "POST" });
+    toast(pl ? "🚪 Wylogowano z Bambu Cloud." : "🚪 Logged out of Bambu Cloud.");
+    loadDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.reconnectPcActivePrinter = async () => {
+  try {
+    await api("/api/printer/reconnect", { method: "POST" });
+    toast(isPlLang() ? "🔄 Wymuszono ponowne połączenie z drukarką…" : "🔄 Reconnecting to active printer…");
+    setTimeout(() => loadDashboard(), 1200);
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.editPcPrinterHoursOffset = async () => {
+  const pl = isPlLang();
+  const curOff = Number(state._maintData?.offset_hours || state.dashboard?.printer_config?.print_hours_offset || 0);
+  const raw = prompt(
+    pl ? "Podaj początkowe motogodziny drukarki (offset przed SpoolPilot, w godz.):" : "Enter initial printer runtime hours offset (hours logged before SpoolPilot):",
+    String(curOff)
+  );
+  if (raw === null) return;
+  const val = Number(String(raw).replace(",", "."));
+  if (!Number.isFinite(val) || val < 0 || val > 200000) {
+    toast(pl ? "Podaj poprawną liczbę godzin (≥ 0)." : "Enter a valid number of hours (≥ 0).", "error");
+    return;
+  }
+  try {
+    await api("/api/printer/hours-offset", { method: "PATCH", body: JSON.stringify({ print_hours_offset: val }) });
+    toast(pl ? `✅ Zapisano korektę motogodzin: ${val} h` : `✅ Saved runtime hours offset: ${val} h`);
+    if (typeof loadMaintenanceTab === "function") await loadMaintenanceTab();
+    loadDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.clearPcGeminiKey = async () => {
+  const pl = isPlLang();
+  if (!confirm(pl ? "Usunąć zapisany klucz Google Gemini API?" : "Clear saved Google Gemini API key?")) return;
+  try {
+    await api("/api/settings", { method: "PATCH", body: JSON.stringify({ clear_gemini_api_key: true }) });
+    if ($("#inp-gemini-key")) $("#inp-gemini-key").value = "";
+    toast(pl ? "🗑️ Usunięto klucz Gemini API." : "🗑️ Cleared Gemini API key.");
+    loadDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+};
+
+window.cleanupPcStudioDuplicates = async () => {
+  const pl = isPlLang();
+  try {
+    const res = await api("/api/studio/cleanup-duplicates", { method: "POST" });
+    const cnt = Number(res.removed_files || 0);
+    toast(pl ? `🧹 Wyczyszczono duplikaty presetów (${cnt} plików).` : `🧹 Cleaned duplicate presets (${cnt} files).`);
+    loadDashboard();
+  } catch (err) {
+    toast(err.message, "error");
+  }
 };
 
 function speakPolishTts(text) {
@@ -2621,15 +2760,35 @@ function renderDashboard(data) {
       ? "🌙 Aktywuj dwustrefową taryfę nocną prądu (G12)"
       : "🌙 Enable Night Tariff electricity rate";
   }
+  if ($("#btn-cloud-logout")) {
+    $("#btn-cloud-logout").classList.toggle("hidden", !Boolean(data.cloud?.authenticated));
+  }
+  if ($("#cloud-region") && document.activeElement !== $("#cloud-region")) {
+    $("#cloud-region").value = (data.cloud?.region || "global").toLowerCase();
+  }
+  if ($("#badge-gemini-key-saved")) $("#badge-gemini-key-saved").classList.toggle("hidden", !Boolean(s.gemini_api_key_set));
+  if ($("#btn-clear-gemini-key")) $("#btn-clear-gemini-key").classList.toggle("hidden", !Boolean(s.gemini_api_key_set));
+  if ($("#badge-dropbox-saved")) $("#badge-dropbox-saved").classList.toggle("hidden", !Boolean(s.dropbox_token_set));
+  if ($("#badge-webdav-saved")) $("#badge-webdav-saved").classList.toggle("hidden", !Boolean(s.webdav_password_set));
+  if ($("#sel-live-speed")) {
+    const spdLvl = Number(data.printer?.spd_lvl || 0);
+    if ([1, 2, 3, 4].includes(spdLvl) && document.activeElement !== $("#sel-live-speed")) {
+      $("#sel-live-speed").value = String(spdLvl);
+    }
+    $("#sel-live-speed").disabled = Boolean(data.mqtt_write_blocked);
+  }
   if (activeFormId !== "form-settings") {
     $("#inp-default-cost").value = s.default_cost_per_kg;
     $("#inp-energy-cost").value = s.energy_cost_per_kwh;
-    if ($("#inp-energy-night-cost")) $("#inp-energy-night-cost").value = s.energy_night_rate_kwh ?? 0.62;
+    if ($("#inp-energy-night-cost")) $("#inp-energy-night-cost").value = s.energy_night_rate_kwh ?? 0.75;
+    if ($("#inp-energy-night-start")) $("#inp-energy-night-start").value = s.energy_night_start || "22:00";
+    if ($("#inp-energy-night-end")) $("#inp-energy-night-end").value = s.energy_night_end || "06:00";
     if ($("#chk-energy-night-enabled")) $("#chk-energy-night-enabled").checked = Boolean(s.energy_night_tariff_enabled);
     $("#inp-avg-watts").value = s.printer_avg_watts;
     $("#inp-depr-rate").value = s.machine_depreciation_pln_h;
+    if ($("#inp-printer-price")) $("#inp-printer-price").value = s.printer_purchase_price_pln ?? 899;
     $("#inp-labor-rate").value = s.labor_rate_pln_h;
-    if ($("#inp-low-spool-threshold")) $("#inp-low-spool-threshold").value = s.low_spool_threshold_g ?? 120;
+    if ($("#inp-low-spool-threshold")) $("#inp-low-spool-threshold").value = s.low_spool_threshold_g ?? 100;
     if ($("#inp-per-print-overhead")) $("#inp-per-print-overhead").value = s.per_print_overhead_g ?? 1.5;
     if ($("#inp-waste-mult-pct")) $("#inp-waste-mult-pct").value = s.waste_multiplier_pct ?? 2.0;
     if ($("#chk-auto-cal-waste")) $("#chk-auto-cal-waste").checked = s.auto_calibrate_waste_factor !== false;
@@ -2655,9 +2814,19 @@ function renderDashboard(data) {
     $("#inp-sync-interval").value = data.cloud.cloud_sync_interval_sec;
     $("#chk-cloud-sync").checked = data.cloud.cloud_sync_enabled;
     $("#chk-auto-rfid").checked = s.auto_create_rfid_spools;
+    if ($("#chk-start-with-windows")) $("#chk-start-with-windows").checked = s.start_with_windows !== false;
+    if ($("#chk-close-to-tray")) $("#chk-close-to-tray").checked = s.close_to_tray !== false;
+    if ($("#chk-search-bilingual")) $("#chk-search-bilingual").checked = s.search_bilingual_enabled !== false;
+    if ($("#sel-search-default-sort")) $("#sel-search-default-sort").value = s.search_default_sort || "smart";
+    if ($("#inp-thingiverse-token")) {
+      $("#inp-thingiverse-token").placeholder = s.thingiverse_token_set
+        ? (isPlLang() ? "✓ Zapisany token (zostaw puste aby zachować)" : "✓ Saved token (leave blank to keep)")
+        : "Optional bearer token";
+    }
   }
   if (activeFormId !== "form-studio-autosync") {
     syncStudioAutoSyncUI(s);
+    if ($("#chk-export-all-slicers")) $("#chk-export-all-slicers").checked = s.export_all_slicers !== false;
   }
   if (activeFormId !== "form-ai-guard") {
     $("#chk-ai-enabled").checked = s.ai_guard_enabled;
@@ -2672,6 +2841,7 @@ function renderDashboard(data) {
     $("#inp-plug-ip").value = s.smart_plug_ip || "";
     $("#inp-plug-user").value = s.smart_plug_user || "";
     $("#inp-plug-devid").value = s.smart_plug_device_id || "";
+    if ($("#inp-plug-off-nozzle")) $("#inp-plug-off-nozzle").value = Math.round(Number(s.smart_plug_off_nozzle_c ?? 50));
   }
   if (activeFormId !== "form-notifications") {
     $("#chk-notif-win").checked = s.notify_windows_toast;
@@ -2683,13 +2853,15 @@ function renderDashboard(data) {
     $("#chk-notif-milestones").checked = s.notify_progress_milestones;
     $("#chk-notif-bed").checked = s.notify_bed_cooled;
     $("#chk-notif-drying").checked = s.notify_drying_reminder;
+    if ($("#chk-notif-low-spool")) $("#chk-notif-low-spool").checked = s.notify_low_spool !== false;
     if ($("#chk-notif-printer-offline")) $("#chk-notif-printer-offline").checked = s.notify_printer_offline !== false;
     if ($("#chk-notif-printer-online")) $("#chk-notif-printer-online").checked = s.notify_printer_online !== false;
     $("#inp-bed-cooled-temp").value = s.bed_cooled_temp_c;
-    $("#inp-dry-days-petg").value = s.dry_days_petg_abs ?? s.dry_days_petg_tpu;
+    if ($("#inp-dry-days-pa-tpu")) $("#inp-dry-days-pa-tpu").value = s.dry_days_pa_tpu ?? 3;
+    $("#inp-dry-days-petg").value = s.dry_days_petg_abs ?? s.dry_days_petg_tpu ?? 7;
     $("#inp-dry-days-pla").value = s.dry_days_pla;
     if ($("#chk-quiet-hours")) $("#chk-quiet-hours").checked = Boolean(s.quiet_hours_enabled);
-    if ($("#inp-quiet-start")) $("#inp-quiet-start").value = s.quiet_hours_start || "23:00";
+    if ($("#inp-quiet-start")) $("#inp-quiet-start").value = s.quiet_hours_start || "22:00";
     if ($("#inp-quiet-end")) $("#inp-quiet-end").value = s.quiet_hours_end || "07:00";
     $("#inp-ntfy-topic").value = s.ntfy_topic || "";
     $("#inp-discord-webhook").value = s.discord_webhook_url || "";
@@ -4894,6 +5066,33 @@ window.initPcAmsSwapPane = () => {
     el.innerHTML = optsHtml;
     if (prev && Array.from(el.options).some((o) => o.value === prev)) el.value = prev;
   });
+  // Dynamically populate ALL AMS slot selectors (supports multi-AMS B1..D4 & AMS HT, not only A1..A4!)
+  const allSlots = Array.isArray(state.dashboard?.slots) ? state.dashboard.slots : [];
+  const amsOnlySlots = allSlots.filter((sl) => !sl.is_external);
+  const slotOptHtml = (sl) => {
+    const val = `${Number(sl.ams_id)}:${Number(sl.slot_id)}`;
+    const lbl = sl.title || `AMS ${Number(sl.ams_id) + 1} #${Number(sl.slot_id) + 1}`;
+    const spLbl = sl.spool ? ` — ${sl.spool.material || ""} ${sl.spool.color_name || ""}`.trim() : "";
+    return `<option value="${val}">${esc(lbl + (spLbl ? ` (${spLbl})` : ""))}</option>`;
+  };
+  if (amsOnlySlots.length > 0) {
+    const amsHtml = amsOnlySlots.map(slotOptHtml).join("");
+    const allHtml = allSlots.map(slotOptHtml).join("");
+    ["#sel-sf-source-slot", "#sel-sf-target-slot", "#sel-refill-src-slot", "#sel-refill-bak-slot", "#sel-df-slot"].forEach((sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return;
+      const prev = el.value;
+      el.innerHTML = amsHtml;
+      if (prev && Array.from(el.options).some((o) => o.value === prev)) el.value = prev;
+    });
+    ["#sel-pswap-slot", "#sel-vrfid-slot"].forEach((sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return;
+      const prev = el.value;
+      el.innerHTML = allHtml || amsHtml;
+      if (prev && Array.from(el.options).some((o) => o.value === prev)) el.value = prev;
+    });
+  }
   const srcSel = document.getElementById("sel-sf-source-spool");
   if (srcSel && !srcSel.dataset.wiredSf) {
     srcSel.dataset.wiredSf = "1";
@@ -8388,6 +8587,7 @@ async function saveStudioAutoSyncConfig(fromTab = "tab", runSyncNow = false) {
     body: JSON.stringify({
       studio_auto_sync_spools: autoOn,
       studio_sync_interval_min: intervalMin,
+      export_all_slicers: Boolean($("#chk-export-all-slicers")?.checked ?? true),
     }),
   });
 
@@ -11835,6 +12035,7 @@ function renderBackupsOverviewData(ov) {
   if (document.activeElement?.form?.id !== "form-backups") {
     if ($("#chk-backup-auto")) $("#chk-backup-auto").checked = Boolean(cfg.backup_auto_enabled ?? cfg.auto_backup_enabled ?? true);
     if ($("#chk-backup-after-print")) $("#chk-backup-after-print").checked = Boolean(cfg.backup_after_print ?? cfg.backup_on_print_finish ?? true);
+    if ($("#chk-backup-include-thumbs")) $("#chk-backup-include-thumbs").checked = Boolean(cfg.backup_include_thumbnails ?? false);
     if ($("#inp-backup-interval-h")) $("#inp-backup-interval-h").value = String(cfg.backup_interval_hours ?? cfg.auto_backup_interval_hours ?? 24);
     if ($("#inp-backup-keep-count")) $("#inp-backup-keep-count").value = String(cfg.backup_keep_count ?? cfg.backup_retention_count ?? 10);
     if ($("#inp-backup-custom-dir")) {
@@ -11920,6 +12121,9 @@ window.exportCsvToDiskAndReveal = async (kind = "all", bannerId = "backup-action
     }
     if (kind === "spools" || kind === "all") {
       extraLinks.push(`<a href="/api/spools/export/csv" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz Szpule.csv" : "Download Spools.csv"}</a>`);
+    }
+    if (kind === "orders" || kind === "all") {
+      extraLinks.push(`<a href="/api/orders/export/csv" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz Zlecenia.csv" : "Download Orders.csv"}</a>`);
     }
     renderSavedPathsBanner(
       bannerEl,
@@ -14577,9 +14781,11 @@ window.reopenPrintInStudio = async (printId) => {
     const next = !Boolean(state.dashboard?.smart_plug?.auto_off_armed);
     await api("/api/smart-plug/auto-off", { method: "POST", body: JSON.stringify({ armed: next }) });
     const pl = isPlLang();
+    const offNoz = Math.round(Number(state.dashboard?.settings?.smart_plug_off_nozzle_c ?? 50));
+    const offBed = Math.round(Number(state.dashboard?.settings?.bed_cooled_temp_c ?? 35));
     toast(
       next
-        ? (pl ? "Uzbrojono Auto-Off na noc. Drukarka wyłączy się po ostygnięciu dyszy (<50°C) i stołu (≤35°C)." : "Night Auto-Off armed. Power will cut once nozzle (<50°C) & bed (≤35°C) cool.")
+        ? (pl ? `Uzbrojono Auto-Off na noc. Drukarka wyłączy się po ostygnięciu dyszy (<${offNoz}°C) i stołu (≤${offBed}°C).` : `Night Auto-Off armed. Power will cut once nozzle (<${offNoz}°C) & bed (≤${offBed}°C) cool.`)
         : (pl ? "Wyłączono Auto-Off na noc." : "Night Auto-Off disarmed.")
     );
     loadDashboard();
@@ -14587,6 +14793,8 @@ window.reopenPrintInStudio = async (printId) => {
 
   $("#form-smart-plug").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const offNozRaw = $("#inp-plug-off-nozzle")?.value;
+    const offNozVal = Math.max(20, Math.min(120, Number(offNozRaw !== "" && offNozRaw != null ? offNozRaw : 50)));
     await api("/api/settings", {
       method: "PATCH",
       body: JSON.stringify({
@@ -14597,6 +14805,7 @@ window.reopenPrintInStudio = async (printId) => {
         smart_plug_password: $("#inp-plug-pass").value,
         smart_plug_device_id: $("#inp-plug-devid").value.trim(),
         smart_plug_local_key: $("#inp-plug-key").value,
+        smart_plug_off_nozzle_c: offNozVal,
       }),
     });
     toast(isPlLang() ? "Zapisano konfigurację smart-gniazdka Wi-Fi." : "Saved smart Wi-Fi plug settings.");
@@ -14831,8 +15040,18 @@ window.reopenPrintInStudio = async (printId) => {
     Notification.requestPermission();
   });
 
+  // Keep both bed_cooled_temp_c inputs synchronized so saving either form never overwrites the other
+  $("#inp-workshop-bed-cool-temp")?.addEventListener("input", (e) => {
+    if ($("#inp-bed-cooled-temp")) $("#inp-bed-cooled-temp").value = e.target.value;
+  });
+  $("#inp-bed-cooled-temp")?.addEventListener("input", (e) => {
+    if ($("#inp-workshop-bed-cool-temp")) $("#inp-workshop-bed-cool-temp").value = e.target.value;
+  });
+
   $("#form-notifications").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const bedCoolVal = Math.max(20, Math.min(80, Number($("#inp-bed-cooled-temp").value || 35)));
+    if ($("#inp-workshop-bed-cool-temp")) $("#inp-workshop-bed-cool-temp").value = String(bedCoolVal);
     await api("/api/settings", {
       method: "PATCH",
       body: JSON.stringify({
@@ -14845,14 +15064,15 @@ window.reopenPrintInStudio = async (printId) => {
         notify_progress_milestones: $("#chk-notif-milestones").checked,
         notify_bed_cooled: $("#chk-notif-bed").checked,
         notify_drying_reminder: $("#chk-notif-drying").checked,
+        notify_low_spool: Boolean($("#chk-notif-low-spool")?.checked ?? true),
         notify_printer_offline: Boolean($("#chk-notif-printer-offline")?.checked ?? true),
         notify_printer_online: Boolean($("#chk-notif-printer-online")?.checked ?? true),
-        bed_cooled_temp_c: Number($("#inp-bed-cooled-temp").value),
-        dry_days_petg_abs: Number($("#inp-dry-days-petg").value),
-        dry_days_petg_tpu: Number($("#inp-dry-days-petg").value),
-        dry_days_pla: Number($("#inp-dry-days-pla").value),
+        bed_cooled_temp_c: bedCoolVal,
+        dry_days_pa_tpu: Math.max(1, Number($("#inp-dry-days-pa-tpu")?.value || 3)),
+        dry_days_petg_abs: Number($("#inp-dry-days-petg").value) || 7,
+        dry_days_pla: Math.max(1, Number($("#inp-dry-days-pla").value || 30)),
         quiet_hours_enabled: Boolean($("#chk-quiet-hours")?.checked),
-        quiet_hours_start: $("#inp-quiet-start")?.value || "23:00",
+        quiet_hours_start: $("#inp-quiet-start")?.value || "22:00",
         quiet_hours_end: $("#inp-quiet-end")?.value || "07:00",
         ntfy_topic: $("#inp-ntfy-topic").value.trim(),
         discord_webhook_url: $("#inp-discord-webhook").value.trim(),
@@ -15184,31 +15404,22 @@ window.reopenPrintInStudio = async (printId) => {
     }
     const payload = {
       backup_auto_enabled: Boolean($("#chk-backup-auto")?.checked),
-      auto_backup_enabled: Boolean($("#chk-backup-auto")?.checked),
       backup_after_print: Boolean($("#chk-backup-after-print")?.checked),
-      backup_on_print_finish: Boolean($("#chk-backup-after-print")?.checked),
+      backup_include_thumbnails: Boolean($("#chk-backup-include-thumbs")?.checked),
       backup_interval_hours: Math.max(1, Number($("#inp-backup-interval-h")?.value || 24)),
       backup_keep_count: Math.max(1, Number($("#inp-backup-keep-count")?.value || 10)),
       backup_local_dir: customDir,
-      backup_custom_dir: customDir,
-      backup_targets: selectedIds,
-      backup_target_paths: selectedPaths,
       webdav_url: ($("#inp-webdav-url")?.value || "").trim(),
-      backup_webdav_url: ($("#inp-webdav-url")?.value || "").trim(),
       webdav_user: ($("#inp-webdav-user")?.value || "").trim(),
-      webdav_username: ($("#inp-webdav-user")?.value || "").trim(),
-      backup_webdav_user: ($("#inp-webdav-user")?.value || "").trim(),
       ...flags,
     };
     const dbxTok = ($("#inp-dropbox-token")?.value || "").trim();
     if (dbxTok) {
       payload.dropbox_access_token = dbxTok;
-      payload.backup_dropbox_token = dbxTok;
     }
     const wPass = $("#inp-webdav-pass")?.value || "";
     if (wPass) {
       payload.webdav_password = wPass;
-      payload.backup_webdav_password = wPass;
     }
     try {
       await api("/api/settings", { method: "PATCH", body: JSON.stringify(payload) });
@@ -15448,10 +15659,13 @@ window.reopenPrintInStudio = async (printId) => {
           energy_cost_per_kwh: Number($("#inp-energy-cost").value),
           energy_night_rate_kwh: Number($("#inp-energy-night-cost")?.value ?? 0.75),
           energy_night_tariff_enabled: nightEnabled,
+          energy_night_start: $("#inp-energy-night-start")?.value || "22:00",
+          energy_night_end: $("#inp-energy-night-end")?.value || "06:00",
           printer_avg_watts: Number($("#inp-avg-watts").value),
           machine_depreciation_pln_h: Number($("#inp-depr-rate").value),
+          printer_purchase_price_pln: Math.max(0, Number($("#inp-printer-price")?.value ?? 899)),
           labor_rate_pln_h: Number($("#inp-labor-rate").value),
-          low_spool_threshold_g: Math.max(10, Number($("#inp-low-spool-threshold")?.value || 120)),
+          low_spool_threshold_g: Math.max(0, $("#inp-low-spool-threshold")?.value !== "" ? Number($("#inp-low-spool-threshold").value) : 100),
           per_print_overhead_g: Math.max(0, Math.min(25, Number($("#inp-per-print-overhead")?.value ?? 1.5))),
           waste_multiplier_pct: Math.max(0, Math.min(15, Number($("#inp-waste-mult-pct")?.value ?? 2.0))),
           auto_calibrate_waste_factor: Boolean($("#chk-auto-cal-waste")?.checked ?? true),
@@ -15468,6 +15682,11 @@ window.reopenPrintInStudio = async (printId) => {
           cloud_sync_interval_sec: Number($("#inp-sync-interval").value),
           cloud_sync_enabled: $("#chk-cloud-sync").checked,
           auto_create_rfid_spools: $("#chk-auto-rfid").checked,
+          start_with_windows: Boolean($("#chk-start-with-windows")?.checked ?? true),
+          close_to_tray: Boolean($("#chk-close-to-tray")?.checked ?? true),
+          search_bilingual_enabled: Boolean($("#chk-search-bilingual")?.checked ?? true),
+          search_default_sort: $("#sel-search-default-sort")?.value || "smart",
+          ...((($("#inp-thingiverse-token")?.value || "").trim()) ? { thingiverse_api_token: $("#inp-thingiverse-token").value.trim() } : {}),
         }),
       });
       toast(isPlLang() ? "✅ Zapisano stawki wyceny, walutę, progi szpul i automatyzację!" : "✅ Saved pricing rates, currency, thresholds & automation!");
@@ -15477,11 +15696,15 @@ window.reopenPrintInStudio = async (printId) => {
     }
   });
 
-  $("#btn-open-cloud-login").addEventListener("click", () => openModal("modal-cloud"));
+  $("#btn-open-cloud-login").addEventListener("click", () => {
+    if ($("#cloud-region")) $("#cloud-region").value = (state.dashboard?.cloud?.region || "global").toLowerCase();
+    openModal("modal-cloud");
+  });
   $("#form-cloud-login").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const region = $("#cloud-region")?.value || "global";
     try {
-      const res = await api("/api/cloud/login", { method: "POST", body: JSON.stringify({ email: $("#cloud-email").value, password: $("#cloud-password").value }) });
+      const res = await api("/api/cloud/login", { method: "POST", body: JSON.stringify({ email: $("#cloud-email").value, password: $("#cloud-password").value, region }) });
       if (res.status === "ok") { closeModal("modal-cloud"); loadDashboard(); }
       else if (res.status === "verify_code" || res.status === "tfa") {
         state.cloudVerifyMode = res.status === "tfa" ? "tfa" : "email";
@@ -15494,8 +15717,9 @@ window.reopenPrintInStudio = async (printId) => {
   });
   $("#form-cloud-verify").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const region = $("#cloud-region")?.value || "global";
     try {
-      const res = await api("/api/cloud/verify", { method: "POST", body: JSON.stringify({ email: $("#cloud-email").value, code: $("#cloud-verify-code").value, mode: state.cloudVerifyMode, tfa_key: state.cloudTfaKey }) });
+      const res = await api("/api/cloud/verify", { method: "POST", body: JSON.stringify({ email: $("#cloud-email").value, code: $("#cloud-verify-code").value, mode: state.cloudVerifyMode, tfa_key: state.cloudTfaKey, region }) });
       if (res.status === "ok") { closeModal("modal-cloud"); loadDashboard(); }
       else toast(res.message || "Verification failed", "error");
     } catch (err) {
@@ -15504,8 +15728,9 @@ window.reopenPrintInStudio = async (printId) => {
   });
   $("#form-cloud-token").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const region = $("#cloud-region")?.value || "global";
     try {
-      await api("/api/cloud/token", { method: "POST", body: JSON.stringify({ token: $("#cloud-raw-token").value, email: $("#cloud-email").value }) });
+      await api("/api/cloud/token", { method: "POST", body: JSON.stringify({ token: $("#cloud-raw-token").value, email: $("#cloud-email").value, region }) });
       closeModal("modal-cloud");
       loadDashboard();
     } catch (err) {
@@ -15618,7 +15843,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.94";
+    const curVer = info?.current_version || "8.3.95";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

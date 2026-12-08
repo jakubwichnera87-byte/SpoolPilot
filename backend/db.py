@@ -634,6 +634,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "dry_days_petg_tpu": "14",
     "ntfy_topic": "",
     "discord_webhook_url": "",
+    "start_with_windows": "true",
+    "close_to_tray": "true",
 }
 
 

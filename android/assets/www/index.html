@@ -397,7 +397,7 @@
       display: none !important;
     }
     /* ==========================================================================
-       v8.3.94 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       v8.3.95 Android Clarity, Simplicity & Readability Overhaul (100% Features)
        ========================================================================== */
     :root {
       --bg: #090e15;
@@ -661,9 +661,16 @@
           <span><span data-i18n="lbl_fan">Fan</span>: <strong id="pr-fan" style="color:#fff">0%</strong></span>
           <span>ETA: <strong id="pr-eta" style="color:#fff">—</strong></span>
         </div>
-        <div id="pr-direct-controls" class="row hidden" style="gap:6px;margin-top:8px">
+        <div id="pr-direct-controls" class="row hidden" style="gap:6px;margin-top:8px;flex-wrap:wrap">
           <button type="button" class="btn btn-sm" id="btn-mob-pause" style="flex:1" onclick="mobSendPrintAction('pause')">⏸ Pause</button>
           <button type="button" class="btn btn-p btn-sm hidden" id="btn-mob-resume" style="flex:1" onclick="mobSendPrintAction('resume')">▶ Resume</button>
+          <button type="button" class="btn btn-d btn-sm" id="btn-mob-stop" onclick="mobSendPrintAction('stop')">⏹ Stop</button>
+          <select id="mob-live-speed" class="inp" style="width:auto;min-width:115px;margin:0;padding:5px 7px;font-size:0.74rem" onchange="mobSetPrintSpeed(this.value)">
+            <option value="1">🐢 Silent 50%</option>
+            <option value="2" selected>⚖️ Standard</option>
+            <option value="3">🚀 Sport 124%</option>
+            <option value="4">🔥 Ludicrous</option>
+          </select>
         </div>
       </div>
 
@@ -686,15 +693,19 @@
         <div class="bar cool"><div id="pr-cool-bar" style="width:30%"></div></div>
         <div class="grid2" style="margin-top:4px">
           <button type="button" class="btn btn-p" id="btn-mob-cool-now-box" onclick="mobCoolBedNow()">❄️ Cool Bed Now</button>
-          <button class="btn" onclick="clearFinishedPlateMobile()" data-i18n="btn_clear_plate">Removed from plate (Clear)</button>
+          <button class="btn" onclick="clearFinishedPlateMobile(false)" data-i18n="btn_clear_plate">Removed from plate (Clear)</button>
         </div>
+        <button type="button" class="btn btn-sm" style="width:100%;margin-top:6px" onclick="clearFinishedPlateMobile(true)">🧼 Washed PEI Plate</button>
       </div>
 
       <!-- PRINT COMPLETED & BED COLD READY BOX -->
       <div id="pr-finish-ready-box" class="finish-ready-box hidden">
         <div style="font-weight:800;font-size:0.88rem;color:#86efac" data-i18n="finish_ready_hdr">Print completed — build plate cooled, ready for next print.</div>
         <div class="muted" id="pr-finish-last-model" style="margin-top:4px;color:#d1fae5"></div>
-        <button class="btn btn-p btn-lg" style="width:100%;margin-top:8px" onclick="clearFinishedPlateMobile()" data-i18n="btn_clear_plate">Removed from plate (Clear)</button>
+        <div class="grid2" style="margin-top:8px">
+          <button class="btn btn-p btn-lg" onclick="clearFinishedPlateMobile(false)" data-i18n="btn_clear_plate">Removed from plate (Clear)</button>
+          <button type="button" class="btn btn-lg" onclick="clearFinishedPlateMobile(true)">🧼 Washed PEI</button>
+        </div>
       </div>
 
       <!-- COMPACT READ-ONLY TEMPERATURES STRIP -->
@@ -1392,7 +1403,10 @@
       <div class="card">
         <div class="row" style="margin-bottom:7px">
           <strong id="mob-maint-hdr" data-i18n="hdr_maint">Maintenance Log</strong>
-          <span class="badge" id="mob-hours-pill">0.0 h</span>
+          <div style="display:flex;align-items:center;gap:6px">
+            <span class="badge" id="mob-hours-pill">0.0 h</span>
+            <button type="button" class="btn btn-sm" style="padding:3px 7px;min-height:26px;font-size:0.7rem" onclick="editMobPrinterHoursOffset()">✏️</button>
+          </div>
         </div>
         <p class="muted" style="margin-bottom:8px" data-i18n="maint_hint">Log rail lubrication, nozzle checks, or build plate cleaning right from your phone:</p>
         <div id="mob-maint-list"></div>
@@ -1709,11 +1723,22 @@
                 <button class="btn" onclick="exportSpoolsCsv(false)" data-i18n="btn_spools_csv_dl">Spools (.csv) → Downloads</button>
                 <button class="btn btn-c" onclick="exportSpoolsCsv(true)" data-i18n="btn_spools_csv_drv">Spools (.csv) → Drive</button>
               </div>
+              <div class="grid2">
+                <button type="button" class="btn" onclick="exportOrdersCsv(false)">Orders (.csv) → Downloads</button>
+                <button type="button" class="btn btn-c" onclick="exportOrdersCsv(true)">Orders (.csv) → Drive</button>
+              </div>
+              <label class="muted"><span>CSV Column Delimiter</span>
+                <select id="st-csv-delim" class="inp">
+                  <option value=";">Semicolon (;) — MS Excel EU</option>
+                  <option value=",">Comma (,) — Google Sheets / US</option>
+                </select>
+              </label>
               <div class="muted" data-i18n="sec_db_desc">PC SQLite database:</div>
               <div class="grid2">
                 <button class="btn" onclick="downloadPcSqliteDb(false)" data-i18n="btn_dl_db">Download .db from PC</button>
                 <button class="btn btn-c" onclick="downloadPcSqliteDb(true)" data-i18n="btn_db_drv">Database .db → Google Drive</button>
               </div>
+              <button type="button" class="btn btn-p" onclick="runPcZipBackupFromMobile()">📦 Create Full PC Backup (.zip)</button>
             </div>
           </details>
         </div>
@@ -1745,9 +1770,14 @@
         <details class="adv-details">
           <summary data-i18n="adv_rates_sum">Advanced: Night Tariff, Depreciation &amp; Labor</summary>
           <div class="adv-details-body">
+            <label class="chk-row" style="background:var(--card)"><span>🌙 Enable Night Tariff electricity rate</span><input type="checkbox" id="st-night-enabled" /></label>
             <div class="grid2">
               <label class="muted"><span data-i18n="lbl_kwh_night">Night tariff (/kWh)</span><input id="st-kwh-night" type="number" step="0.01" class="inp" /></label>
               <label class="muted"><span data-i18n="lbl_avg_watts">Avg. printer power (W)</span><input id="st-watts" type="number" step="5" class="inp" /></label>
+            </div>
+            <div class="grid2">
+              <label class="muted"><span>Night tariff start</span><input id="st-night-start" type="time" value="22:00" class="inp" /></label>
+              <label class="muted"><span>Night tariff end</span><input id="st-night-end" type="time" value="06:00" class="inp" /></label>
             </div>
             <div class="grid2">
               <label class="muted"><span data-i18n="lbl_depr">Depreciation (/h)</span><input id="st-depr" type="number" step="0.1" class="inp" /></label>
@@ -1804,28 +1834,77 @@
           </select>
           <button type="button" class="btn btn-sm btn-c" onclick="exportAllSlicersFromMobile()" id="btn-mob-slicer-export" data-i18n="btn_export_spools">Export Spools</button>
         </div>
+        <div class="grid2" style="margin-bottom:6px">
+          <button type="button" class="btn btn-sm" onclick="importSlicerCalibrationsFromMobile()">🎯 Import Calibrations</button>
+          <button type="button" class="btn btn-sm" onclick="cleanupStudioDuplicatesFromMobile()">🧹 Clean Duplicates</button>
+        </div>
 
         <details class="adv-details">
-          <summary data-i18n="adv_ai_sum">Advanced: AI Spaghetti Guard, Smart Plug &amp; Drying Days</summary>
+          <summary data-i18n="adv_ai_sum">Advanced: Automation, Notifications, AI Guard, Smart Plug &amp; Drying</summary>
           <div class="adv-details-body">
+            <label class="chk-row" style="background:var(--card)"><span>🧹 Auto-clear finished banner after bed cools</span><input type="checkbox" id="st-auto-clear-plate" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span>💡 Flash printer LED 3× on print finish</span><input type="checkbox" id="st-blink-led" /></label>
+            <label class="chk-row" style="background:var(--card)"><span>❄️💨 Keep cooling fan ON until bed cools</span><input type="checkbox" id="st-active-fan-cool" /></label>
+            <label class="chk-row" style="background:var(--card)"><span>📸 Capture finish snapshot photo on PC</span><input type="checkbox" id="st-finish-photo" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span>🎨 Inject AMS spools when opening STL on PC</span><input type="checkbox" id="st-studio-inject" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span>📥 Watch Windows Downloads folder for 3D files</span><input type="checkbox" id="st-watch-dl" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span>🚀 Auto-open captured 3D models in Studio</span><input type="checkbox" id="st-auto-open-studio" /></label>
+            <label class="muted"><span>Slicer auto-sync interval (min)</span><input id="st-studio-interval" type="number" min="1" max="1440" value="15" class="inp" /></label>
+
+            <div class="muted" style="font-weight:700;margin:6px 0 4px">🔔 Notification Events &amp; Quiet Hours</div>
+            <label class="chk-row" style="background:var(--card)"><span>✅ Print finished alerts</span><input type="checkbox" id="st-notif-finish" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span>❌ Print stopped / failed alerts</span><input type="checkbox" id="st-notif-failed" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span>❄️ Bed cooled alerts</span><input type="checkbox" id="st-notif-bed" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span>💧 Spool drying reminders</span><input type="checkbox" id="st-notif-drying" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span>🧵 Low spool alerts</span><input type="checkbox" id="st-notif-low-spool" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span>🔊 Notification alert sound</span><input type="checkbox" id="st-notif-sound" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_quiet_night">Quiet hours — mute sounds &amp; voice at night</span><input type="checkbox" id="st-quiet-night" /></label>
+            <div class="grid2">
+              <label class="muted"><span>Quiet Hours From</span><input id="st-quiet-start" type="time" value="22:00" class="inp" /></label>
+              <label class="muted"><span>Quiet Hours To</span><input id="st-quiet-end" type="time" value="07:00" class="inp" /></label>
+            </div>
+            <div class="grid2">
+              <label class="muted"><span>ntfy.sh Topic (paired PC)</span><input id="st-ntfy-topic" type="text" class="inp" placeholder="spoolpilot-workshop" /></label>
+              <label class="muted"><span>Discord Webhook (paired PC)</span><input id="st-discord-webhook" type="url" class="inp" placeholder="https://discord.com/api/webhooks/..." /></label>
+            </div>
+            <button type="button" class="btn btn-sm" style="width:100%;margin-bottom:8px" onclick="sendTestPcNotificationFromMobile()">🔔 Send Test Notification on PC</button>
+
+            <div class="muted" style="font-weight:700;margin:4px 0">💧 Drying Intervals (days)</div>
+            <div class="grid3">
+              <label class="muted"><span>PA/Nylon/TPU</span><input id="st-dry-pa-tpu" type="number" min="1" max="365" value="3" class="inp" /></label>
+              <label class="muted"><span data-i18n="lbl_dry_petg">PETG/ABS</span><input id="st-dry-petg" type="number" min="1" max="365" value="7" class="inp" /></label>
+              <label class="muted"><span data-i18n="lbl_dry_pla">PLA</span><input id="st-dry-pla" type="number" min="1" max="365" value="30" class="inp" /></label>
+            </div>
+
+            <div class="muted" style="font-weight:700;margin:6px 0 4px">🤖 AI Spaghetti Guard (PC)</div>
             <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_ai_on">AI camera guard active on PC</span><input type="checkbox" id="st-ai-on" /></label>
             <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_ai_pause">Auto-Pause safety fuse on AI spaghetti detection</span><input type="checkbox" id="st-ai-pause" /></label>
-            <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_quiet_night">Quiet hours for voice alerts (22:00 – 07:00)</span><input type="checkbox" id="st-quiet-night" /></label>
+            <label class="chk-row" style="background:var(--card)"><span>💡 Auto-LED 2s for night camera frames</span><input type="checkbox" id="st-ai-autolight" checked /></label>
             <div class="grid2">
-              <label class="muted"><span data-i18n="lbl_dry_petg">PETG/TPU drying (days)</span><input id="st-dry-petg" type="number" class="inp" /></label>
-              <label class="muted"><span data-i18n="lbl_dry_pla">PLA drying (days)</span><input id="st-dry-pla" type="number" class="inp" /></label>
+              <label class="muted"><span>Check interval (s)</span><input id="st-ai-interval" type="number" min="45" max="900" step="15" value="150" class="inp" /></label>
+              <label class="muted"><span>Alert threshold (%)</span><input id="st-ai-sens" type="number" min="40" max="95" value="72" class="inp" /></label>
             </div>
+            <div class="row" style="gap:6px;align-items:end;margin-bottom:6px">
+              <label class="muted" style="flex:1;margin:0"><span>Gemini Vision API Key (optional)</span><input id="st-gemini-key" type="password" class="inp" style="margin:0" placeholder="AIzaSy… (paired PC / local scan)" /></label>
+              <button type="button" class="btn btn-sm btn-c" onclick="testGeminiKeyFromMobile()">🧪 Test</button>
+            </div>
+
+            <div class="muted" style="font-weight:700;margin:6px 0 4px">🔌 Smart Plug Wi-Fi</div>
+            <label class="chk-row" style="background:var(--card)"><span>Enable Wi-Fi Smart Plug integration</span><input type="checkbox" id="st-plug-enabled" /></label>
             <div class="grid2">
               <label class="muted"><span data-i18n="lbl_plug_type">Smart Plug Type</span>
                 <select id="st-plug-type" class="inp">
                   <option value="shelly">Shelly Plug / Gen2</option>
                   <option value="tasmota">Tasmota HTTP</option>
                   <option value="tapo">TP-Link Tapo</option>
+                  <option value="kasa">TP-Link Kasa</option>
                   <option value="tuya">Tuya Local</option>
+                  <option value="webhook">Custom Webhook URL</option>
                 </select>
               </label>
-              <label class="muted"><span data-i18n="lbl_plug_ip">Smart Plug IP</span><input id="st-plug-ip" class="inp" placeholder="e.g. 192.168.1.60" /></label>
+              <label class="muted"><span data-i18n="lbl_plug_ip">Smart Plug IP / URL</span><input id="st-plug-ip" class="inp" placeholder="e.g. 192.168.1.60" /></label>
             </div>
+            <label class="muted"><span>Safe nozzle cutoff temp for Night Auto-Off (°C)</span><input id="st-plug-off-noz" type="number" min="20" max="120" value="50" class="inp" /></label>
           </div>
         </details>
       </div>
@@ -1999,7 +2078,21 @@
           </div>
           <div id="cfg-cloud-connected-actions" class="hidden" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
             <button type="button" class="btn btn-c btn-sm" id="btn-cfg-cloud-sync-now" onclick="syncBambuCloudNow(false, true)" style="flex:1">🔄 Sync Cloud Now</button>
+            <button type="button" class="btn btn-sm" onclick="mobPcCloudAction('detect-printers')">🖨️ Detect Printers</button>
+            <button type="button" class="btn btn-sm" onclick="mobPcCloudAction('refresh-code')">🔑 Access Code</button>
+            <button type="button" class="btn btn-sm" onclick="mobPcCloudAction('full-history')">📚 Full History</button>
             <button type="button" class="btn btn-sm" id="btn-cfg-cloud-logout" onclick="mobBambuCloudLogout()">Log out</button>
+          </div>
+          <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
+            <label class="muted" style="display:block;margin-bottom:4px"><span>🛡️ Bambu MQTT Control Mode</span>
+              <select id="cfg-mqtt-cloud-safe" class="inp" onchange="setMobMqttCloudSafeMode(this.value)">
+                <option value="auto">Auto (detect HMS 0500_0500_0001_0007)</option>
+                <option value="on">Cloud-Safe Read-Only + LED (zero popups)</option>
+                <option value="off">Full LAN Writes (Developer Mode)</option>
+              </select>
+            </label>
+            <label class="chk-row" style="background:var(--card)"><span>☁️ Auto-sync Bambu Cloud on PC</span><input type="checkbox" id="st-cloud-sync-on" checked /></label>
+            <label class="chk-row" style="background:var(--card);margin-bottom:0"><span>🏷️ Auto-add Bambu RFID spools</span><input type="checkbox" id="st-auto-rfid" checked /></label>
           </div>
           <div id="cfg-cloud-msg" class="muted" style="font-size:0.7rem;margin-top:5px"></div>
           <details style="margin-top:6px">
@@ -2030,6 +2123,7 @@
         <div class="muted" style="font-size:0.72rem;margin-bottom:8px" data-i18n="upd_ch_hint">
           Stable receives official tested releases. Alpha receives rolling pre-release builds from auto-alpha.
         </div>
+        <label class="chk-row" style="background:var(--card);margin-bottom:8px"><span>Automatically check for app updates</span><input type="checkbox" id="st-auto-check-upd" checked /></label>
         <div style="display:grid;gap:7px">
           <button type="button" class="btn btn-c" onclick="checkMobileAppUpdates(true)" data-i18n="btn_check_upd">Check for Updates</button>
           <button type="button" class="btn btn-w hidden" id="btn-mob-switch-stable" onclick="switchMobileToStableChannel()" data-i18n="btn_switch_stable">Switch back to Stable</button>
@@ -2429,7 +2523,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.94",
+      getAppVersion: () => "8.3.95",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3977,12 +4071,39 @@
 
     let _mobLangGen = 0;
 
+    function asMobBool(val, defVal = false) {
+      if (val === undefined || val === null || val === "") return Boolean(defVal);
+      if (typeof val === "boolean") return val;
+      if (typeof val === "number") return val !== 0;
+      const s = String(val).trim().toLowerCase();
+      if (s === "false" || s === "0" || s === "no" || s === "off") return false;
+      if (s === "true" || s === "1" || s === "yes" || s === "on") return true;
+      return Boolean(defVal);
+    }
+
+    function queueMobSettingsPatch(patchObj) {
+      if (!patchObj || typeof patchObj !== "object" || !Object.keys(patchObj).length) return;
+      if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+      const existingStOp = !_flushPendingOpsPromise
+        ? store.pending_ops.find(op => op && op.kind === "settings_patch" && op._payload && typeof op._payload === "object")
+        : null;
+      if (existingStOp) {
+        existingStOp._payload = Object.assign({}, existingStOp._payload, patchObj);
+        existingStOp.op_id = makeMobOpId();
+        existingStOp.ts = new Date().toISOString();
+        persist();
+        flushPendingOpsToPc(true).catch(() => {});
+      } else {
+        queueOrPushOp({ kind: "settings_patch" }, "PATCH", "/api/settings", { ...patchObj }).catch(() => {});
+      }
+    }
+
     function setMobLang(lang) {
       const clean = MOB_I18N[lang] ? lang : "en";
       if (!store.settings) store.settings = {};
       store.settings.language = clean;
       persist();
-      callPcIfReachable("PATCH", "/api/settings", { language: clean });
+      queueMobSettingsPatch({ language: clean });
       applyMobLang(clean);
     }
 
@@ -4806,7 +4927,7 @@
           } else if (!rc || rc.away || rc.backoff || !rcStatus) {
             // PC offline / away on LTE / network timeout — preserve op indefinitely without burning retry budget!
             failedOps.push(cop);
-          } else if (rcStatus !== 404 && rcStatus !== 400 && rcStatus !== 422) {
+          } else if (rcStatus !== 401 && rcStatus !== 403 && rcStatus !== 404 && rcStatus !== 400 && rcStatus !== 422) {
             cop._retries = Number(cop._retries || 0) + 1;
             if (cop._retries <= 20) failedOps.push(cop);
           }
@@ -5500,9 +5621,20 @@
 
     // --- Multilingual TTS (Respects Night Quiet Hours!) ---
     function isQuietHoursNow() {
-      if (!store.settings?.quiet_hours_enabled) return false;
-      const h = new Date().getHours();
-      return (h >= 22 || h < 7);
+      if (!asMobBool(store.settings?.quiet_hours_enabled, false)) return false;
+      const startStr = String(store.settings?.quiet_hours_start || "22:00");
+      const endStr = String(store.settings?.quiet_hours_end || "07:00");
+      const parseMin = (s, defM) => {
+        const m = s.match(/^(\d{1,2}):(\d{2})/);
+        if (!m) return defM;
+        return (Math.min(23, Number(m[1])) * 60) + Math.min(59, Number(m[2]));
+      };
+      const sMin = parseMin(startStr, 22 * 60);
+      const eMin = parseMin(endStr, 7 * 60);
+      if (sMin === eMin) return false;
+      const now = new Date();
+      const curMin = now.getHours() * 60 + now.getMinutes();
+      return sMin < eMin ? (curMin >= sMin && curMin < eMin) : (curMin >= sMin || curMin < eMin);
     }
 
     function speakIfEnabled(txt, forceEvenQuiet = false) {
@@ -5515,7 +5647,10 @@
 
     function toggleMobileTts() {
       store.tts_on = !store.tts_on;
+      if (!store.settings) store.settings = {};
+      store.settings.voice_tts_enabled = Boolean(store.tts_on);
       persist();
+      queueMobSettingsPatch({ voice_tts_enabled: Boolean(store.tts_on) });
       document.getElementById("btn-mob-tts").textContent = store.tts_on ? "🔊 TTS: ON" : "🔇 TTS: OFF";
       if (store.tts_on) speakIfEnabled(tM("tts_on_voice"), true);
     }
@@ -5725,15 +5860,19 @@
 
     async function mobSendPrintAction(action) {
       const pl = isMobPl();
-      if (action !== "pause" && action !== "resume") return;
+      if (action !== "pause" && action !== "resume" && action !== "stop") return;
       const msg = action === "pause"
         ? (pl ? "Wstrzymać bieżący wydruk?" : "Pause the current print?")
-        : (pl ? "Wznowić wstrzymany wydruk?" : "Resume the paused print?");
+        : (action === "stop"
+          ? (pl ? "⏹️ ZATRZYMAĆ i anulować bieżący wydruk? Tej operacji nie można cofnąć!" : "⏹️ STOP and cancel the active print? This cannot be undone!")
+          : (pl ? "Wznowić wstrzymany wydruk?" : "Resume the paused print?"));
       if (!confirm(msg)) return;
+      if (action === "stop" && !confirm(pl ? "Potwierdź ostatecznie: anulować wydruk teraz?" : "Final confirmation: cancel this print job now?")) return;
       const r = await callPcIfReachable("POST", "/api/printer/action", { action }, { force: true });
       if (r && r.ok) {
         vibrateIfEnabled();
-        Bridge.notifyUser && Bridge.notifyUser("🖨️ SpoolPilot", action === "pause" ? (pl ? "⏸ Wysłano pauzę" : "⏸ Pause sent") : (pl ? "▶ Wysłano wznowienie" : "▶ Resume sent"));
+        const doneTxt = action === "pause" ? (pl ? "⏸ Wysłano pauzę" : "⏸ Pause sent") : (action === "stop" ? (pl ? "⏹ Zatrzymano wydruk" : "⏹ Print stopped") : (pl ? "▶ Wysłano wznowienie" : "▶ Resume sent"));
+        Bridge.notifyUser && Bridge.notifyUser("🖨️ SpoolPilot", doneTxt);
         return;
       }
       const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
@@ -5743,7 +5882,8 @@
         });
         if (okMqtt) {
           vibrateIfEnabled();
-          Bridge.notifyUser && Bridge.notifyUser("🖨️ MQTT", action === "pause" ? (pl ? "⏸ Wysłano pauzę bezpośrednio (MQTT)" : "⏸ Pause sent directly (MQTT)") : (pl ? "▶ Wysłano wznowienie bezpośrednio (MQTT)" : "▶ Resume sent directly (MQTT)"));
+          const doneTxt = action === "pause" ? (pl ? "⏸ Wysłano pauzę (MQTT)" : "⏸ Pause sent (MQTT)") : (action === "stop" ? (pl ? "⏹ Zatrzymano wydruk (MQTT)" : "⏹ Stop sent (MQTT)") : (pl ? "▶ Wysłano wznowienie (MQTT)" : "▶ Resume sent (MQTT)"));
+          Bridge.notifyUser && Bridge.notifyUser("🖨️ MQTT", doneTxt);
           return;
         }
       } else if (drv === "moonraker" && !isOnMobileData()) {
@@ -5751,16 +5891,38 @@
         const port = Number(store.printer?.port || 7125) || 7125;
         const apiKey = String(store.printer?.api_key || "").trim();
         const xApiKey = apiKey ? ("X-Api-Key:" + apiKey) : "";
+        const mAct = action === "stop" ? "cancel" : action;
         if (ip) {
-          const mr = await httpAsync("POST", `http://${ip}:${port}/printer/print/${action}`, "", xApiKey);
+          const mr = await httpAsync("POST", `http://${ip}:${port}/printer/print/${mAct}`, "", xApiKey);
           if (mr && mr.ok) {
             vibrateIfEnabled();
-            Bridge.notifyUser && Bridge.notifyUser("🖨️ Moonraker", action === "pause" ? (pl ? "⏸ Wysłano pauzę (LAN)" : "⏸ Pause sent (LAN)") : (pl ? "▶ Wysłano wznowienie (LAN)" : "▶ Resume sent (LAN)"));
+            Bridge.notifyUser && Bridge.notifyUser("🖨️ Moonraker", action === "pause" ? (pl ? "⏸ Wysłano pauzę (LAN)" : "⏸ Pause sent (LAN)") : (action === "stop" ? (pl ? "⏹ Anulowano (LAN)" : "⏹ Cancelled (LAN)") : (pl ? "▶ Wysłano wznowienie (LAN)" : "▶ Resume sent (LAN)")));
             return;
           }
         }
       }
       alert(pl ? "Nie udało się wysłać komendy — brak połączenia z PC i aktywnego MQTT drukarki." : "Could not send command — neither home PC nor direct printer MQTT is connected.");
+    }
+
+    async function mobSetPrintSpeed(level) {
+      const pl = isMobPl();
+      const lv = Number(level);
+      if (![1, 2, 3, 4].includes(lv)) return;
+      const r = await callPcIfReachable("POST", "/api/printer/speed", { level: lv }, { force: true });
+      if (r && r.ok) {
+        vibrateIfEnabled();
+        showMobToast(pl ? `⚡ Prędkość ustawiona (poziom ${lv}).` : `⚡ Print speed set (level ${lv}).`, "ok");
+        return;
+      }
+      const okMqtt = sendBambuMqttDirect({
+        print: { sequence_id: String(Date.now() % 900000), command: "print_speed", param: String(lv) }
+      });
+      if (okMqtt) {
+        vibrateIfEnabled();
+        showMobToast(pl ? `⚡ Prędkość ustawiona bezpośrednio (MQTT: ${lv}).` : `⚡ Speed set via direct MQTT (${lv}).`, "ok");
+      } else {
+        showMobToast(pl ? "⚠️ Brak aktywnego połączenia (lub aktywny tryb Cloud-Safe)." : "⚠️ Printer unreachable (or Cloud-Safe mode active).", "warn");
+      }
     }
 
     async function mobDirectSmartPlugSwitch(turnOn) {
@@ -5851,7 +6013,7 @@
       setT("btn-mob-plug-off", pl ? "⏻ Gniazdko WYŁ." : "⏻ Plug OFF");
       const plugRow = document.getElementById("mob-plug-direct-row");
       if (plugRow) {
-        const hasPlug = Boolean(String(store.settings?.smart_plug_ip || "").trim());
+        const hasPlug = Boolean(String(store.settings?.smart_plug_ip || "").trim()) && asMobBool(store.settings?.smart_plug_enabled, true);
         plugRow.classList.toggle("hidden", !hasPlug);
       }
       if (store.local_plug_auto_off && !pcExtrasState.autoOffArmed) {
@@ -5874,21 +6036,16 @@
     }
 
     async function toggleMobAiGuardSetting(key) {
-      const pl = isMobPl();
       if (!store.settings) store.settings = {};
       const cur = key === "ai_guard_enabled"
-        ? (store.ai_guard?.enabled !== false && store.settings.ai_guard_enabled !== false && !["0", "false"].includes(String(store.settings.ai_guard_enabled ?? "1").toLowerCase()))
-        : Boolean(store.settings[key]);
+        ? (store.ai_guard?.enabled !== false && asMobBool(store.settings.ai_guard_enabled, true))
+        : asMobBool(store.settings[key], false);
       const next = !cur;
-      const r = await callPcIfReachable("PATCH", "/api/settings", { [key]: next }, { force: true });
-      if (!r || !r.ok) {
-        alert(pl ? "Zmiana ustawień AI Guard wymaga połączenia z domowym PC." : "Changing AI Guard settings requires connection to your home PC.");
-        return;
-      }
       store.settings[key] = next;
       if (key === "ai_guard_enabled" && store.ai_guard) store.ai_guard.enabled = next;
       persist();
       updateMobAiControlButtons();
+      queueMobSettingsPatch({ [key]: next });
       pollPcExtras();
       vibrateIfEnabled();
     }
@@ -7516,7 +7673,7 @@
       }
     }
 
-    function clearFinishedPlateMobile() {
+    function clearFinishedPlateMobile(washedPei = false) {
       plateClearedByUser = true;
       bedWatchArmed = false;
       live.state = "IDLE";
@@ -7527,9 +7684,11 @@
       live.eta = 0;
       live.fan = 0;
       live.stage = tM("ready_job");
-      queueOrPushOp({ kind: "clear_plate" }, "POST", "/api/printer/clear-plate", {});
+      if (washedPei && store.settings) store.settings.prints_since_pei_wash = 0;
+      queueOrPushOp({ kind: "clear_plate", washed_pei: Boolean(washedPei) }, "POST", "/api/printer/clear-plate", { washed_pei: Boolean(washedPei) });
       if (Bridge.clearFinishedPrintState) Bridge.clearFinishedPrintState();
       vibrateIfEnabled();
+      if (washedPei) showMobToast(isMobPl() ? "🧼 Zapisano mycie płyty PEI!" : "🧼 Recorded PEI plate wash!", "ok");
       renderLive();
     }
 
@@ -8465,9 +8624,29 @@
         cfgList.innerHTML = list.map(p => {
           const sp = getPrinterSpec(p);
           const act = String(p.id) === String(store.printer.id);
-          return `<button class="pill-tab ${act ? 'act' : ''}" onclick='switchMobilePrinter(${jsArgM(p.id)})'>${act ? '🟢' : '🖨️'} ${escM(p.name || sp.label)} • ${escM(sp.model)}</button>`;
+          const delBtn = (!act && list.length > 1)
+            ? `<button type="button" class="pill-tab" style="padding:4px 7px;color:#fca5a5" title="Delete" onclick='deleteMobilePrinter(${jsArgM(p.id)})'>🗑️</button>`
+            : "";
+          return `<span style="display:inline-flex;align-items:center;gap:3px"><button class="pill-tab ${act ? 'act' : ''}" onclick='switchMobilePrinter(${jsArgM(p.id)})'>${act ? '🟢' : '🖨️'} ${escM(p.name || sp.label)} • ${escM(sp.model)}</button>${delBtn}</span>`;
         }).join("");
       }
+    }
+
+    async function deleteMobilePrinter(printerId) {
+      const pl = isMobPl();
+      ensurePrintersList();
+      if ((store.printers_list || []).length <= 1) return;
+      const target = store.printers_list.find(x => String(x.id) === String(printerId));
+      if (!target || String(target.id) === String(store.printer?.id)) return;
+      if (!confirm(pl ? `Usunąć drukarkę „${target.name || target.model}”?` : `Delete printer "${target.name || target.model}"?`)) return;
+      store.printers_list = store.printers_list.filter(x => String(x.id) !== String(printerId));
+      persist(true);
+      renderFleetBars();
+      const pidNum = Number(printerId);
+      if (Number.isFinite(pidNum) && pidNum > 0) {
+        await callPcIfReachable("DELETE", `/api/printers/${encodeURIComponent(pidNum)}`, null, { force: true });
+      }
+      showMobToast(pl ? "🗑️ Usunięto drukarkę." : "🗑️ Printer deleted.", "ok");
     }
 
     // --- Tab 4: Burn-Rate Forecast + Smart Reorder Shopping List + Mobile Spoolman ---
@@ -8968,12 +9147,27 @@
       vibrateIfEnabled();
       renderSpoolsInventory();
       if (idNum > 0 && !cancelledPendingDelete) {
-        await queueOrPushOp(
-          { kind: "spool_restore", spool_id: idNum },
-          "PATCH",
-          `/api/spools/${encodeURIComponent(idNum)}`,
-          { archived: false }
-        );
+        const remVal = Number(sp.remaining_g ?? Math.max(0, Number(sp.label_weight || 1000) - Number(sp.weight_used || 0)));
+        if (remVal <= 0.1) {
+          const rUndo = await callPcIfReachable("POST", `/api/spools/${encodeURIComponent(idNum)}/undo-finish`, {}, { force: true });
+          if (rUndo && rUndo.ok) {
+            pullSilentBundleFromPc(true);
+          } else {
+            await queueOrPushOp(
+              { kind: "spool_restore", spool_id: idNum },
+              "PATCH",
+              `/api/spools/${encodeURIComponent(idNum)}`,
+              { archived: false }
+            );
+          }
+        } else {
+          await queueOrPushOp(
+            { kind: "spool_restore", spool_id: idNum },
+            "PATCH",
+            `/api/spools/${encodeURIComponent(idNum)}`,
+            { archived: false }
+          );
+        }
       } else if (idNum < 0) {
         if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
         const hasCreate = store.pending_ops.some(op => op && op.kind === "spool_create" && Number(op.spool_id ?? op.client_temp_id) === idNum);
@@ -13369,8 +13563,14 @@
         </div>
         <div class="grid2" style="margin-top:6px">
           <button type="button" class="btn btn-c" onclick="requeuePrintMobile(-1)">🔁 ${pl ? "Dodaj do kolejki" : "Add to Queue"}</button>
-          <button type="button" class="btn btn-d" onclick="deletePrintMobile(-1)">🗑️ ${pl ? "Usuń z historii" : "Delete Print"}</button>
+          <button type="button" class="btn" onclick="editPrintUsageMobile(-1)">✏️ ${pl ? "Edytuj / Gramy" : "Edit / Grams"}</button>
         </div>
+        <div class="grid3" style="margin-top:6px">
+          ${p.id > 0 ? `<button type="button" class="btn btn-sm" onclick="resyncPrintCloudMobile(${Number(p.id)})">☁️ ${pl ? "Odśwież" : "Resync"}</button>` : ""}
+          ${p.id > 0 && p.has_3mf ? `<button type="button" class="btn btn-sm" onclick="downloadPrint3mfMobile(${Number(p.id)})">📥 .3mf</button>` : ""}
+          ${p.id > 0 && p.has_3mf ? `<button type="button" class="btn btn-sm" onclick="reopenPrintStudioMobile(${Number(p.id)})">🚀 Studio</button>` : ""}
+        </div>
+        <button type="button" class="btn btn-d" style="width:100%;margin-top:6px" onclick="deletePrintMobile(-1)">🗑️ ${pl ? "Usuń z historii" : "Delete Print"}</button>
         ${/^https?:\/\//i.test(rawMw) ? `<button class="btn" style="width:100%;margin-top:6px" onclick='Bridge.openExternalUrl(${jsArgM(rawMw)})'>${pl ? "Otwórz stronę modelu (MakerWorld)" : "Open model page (MakerWorld)"}</button>` : ""}
       `;
       document.getElementById("print-detail-modal").classList.remove("hidden");
@@ -13510,6 +13710,9 @@
       const p = (filteredIdx === -1 && _activePrintDetailObj) ? _activePrintDetailObj : lastFilteredPrints[filteredIdx];
       if (!p) return;
       if (!confirm(pl ? `Usunąć wydruk „${p.title}” z historii?` : `Delete print "${p.title}" from history?`)) return;
+      const restoreGrams = Number(p.filament_grams || 0) > 0
+        ? confirm(pl ? `Przywrócić odjęte ${Number(p.filament_grams).toFixed(1)} g z powrotem na szpulę?` : `Restore deducted ${Number(p.filament_grams).toFixed(1)} g back to the spool?`)
+        : false;
       const pid = Number(p.id || 0);
       const ctid = p.cloud_task_id ? String(p.cloud_task_id) : null;
       if (ctid) {
@@ -13523,15 +13726,64 @@
       persist();
       if (pid > 0 || ctid) {
         await queueOrPushOp(
-          { kind: "print_del", print_id: pid > 0 ? pid : null, cloud_task_id: ctid, restore_grams: false },
+          { kind: "print_del", print_id: pid > 0 ? pid : null, cloud_task_id: ctid, restore_grams: restoreGrams },
           pid > 0 ? "DELETE" : null,
-          pid > 0 ? `/api/prints/${encodeURIComponent(pid)}` : null,
+          pid > 0 ? `/api/prints/${encodeURIComponent(pid)}?restore_grams=${restoreGrams ? "true" : "false"}` : null,
           null
         );
       }
       closePrintDetailSheet();
       vibrateIfEnabled();
       renderPrintsHistoryList();
+    }
+
+    async function editPrintUsageMobile(filteredIdx) {
+      const pl = isMobPl();
+      const p = (filteredIdx === -1 && _activePrintDetailObj) ? _activePrintDetailObj : lastFilteredPrints[filteredIdx];
+      if (!p) return;
+      const newTitle = prompt(pl ? "Nazwa wydruku:" : "Print title:", p.title || "");
+      if (newTitle === null) return;
+      const rawG = prompt(pl ? "Rzeczywiste zużycie filamentu (g):" : "Actual filament used (g):", String(Number(p.filament_grams || 0).toFixed(1)));
+      if (rawG === null) return;
+      const gVal = Number(String(rawG).replace(",", "."));
+      if (!Number.isFinite(gVal) || gVal < 0) return;
+      p.title = newTitle.trim() || p.title;
+      p.filament_grams = gVal;
+      persist();
+      if (Number(p.id) > 0) {
+        const r = await callPcIfReachable("PATCH", `/api/prints/${encodeURIComponent(p.id)}`, { title: p.title, filament_grams: gVal }, { force: true });
+        if (r && r.ok) pullSilentBundleFromPc(true);
+      }
+      showMobToast(pl ? "✅ Zaktualizowano wydruk!" : "✅ Print updated!", "ok");
+      openPrintDetailSheet(p);
+      renderPrintsHistoryList();
+    }
+
+    async function resyncPrintCloudMobile(printId) {
+      const pl = isMobPl();
+      const r = await callPcIfReachable("POST", `/api/prints/${encodeURIComponent(printId)}/resync-cloud`, {}, { force: true });
+      if (r && r.ok) {
+        showMobToast(pl ? "☁️ Zsynchronizowano dane wydruku z Chmurą!" : "☁️ Print resynced with Bambu Cloud!", "ok");
+        pullSilentBundleFromPc(true);
+      } else {
+        showMobToast(pl ? "⚠️ Wymaga połączenia z PC." : "⚠️ Requires PC connection.", "warn");
+      }
+    }
+
+    function downloadPrint3mfMobile(printId) {
+      const base = getReachablePcBase();
+      if (!base) {
+        showMobToast(isMobPl() ? "⚠️ Wymaga połączenia z PC." : "⚠️ Requires PC connection.", "warn");
+        return;
+      }
+      Bridge.downloadBinaryToDownloads(`${base}/api/prints/${encodeURIComponent(printId)}/download-3mf`, `Print_${printId}.3mf`, "application/octet-stream", false);
+    }
+
+    async function reopenPrintStudioMobile(printId) {
+      const pl = isMobPl();
+      const r = await callPcIfReachable("POST", `/api/prints/${encodeURIComponent(printId)}/reopen-studio`, {}, { force: true });
+      if (r && r.ok) showMobToast(pl ? "🚀 Otwarto projekt w Bambu Studio na PC!" : "🚀 Reopened project in Bambu Studio on PC!", "ok");
+      else showMobToast(pl ? "⚠️ Wymaga połączenia z PC." : "⚠️ Requires PC connection.", "warn");
     }
 
     // --- Tab 5: Quote Calculator + Client Orders List & Status Cycle ---
@@ -13836,13 +14088,19 @@
       Bridge.openBackupViaSafPicker();
     }
 
+    function getMobCsvSep() {
+      return store.settings?.csv_delimiter === "," ? "," : ";";
+    }
+
     function csvCell(val) {
+      const sep = getMobCsvSep();
       const s = String(val ?? "").replace(/\r?\n/g, " ").replace(/"/g, '""');
-      return s.includes(";") || s.includes('"') ? `"${s}"` : s;
+      return s.includes(sep) || s.includes('"') ? `"${s}"` : s;
     }
 
     function buildPrintsCsvUtf8Bom() {
-      const header = ["ID", "Date", "Title", "Status", "Material", "Weight_g", "Time_min", "Filament_Cost", "Power_kWh", "Total_Cost", "Favorite", "Notes"].join(";");
+      const sep = getMobCsvSep();
+      const header = ["ID", "Date", "Title", "Status", "Material", "Weight_g", "Time_min", "Filament_Cost", "Power_kWh", "Total_Cost", "Favorite", "Notes"].join(sep);
       const rows = (store.prints || []).map(p => {
         const mins = Math.round(Number(p.duration_seconds || 0) / 60);
         const kwh = Number(p.energy_kwh ?? ((Number(p.duration_seconds || 0) / 3600) * (Number(store.settings?.printer_avg_watts || 95) / 1000))).toFixed(3);
@@ -13851,13 +14109,14 @@
           p.filament_type || "", Number(p.filament_grams || 0).toFixed(1), mins,
           Number(p.cost_pln || 0).toFixed(2), kwh, Number(p.total_cost_pln ?? p.cost_pln ?? 0).toFixed(2),
           p.is_favorite ? "YES" : "NO", p.notes || ""
-        ].map(csvCell).join(";");
+        ].map(csvCell).join(sep);
       });
       return "\uFEFF" + [header, ...rows].join("\r\n");
     }
 
     function buildSpoolsCsvUtf8Bom() {
-      const header = ["ID", "Brand", "Material", "Variant", "Color", "HEX", "Initial_g", "Used_g", "Remaining_g", "Tare_g", "Price_kg", "Last_Dried", "Notes"].join(";");
+      const sep = getMobCsvSep();
+      const header = ["ID", "Brand", "Material", "Variant", "Color", "HEX", "Initial_g", "Used_g", "Remaining_g", "Tare_g", "Price_kg", "Last_Dried", "Notes"].join(sep);
       const rows = (store.spools || []).map(s => {
         const lw = Number(s.label_weight || 1000);
         const wu = Number(s.weight_used || 0);
@@ -13867,9 +14126,40 @@
           lw.toFixed(0), wu.toFixed(1), rem.toFixed(1), Number(s.core_weight || 250).toFixed(0),
           Number(s.cost_per_kg || s.effective_cost_per_kg || store.settings?.default_cost_per_kg || 65).toFixed(2),
           s.drying?.last_dried_at || s.last_dried_at || "", s.notes || ""
-        ].map(csvCell).join(";");
+        ].map(csvCell).join(sep);
       });
       return "\uFEFF" + [header, ...rows].join("\r\n");
+    }
+
+    function buildOrdersCsvUtf8Bom() {
+      const sep = getMobCsvSep();
+      const header = ["ID", "Date", "Title", "Client", "Quantity", "Weight_g", "Price_Charged", "Est_Cost", "Status", "Notes"].join(sep);
+      const rows = (store.orders || []).map(o => [
+        o.id || "", o.created_at || "", o.title || "", o.client_name || "", Number(o.quantity || 1),
+        Number(o.filament_grams || 0).toFixed(1), Number(o.price_charged_pln || 0).toFixed(2),
+        Number(o.estimated_cost_pln || 0).toFixed(2), o.status || "quoted", o.notes || ""
+      ].map(csvCell).join(sep));
+      return "\uFEFF" + [header, ...rows].join("\r\n");
+    }
+
+    function exportOrdersCsv(shareCloud) {
+      const dt = new Date().toISOString().slice(0, 10);
+      const fn = `SpoolPilot_Orders_${dt}.csv`;
+      const csv = buildOrdersCsvUtf8Bom();
+      const raw = shareCloud ? Bridge.shareExportFile(fn, "text/csv", csv) : Bridge.saveExportToDownloads(fn, "text/csv", csv);
+      const res = JSON.parse(raw || "{}");
+      window.onNativeExportResult(Boolean(res.ok), res.ok ? res.path : (res.error || (isMobPl() ? "Błąd zapisu CSV" : "CSV save error")));
+    }
+
+    async function runPcZipBackupFromMobile() {
+      const pl = isMobPl();
+      const r = await callPcIfReachable("POST", "/api/backups/run", {}, { force: true });
+      if (r && r.ok) {
+        vibrateIfEnabled();
+        showMobToast(pl ? "📦 Utworzono pełną kopię .zip na PC!" : "📦 Created full PC .zip backup!", "ok");
+      } else {
+        showMobToast(pl ? "⚠️ Wymaga połączenia z PC." : "⚠️ Requires PC connection.", "warn");
+      }
     }
 
     function exportPrintsCsv(shareCloud) {
@@ -13921,45 +14211,74 @@
     function populateSettingsModalFields() {
       const st = store.settings || {};
       const spec = getActivePrinterSpec();
-      document.getElementById("st-auto-backup").checked = st.auto_daily_backup !== false;
-      document.getElementById("st-cost-kg").value = st.default_cost_per_kg ?? 65;
-      document.getElementById("st-currency").value = st.currency || "PLN";
-      document.getElementById("st-kwh-day").value = st.energy_cost_per_kwh ?? 1.15;
-      document.getElementById("st-kwh-night").value = st.energy_night_rate_kwh ?? st.night_energy_cost_per_kwh ?? 0.72;
-      document.getElementById("st-watts").value = st.printer_avg_watts ?? 95;
-      document.getElementById("st-depr").value = st.machine_depreciation_pln_h ?? 1.5;
-      document.getElementById("st-labor").value = st.labor_rate_pln_h ?? 40;
-      document.getElementById("st-pr-price").value = st.printer_purchase_price_pln ?? 899;
+      const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+      const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      setChk("st-auto-backup", asMobBool(st.auto_daily_backup, true));
+      setVal("st-csv-delim", st.csv_delimiter === "," ? "," : ";");
+      setChk("st-auto-check-upd", asMobBool(st.auto_check_updates, true));
+      setVal("st-cost-kg", st.default_cost_per_kg ?? 60);
+      setVal("st-currency", st.currency || "PLN");
+      setVal("st-kwh-day", st.energy_cost_per_kwh ?? 1.15);
+      setChk("st-night-enabled", asMobBool(st.energy_night_tariff_enabled, false));
+      setVal("st-kwh-night", st.energy_night_rate_kwh ?? st.night_energy_cost_per_kwh ?? 0.75);
+      setVal("st-night-start", st.energy_night_start || "22:00");
+      setVal("st-night-end", st.energy_night_end || "06:00");
+      setVal("st-watts", st.printer_avg_watts ?? 95);
+      setVal("st-depr", st.machine_depreciation_pln_h ?? 1.5);
+      setVal("st-labor", st.labor_rate_pln_h ?? 40);
+      setVal("st-pr-price", st.printer_purchase_price_pln ?? 899);
 
-      document.getElementById("st-bed-cool").value = st.bed_cooled_temp_c ?? 35;
-      document.getElementById("st-low-spool").value = st.low_spool_threshold_g ?? st.low_spool_grams ?? 150;
+      setVal("st-bed-cool", st.bed_cooled_temp_c ?? 35);
+      setVal("st-low-spool", st.low_spool_threshold_g ?? st.low_spool_grams ?? 100);
       const reoInp = document.getElementById("st-reorder-days");
       if (reoInp) reoInp.value = Math.max(1, Number(st.reorder_lead_days ?? 5) || 5);
       const wasteMultEl = document.getElementById("st-waste-mult-pct");
       if (wasteMultEl) wasteMultEl.value = Number.isFinite(Number(st.waste_multiplier_pct)) ? Number(st.waste_multiplier_pct) : 2.0;
       const overheadEl = document.getElementById("st-per-print-overhead");
       if (overheadEl) overheadEl.value = Number.isFinite(Number(st.per_print_overhead_g)) ? Number(st.per_print_overhead_g) : 1.5;
-      const autoCalEl = document.getElementById("st-auto-cal-waste");
-      if (autoCalEl) {
-        autoCalEl.checked = st.auto_calibrate_waste_factor !== false
-          && String(st.auto_calibrate_waste_factor).toLowerCase() !== "false"
-          && st.auto_calibrate_waste_factor !== 0;
-      }
+      setChk("st-auto-cal-waste", asMobBool(st.auto_calibrate_waste_factor, true));
       refreshMobWasteCalibrationUi();
-      const gamInp = document.getElementById("st-gamif-on");
-      if (gamInp) gamInp.checked = isMobGamifEnabled();
-      document.getElementById("st-dry-petg").value = st.dry_days_petg_abs ?? st.dry_days_petg_tpu ?? 7;
-      document.getElementById("st-dry-pla").value = st.dry_days_pla ?? 30;
-      document.getElementById("st-haptic").checked = st.haptic_enabled !== false;
-      const bgW = document.getElementById("st-bg-watch");
-      if (bgW) bgW.checked = st.bg_watch !== false;
-      document.getElementById("st-quiet-night").checked = Boolean(st.quiet_hours_enabled);
-      document.getElementById("st-studio-sync").checked = st.studio_inject_ams_spools !== false;
-
-      document.getElementById("st-ai-on").checked = st.ai_guard_enabled !== false;
-      document.getElementById("st-ai-pause").checked = Boolean(st.ai_guard_auto_pause);
-      document.getElementById("st-plug-type").value = st.smart_plug_type || "shelly";
-      document.getElementById("st-plug-ip").value = st.smart_plug_ip || "";
+      setChk("st-gamif-on", isMobGamifEnabled());
+      setVal("st-dry-pa-tpu", st.dry_days_pa_tpu ?? 3);
+      setVal("st-dry-petg", st.dry_days_petg_abs ?? st.dry_days_petg_tpu ?? 7);
+      setVal("st-dry-pla", st.dry_days_pla ?? 30);
+      setChk("st-haptic", asMobBool(st.haptic_enabled, true));
+      setChk("st-bg-watch", asMobBool(st.bg_watch, true));
+      setChk("st-quiet-night", asMobBool(st.quiet_hours_enabled, false));
+      setVal("st-quiet-start", st.quiet_hours_start || "22:00");
+      setVal("st-quiet-end", st.quiet_hours_end || "07:00");
+      setChk("st-studio-sync", asMobBool(st.studio_auto_sync_spools, true));
+      setChk("st-studio-inject", asMobBool(st.studio_inject_ams_spools, true));
+      setVal("st-studio-interval", st.studio_sync_interval_min ?? 15);
+      setChk("st-watch-dl", asMobBool(st.watch_windows_downloads, true));
+      setChk("st-auto-open-studio", asMobBool(st.auto_open_caught_in_studio, false));
+      setChk("st-auto-clear-plate", asMobBool(st.auto_clear_finished_after_cooldown, true));
+      setChk("st-blink-led", asMobBool(st.blink_led_on_finish, false));
+      setChk("st-active-fan-cool", asMobBool(st.active_fan_until_bed_cooled, false));
+      setChk("st-finish-photo", asMobBool(st.auto_finish_photo, true));
+      setChk("st-notif-finish", asMobBool(st.notify_print_finish, true));
+      setChk("st-notif-failed", asMobBool(st.notify_print_failed, true));
+      setChk("st-notif-bed", asMobBool(st.notify_bed_cooled, true));
+      setChk("st-notif-drying", asMobBool(st.notify_drying_reminder, true));
+      setChk("st-notif-low-spool", asMobBool(st.notify_low_spool, true));
+      setChk("st-notif-sound", asMobBool(st.notify_sound, true));
+      setVal("st-ntfy-topic", st.ntfy_topic || "");
+      setVal("st-discord-webhook", st.discord_webhook_url || "");
+      setChk("st-ai-on", asMobBool(st.ai_guard_enabled, true));
+      setChk("st-ai-pause", asMobBool(st.ai_guard_auto_pause, false));
+      setChk("st-ai-autolight", asMobBool(st.ai_guard_auto_light, true));
+      setVal("st-ai-interval", st.ai_guard_interval_sec ?? 150);
+      setVal("st-ai-sens", st.ai_guard_sensitivity ?? 72);
+      setVal("st-gemini-key", "");
+      const gkEl = document.getElementById("st-gemini-key");
+      if (gkEl) gkEl.placeholder = (st.gemini_vision_configured || st.gemini_api_key_set || store.paired_gemini_api_key) ? "✓ Saved (leave blank to keep)" : "AIzaSy… (paired PC / local scan)";
+      setChk("st-plug-enabled", asMobBool(st.smart_plug_enabled, Boolean(String(st.smart_plug_ip || "").trim())));
+      setVal("st-plug-type", st.smart_plug_type || "shelly");
+      setVal("st-plug-ip", st.smart_plug_ip || "");
+      setVal("st-plug-off-noz", st.smart_plug_off_nozzle_c ?? 50);
+      setVal("cfg-mqtt-cloud-safe", String(store.mqtt_cloud_safe_mode || "auto").toLowerCase());
+      setChk("st-cloud-sync-on", asMobBool(st.cloud_sync_enabled, true));
+      setChk("st-auto-rfid", asMobBool(st.auto_create_rfid_spools, true));
 
       const prefSlEl = document.getElementById("st-pref-slicer");
       if (prefSlEl) prefSlEl.value = st.preferred_slicer || "auto";
@@ -14054,50 +14373,79 @@
 
     function saveAllProSettingsAndReconnect() {
       const s = store.settings || (store.settings = {});
-      s.auto_daily_backup = document.getElementById("st-auto-backup").checked;
-      s.default_cost_per_kg = Math.max(1, Number(document.getElementById("st-cost-kg").value || 65));
-      s.currency = document.getElementById("st-currency").value || "PLN";
-      s.energy_cost_per_kwh = Math.max(0.01, Number(document.getElementById("st-kwh-day").value || 1.15));
-      s.night_energy_cost_per_kwh = Math.max(0.01, Number(document.getElementById("st-kwh-night").value || 0.72));
-      s.energy_night_rate_kwh = s.night_energy_cost_per_kwh;
-      s.printer_avg_watts = Math.max(10, Number(document.getElementById("st-watts").value || 95));
-      s.machine_depreciation_pln_h = Math.max(0, Number(document.getElementById("st-depr").value || 1.5));
-      s.labor_rate_pln_h = Math.max(0, Number(document.getElementById("st-labor").value || 40));
-      s.printer_purchase_price_pln = Math.max(50, Number(document.getElementById("st-pr-price").value || 899));
-      s.bed_cooled_temp_c = Math.max(20, Math.min(60, Number(document.getElementById("st-bed-cool").value || 35)));
-      s.low_spool_grams = Math.max(20, Number(document.getElementById("st-low-spool").value || 150));
-      s.low_spool_threshold_g = s.low_spool_grams;
-      s.reorder_lead_days = Math.max(1, Math.min(30, Number(document.getElementById("st-reorder-days")?.value || 5)));
-      const rawWasteMult = document.getElementById("st-waste-mult-pct")?.value;
-      const parsedWasteMult = rawWasteMult !== undefined && String(rawWasteMult).trim() !== "" ? Number(rawWasteMult) : 2.0;
-      s.waste_multiplier_pct = Math.max(0, Math.min(15, Number.isFinite(parsedWasteMult) ? parsedWasteMult : 2.0));
-      const rawOverhead = document.getElementById("st-per-print-overhead")?.value;
-      const parsedOverhead = rawOverhead !== undefined && String(rawOverhead).trim() !== "" ? Number(rawOverhead) : 1.5;
-      s.per_print_overhead_g = Math.max(0, Math.min(25, Number.isFinite(parsedOverhead) ? parsedOverhead : 1.5));
-      const autoCalInp = document.getElementById("st-auto-cal-waste");
-      s.auto_calibrate_waste_factor = autoCalInp ? Boolean(autoCalInp.checked) : true;
-      s.gamification_enabled = document.getElementById("st-gamif-on") ? Boolean(document.getElementById("st-gamif-on").checked) : true;
-      const rawDryPetg = document.getElementById("st-dry-petg").value;
-      const rawDryPla = document.getElementById("st-dry-pla").value;
-      s.dry_days_petg_abs = Math.max(0, Number(rawDryPetg !== "" ? rawDryPetg : 7));
-      s.dry_days_petg_tpu = s.dry_days_petg_abs;
-      s.dry_days_pla = Math.max(0, Number(rawDryPla !== "" ? rawDryPla : 30));
-      s.haptic_enabled = document.getElementById("st-haptic").checked;
-      const bgWEl = document.getElementById("st-bg-watch");
-      if (bgWEl) s.bg_watch = Boolean(bgWEl.checked);
-      s.quiet_hours_enabled = document.getElementById("st-quiet-night").checked;
-      s.studio_inject_ams_spools = document.getElementById("st-studio-sync").checked;
-      s.ai_guard_enabled = document.getElementById("st-ai-on").checked;
-      s.ai_guard_auto_pause = document.getElementById("st-ai-pause").checked;
-      s.smart_plug_type = document.getElementById("st-plug-type").value || "shelly";
+      const prevPlugEn = asMobBool(s.smart_plug_enabled, false);
+      const prevPlugType = String(s.smart_plug_type || "shelly");
       const prevPlugIp = String(s.smart_plug_ip || "").trim();
-      const nextPlugIp = document.getElementById("st-plug-ip").value.trim();
+      const prevNtfy = String(s.ntfy_topic || "").trim();
+      const prevDiscord = String(s.discord_webhook_url || "").trim();
+      const getChk = (id, defV) => { const el = document.getElementById(id); return el ? Boolean(el.checked) : defV; };
+      const getNum = (id, defV) => { const el = document.getElementById(id); const r = el ? String(el.value).trim() : ""; const n = r !== "" ? Number(r) : defV; return Number.isFinite(n) ? n : defV; };
+
+      s.auto_daily_backup = getChk("st-auto-backup", true);
+      s.csv_delimiter = document.getElementById("st-csv-delim")?.value === "," ? "," : ";";
+      s.auto_check_updates = getChk("st-auto-check-upd", true);
+      s.default_cost_per_kg = Math.max(0, getNum("st-cost-kg", 60));
+      s.currency = document.getElementById("st-currency").value || "PLN";
+      s.energy_cost_per_kwh = Math.max(0, getNum("st-kwh-day", 1.15));
+      s.energy_night_tariff_enabled = getChk("st-night-enabled", false);
+      s.night_energy_cost_per_kwh = Math.max(0, getNum("st-kwh-night", 0.75));
+      s.energy_night_rate_kwh = s.night_energy_cost_per_kwh;
+      s.energy_night_start = document.getElementById("st-night-start")?.value || "22:00";
+      s.energy_night_end = document.getElementById("st-night-end")?.value || "06:00";
+      s.printer_avg_watts = Math.max(0, getNum("st-watts", 95));
+      s.machine_depreciation_pln_h = Math.max(0, getNum("st-depr", 1.5));
+      s.labor_rate_pln_h = Math.max(0, getNum("st-labor", 40));
+      s.printer_purchase_price_pln = Math.max(0, getNum("st-pr-price", 899));
+      s.bed_cooled_temp_c = Math.max(20, Math.min(80, getNum("st-bed-cool", 35)));
+      s.low_spool_grams = Math.max(0, getNum("st-low-spool", 100));
+      s.low_spool_threshold_g = s.low_spool_grams;
+      s.reorder_lead_days = Math.max(1, Math.min(30, getNum("st-reorder-days", 5)));
+      s.waste_multiplier_pct = Math.max(0, Math.min(15, getNum("st-waste-mult-pct", 2.0)));
+      s.per_print_overhead_g = Math.max(0, Math.min(25, getNum("st-per-print-overhead", 1.5)));
+      s.auto_calibrate_waste_factor = getChk("st-auto-cal-waste", true);
+      s.gamification_enabled = getChk("st-gamif-on", true);
+      s.dry_days_pa_tpu = Math.max(1, getNum("st-dry-pa-tpu", 3));
+      s.dry_days_petg_abs = Math.max(1, getNum("st-dry-petg", 7));
+      s.dry_days_pla = Math.max(1, getNum("st-dry-pla", 30));
+      s.haptic_enabled = getChk("st-haptic", true);
+      s.bg_watch = getChk("st-bg-watch", true);
+      s.quiet_hours_enabled = getChk("st-quiet-night", false);
+      s.quiet_hours_start = document.getElementById("st-quiet-start")?.value || "22:00";
+      s.quiet_hours_end = document.getElementById("st-quiet-end")?.value || "07:00";
+      s.studio_auto_sync_spools = getChk("st-studio-sync", true);
+      s.studio_inject_ams_spools = getChk("st-studio-inject", true);
+      s.studio_sync_interval_min = Math.max(1, Math.min(1440, Math.round(getNum("st-studio-interval", 15))));
+      s.watch_windows_downloads = getChk("st-watch-dl", true);
+      s.auto_open_caught_in_studio = getChk("st-auto-open-studio", false);
+      s.auto_clear_finished_after_cooldown = getChk("st-auto-clear-plate", true);
+      s.blink_led_on_finish = getChk("st-blink-led", false);
+      s.active_fan_until_bed_cooled = getChk("st-active-fan-cool", false);
+      s.auto_finish_photo = getChk("st-finish-photo", true);
+      s.notify_print_finish = getChk("st-notif-finish", true);
+      s.notify_print_failed = getChk("st-notif-failed", true);
+      s.notify_bed_cooled = getChk("st-notif-bed", true);
+      s.notify_drying_reminder = getChk("st-notif-drying", true);
+      s.notify_low_spool = getChk("st-notif-low-spool", true);
+      s.notify_sound = getChk("st-notif-sound", true);
+      s.ai_guard_enabled = getChk("st-ai-on", true);
+      s.ai_guard_auto_pause = getChk("st-ai-pause", false);
+      s.ai_guard_auto_light = getChk("st-ai-autolight", true);
+      s.ai_guard_interval_sec = Math.max(45, Math.min(900, Math.round(getNum("st-ai-interval", 150))));
+      s.ai_guard_sensitivity = Math.max(40, Math.min(95, getNum("st-ai-sens", 72)));
+      s.smart_plug_enabled = getChk("st-plug-enabled", false);
+      s.smart_plug_type = document.getElementById("st-plug-type").value || "shelly";
+      const nextPlugIp = (document.getElementById("st-plug-ip")?.value || "").trim();
       s.smart_plug_ip = nextPlugIp;
-      if (!nextPlugIp) {
-        s.smart_plug_enabled = false;
-      } else if (nextPlugIp !== prevPlugIp || s.smart_plug_enabled === undefined) {
-        s.smart_plug_enabled = true;
-      }
+      s.smart_plug_off_nozzle_c = Math.max(20, Math.min(120, getNum("st-plug-off-noz", 50)));
+      s.cloud_sync_enabled = getChk("st-cloud-sync-on", true);
+      s.auto_create_rfid_spools = getChk("st-auto-rfid", true);
+      const nextNtfy = (document.getElementById("st-ntfy-topic")?.value || "").trim();
+      const nextDiscord = (document.getElementById("st-discord-webhook")?.value || "").trim();
+      const nextGemini = (document.getElementById("st-gemini-key")?.value || "").trim();
+      s.ntfy_topic = nextNtfy;
+      s.discord_webhook_url = nextDiscord;
+      if (nextGemini) store.paired_gemini_api_key = nextGemini;
+
       const updChEl = document.getElementById("st-update-channel");
       if (updChEl) s.update_channel = updChEl.value === "alpha" ? "alpha" : "stable";
       const prefSlEl = document.getElementById("st-pref-slicer");
@@ -14107,16 +14455,22 @@
       applyMobGamifVisibility();
       refreshMobWasteCalibrationUi();
 
+      // Core non-privileged settings (always accepted even on unpaired LAN connections -> zero 403 deadlock!)
       const stPatchPayload = {
         default_cost_per_kg: s.default_cost_per_kg,
         currency: s.currency,
+        csv_delimiter: s.csv_delimiter,
+        auto_check_updates: s.auto_check_updates,
         gamification_enabled: s.gamification_enabled,
         reorder_lead_days: s.reorder_lead_days,
         per_print_overhead_g: s.per_print_overhead_g,
         waste_multiplier_pct: s.waste_multiplier_pct,
         auto_calibrate_waste_factor: s.auto_calibrate_waste_factor,
         energy_cost_per_kwh: s.energy_cost_per_kwh,
+        energy_night_tariff_enabled: s.energy_night_tariff_enabled,
         energy_night_rate_kwh: s.energy_night_rate_kwh,
+        energy_night_start: s.energy_night_start,
+        energy_night_end: s.energy_night_end,
         printer_avg_watts: s.printer_avg_watts,
         machine_depreciation_pln_h: s.machine_depreciation_pln_h,
         labor_rate_pln_h: s.labor_rate_pln_h,
@@ -14124,27 +14478,53 @@
         bed_cooled_temp_c: s.bed_cooled_temp_c,
         low_spool_threshold_g: s.low_spool_threshold_g,
         quiet_hours_enabled: s.quiet_hours_enabled,
+        quiet_hours_start: s.quiet_hours_start,
+        quiet_hours_end: s.quiet_hours_end,
+        dry_days_pa_tpu: s.dry_days_pa_tpu,
         dry_days_petg_abs: s.dry_days_petg_abs,
-        dry_days_petg_tpu: s.dry_days_petg_tpu,
         dry_days_pla: s.dry_days_pla,
+        studio_auto_sync_spools: s.studio_auto_sync_spools,
         studio_inject_ams_spools: s.studio_inject_ams_spools,
+        studio_sync_interval_min: s.studio_sync_interval_min,
+        watch_windows_downloads: s.watch_windows_downloads,
+        auto_open_caught_in_studio: s.auto_open_caught_in_studio,
+        auto_clear_finished_after_cooldown: s.auto_clear_finished_after_cooldown,
+        blink_led_on_finish: s.blink_led_on_finish,
+        active_fan_until_bed_cooled: s.active_fan_until_bed_cooled,
+        auto_finish_photo: s.auto_finish_photo,
+        notify_print_finish: s.notify_print_finish,
+        notify_print_failed: s.notify_print_failed,
+        notify_bed_cooled: s.notify_bed_cooled,
+        notify_drying_reminder: s.notify_drying_reminder,
+        notify_low_spool: s.notify_low_spool,
+        notify_sound: s.notify_sound,
         ai_guard_enabled: s.ai_guard_enabled,
         ai_guard_auto_pause: s.ai_guard_auto_pause,
-        smart_plug_enabled: s.smart_plug_enabled,
-        smart_plug_type: s.smart_plug_type,
-        smart_plug_ip: s.smart_plug_ip,
+        ai_guard_auto_light: s.ai_guard_auto_light,
+        ai_guard_interval_sec: s.ai_guard_interval_sec,
+        ai_guard_sensitivity: s.ai_guard_sensitivity,
+        smart_plug_off_nozzle_c: s.smart_plug_off_nozzle_c,
+        cloud_sync_enabled: s.cloud_sync_enabled,
+        auto_create_rfid_spools: s.auto_create_rfid_spools,
         preferred_slicer: s.preferred_slicer || "auto",
         update_channel: s.update_channel || "stable"
       };
-      const existingStOp = (store.pending_ops || []).find(op => op && op.kind === "settings_patch" && op._payload && typeof op._payload === "object");
-      if (existingStOp) {
-        existingStOp._payload = Object.assign({}, existingStOp._payload, stPatchPayload);
-        existingStOp.op_id = makeMobOpId();
-        existingStOp.ts = new Date().toISOString();
-        persist();
-        flushPendingOpsToPc(true);
-      } else {
-        queueOrPushOp({ kind: "settings_patch" }, "PATCH", "/api/settings", stPatchPayload);
+      queueMobSettingsPatch(stPatchPayload);
+
+      // Pair-auth-only settings (smart_plug_*, webhooks, Gemini key): send separately ONLY when paired & changed!
+      if (String(store.pc_pair_token || "").trim()) {
+        const privPatch = {};
+        if (s.smart_plug_enabled !== prevPlugEn || s.smart_plug_type !== prevPlugType || nextPlugIp !== prevPlugIp) {
+          privPatch.smart_plug_enabled = s.smart_plug_enabled;
+          privPatch.smart_plug_type = s.smart_plug_type;
+          privPatch.smart_plug_ip = nextPlugIp;
+        }
+        if (nextNtfy !== prevNtfy) privPatch.ntfy_topic = nextNtfy;
+        if (nextDiscord !== prevDiscord) privPatch.discord_webhook_url = nextDiscord;
+        if (nextGemini) privPatch.gemini_api_key = nextGemini;
+        if (Object.keys(privPatch).length > 0) {
+          callPcIfReachable("PATCH", "/api/settings", privPatch, { force: true }).catch(() => {});
+        }
       }
 
       saveCfgAndReconnect(true);
@@ -18468,7 +18848,12 @@
       }
     }
 
-    function armBedCooldown() { bedWatchArmed = !bedWatchArmed; vibrateIfEnabled(); renderLive(); }
+    function armBedCooldown() {
+      bedWatchArmed = !bedWatchArmed;
+      vibrateIfEnabled();
+      callPcIfReachable("POST", "/api/printer/bed-cooldown-watch", { arm: bedWatchArmed }, { force: true }).catch(() => {});
+      renderLive();
+    }
 
     async function mobCoolBedNow() {
       const pl = isMobPl();
@@ -19258,13 +19643,107 @@
       const pl = isMobPl();
       const pref = document.getElementById("st-pref-slicer")?.value || store.settings?.preferred_slicer || "auto";
       if (store.settings) store.settings.preferred_slicer = pref;
-      callPcIfReachable("PATCH", "/api/settings", { preferred_slicer: pref }, { force: true });
+      queueMobSettingsPatch({ preferred_slicer: pref });
       const r = await callPcIfReachable("POST", "/api/slicers/export-spools", { include_grams: true }, { force: true });
       if (r.ok) {
         vibrateIfEnabled();
         alert(pl ? "✅ Wyeksportowano szpule do Slicerów na PC (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print)!" : "✅ Exported active spools to PC Slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print)!");
       } else {
         alert(pl ? "Eksport do Slicerów wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Slicer preset export requires connection to your home PC (Wi-Fi or Tailscale).");
+      }
+    }
+
+    async function importSlicerCalibrationsFromMobile() {
+      const pl = isMobPl();
+      const r = await callPcIfReachable("POST", "/api/studio/import-calibrations", {}, { force: true });
+      if (r && r.ok) {
+        const d = safeJsonParse(r.body, {});
+        showMobToast(pl ? `🎯 Zaimportowano kalibracje (${d.updated_count || 0} szpul)!` : `🎯 Imported slicer calibrations (${d.updated_count || 0} spools)!`, "ok");
+        pullSilentBundleFromPc(true);
+      } else {
+        showMobToast(pl ? "⚠️ Wymaga połączenia z PC." : "⚠️ Requires PC connection.", "warn");
+      }
+    }
+
+    async function cleanupStudioDuplicatesFromMobile() {
+      const pl = isMobPl();
+      const r = await callPcIfReachable("POST", "/api/studio/cleanup-duplicates", {}, { force: true });
+      if (r && r.ok) {
+        const d = safeJsonParse(r.body, {});
+        showMobToast(pl ? `🧹 Usunięto duplikaty (${d.removed_files || 0} plików).` : `🧹 Cleaned duplicate presets (${d.removed_files || 0} files).`, "ok");
+      } else {
+        showMobToast(pl ? "⚠️ Wymaga połączenia z PC." : "⚠️ Requires PC connection.", "warn");
+      }
+    }
+
+    async function sendTestPcNotificationFromMobile() {
+      const pl = isMobPl();
+      const r = await callPcIfReachable("POST", "/api/notifications/test", {}, { force: true });
+      if (r && r.ok) showMobToast(pl ? "🔔 Wysłano powiadomienie testowe na PC!" : "🔔 Sent test notification on PC!", "ok");
+      else showMobToast(pl ? "⚠️ Wymaga połączenia z PC." : "⚠️ Requires PC connection.", "warn");
+    }
+
+    async function testGeminiKeyFromMobile() {
+      const pl = isMobPl();
+      const keyVal = (document.getElementById("st-gemini-key")?.value || "").trim() || String(store.paired_gemini_api_key || "").trim();
+      const r = await callPcIfReachable("POST", "/api/ai-guard/test-key", { api_key: keyVal }, { force: true });
+      if (r && r.ok) {
+        const d = safeJsonParse(r.body, {});
+        showMobToast(d.ok ? (pl ? "✅ Klucz Gemini API działa!" : "✅ Gemini API key verified!") : ("⚠️ " + (d.error || "Key test failed")), d.ok ? "ok" : "warn");
+      } else {
+        showMobToast(pl ? "⚠️ Test klucza wymaga połączenia z PC." : "⚠️ Key test requires PC connection.", "warn");
+      }
+    }
+
+    async function setMobMqttCloudSafeMode(mode) {
+      const pl = isMobPl();
+      const m = ["auto", "on", "off"].includes(mode) ? mode : "auto";
+      store.mqtt_cloud_safe_mode = m;
+      if (m !== "on") {
+        window._mobLocalMqttWriteBlocked = false;
+        store.mqtt_write_blocked = false;
+        store.mqtt_write_restricted = false;
+      }
+      persist(true);
+      renderMobMqttAuthLockBanner();
+      await callPcIfReachable("POST", "/api/printer/mqtt-cloud-safe", { mode: m, clear_block: m !== "on" }, { force: true }).catch(() => null);
+      showMobToast(pl ? `🛡️ Tryb MQTT: ${m.toUpperCase()}` : `🛡️ MQTT Control Mode: ${m.toUpperCase()}`, "ok");
+    }
+
+    async function mobPcCloudAction(kind) {
+      const pl = isMobPl();
+      const map = {
+        "detect-printers": ["/api/printers/sync-cloud", pl ? "🖨️ Zsynchronizowano drukarki z Bambu Cloud!" : "🖨️ Synced printers from Bambu Cloud!"],
+        "refresh-code": ["/api/cloud/refresh-access-code", pl ? "🔑 Odświeżono Access Code z Bambu Cloud!" : "🔑 Refreshed Access Code from Bambu Cloud!"],
+        "full-history": ["/api/cloud/import-full-history", pl ? "📚 Zaimportowano pełną historię z Bambu Cloud!" : "📚 Imported full Bambu Cloud history!"]
+      };
+      const entry = map[kind];
+      if (!entry) return;
+      const r = await callPcIfReachable("POST", entry[0], {}, { force: true });
+      if (r && r.ok) {
+        vibrateIfEnabled();
+        showMobToast(entry[1], "ok");
+        pullSilentBundleFromPc(true);
+      } else {
+        showMobToast(pl ? "⚠️ Ta akcja wymaga połączenia z domowym PC." : "⚠️ This action requires connection to your home PC.", "warn");
+      }
+    }
+
+    async function editMobPrinterHoursOffset() {
+      const pl = isMobPl();
+      const curOff = Number(store.printer?.print_hours_offset || 0);
+      const raw = prompt(pl ? "Początkowe motogodziny drukarki (offset przed SpoolPilot):" : "Initial printer runtime hours offset:", String(curOff));
+      if (raw === null) return;
+      const val = Number(String(raw).replace(",", "."));
+      if (!Number.isFinite(val) || val < 0) return;
+      if (store.printer) store.printer.print_hours_offset = val;
+      persist();
+      const r = await callPcIfReachable("PATCH", "/api/printer/hours-offset", { print_hours_offset: val }, { force: true });
+      if (r && r.ok) {
+        showMobToast(pl ? `✅ Zapisano korektę motogodzin: ${val} h` : `✅ Saved runtime hours offset: ${val} h`, "ok");
+        pullSilentBundleFromPc(true);
+      } else {
+        showMobToast(pl ? "⚠️ Zapisano lokalnie — połącz z PC aby zsynchronizować." : "⚠️ Saved locally — connect to PC to sync.", "warn");
       }
     }
 
@@ -19889,7 +20368,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.94";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.95";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -19916,7 +20395,7 @@
       store.settings.update_channel = ch;
       persist();
       refreshMobileUpdateChannelUi();
-      callPcIfReachable("PATCH", "/api/settings", { update_channel: ch });
+      queueMobSettingsPatch({ update_channel: ch });
       await checkMobileAppUpdates(false);
     }
     async function switchMobileToStableChannel() {
@@ -19924,7 +20403,7 @@
       store.settings.update_channel = "stable";
       persist();
       refreshMobileUpdateChannelUi();
-      callPcIfReachable("PATCH", "/api/settings", { update_channel: "stable" });
+      queueMobSettingsPatch({ update_channel: "stable" });
       await checkMobileAppUpdates(true);
     }
     function parseMobSemver(v) {
@@ -20787,6 +21266,27 @@
         const el = document.getElementById(id);
         if (el) el.innerHTML = opts;
       });
+      // Dynamically populate all AMS slot selectors from store.slots (supports multi-AMS B1..D4 & AMS HT!)
+      const allSlotsM = Array.isArray(store.slots) ? store.slots : [];
+      const amsSlotsM = allSlotsM.filter(sl => !sl.is_external);
+      if (amsSlotsM.length > 0) {
+        const buildOptM = sl => `<option value="${Number(sl.ams_id)}:${Number(sl.slot_id)}">${escM(formatSlotDisplayTitle(sl))}</option>`;
+        const amsOptsM = amsSlotsM.map(buildOptM).join("");
+        const allOptsM = allSlotsM.map(buildOptM).join("");
+        ["mob-refill-src", "mob-refill-bak", "mob-df-slot"].forEach(id => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          const prev = el.value;
+          el.innerHTML = amsOptsM;
+          if (prev && Array.from(el.options).some(o => o.value === prev)) el.value = prev;
+        });
+        const psEl = document.getElementById("mob-pswap-slot");
+        if (psEl) {
+          const prev = psEl.value;
+          psEl.innerHTML = allOptsM || amsOptsM;
+          if (prev && Array.from(psEl.options).some(o => o.value === prev)) psEl.value = prev;
+        }
+      }
       const pctEl = document.getElementById("mob-pswap-pct");
       const livePctVal = Number(live?.pct ?? live?.progress ?? 0);
       if (pctEl && livePctVal > 0 && livePctVal < 100) {

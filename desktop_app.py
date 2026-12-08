@@ -41,7 +41,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "8.3.94"
+APP_VERSION = "8.3.95"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 
@@ -301,9 +301,9 @@ class WindowsTaskbarProgress:
             pass
 
 
-def render_dynamic_tray_icon(base_img: Image.Image, state: str, pct: int, bed_c: float) -> Image.Image:
+def render_dynamic_tray_icon(base_img: Image.Image, state: str, pct: int, bed_c: float, cool_thr: float = 35.0) -> Image.Image:
     """Draws a crisp 64x64 tray icon with live progress arc when printing or blue badge when cooling."""
-    if state not in ("RUNNING", "PREPARE", "PAUSE") and bed_c <= 36.0:
+    if state not in ("RUNNING", "PREPARE", "PAUSE") and bed_c <= cool_thr:
         return base_img
 
     img = Image.new("RGBA", (64, 64), (12, 18, 26, 255))
@@ -683,8 +683,11 @@ class DesktopController:
                 if r.status_code == 200:
                     dash = r.json()
                     pr = dash.get("printer") or {}
-                    lang = str((dash.get("settings") or {}).get("language") or "en").lower()
+                    st_cfg = dash.get("settings") or {}
+                    lang = str(st_cfg.get("language") or "en").lower()
                     is_pl = lang == "pl"
+                    cool_thr = float(st_cfg.get("bed_cooled_temp_c") or 35.0)
+                    self._close_to_tray = bool(st_cfg.get("close_to_tray", True))
                     st = (pr.get("gcode_state") or "IDLE").upper()
                     pct = int(pr.get("progress_pct") or 0)
                     bed = float(pr.get("bed_temp") or 0.0)
@@ -692,9 +695,16 @@ class DesktopController:
                     eta = int(pr.get("remaining_minutes") or 0)
                     taskbar.update(st, pct)
                     if self.tray is not None and self.base_icon is not None:
-                        icon_sig = (st, pct if st in ("RUNNING", "PREPARE", "PAUSE") else 0, int(round(bed)) if bed > 36.0 else 0)
+                        if getattr(self, "_last_tray_lang", None) != is_pl:
+                            try:
+                                self.tray.menu = self._build_tray_menu(is_pl)
+                                self.tray.update_menu()
+                                self._last_tray_lang = is_pl
+                            except Exception:
+                                pass
+                        icon_sig = (st, pct if st in ("RUNNING", "PREPARE", "PAUSE") else 0, int(round(bed)) if bed > cool_thr else 0)
                         if getattr(self, "_last_tray_icon_sig", None) != icon_sig:
-                            self.tray.icon = render_dynamic_tray_icon(self.base_icon, st, pct, bed)
+                            self.tray.icon = render_dynamic_tray_icon(self.base_icon, st, pct, bed, cool_thr)
                             self._last_tray_icon_sig = icon_sig
                         if st in ("RUNNING", "PREPARE", "PAUSE"):
                             self.tray.title = (
@@ -702,7 +712,7 @@ class DesktopController:
                                 if is_pl
                                 else f"SpoolPilot: {pct}% (~{eta}m) | Bed {bed:.0f}°C"
                             )[:120]
-                        elif st == "FINISH" and bed > 36.0:
+                        elif st == "FINISH" and bed > cool_thr:
                             self.tray.title = (
                                 f"SpoolPilot: Studzenie stołu ({bed:.0f}°C) | Dysza {noz:.0f}°C"
                                 if is_pl
@@ -735,12 +745,8 @@ class DesktopController:
             pass
         return "en"
 
-    def start_tray(self) -> None:
-        if pystray is None:
-            return
-        self.base_icon = self.load_tray_image()
-        is_pl = self._detect_saved_lang() == "pl"
-        menu = pystray.Menu(
+    def _build_tray_menu(self, is_pl: bool):
+        return pystray.Menu(
             pystray.MenuItem("Otwórz SpoolPilot" if is_pl else "Open SpoolPilot", self.show_window, default=True),
             pystray.MenuItem(
                 "🪟 Pływający Mini-HUD (Zawsze na wierzchu)" if is_pl else "🪟 Floating Mini-HUD (Always on Top)",
@@ -752,6 +758,14 @@ class DesktopController:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Zamknij całkowicie" if is_pl else "Quit SpoolPilot", self.quit_app),
         )
+
+    def start_tray(self) -> None:
+        if pystray is None:
+            return
+        self.base_icon = self.load_tray_image()
+        is_pl = self._detect_saved_lang() == "pl"
+        self._last_tray_lang = is_pl
+        menu = self._build_tray_menu(is_pl)
         self.tray = pystray.Icon("SpoolPilot", self.base_icon, WINDOW_TITLE, menu)
         threading.Thread(target=self.tray.run, name="spoolpilot-tray", daemon=True).start()
         threading.Thread(target=self._tray_live_updater_loop, name="spoolpilot-tray-live", daemon=True).start()
@@ -759,8 +773,9 @@ class DesktopController:
     def on_closing(self) -> bool:
         if self.quitting:
             return True
-        if self.tray is None:
+        if self.tray is None or not getattr(self, "_close_to_tray", True):
             self.quitting = True
+            threading.Thread(target=self.quit_app, name="spoolpilot-close-quit", daemon=True).start()
             return True
         if self.window is not None:
             self.window.hide()

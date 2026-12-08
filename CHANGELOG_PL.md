@@ -4,6 +4,23 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.95] - 2026-12-08
+
+### Dodano
+- **Pełne uzupełnienie brakujących funkcji i ustawień na Windows PC (`frontend/index.html`, `frontend/app.js`, `frontend/i18n.js`, `desktop_app.py`):**
+  - Dodano podgląd kamery drukarki na żywo (`/api/camera/snapshot` + `/api/camera/stream`), przełącznik lampki komory `💡 LED` oraz wybór prędkości druku (`Cichy`/`Standard`/`Sport`/`Ludicrous`) bezpośrednio na Dashboardzie Windows.
+  - Dodano przycisk `Wyloguj` w Bambu Cloud, wybór regionu chmury (`global`/`cn`), przycisk `Połącz ponownie` (`Reconnect`), edycję korekty motogodzin (`print_hours_offset`), eksport CSV zleceń, przycisk `🧼 Umyto PEI` z licznikiem oraz czyszczenie duplikatów presetów slicera.
+  - Udostępniono brakujące ustawienia: `printer_purchase_price_pln` (ROI), `energy_night_start`/`end`, `dry_days_pa_tpu`, `notify_low_spool`, `smart_plug_off_nozzle_c`, `backup_include_thumbnails`, `export_all_slicers`, ustawienia wyszukiwarki 3D (`search_bilingual_enabled`, `search_default_sort`, `thingiverse_api_token`), usuwanie klucza Gemini API + plakietki `✓ Saved` oraz przełączniki aplikacji Windows (`start_with_windows`, `close_to_tray`).
+- **Pełne uzupełnienie brakujących funkcji i ustawień na Androidzie (`android/assets/www/index.html`, `backend/main.py`):**
+  - Rozszerzono `/api/mobile/bundle` i zakładki ustawień Androida o: przełącznik i godziny taryfy nocnej, przełączniki automatyzacji po druku, szczegółowe zdarzenia powiadomień + godziny Ciszy Nocnej + webhooki/test na PC, osobny interwał `dry_days_pa_tpu`, zaawansowane ustawienia AI Guard + test klucza Gemini, pełną obsługę Smart Plug (`kasa`/`webhook` + próg dyszy), tryb Bambu MQTT Control Mode, opcje synchronizacji Cloud/Slicer, separator CSV, auto-sprawdzanie aktualizacji, eksport CSV zleceń i zdalne uruchamianie kopii `.zip` na PC.
+  - Dodano: przycisk Stop (z podwójnym potwierdzeniem), wybór prędkości druku, `🧼 Umyto PEI`, usuwanie nieaktywnej drukarki z floty, akcje Bambu Cloud (wykrywanie drukarek, pobieranie Access Code, pełna historia), korektę motogodzin, import kalibracji slicera i czyszczenie duplikatów, Undo-Finish szpuli oraz w szczegółach wydruku: edycję/korektę gramów, odświeżenie z chmury, pobieranie `.3mf`, ponowne otwarcie w Studio i pytanie o zwrot gramów przy usuwaniu.
+
+### Naprawiono
+- **4. runda poprawek cross-layer i platformowych (`backend/main.py`, `printer_hub.py`, `desktop_app.py`, `frontend/app.js`, `android/`):**
+  - Naprawiono `POST /api/ams/auto-refill-bridge` (odczyt koloru `"rgba"` + zapis `"printer_id"`), auto-czyszczenie stanu Cloud-Safe w `PrinterHub._maybe_auto_restore_ams_refill_spoof`, nadpisywanie pustym stringiem `ip_address` w `PATCH /api/printers/{id}` oraz blokadę HTTP 409 dla `POST /api/ams/lite-unlock` w trybie Cloud-Safe.
+  - Naprawiono listy slotów multi-AMS (`B1–D4` i `AMS HT`) na Windows i Androidzie, obsługę `low_spool_threshold_g = 0`, synchronizację dwóch pól `bed_cooled_temp_c`, dynamiczny język menu zasobnika Windows oraz próg chłodzenia `bed_cooled_temp_c` w `desktop_app.py` i `/mini-hud`.
+  - Naprawiono na Androidzie błędny klucz `#st-studio-sync` (`studio_auto_sync_spools`), blokadę HTTP 403 przy zapisie ustawień bez parowania, respektowanie Ciszy Nocnej i flag `notify_*` oraz odświeżanie `bed_cooled_temp_c` w `PrintProgressService`, sprawdzanie `haptic_enabled` w natywnej wibracji `MainActivity`, kolejkowanie wszystkich przełączników ustawień offline, synchronizację `armBedCooldown()` z PC oraz separator `csv_delimiter` w eksporcie CSV.
+
 ## [8.3.94] - 2026-12-08
 
 ### Naprawiono
