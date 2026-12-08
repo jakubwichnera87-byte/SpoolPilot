@@ -5312,6 +5312,55 @@ async def stop_spool_dryer(spool_id: int, payload: SpoolDryerStopRequest):
                     """,
                     (spool_id, dried_iso, hrs, temp_c, (payload.notes or "").strip() or None),
                 )
+            elif dt_comp is not None:
+                # Reconcile an earlier offline dryer_stop that arrived after the
+                # background loop already auto-completed the expired dryer timer.
+                cur_auto = await conn.execute(
+                    """
+                    SELECT id, dried_at, duration_hours, temp_c
+                    FROM spool_drying_logs
+                    WHERE spool_id = ? AND notes = 'Auto-completed dryer timer'
+                    ORDER BY id DESC
+                    LIMIT 1
+                    """,
+                    (spool_id,),
+                )
+                auto_log = await cur_auto.fetchone()
+                if auto_log is not None:
+                    dt_auto_end = _parse_drying_dt(auto_log["dried_at"])
+                    auto_hrs = float(auto_log["duration_hours"] or 0.0)
+                    if dt_auto_end is not None and auto_hrs > 0.0:
+                        dt_inferred_start = dt_auto_end - timedelta(hours=auto_hrs)
+                        if (dt_inferred_start - timedelta(minutes=5)) <= eff_now <= dt_auto_end:
+                            real_hrs = round(
+                                max(0.1, min(72.0, (eff_now - dt_inferred_start).total_seconds() / 3600.0)),
+                                1,
+                            )
+                            real_iso = eff_now.strftime("%Y-%m-%d %H:%M:%S")
+                            await conn.execute(
+                                """
+                                UPDATE spool_drying_logs
+                                SET dried_at = ?, duration_hours = ?, notes = ?
+                                WHERE id = ?
+                                """,
+                                (
+                                    real_iso,
+                                    real_hrs,
+                                    (payload.notes or "").strip() or None,
+                                    int(auto_log["id"]),
+                                ),
+                            )
+                            if str(row["last_dried_at"] or "") == str(auto_log["dried_at"] or ""):
+                                await conn.execute(
+                                    """
+                                    UPDATE spools
+                                    SET last_dried_at = ?,
+                                        last_dried_hours = ?,
+                                        updated_at = datetime('now')
+                                    WHERE id = ?
+                                    """,
+                                    (real_iso, real_hrs, spool_id),
+                                )
         else:
             await conn.execute(
                 """

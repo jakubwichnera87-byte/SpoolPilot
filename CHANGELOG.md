@@ -7,7 +7,9 @@ All notable changes to SpoolPilot (Stable channel) are documented in this file.
 ## [8.3.93] - 2026-12-08
 
 ### Fixed
-- **Pass-2 Deep Audit Across All Remaining Modules — 40 Verified Security, Driver, 3MF/Mesh, Updater, Camera, Desktop, Android & Stream Deck Fixes:**
+- **Pass-2 Deep Audit Across All Remaining Modules — 41 Verified Security, Driver, 3MF/Mesh, Updater, Camera, Desktop, Android & Stream Deck Fixes:**
+  - **Offline Dryer Sync Reconciliation (`backend/main.py`):**
+    - Reconciled backdated offline `dryer_stop` operations (`completed_at`) against dryer timers already auto-completed by `_auto_complete_expired_dryers` while the PC woke up first, updating the existing `spool_drying_logs` row and `spools.last_dried_at`/`last_dried_hours` in place instead of silently dropping the real earlier stop time.
   - **Security & SSRF Hardening (`backend/lan_discovery.py`, `backend/preflight_and_spoolman.py`, `backend/notifier.py`, `backend/slicer_bridge.py`, `backend/drivers/base.py`, `backend/updater.py`):**
     - Locked down `discover_lan_printers(custom_targets=...)` to bounded private/loopback IPs and valid ports with semaphore/timeout, validated SSDP `Location` IPs, and closed `_probe_bambu_tls` sockets in `finally:`.
     - Blocked query/fragment `/api/v1/spool` bypasses and metadata/link-local/multicast IPs in `fetch_spoolman_live_spools`.

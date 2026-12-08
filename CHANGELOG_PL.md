@@ -7,7 +7,9 @@ Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym p
 ## [8.3.93] - 2026-12-08
 
 ### Naprawiono
-- **2. runda głębokiego audytu wszystkich pozostałych modułów — 40 potwierdzonych poprawek bezpieczeństwa, sterowników, 3MF/Mesh, aktualizatora, kamery, aplikacji desktopowej, Androida i Stream Decka:**
+- **2. runda głębokiego audytu wszystkich pozostałych modułów — 41 potwierdzonych poprawek bezpieczeństwa, sterowników, 3MF/Mesh, aktualizatora, kamery, aplikacji desktopowej, Androida i Stream Decka:**
+  - **Uzgodnienie wczesnego zatrzymania suszarki offline (`backend/main.py`):**
+    - Dodano uzgadnianie wstecznego `dryer_stop` (`completed_at`) z Androida z wpisem automatycznie zakończonym wcześniej przez `_auto_complete_expired_dryers` (np. gdy PC wybudził się przed synchronizacją telefonu), aktualizując rzeczywisty czas suszenia w `spool_drying_logs` oraz `spools.last_dried_at`/`last_dried_hours` zamiast cichego ignorowania wcześniejszego zatrzymania.
   - **Bezpieczeństwo i SSRF (`backend/lan_discovery.py`, `backend/preflight_and_spoolman.py`, `backend/notifier.py`, `backend/slicer_bridge.py`, `backend/drivers/base.py`, `backend/updater.py`):**
     - Zabezpieczono `discover_lan_printers(custom_targets=...)` (tylko prywatne/loopback IP, limit celów/portów, semafor i timeout), zwalidowano adresy `Location` z SSDP oraz zamknięto gniazda `_probe_bambu_tls` w `finally:`.
     - Zablokowano obejścia `/api/v1/spool` przez query/fragment oraz adresy metadanych/link-local/multicast w `fetch_spoolman_live_spools`.
