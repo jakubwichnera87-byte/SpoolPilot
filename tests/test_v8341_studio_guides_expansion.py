@@ -40,25 +40,25 @@ console.log(JSON.stringify({
     res = subprocess.run(["node", "-e", script], cwd=str(REPO_ROOT), capture_output=True, text=True, check=True)
     data = json.loads(res.stdout)
 
-    assert data["enCount"] == 20
-    assert data["plCount"] == 20
-    assert data["enTips"] >= 140
+    assert data["enCount"] == 21
+    assert data["plCount"] == 21
+    assert data["enTips"] >= 149
     assert data["plTips"] == data["enTips"]
     assert data["enIds"] == data["plIds"]
     assert data["enHasDiacritics"] is False, "Polish diacritic leaked into EN Studio Guides!"
     assert {"all", "saved", "slicer", "materials", "creative", "cad", "hardware", "fixes"} <= set(data["groupIds"])
     assert {"M2", "M2.5", "M3", "M4", "M5", "M6"} <= set(data["boltKeys"])
 
-    # Every one of the 52 PC guide IDs (32 base + 20 extra) must belong to a topic group
+    # Every one of the 53 PC guide IDs (32 base + 21 extra) must belong to a topic group
     app_js = (REPO_ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
     start = app_js.index("function getStudioCheatSheetsData")
     end = app_js.index("window.setStudioCsGroup")
     base_ids = re.findall(r'id:\s*"([^"]+)"', app_js[start:end])
     assert len(base_ids) == 32
-    all_52 = set(base_ids) | set(data["enIds"])
-    assert len(all_52) == 52
+    all_53 = set(base_ids) | set(data["enIds"])
+    assert len(all_53) == 53
     grouped = set(data["groupedGuideIds"])
-    assert all_52 == grouped, f"Ungrouped or extra guide IDs: diff={all_52 ^ grouped}"
+    assert all_53 == grouped, f"Ungrouped or extra guide IDs: diff={all_53 ^ grouped}"
 
 
 def test_pc_and_android_studio_guides_52_categories_and_calculators_parity():
@@ -102,6 +102,6 @@ def test_pc_and_android_studio_guides_52_categories_and_calculators_parity():
     assert m_en and m_pl
     mob_en = json.loads(m_en.group(1))
     mob_pl = json.loads(m_pl.group(1))
-    assert len(mob_en) == 20
-    assert len(mob_pl) == 20
+    assert len(mob_en) == 21
+    assert len(mob_pl) == 21
     assert not re.search(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", json.dumps(mob_en, ensure_ascii=False))

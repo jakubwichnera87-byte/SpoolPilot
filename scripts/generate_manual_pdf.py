@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_PDF = ROOT / "docs" / "SpoolPilot_Instrukcja_PC_Windows.pdf"
-VERSION = "8.4.1"
+VERSION = "8.4.2"
 
 
 def build_manual_html() -> str:
@@ -1061,14 +1061,95 @@ def build_manual_html() -> str:
   <div class="callout orange" style="margin-top:12px">
     <div class="callout-title">⚡ Skróty Klawiszowe i Szybki Start (Ściąga na Biurko)</div>
     <p style="margin:0">
-      <code>Ctrl + K</code> — Globalny Omnibox (wszystkie 63 funkcje + szpule + wydruki) &nbsp;•&nbsp;
+      <code>Ctrl + K</code> — Globalny Omnibox (wszystkie funkcje + szpule + wydruki + modele) &nbsp;•&nbsp;
       <code>🔌 na kafelku slotu</code> — Podawanie z Suszarki na wlot AMS (Bypass) &nbsp;•&nbsp;
       <code>📡 na kafelku slotu</code> — 1-Klik Wirtualny RFID + K-factor &nbsp;•&nbsp;
       <code>⚖️ / klik na gramy</code> — Szybka korekta wagi szpuli &nbsp;•&nbsp;
       <code>🔀 Zmiana koloru AMS</code> — 1-Klik Smart 0 g Auto-Refill + Spool-Finisher 3MF &nbsp;•&nbsp;
-      <code>📘 Instrukcja PDF</code> — Ten dokument dostępny zawsze offline pod <code>http://localhost:8090/docs/manual.pdf</code>.
+      <code>📘 Instrukcja PDF</code> — Dostępna zawsze offline po polsku (<code>/docs/manual_pl.pdf</code>) i angielsku (<code>/docs/manual_en.pdf</code>).
     </p>
   </div>
+</section>
+
+<!-- ==================== ROZDZIAŁ 17 ==================== -->
+<section class="chapter">
+  <div class="ch-kicker">Rozdział 17 • G-code Studio v8.4.2 Power Suite &amp; Chłodzenie</div>
+  <h2>G-code Studio v8.4.2: Wieże, X-Ray, Zdarzenia, RTTTL, Makra i Chłodzenie Stołu</h2>
+
+  <h3>17.1 Jak dokładnie działa „Keep Cooling Fan On Until Bed Cools” w Edytorze/Kreatorze G-code?</h3>
+  <p>
+    W SpoolPilot istnieją <strong>dwa uzupełniające się, w 100% bezpieczne tryby aktywnego chłodzenia stołu po wydruku</strong> — żaden z nich nigdy nie używa niebezpiecznej komendy <code>M190 R</code> (która w firmware Bambu Lab wywołuje błąd HMS zatrzymujący drukarkę):
+  </p>
+  <div class="two-col">
+    <div class="mini-card">
+      <strong>1) Tryb G-code (Autonomiczny / Offline — „Keep Cooling Fan On Until Bed Cools”)</strong>
+      W <em>G-code Studio → Kreator</em> zaznaczenie <strong>Chłodzenie wentylatorem po druku</strong> (<code>wait_bed_cool</code>) wstrzykuje bezpośrednio do <code>machine_end_gcode</code> profilu drukarki bezpieczną sekwencję czasową: wyłączenie grzałek (<code>M140 S0</code>, <code>M104 S0</code>), podniesienie głowicy nad model, nadmuch wentylatora chłodzenia wydruku na 100% (<code>M106 P1 S255</code>) przez dobrany czas <code>G4 S...</code> (np. 90 s szybkie chłodzenie, 165 s ≈ 45°C, 220 s ≈ 42°C, 300 s ≈ 39°C, 420 s ≈ 35°C lub własny czas w sekundach), a na końcu wyłączenie wentylatora (<code>M106 P1 S0</code>) i zaparkowanie. <strong>Działa całkowicie autonomicznie na samej drukarce — nawet gdy PC i telefon są wyłączone!</strong>
+    </div>
+    <div class="mini-card">
+      <strong>2) Tryb Na Żywo LAN MQTT („Cool Bed Now” / „Park Center for Live MQTT Cooling”)</strong>
+      W zakładce <em>Live</em> przycisk <strong>❄️ Schłodź stół teraz</strong> (oraz opcja Kreatora <code>cool_park_center</code>) steruje chłodzeniem w <strong>zamkniętej pętli z termistorem stołu</strong> przez LAN MQTT: SpoolPilot odczytuje rzeczywistą temperaturę płyty co sekundę, utrzymuje 100% nadmuchu (z opcjonalnym bezpiecznym ruchem XY nad stołem) i samoczynnie wyłącza wentylatory, parkuje głowicę, wyłącza silniki (<code>M18</code>) oraz wysyła powiadomienie dokładnie w chwili, gdy stół osiągnie próg <code>bed_cooled_temp_c</code> (np. 35°C).
+    </div>
+  </div>
+
+  <h3>17.2 Kompletny Pakiet Narzędzi G-code Studio v8.4.2 (98 Presetów • 128 Profili Dyszy • 27 Filamentów)</h3>
+  <ul>
+    <li><strong>Pakiet Wież Kalibracyjnych (PA K / Flow / Prędkość / Wentylator + Temp):</strong> generuje gotowe wieże kalibracyjne z tabelą linijki Z (mm → wartość komendy) bezpośrednio dla projektów <code>.3mf</code>, pociętych <code>.gcode.3mf</code> oraz surowych <code>.gcode</code> (<code>M900 K</code>, <code>M221 S</code>, <code>M220 S</code>, <code>M106 P1</code>, <code>M104 S</code>).</li>
+    <li><strong>Inspektor Warstw X-Ray &amp; Audyt 10 Reguł Bezpieczeństwa:</strong> analizuje pocięty plik warstwa po warstwie, rysuje 4 wykresy SVG (temperatura dyszy, stołu, wentylator %, prędkość %), wypisuje listę pauz/zmian narzędzi i weryfikuje 10 reguł sprzętowych (brak <code>M190 R</code>, parzystość bloków <code>M622</code>/<code>M623</code> i <code>M620</code>/<code>M621</code>, włączenie siatki stołu, brak nierozwiniętych zmiennych slicera, granice pola roboczego, zimna ekstruzja, ekstremalna retrakcja, limity temperatur i prędkości).</li>
+    <li><strong>Planer Zdarzeń Wielowarstwowych:</strong> pozwala zaplanować wiele niezależnych zdarzeń na konkretnych numerach warstw (<code>Layer #</code>, automatycznie przeliczane na 0-indeksowane <code>layer_num</code> w Bambu Studio) lub wysokościach <code>Z mm</code>: pauza na magnes/nakrętkę (<code>M400 U1</code>), zmiana koloru (<code>M600</code>), sygnał (<code>M1006</code>), zmiana temperatury dyszy/stołu, prędkości lub wentylatora — dla <code>.3mf</code>, <code>.gcode.3mf</code> oraz <code>.gcode</code>.</li>
+    <li><strong>Kompozytor Melodii M1006 &amp; Importer RTTTL + Wyślij do Kreatora:</strong> zamienia dowolny dzwonek RTTTL na autentyczny 3-głosowy kod Bambu Lab (<code>M17</code> / <code>M400 S1</code> / <code>M1006</code>) z odsłuchem Web Audio (100% offline również na Androidzie) oraz 1-klik <strong>🧙 Wyślij do Kreatora (End G-code)</strong>.</li>
+    <li><strong>Generator Makr Serwisowych G-code (100% Offline, PC + Android):</strong> gotowe bezpieczne makra z kopiowaniem i pobieraniem <code>.gcode</code>: <strong>🧊 Cold-Pull</strong> (czyszczenie dyszy bez <code>M190 R</code>), <strong>🔥 Heat-Soak</strong> (wygrzewanie stołu i komory), <strong>🔧 Wymiana/dokręcanie dyszy</strong> oraz <strong>🎨 Płukanie koloru</strong> (bezpieczne segmenty <code>≤25 mm</code> w <code>M83</code>).</li>
+    <li><strong>Menedżer Profili &amp; Porównywarka 2 Profili JSON (<code>⚖️ Porównaj 2</code>):</strong> zaznacz dowolne 2 profile w Menedżerze na PC, aby zobaczyć obok siebie wszystkie różniące się parametry JSON, plus Live Diff vs fabryczny Bambu w Kreatorze (PC i Android) oraz przeszukiwalną <strong>Ściągawkę G-code Bambu Lab offline</strong>.</li>
+  </ul>
+</section>
+
+<!-- ==================== ROZDZIAŁ 18 ==================== -->
+<section class="chapter">
+  <div class="ch-kicker">Rozdział 18 • Oś Czasu Kolorów, Podpory Drzewiaste i 53 Poradniki</div>
+  <h2>Oś Czasu Zmian Koloru AMS, 53 Poradniki i Naprawa Łamania Podpór Drzewiastych</h2>
+
+  <h3>18.1 Oś Czasu Zmiany Koloru AMS (<code>next_color_change</code>) — PC &amp; Android</h3>
+  <p>
+    Podczas każdego druku wielokolorowego z AMS SpoolPilot analizuje pocięty plik <code>.3mf</code> (znaczniki <code>M73 R</code> i komendy narzędzi <code>T0–T15</code>), mapuje sloty projektu na fizyczne gniazda AMS (<code>A1–D4</code>), automatycznie scala kolejne zamiany zmapowane na tę samą fizyczną szpulę i na żywo wyświetla na pasku wydruku:
+  </p>
+  <ul>
+    <li><strong>Kolorowy pasek segmentów:</strong> wizualna oś całego wydruku z zaznaczonym bieżącym postępem oraz dokładnym zegarem następnej zmiany (np. <em>Następna zmiana: 14:22 (za 18 min) → Slot A3 • warstwa 48 • zostało 6/12</em>).</li>
+    <li><strong>Skalowanie tempa na żywo:</strong> jeśli włączysz tryb <em>Silent (50%)</em>, <em>Sport (124%)</em> lub <em>Ludicrous (166%)</em>, zegar odliczania dynamicznie koryguje się o rzeczywisty współczynnik tempa drukarki, a długie wydruki (&gt;300 zmian koloru) stosują przesuwne okno, dzięki czemu kolejne zmiany są zawsze widoczne aż do ostatniej warstwy.</li>
+    <li><strong>Rozwijana lista wszystkich nadchodzących zmian:</strong> po kliknięciu rozwiniesz harmonogram kolejnych zmian z godziną, czasem „za ile”, numerem warstwy, nazwą i kolorem docelowej szpuli — działa zarówno na PC, jak i na Androidzie (wraz z pamięcią podręczną offline).</li>
+  </ul>
+
+  <h3>18.2 Profile „🌲 Tree Support Anti-Knock” i Poradnik Naprawy Łamania Podpór Drzewiastych</h3>
+  <p>
+    Łamanie i przewracanie podpór drzewiastych (szczególnie na drukarkach z ruchomym stołem Y, jak Bambu Lab A1 / A1 mini) w 95% przypadków wynika z kombinacji: kolizyjnego wypełnienia (<em>Grid/Cubic</em>), 1 cienkiej ścianki podpory, braku szerokiego kołnierza Brim oraz zbyt szybkich ruchów jałowych bez Z-Hop. SpoolPilot v8.4.2 rozwiązuje ten problem na trzech poziomach:
+  </p>
+  <ul>
+    <li><strong>4 Dedykowane Profile Procesowe (128 profili dyszy):</strong> <code>0.12mm [6/6]</code>, <code>0.16mm [6/6]</code>, <code>0.20mm [9/9]</code> (dysza 0.4 mm) oraz <code>0.08mm [7/7]</code> (dysza 0.2 mm) — <strong>Tree Support Anti-Knock</strong>: styl <code>Tree Strong</code>, <strong>2 ścianki gałęzi</strong> (<code>tree_support_wall_count=2</code>), średnica gałęzi 2.8–3.0 mm (2.0 mm dla 0.2), kąt 6°, szeroki <strong>Tree Brim 8 mm</strong>, bezkolizyjny <strong>Gyroid</strong>, omijanie ścian (<code>reduce_crossing_wall=1</code>), spokojne podpory 75–85 mm/s, łagodny travel 320–350 mm/s i czyste odrywanie <code>Top Z-dist 0.20–0.22 mm</code>. Ponadto istniejące profile miniatur <code>Tree Slim</code> zostały wzmocnione do 2 ścianek i 6 mm Brima!</li>
+    <li><strong>Preset 1-Klik <code>🌲 Podpory Drzewiaste Anty-Łamanie</code>:</strong> dostępny w zakładce <em>G-code Studio → Presety</em> — jednym kliknięciem nakłada cały pakiet Anti-Knock + <code>Spiral Lift Z-Hop 0.6 mm</code> bezpośrednio na dowolny pobrany plik <code>.3mf</code> (np. z MakerWorld).</li>
+    <li><strong>Poradnik #53 + Print Doctor #13 (PC &amp; Android, PL + EN):</strong> w zakładce <em>Strefa 3D → Poradniki (53 kategorie)</em> oraz w interaktywnym <em>Print Doctorze</em> znajdziesz kompletną 9-punktową listę kontrolną dla PLA, PETG, ABS/ASA, TPU i CF/GF (mycie PEI płynem, orientacja wzdłuż osi Y, wyłączenie AUX, suszenie szpuli).</li>
+  </ul>
+</section>
+
+<!-- ==================== ROZDZIAŁ 19 ==================== -->
+<section class="chapter">
+  <div class="ch-kicker">Rozdział 19 • Ustawienia v8.4, Motywy i 4 Scenariusze Pracy PC/Android</div>
+  <h2>Pełne Ustawienia Warsztatowe, Motywy i Synchronizacja PC ↔ Android (ON/OFF)</h2>
+
+  <h3>19.1 Jak działa SpoolPilot we wszystkich 4 konfiguracjach zasilania (Zero Podwójnego Odejmowania!)</h3>
+  <table>
+    <thead><tr><th>Konfiguracja</th><th>Jak przebiega wydruk i zapis danych</th><th>Gwarancja spójności</th></tr></thead>
+    <tbody>
+      <tr><td><strong>PC WŁĄCZONY + Android WŁĄCZONY</strong></td><td>PC zbiera telemetrię LAN MQTT + FTPS <code>.3mf</code>, liczy dokładne gramy i oś zmian koloru, a Android pobiera aktualny stan i historię po LAN.</td><td>Jednorazowe odjęcie ze szpuli, pełna synchronizacja 2-stronna.</td></tr>
+      <tr><td><strong>PC WYŁĄCZONY + Android WŁĄCZONY</strong></td><td>Android łączy się bezpośrednio z drukarką (Direct LAN MQTT) lub Bambu Cloud, pokazuje postęp, widżety i obsługuje suszarkę/RFID offline.</td><td>Po włączeniu PC synchronizacja Cloud + telefonu scala historię bez duplikatów (Zero-Double-Deduction).</td></tr>
+      <tr><td><strong>PC WŁĄCZONY + Android WYŁĄCZONY</strong></td><td>PC działa w zasobniku Windows: odejmuje filament, archiwizuje pustą szpulę, wyłącza Smart Plug (Night Auto-Off), wysyła push <code>ntfy.sh</code>/Discord, zlicza mycie PEI i godziny serwisu.</td><td>Gdy otworzysz Androida później, pobiera gotowy spójny stan z <code>/api/mobile/bundle</code>.</td></tr>
+      <tr><td><strong>PC WYŁĄCZONY + Android WYŁĄCZONY</strong></td><td>Drukarka drukuje samodzielnie z karty SD / Bambu Handy / Cloud.</td><td>Po uruchomieniu PC lub Androida mechanizm <strong>Cloud Catch-Up</strong> wykrywa przegapione zadania po <code>task_id</code>, dopisuje je do historii, odejmuje filament raz i aktualizuje motogodziny!</td></tr>
+    </tbody>
+  </table>
+
+  <h3>19.2 Komplet Ustawień Warsztatowych v8.4.2 (Windows PC + Android)</h3>
+  <ul>
+    <li><strong>Motywy i Gęstość Interfejsu:</strong> <em>Ciemny Grafit (Dark Slate)</em>, <em>OLED Czysta Czerń (Pure Black)</em> oraz wysokokontrastowy <em>Jasny Warsztat (Workshop Light)</em> + tryb gęstości <em>Komfortowy / Kompaktowy</em> i przełącznik jednostek <strong>°C / °F</strong> działający na żywo na temperaturach dyszy, stołu, komory, AMS i chłodzenia PEI.</li>
+    <li><strong>Inteligentne Alerty i Automatyka:</strong> alert wysokiej wilgotności AMS (<code>notify_ams_humidity</code> + próg <code>ams_humidity_alert_pct</code> z 6h cooldownem i 5% histerezy, z pominięciem otwartego AMS Lite), przypomnienie o myciu płyty PEI co N wydruków (<code>pei_wash_interval_prints</code>), przypomnienia konserwacyjne z wyprzedzeniem godzinowym (<code>maintenance_warn_before_hours</code> + dzienne powiadomienie), auto-archiwizacja pustych szpul (<code>auto_archive_empty_g</code>), zapisane domyślne stawki Kalkulatora Wycen i nowej szpuli (tara/średnica).</li>
+    <li><strong>Skaner Etykiet AI (Gemini), Spoolman, Smart Plugi &amp; Auto-Updater:</strong> fotografowanie etykiety szpuli (Gemini Vision na PC i 4G/5G), 1-klik import z serwera Spoolman, pełna obsługa gniazdek <strong>Shelly / Tasmota / TP-Link Kasa &amp; Tapo / Tuya</strong> z ochroną przed błędnymi odczytami <code>NaN</code>, 4 widżety ekranu głównego Androida oraz 1-klik <strong>GitHub Auto-Updater</strong>.</li>
+  </ul>
 </section>
 
 </body>
@@ -1076,12 +1157,66 @@ def build_manual_html() -> str:
 """
 
 
+def _render_html_to_pdf(html: str, out_pdf: Path, header_tpl: str, footer_tpl: str) -> Path:
+    import subprocess
+    import tempfile
+
+    out_pdf.parent.mkdir(parents=True, exist_ok=True)
+    chrome_candidates = [
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ]
+    chrome_exe = next((c for c in chrome_candidates if os.path.exists(c)), None)
+
+    try:
+        from playwright.sync_api import sync_playwright
+
+        launch_kwargs = {"headless": True, "args": ["--no-sandbox", "--disable-gpu"]}
+        if chrome_exe:
+            launch_kwargs["executable_path"] = chrome_exe
+        with sync_playwright() as p:
+            browser = p.chromium.launch(**launch_kwargs)
+            page = browser.new_page()
+            page.set_content(html, wait_until="load")
+            page.pdf(
+                path=str(out_pdf),
+                format="A4",
+                print_background=True,
+                display_header_footer=True,
+                header_template=header_tpl,
+                footer_template=footer_tpl,
+                margin={"top": "15mm", "bottom": "15mm", "left": "13mm", "right": "13mm"},
+                prefer_css_page_size=True,
+            )
+            browser.close()
+    except ImportError:
+        if not chrome_exe:
+            raise RuntimeError("Neither Playwright nor Chrome/Edge was found to render PDF.")
+        with tempfile.TemporaryDirectory(prefix="sp_manual_pdf_") as td:
+            html_file = Path(td) / "manual.html"
+            html_file.write_text(html, encoding="utf-8")
+            cmd = [
+                chrome_exe,
+                "--headless=new",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--no-pdf-header-footer",
+                f"--print-to-pdf={out_pdf}",
+                html_file.as_uri(),
+            ]
+            subprocess.run(cmd, check=True, timeout=60)
+
+    size_kb = out_pdf.stat().st_size / 1024.0
+    print(f"Generated {out_pdf} ({size_kb:.1f} KB)")
+    return out_pdf
+
+
 def generate_pdf() -> Path:
-    from playwright.sync_api import sync_playwright
-
-    OUT_PDF.parent.mkdir(parents=True, exist_ok=True)
     html = build_manual_html()
-
     header_tpl = (
         '<div style="width:100%;font-family:DejaVu Sans,Arial,sans-serif;font-size:7.5pt;'
         'color:#64748b;padding:0 14mm;display:flex;justify-content:space-between;'
@@ -1098,40 +1233,7 @@ def generate_pdf() -> Path:
         '<span>Strona <span class="pageNumber"></span> z <span class="totalPages"></span></span>'
         '</div>'
     )
-
-    chrome_candidates = [
-        "/usr/bin/google-chrome",
-        "/usr/bin/chromium",
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-    ]
-    launch_kwargs = {"headless": True, "args": ["--no-sandbox", "--disable-gpu"]}
-    for cand in chrome_candidates:
-        if os.path.exists(cand):
-            launch_kwargs["executable_path"] = cand
-            break
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(**launch_kwargs)
-        page = browser.new_page()
-        page.set_content(html, wait_until="load")
-        page.pdf(
-            path=str(OUT_PDF),
-            format="A4",
-            print_background=True,
-            display_header_footer=True,
-            header_template=header_tpl,
-            footer_template=footer_tpl,
-            margin={"top": "15mm", "bottom": "15mm", "left": "13mm", "right": "13mm"},
-            prefer_css_page_size=True,
-        )
-        browser.close()
-
-    size_kb = OUT_PDF.stat().st_size / 1024.0
-    print(f"Generated {OUT_PDF} ({size_kb:.1f} KB)")
-    return OUT_PDF
+    return _render_html_to_pdf(html, OUT_PDF, header_tpl, footer_tpl)
 
 
 if __name__ == "__main__":

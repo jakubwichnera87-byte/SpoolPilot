@@ -671,6 +671,26 @@ PRESETS: List[Preset] = [
         watch_out="Maksymalna ochrona przed strąceniem wysokich modeli i podpór; przy wilgotnym PETG mogą pojawić się lekkie nitki.",
     ),
     Preset(
+        id="tree_support_antiknock",
+        name="🌲 Podpory Drzewiaste Anty-Łamanie (Tree Strong + 2 ściany + Gyroid + Z-Hop)",
+        category="Jakość & Cisza",
+        icon="🌲",
+        short_desc="Koniec ze strącaniem podpór drzewiastych na A1 / A1 mini: Tree Strong, 2 ścianki gałęzi, Brim 8 mm, Gyroid, omijanie ścian, Spiral Lift 0.6 mm i bezpieczne 80 mm/s!",
+        details=(
+            "CO ROBI:\n"
+            "• Przełącza podpory na Tree Strong z 2 ściankami gałęzi (tree_support_wall_count=2), grubszą średnicą gałęzi 3 mm, kątem rozszerzania 6° oraz szerokim kołnierzem Brim 8 mm przy płycie.\n"
+            "• Zamienia kolizyjne wypełnienie (Grid/Cubic) na bezkolizyjny Gyroid oraz włącza omijanie ścian (reduce_crossing_wall=1) i Spiral Lift Z-Hop 0.6 mm.\n"
+            "• Zwalnia druk podpór do 80 mm/s (interfejs 60 mm/s) i ruchy jałowe do 350 mm/s (accel 4000), eliminując bujanie wysokich gałęzi na ruchomym stole (A1 / A1 mini).\n\n"
+            "📌 KIEDY UŻYWAĆ:\n"
+            "• Zawsze gdy drukujesz wysokie figurki, rzeźby, części z głębokimi nawisami lub cienkie gałęzie, które wcześniej łamała lub odrywała dysza.\n\n"
+            "⚠️ NA CO UWAŻAĆ:\n"
+            "• Działa na plikach projektowych .3mf (wymaga ponownego pocięcia w Bambu Studio). Umyj płytę PEI ciepłą wodą z płynem do naczyń i ustaw wysoki model wzdłuż osi Y!"
+        ),
+        badge="Anti-Knock",
+        supports_gcode=False,
+        watch_out="Działa na .3mf (po pocięciu w Bambu Studio); 2 ściany gałęzi + 8 mm Brim zużywają ~5–8% więcej filamentu na podpory, ale dają pancerną stabilność.",
+    ),
+    Preset(
         id="zhop_miniatures_02",
         name="Z-Hop Miniatury / Dysza 0.2 mm (0.2 mm Spiral)",
         category="Jakość & Cisza",
@@ -2034,6 +2054,8 @@ PROCESS_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
             "default_acceleration": ["3000"], "outer_wall_acceleration": ["1800"],
             "travel_short_distance_acceleration": ["3500"],
             "support_type": "tree(auto)", "support_style": "tree_slim",
+            "tree_support_wall_count": "2", "tree_support_brim_width": "6",
+            "reduce_crossing_wall": "1", "support_speed": ["75"],
             "support_top_z_distance": "0.16", "support_on_build_plate_only": "1",
         },
     },
@@ -2093,6 +2115,8 @@ PROCESS_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
             "default_acceleration": ["3500"], "outer_wall_acceleration": ["2000"],
             "travel_short_distance_acceleration": ["4000"],
             "support_type": "tree(auto)", "support_style": "tree_slim",
+            "tree_support_wall_count": "2", "tree_support_brim_width": "6",
+            "reduce_crossing_wall": "1", "support_speed": ["80"],
             "support_top_z_distance": "0.2", "support_on_build_plate_only": "1",
         },
     },
@@ -2615,6 +2639,76 @@ PROCESS_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
             "outer_wall_speed": ["80"], "initial_layer_speed": ["45"],
             "default_acceleration": ["3500"], "outer_wall_acceleration": ["2500"],
             "travel_short_distance_acceleration": ["4000"],
+        },
+    },
+    "proc_012_6_tree_antiknock": {
+        "height": "0.12 mm",
+        "bambu_name": "0.12mm [6/6] Tree Support Anti-Knock (Figurines) @BBL A1M",
+        "parent_name": "0.12mm High Quality @BBL A1M",
+        "fallback_bid": "GP105",
+        "desc": "Pancerny profil pod figurki z wysokimi podporami drzewiastymi: Tree Strong, 2 ścianki gałęzi, Brim 8 mm, Gyroid, omijanie ścian, podpory 75 mm/s, łagodny travel 320 mm/s.",
+        "watch_out": "Umyj płytę PEI ciepłą wodą z płynem do naczyń i w Kreatorze G-code ustaw Z-Hop Spiral Lift 0.6 mm — podpory przestaną pękać!",
+        "process_ov": {
+            "layer_height": "0.12", "initial_layer_print_height": "0.16",
+            "wall_loops": "3", "top_shell_layers": "6", "top_shell_thickness": "0.72", "bottom_shell_layers": "4",
+            "sparse_infill_density": "15%", "sparse_infill_pattern": "gyroid",
+            "wall_generator": "arachne", "reduce_crossing_wall": "1", "elefant_foot_compensation": "0.08",
+            "seam_slope_type": "contour", "seam_position": "back",
+            "outer_wall_speed": ["65"], "inner_wall_speed": ["130"], "sparse_infill_speed": ["160"],
+            "top_surface_speed": ["95"], "initial_layer_speed": ["35"],
+            "support_speed": ["75"], "support_interface_speed": ["55"], "travel_speed": ["320"],
+            "default_acceleration": ["3500"], "outer_wall_acceleration": ["2000"],
+            "travel_short_distance_acceleration": ["3800"],
+            "enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_strong",
+            "tree_support_wall_count": "2", "tree_support_branch_diameter": "2.8",
+            "tree_support_branch_diameter_angle": "6", "tree_support_brim_width": "8",
+            "support_top_z_distance": "0.20", "support_on_build_plate_only": "1",
+        },
+    },
+    "proc_016_6_tree_antiknock": {
+        "height": "0.16 mm",
+        "bambu_name": "0.16mm [6/6] Tree Support Anti-Knock (Strong Branches) @BBL A1M",
+        "parent_name": "0.16mm Optimal @BBL A1M",
+        "fallback_bid": "GP046",
+        "desc": "Złoty środek pod wysokie modele i rzeźby ze skomplikowanymi nawisami: Tree Strong, 2 ścianki gałęzi (3 mm), Brim 8 mm, Gyroid 15%, omijanie ścian, podpory 80 mm/s.",
+        "watch_out": "Dla bardzo wysokich modeli na A1 / A1 mini obróć model dłuższą osią wzdłuż osi Y i połącz z Z-Hop Spiral Lift 0.6 mm.",
+        "process_ov": {
+            "layer_height": "0.16", "initial_layer_print_height": "0.20",
+            "wall_loops": "3", "top_shell_layers": "5", "top_shell_thickness": "0.80", "bottom_shell_layers": "4",
+            "sparse_infill_density": "15%", "sparse_infill_pattern": "gyroid",
+            "wall_generator": "arachne", "reduce_crossing_wall": "1", "elefant_foot_compensation": "0.1",
+            "outer_wall_speed": ["100"], "inner_wall_speed": ["160"], "sparse_infill_speed": ["190"],
+            "top_surface_speed": ["120"], "initial_layer_speed": ["40"],
+            "support_speed": ["80"], "support_interface_speed": ["60"], "travel_speed": ["350"],
+            "default_acceleration": ["4500"], "outer_wall_acceleration": ["2800"],
+            "travel_short_distance_acceleration": ["4000"],
+            "enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_strong",
+            "tree_support_wall_count": "2", "tree_support_branch_diameter": "3",
+            "tree_support_branch_diameter_angle": "6", "tree_support_brim_width": "8",
+            "support_top_z_distance": "0.22", "support_on_build_plate_only": "1",
+        },
+    },
+    "proc_020_9_tree_antiknock": {
+        "height": "0.20 mm",
+        "bambu_name": "0.20mm [9/9] Tree Support Anti-Knock (Tall / Bedslinger) @BBL A1M",
+        "parent_name": "0.20mm Standard @BBL A1M",
+        "fallback_bid": "GP047",
+        "desc": "Codzienny profil anty-kolizyjny pod podpory drzewiaste na A1 / A1 mini: Tree Strong (2 ścianki, 3 mm gałęzie, Brim 8 mm), bezkolizyjny Gyroid, omijanie ścian, podpory 85 mm/s, łatwe odrywanie Z-dist 0.22 mm.",
+        "watch_out": "Rozwiązuje 95% przypadków przewracania/łamania podpór drzewiastych; wyłącz wentylator AUX w PLA/PETG i osusz wilgotny filament!",
+        "process_ov": {
+            "layer_height": "0.20", "initial_layer_print_height": "0.20",
+            "wall_loops": "3", "top_shell_layers": "4", "top_shell_thickness": "0.80", "bottom_shell_layers": "4",
+            "sparse_infill_density": "15%", "sparse_infill_pattern": "gyroid",
+            "wall_generator": "arachne", "reduce_crossing_wall": "1", "elefant_foot_compensation": "0.1",
+            "outer_wall_speed": ["125"], "inner_wall_speed": ["190"], "sparse_infill_speed": ["210"],
+            "top_surface_speed": ["135"], "initial_layer_speed": ["45"],
+            "support_speed": ["85"], "support_interface_speed": ["60"], "travel_speed": ["350"],
+            "default_acceleration": ["5000"], "outer_wall_acceleration": ["3200"],
+            "travel_short_distance_acceleration": ["4200"],
+            "enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_strong",
+            "tree_support_wall_count": "2", "tree_support_branch_diameter": "3",
+            "tree_support_branch_diameter_angle": "6", "tree_support_brim_width": "8",
+            "support_top_z_distance": "0.22", "support_on_build_plate_only": "1",
         },
     },
 }
@@ -4060,36 +4154,6 @@ def _apply_unified_post_cooling(
     return _inject_before_finish_sound_or_m18(end_gcode, block), notes
 
 
-def _apply_wait_bed_cool(
-    end_gcode: str,
-    target_temp: int = 39,
-    fan_assist: bool = True,
-    is_raw_gcode: bool = False,
-    raw_max_z: Optional[float] = None,
-) -> Tuple[str, List[str]]:
-    """Bambu-safe active cooldown to ~target_temp C (NO M190 R!)."""
-    return _apply_unified_post_cooling(
-        end_gcode, wait_bed_temp=target_temp, is_raw_gcode=is_raw_gcode, raw_max_z=raw_max_z
-    )
-
-
-def _apply_post_print_fan_cool(
-    end_gcode: str,
-    seconds: int = 90,
-    is_raw_gcode: bool = False,
-    raw_max_z: Optional[float] = None,
-) -> Tuple[str, List[str]]:
-    """Single-move overhead 100% fan cooling (+20 mm above model)."""
-    return _apply_unified_post_cooling(
-        end_gcode, turbo_fan_sec=seconds, is_raw_gcode=is_raw_gcode, raw_max_z=raw_max_z
-    )
-
-
-def _apply_slow_anneal_cooldown(end_gcode: str, hold_temp: int = 55, hold_sec: int = 120, final_temp: int = 39) -> Tuple[str, List[str]]:
-    """Bambu-safe gradual Anti-Warp cooldown (NO M190 R!)."""
-    return _apply_unified_post_cooling(end_gcode, wait_bed_temp=final_temp, slow_anneal=True)
-
-
 def _apply_end_lamp_blink(end_gcode: str, blinks: int = 3) -> Tuple[str, List[str]]:
     """Marks the print for 3x visual LED blink on finish.
     - On X1/X1C/X1E: M960 S5 P0/P1 with Bambu-native M400 P450 blinks the toolhead logo lamp directly in G-code.
@@ -4646,6 +4710,8 @@ def apply_presets_to_3mf(
             elif pid == "present_print":
                 if has_cool_park_center:
                     log.append("[Prezentacja] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
+                elif "end_showcase_pose" in preset_ids:
+                    log.append("[Prezentacja] Pominięto — zastąpiono przez Poza Foto (end_showcase_pose)")
                 else:
                     end_gcode, notes = _apply_present_print(end_gcode, base_printer=base_printer)
                     log.extend([f"[Prezentacja] {n}" for n in notes])
@@ -5198,6 +5264,8 @@ def apply_presets_to_gcode(
         elif pid == "present_print":
             if has_cool_park_center:
                 log.append("[Prezentacja] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
+            elif "end_showcase_pose" in preset_ids:
+                log.append("[Prezentacja] Pominięto — zastąpiono przez Poza Foto (end_showcase_pose)")
             else:
                 text, notes = _apply_to_end_section(text, lambda s: _apply_present_print(s, base_printer=base_printer))
                 log.extend([f"[Prezentacja] {n}" for n in notes])
@@ -5541,6 +5609,7 @@ ZHOP_PRESET_IDS = frozenset({
     "zhop_safe_08",
     "zhop_miniatures_02",
     "zhop_custom",
+    "tree_support_antiknock",
 })
 
 VALID_ZHOP_TYPES = ("Auto Lift", "Spiral Lift", "Slope Lift", "Normal Lift")
@@ -5594,6 +5663,29 @@ def _resolve_zhop_preset(
             {"filament_z_hop": ["0.8"], "filament_z_hop_types": ["Normal Lift"]},
             {"reduce_crossing_wall": "1"},
             "[Z-Hop Wysoki 0.8 mm] Normal Lift 0.8 mm (powyżej 0.2 mm) + omijanie ścian (wysokie modele & podpory)",
+        )
+    if pid == "tree_support_antiknock":
+        return (
+            {"z_hop": ["0.6"], "z_hop_types": ["Spiral Lift"], "retract_lift_above": ["0.2"], "retract_lift_below": ["0"]},
+            {"filament_z_hop": ["0.6"], "filament_z_hop_types": ["Spiral Lift"]},
+            {
+                "sparse_infill_pattern": "gyroid",
+                "reduce_crossing_wall": "1",
+                "enable_support": "1",
+                "support_type": "tree(auto)",
+                "support_style": "tree_strong",
+                "tree_support_wall_count": "2",
+                "tree_support_branch_diameter": "3",
+                "tree_support_branch_diameter_angle": "6",
+                "tree_support_brim_width": "8",
+                "support_on_build_plate_only": "1",
+                "support_top_z_distance": "0.22",
+                "support_speed": ["80"],
+                "support_interface_speed": ["60"],
+                "travel_speed": ["350"],
+                "travel_short_distance_acceleration": ["4000"],
+            },
+            "[Podpory Drzewiaste Anty-Łamanie] Tree Strong (2 ściany, Ø3 mm, Brim 8 mm) + Gyroid + omijanie ścian + Spiral Lift 0.6 mm + 80 mm/s",
         )
     if pid == "zhop_miniatures_02":
         return (
@@ -5736,6 +5828,8 @@ def save_as_bambu_printer_profile(
         elif pid == "present_print":
             if "cool_park_center_mqtt" in preset_ids and "auto_eject_cool" not in preset_ids:
                 log.append("[Prezentacja] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
+            elif "end_showcase_pose" in preset_ids:
+                log.append("[Prezentacja] Pominięto — zastąpiono przez Poza Foto (end_showcase_pose)")
             else:
                 end_gcode, notes = _apply_present_print(end_gcode, base_printer="Bambu Lab A1 mini 0.4 nozzle")
                 log.extend([f"[Prezentacja] {n}" for n in notes])

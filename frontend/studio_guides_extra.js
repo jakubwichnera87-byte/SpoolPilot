@@ -18,6 +18,7 @@
         "walls",
         "infill",
         "supports",
+        "tree_support_antiknock",
         "seams",
         "seams_surface",
         "speed",
@@ -101,7 +102,7 @@
       icon: "🛠️",
       pl: "Kalibracja i Naprawy",
       en: "Calibration & Fixes",
-      ids: ["calibration", "troubleshoot", "error_codes", "shortcuts"],
+      ids: ["calibration", "troubleshoot", "tree_support_antiknock", "error_codes", "shortcuts"],
     },
   ];
 
@@ -719,6 +720,43 @@
           ? "Nie wiesz od czego zacząć? Do 80% domowych wydruków wybierz PLA Matte (wygląd) lub PETG HF (wytrzymałość i temperatura)!"
           : "Unsure what to pick? For 80% of daily prints choose PLA Matte (best aesthetics) or PETG HF (toughness & heat resistance)!",
       },
+      {
+        id: "tree_support_antiknock",
+        cat: pl ? "🌲 Łamanie Podpór Drzewiastych" : "🌲 Tree Support Anti-Knock",
+        title: pl
+          ? "🌲 Łamanie i Przewracanie Podpór Drzewiastych (A1 / A1 mini / P1 / X1) — Kompleksowy Poradnik Naprawy"
+          : "🌲 Stopping Broken & Knocked-Over Tree Supports (A1 / A1 mini / P1 / X1) — Complete Anti-Knock Fix Guide",
+        headers: pl ? ["Przyczyna / Parametr", "Zalecane Ustawienie", "Dlaczego to naprawia łamanie podpór"] : ["Root Cause / Setting", "Recommended Value", "Why It Stops Snapped Tree Supports"],
+        rows: pl
+          ? [
+              ["#1 Kolizyjne wypełnienie (Grid/Cubic!)", "Zmień na Gyroid lub Cross Hatch", "Wypełnienie Grid/Cubic krzyżuje się na tej samej warstwie i tworzy zgrubienia, o które uderza dysza — wibracja natychmiast łamie wysokie gałęzie!"],
+              ["#2 Ścianki gałęzi (Tree Wall Loops)", "2 ścianki (zamiast Auto/1!)", "Domyślna 1 cienka ścianka pęka przy najmniejszym drganiu stołu. 2 ścianki czynią gałęzie 2× sztywniejszymi (+5% filamentu)."],
+              ["#3 Styl podpór (Tree Style)", "Tree Strong lub Tree Hybrid", "Zamiast cienkiego Tree Slim wybierz Tree Strong — szerszy pień i łagodniejszy rozkład sił na wysokich figurkach."],
+              ["#4 Średnica i kąt gałęzi", "Branch Diameter 2.5–3.5 mm • Angle 6°", "Grubszy rdzeń gałęzi + lekko rozszerzający się stożek nie uginają się podczas przyspieszania stołu Y (A1/A1 mini)."],
+              ["#5 Kołnierz podpór (Tree Brim Width)", "8–10 mm (zamiast Auto/0!) • Expansion 6 mm", "Większość „złamanych” podpór tak naprawdę odkleja się od płyty PEI — 8 mm Brim spawa podstawę drzewa jak beton."],
+              ["#6 Z-Hop & Omijanie Ścian", "Z-Hop Spiral Lift 0.6 mm + Avoid Crossing Walls ON", "Dysza podnosi się spiralnie przy przeskokach i omija pnie podpór — gotowe w 1 klik w SpoolPilot G-code Studio (Kreator + preset Anti-Knock)!"],
+              ["#7 Prędkość podpór i ruchów (A1/A1 mini)", "Support ≤80 mm/s • Travel ≤350 mm/s • Accel ≤4000", "Na ruchomym stole (bedslinger) gwałtowne hamowanie osi Y buja wysoką gałęzią jak batem. Ustaw wysoki model wzdłuż osi Y!"],
+              ["#8 Płyta PEI, Nawiew AUX i Wilgoć", "Umyj PEI płynem • AUX 0% • Wysusz szpulę", "Tłusty palec odkleja gałąź; wiatr z AUX podwija gałązkę w górę (dysza ją ścina!), a mokry PETG/PLA tworzy kluski zahaczające dyszę."],
+              ["#9 Łatwe odrywanie (Top Z Distance)", "0.20–0.22 mm (warstwa 0.20 mm) • 2 warstwy interfejsu", "Daje idealny balans: podpora trzyma nawis jak skała, a po druku odchodzi czysto bez wyrywania detali modelu."],
+            ]
+          : [
+              ["#1 Crossing Infill (Grid / Cubic!)", "Switch to Gyroid or Cross Hatch", "Grid/Cubic cross themselves on the same layer creating raised ridges that clip the nozzle — the impact immediately snaps tall slender branches!"],
+              ["#2 Tree Branch Wall Loops", "2 Wall Loops (instead of Auto/1!)", "A single 0.42 mm wall snaps at the slightest bed jerk. 2 wall loops double branch stiffness for only ~5% extra support filament."],
+              ["#3 Tree Support Style", "Tree Strong or Tree Hybrid", "Replace fragile Tree Slim with Tree Strong — wider trunks and stronger base geometry for tall overhangs and figurines."],
+              ["#4 Branch Diameter & Flare Angle", "Branch Diameter 2.5–3.5 mm • Angle 6°", "Thicker branch cores + gently flared cones resist whipping during rapid Y-axis bed acceleration on A1 / A1 mini bedslingers."],
+              ["#5 Tree Support Brim Width", "8–10 mm (instead of Auto/0!) • Expansion 6 mm", "Most 'broken' supports actually pop off the build plate first — an 8 mm tree brim anchors every trunk solidly to PEI."],
+              ["#6 Z-Hop & Avoid Crossing Walls", "0.6 mm Spiral Lift + Avoid Crossing Walls ON", "Lifts the nozzle cleanly above curled tips and routes travels around trunks — 1-click ready in SpoolPilot G-code Studio (Wizard + Anti-Knock preset)!"],
+              ["#7 Support & Travel Speeds (Bedslingers)", "Support ≤80 mm/s • Travel ≤350 mm/s • Accel ≤4000", "Sudden Y-axis bed reversals whip tall thin branches into the nozzle. Orient tall narrow prints along the Y-axis on A1 / A1 mini!"],
+              ["#8 PEI Wash, Aux Fan & Dry Filament", "Dish-soap wash PEI • Aux Fan 0% • Dry spool", "Finger oils detach bases; Aux fan curls branch tips upward into the nozzle path; wet PETG/PLA forms hard blobs that catch branches."],
+              ["#9 Clean Release (Top Z-Distance)", "0.20–0.22 mm (at 0.20 mm layer) • 2 Interface Layers", "Holds overhangs firmly without fusing so reinforced Tree Strong supports still snap off cleanly after printing."],
+            ],
+        tip: pl
+          ? "⚡ GOTOWE ROZWIĄZANIE W 1 KLIK: Otwórz zakładkę G-code Studio → Profile Dyszy (0.12 / 0.16 / 0.20 mm lub 0.2 mm) i zainstaluj gotowy profil 'Tree Support Anti-Knock', albo nałóż preset '🌲 Podpory Drzewiaste Anty-Łamanie' bezpośrednio na swój plik .3mf!"
+          : "⚡ 1-CLICK FIX INSIDE SPOOLPILOT: Open G-code Studio → Nozzle Profiles (0.12 / 0.16 / 0.20 mm or 0.2 mm) and install the ready-made 'Tree Support Anti-Knock' profile, or apply the '🌲 Tree Support Anti-Knock' preset directly to your .3mf!",
+        warn: pl
+          ? "Na Bambu A1 / A1 mini (ruchomy stół Y) ZAWSZE sprawdzaj, czy w projekcie .3mf z MakerWorld ktoś nie zostawił wypełnienia Grid + 1 ścianki na podporach — to przyczyna 8 na 10 połamanych drzew!"
+          : "On Bambu A1 / A1 mini bedslingers, ALWAYS check MakerWorld .3mf files — 8 out of 10 broken tree supports come from leftover Grid infill + 1-wall slim trees!",
+      },
     ];
   };
 
@@ -735,6 +773,30 @@
 
   window.getStudioPrintDoctorData = function (pl) {
     return [
+      {
+        id: "tree_support_knock",
+        icon: "🌲",
+        label: pl ? "Łamanie / Przewracanie podpór drzewiastych" : "Broken / Knocked-Over Tree Supports",
+        guideId: "tree_support_antiknock",
+        base: pl
+          ? [
+              "ZMIEŃ wypełnienie z Grid/Cubic na Gyroid lub Cross Hatch + włącz 'Avoid crossing walls' (omijanie ścian).",
+              "Wzmocnij podpory: Styl 'Tree Strong', Tree Support Wall Loops = 2, Branch Diameter = 3.0 mm, Tree Brim Width = 8 mm!",
+              "Włącz Z-Hop 'Spiral Lift 0.6 mm' (lub 'Normal Lift 0.8 mm' dla bardzo wysokich figur) i zwolnij podpory do ≤80 mm/s (użyj gotowego profilu 'Tree Support Anti-Knock' w G-code Studio!).",
+            ]
+          : [
+              "SWITCH infill from Grid/Cubic to Gyroid or Cross Hatch + enable 'Avoid crossing walls'.",
+              "Reinforce trees: Style = 'Tree Strong', Tree Support Wall Loops = 2, Branch Diameter = 3.0 mm, Tree Brim Width = 8 mm!",
+              "Enable Z-Hop 'Spiral Lift 0.6 mm' (or 'Normal Lift 0.8 mm' for tall towers) and slow supports to ≤80 mm/s (or install SpoolPilot's 'Tree Support Anti-Knock' profile in G-code Studio!).",
+            ],
+        byMat: {
+          PLA: pl ? "PLA: Umyj PEI płynem do naczyń • Stół 62–65°C • Aux Fan 0% • Support Speed 80 mm/s." : "PLA: Dish-soap wash PEI • Bed 62–65C • Aux Fan 0% • Support Speed 80 mm/s.",
+          PETG: pl ? "PETG: OSUSZ szpulę 65°C/8h (kluski PETG urywają gałęzie!) • Spiral Lift 0.6 mm • Support Speed 65 mm/s." : "PETG: DRY spool 65C/8h (PETG nozzle blobs snap branches!) • Spiral Lift 0.6 mm • Support Speed 65 mm/s.",
+          ABS: pl ? "ABS/ASA: Komora min 50°C (skurcz podwija gałęzie w górę!) • Tree Brim 10 mm • Part Fan max 20%." : "ABS/ASA: Chamber ≥50C (shrinkage curls branches up into nozzle!) • Tree Brim 10 mm • Fan ≤20%.",
+          TPU: pl ? "TPU: Tree Strong + 2 ściany + Top Z-dist 0.24 mm • Wolne 40 mm/s • Avoid Crossing Walls ON." : "TPU: Tree Strong + 2 walls + Top Z-dist 0.24 mm • Calm 40 mm/s • Avoid Crossing Walls ON.",
+          CF: pl ? "CF/GF: Sztywne gałęzie świetnie się trzymają — wystarczy 2 ściany, Brim 8 mm i sucha szpula." : "CF/GF: Stiff fiber branches hold tall heights great — 2 walls, 8 mm brim & dry filament.",
+        },
+      },
       {
         id: "stringing",
         icon: "🕸️",

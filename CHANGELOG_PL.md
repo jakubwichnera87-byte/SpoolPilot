@@ -4,6 +4,25 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.4.2] - 2026-12-08
+
+### Dodano
+- **Kompletne 19-Rozdziałowe Instrukcje PDF i Markdown (Polski + Angielski, Wbudowane Offline):**
+  - Utworzono pełną angielską instrukcję PDF i Markdown (`docs/SpoolPilot_Manual_PC_Windows_EN.pdf`, `docs/DOCUMENTATION_EN.md`, `scripts/generate_manual_pdf_en.py`) oraz zaktualizowano pełną polską instrukcję (`docs/SpoolPilot_Instrukcja_PC_Windows.pdf`, `docs/DOKUMENTACJA_PL.md`) do 19 rozdziałów opisujących każdą funkcję, ustawienie, narzędzie G-code i wszystkie 4 konfiguracje PC/Android ON/OFF.
+  - Dodano automatyczny wybór języka w `GET /docs/manual.pdf?lang=en|pl` (oraz `/docs/manual_en.pdf`, `/docs/manual_pl.pdf`) i spakowano oba pliki PDF oraz wszystkie nowe moduły `backend.gcode_studio.*` bezpośrednio do instalatora Windows (`build/SpoolPilot.spec`).
+- **Pakiet Anty-Łamanie Podpór Drzewiastych (PC + Android, PL + EN):**
+  - Dodano **4 dedykowane profile procesowe `Tree Support Anti-Knock`** (`124 → 128` profili dyszy: `0.12mm`, `0.16mm`, `0.20mm` dla dyszy 0.4 mm + `0.08mm` dla dyszy 0.2 mm) oraz wzmocniono istniejące profile miniatur `Tree Slim` do 2 ścianek + 6 mm Brima + `reduce_crossing_wall`.
+  - Dodano preset 1-klik **`.3mf` `🌲 Podpory Drzewiaste Anty-Łamanie`** (`97 → 98` presetów) + **Poradnik #53** + **Print Doctor #13** na PC i Androidzie.
+- **Zestaw Testów 4 Topologii (PC/Android ON/OFF) i Codziennych Scenariuszy (`tests/test_v842_full_scenarios_and_topologies.py`).**
+
+### Naprawiono
+- **Głęboki Audyt Duplikatów, Osi Czasu Zmian Koloru i Chłodzenia:**
+  - Naprawiono krytyczny błąd `_parse_dt()` w `backend/recommendation_engine.py` (ucinanie znacznika czasu do 17 znaków zerowało `prints_7d` i `streak_days`).
+  - Naprawiono ucinanie osi czasu zmian koloru powyżej 300 zmian (`backend/main.py`), brak wyświetlania podczas nagrzewania `PREPARE` (`rem_min == 0`) oraz błąd koercji `Number(null) === 0` na PC (`frontend/app.js`).
+  - Naprawiono błąd przesunięcia o 1 warstwę (`0-based layer_num`) w `backend/gcode_studio/layer_events.py`, aktualizację `different_settings_to_system` w `.3mf` oraz przeliczanie sum `.md5` dla pociętych `.gcode.3mf` w `layer_events.py` i `calibration_towers.py`.
+  - Naprawiono brak sprawdzania trybu Cloud-Safe oraz komend `M140 S0`/`M104 S0` w `set_bed_cooldown_watch(active_fan=True)` (`backend/printer_hub.py`), ujednolicono zakres `cool_bed_now` do `65°C`, naprawiono przeładowanie profili `slow_anneal_cooldown` w `wizard_engine.py`, usunięto 3 martwe funkcje chłodzenia w `engine.py` i zapobieżono podwójnemu parkowaniu `present_print` + `end_showcase_pose`.
+  - Usunięto duplikaty `_read_zip_member_capped` (`gcode_analysis.py` → `threemf.py`), ujednolicono `threemf.extract_color_changes`, usunięto zduplikowaną funkcję `safeJsonParse` w `android/assets/www/index.html` i wyrównano licznik profili (`128`) w `frontend/i18n.js`.
+
 ## [8.4.1] - 2026-12-08
 
 ### Dodano

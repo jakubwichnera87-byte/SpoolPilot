@@ -1,4 +1,9 @@
-# 📖 SpoolPilot v8.4.1 — Dokumentacja Techniczna (PL)
+# 📖 SpoolPilot v8.4.2 — Pełna Dokumentacja Techniczna i Funkcjonalna (PL)
+
+> **Pełne Instrukcje PDF (Offline — wbudowane w aplikację):**
+> - Instrukcja PDF (Polski): [`docs/SpoolPilot_Instrukcja_PC_Windows.pdf`](SpoolPilot_Instrukcja_PC_Windows.pdf) (w aplikacji: `/docs/manual_pl.pdf`)
+> - Full PDF Manual (English): [`docs/SpoolPilot_Manual_PC_Windows_EN.pdf`](SpoolPilot_Manual_PC_Windows_EN.pdf) (w aplikacji: `/docs/manual_en.pdf`)
+> - Dokumentacja Markdown (English): [`docs/DOCUMENTATION_EN.md`](DOCUMENTATION_EN.md)
 
 **SpoolPilot** to działające w 100% lokalnie (**local-first**) centrum zarządzania drukarkami 3D, magazynem filamentów, kosztami i G-code dla **Windows 10/11**, **Web**, **Androida** oraz **Elgato Stream Deck**.
 
@@ -9,27 +14,38 @@
 | Warstwa | Pliki główne | Rola |
 | :--- | :--- | :--- |
 | **Backend API** | `backend/main.py`, `backend/db.py` | FastAPI + SQLite (WAL) w `%LOCALAPPDATA%\SpoolPilotData` (wersja zainstalowana) lub `SPOOLPILOT_DATA_DIR`. |
-| **Sterowniki Drukarek (4)** | `backend/drivers/` (`bambu`, `moonraker`, `prusalink`, `octoprint`) + `backend/printer_hub.py` | 45 wbudowanych profili drukarek, telemetria LAN/Cloud, tryb Cloud-Safe, automatyczne odliczanie gramów z G-code. |
-| **G-code Studio** | `backend/gcode_studio/` (`engine.py`, `wizard_engine.py`, `nozzle_profiles.py`, `official_bambu_specs.py`, `melodies.py`, `calibration_towers.py`, `gcode_inspector.py`, `layer_events.py`, `melody_composer.py`, `gcode_reference.py`) | 97 presetów, 124 profile dysz (0.2–0.8 mm), 27 profili filamentów, 12 melodii M1006, Kreator Start/End + Diff, Pakiet Wież Kalibracyjnych, Layer X-Ray, Multi-Layer Events, Kompozytor RTTTL i Ściągawka Bambu offline. |
-| **AI Spaghetti Guard & Skaner** | `backend/ai_guard.py`, `backend/label_scanner.py` | Lokalny detektor krawędzi `cv_v2` + Google Gemini Vision (opcjonalny klucz API) + Auto-Pauza. |
-| **Slicer Bridge & Cloud** | `backend/bambu_studio.py`, `backend/bambu_cloud.py` | Eksport profili do Bambu Studio, OrcaSlicer, PrusaSlicer i Creality Print + synchronizacja Bambu Cloud Filament Manager v2. |
-| **Smart Plugi** | `backend/smart_plug.py` | Obsługa Shelly, Tasmota, TP-Link Tapo/Kasa, Tuya Local, Home Assistant i Webhooków (w tym nocne auto-wyłączanie po schłodzeniu dyszy). |
-| **Aplikacja Desktop Windows** | `desktop_app.py`, `frontend/` | Natywne okno WebView + ikona zasobnika z dynamicznym statusem + okienko Mini-HUD + motywy Dark/OLED/Light. |
-| **Aplikacja Android** | `android/` (`MainActivity.java`, `PrintProgressService.java`, `assets/www/`) | 120 Hz WebView offline-first, 4 widżety ekranu głównego, usługa tła z Ciszą Nocną, parowanie 1 skanem QR, NFC/QR. |
-| **Elgato Stream Deck** | `integrations/streamdeck/` | Oficjalna wtyczka SDK v2 (6 akcji: `progress`, `temps`, `spool`, `led`, `pause`, `aiguard`, obsługa Stream Deck+ Encoders & Touch Strip). |
+| **Sterowniki Drukarek (4)** | `backend/drivers/` (`bambu`, `moonraker`, `prusalink`, `octoprint`) + `backend/printer_hub.py` | 45 wbudowanych profili drukarek, telemetria LAN/Cloud, tryb Cloud-Safe, oś czasu zmian koloru AMS (`next_color_change`), automatyczne odliczanie gramów z G-code. |
+| **G-code Studio v8.4.2** | `backend/gcode_studio/` (`engine.py`, `wizard_engine.py`, `nozzle_profiles.py`, `official_bambu_specs.py`, `melodies.py`, `calibration_towers.py`, `gcode_inspector.py`, `layer_events.py`, `melody_composer.py`, `gcode_reference.py`) | **98 presetów** (w tym `🌲 Tree Support Anti-Knock`), **128 profili dysz** (0.2–0.8 mm, w tym 4 dedykowane profile przeciw łamaniu podpór drzewiastych), 27 profili filamentów, Kreator Start/End + Diff + bezpieczne chłodzenie czasowe bez `M190 R`, Pakiet Wież Kalibracyjnych (`.3mf`/`.gcode.3mf`/`.gcode`), Layer X-Ray, Multi-Layer Events, Kompozytor RTTTL + Wyślij do Kreatora, Makra Serwisowe Offline, Porównywarka 2 Profili JSON i Ściągawka Bambu offline. |
+| **Poradniki i Print Doctor** | `frontend/studio_guides_extra.js`, `android/assets/www/index.html` | **53 interaktywne poradniki** (w tym #53 Łamanie Podpór Drzewiastych) + **Print Doctor (13 usterek)** na PC i Androidzie (PL/EN). |
+| **AI Spaghetti Guard & Skaner** | `backend/ai_guard.py`, `backend/label_scanner.py` | Lokalny detektor krawędzi `cv_v2` + Google Gemini Vision (opcjonalny klucz API) + Auto-Pauza + skaner etykiet szpul. |
+| **Slicer Bridge & Cloud** | `backend/bambu_studio.py`, `backend/bambu_cloud.py`, `backend/slicer_bridge.py` | Eksport profili do Bambu Studio, OrcaSlicer, PrusaSlicer i Creality Print + 4-stronna synchronizacja Zero-Double-Deduction (PC/Android ON/OFF). |
+| **Smart Plugi** | `backend/smart_plug.py` | Shelly, Tasmota, TP-Link Tapo/Kasa, Tuya Local, Home Assistant i Webhooki (nocne auto-wyłączanie z ochroną `math.isfinite()` przeciw błędnym odczytom `NaN`). |
+| **Aplikacja Desktop Windows** | `desktop_app.py`, `frontend/` | Natywne okno WebView + ikona zasobnika + Mini-HUD + motywy Dark/OLED/Light + Compact + live `°C`/`°F` + 6 języków (`EN/PL/DE/ES/FR/CS`). |
+| **Aplikacja Android** | `android/` (`MainActivity.java`, `PrintProgressService.java`, `assets/www/`) | 120 Hz WebView offline-first, 4 widżety ekranu głównego, usługa tła z Ciszą Nocną, parowanie 1 skanem QR, NFC/QR, pełny G-code Studio offline. |
+| **Elgato Stream Deck** | `integrations/streamdeck/` | Oficjalna wtyczka SDK v2 (6 akcji: `progress`, `temps`, `spool`, `led`, `pause`, `aiguard`, Stream Deck+ Encoders & Touch Strip). |
 
 ---
 
-## 2. Bezpieczeństwo i Izolacja Danych
-
-- **Lokalna baza SQLite:** domyślnie `%LOCALAPPDATA%\SpoolPilotData\bambuspool.db` (nieusuwana podczas aktualizacji).
-- **Weryfikowane kopie `.zip` (SHA-256):** automatyczne kopie lokalne, po wydruku, przed aktualizacją oraz opcjonalna synchronizacja do folderów chmury / Dropbox / WebDAV.
-- **Autoryzacja parowania QR:** wrażliwe ustawienia (klucze API, webhooki, dane Smart Plugów, autostart Windows) wymagają dostępu lokalnego lub sparowanego tokena mobilnego.
-- **Kanały aktualizacji:** `Stable` (zalecany) oraz `Alpha` (`auto-alpha`), przełączane w **Ustawienia → Aktualizacje**.
+## 2. Jak działa „Keep Cooling Fan On Until Bed Cools” vs Chłodzenie LAN MQTT
+- **W Kreatorze G-code (`wait_bed_cool`):** wstrzykuje do `machine_end_gcode` bezpieczną sekwencję czasową (`M140 S0`, `M104 S0`, `M106 P1 S255`, `G4 S...`, `M106 P1 S0` — **zero `M190 R`**!). Działa **w 100% autonomicznie na drukarce nawet przy wyłączonym PC i telefonie**.
+- **Na żywo przez LAN MQTT (`❄️ Schłodź stół teraz` / `cool_park_center`):** steruje wentylatorem w zamkniętej pętli z termistorem stołu aż `bed_temp <= bed_cooled_temp_c`, po czym zatrzymuje wentylatory, parkuje głowicę, wyłącza silniki (`M18`) i wysyła powiadomienie.
 
 ---
 
-## 3. Uruchomienie i Testy
+## 3. Wszystkie 4 Konfiguracje Pracy (PC / Android ON & OFF)
+| Konfiguracja | Przebieg | Spójność danych |
+| :--- | :--- | :--- |
+| **PC ON + Android ON** | PC monitoruje LAN MQTT + FTPS `.3mf` (oś zmian koloru, gramy), Android synchronizuje na żywo. | Jednorazowe odjęcie ze szpuli, pełna synchronizacja 2-stronna. |
+| **PC OFF + Android ON** | Android działa bezpośrednio przez LAN MQTT / Bambu Cloud, widżety, suszarka i RFID offline. | Po włączeniu PC synchronizacja scala historię bez duplikatów. |
+| **PC ON + Android OFF** | PC w zasobniku odejmuje filament, archiwizuje puste szpule, wyłącza Smart Plug i wysyła alerty `ntfy.sh`/Discord. | Android pobiera pełny aktualny stan po otwarciu. |
+| **PC OFF + Android OFF** | Drukarka drukuje solo z karty SD / Bambu Handy / Cloud. | **Cloud Catch-Up** po włączeniu PC/Androida dopisuje przegapione wydruki po `task_id` dokładnie raz! |
+
+---
+
+## 4. Bezpieczeństwo, Kopie Zapasowe i Uruchomienie
+
+- **Lokalna baza SQLite:** domyślnie `%LOCALAPPDATA%\SpoolPilotData\bambuspool.db` (100% chroniona podczas aktualizacji).
+- **Weryfikowane kopie `.zip` (SHA-256):** automatyczne kopie lokalne, po wydruku, przed aktualizacją oraz opcjonalna synchronizacja chmurowa.
 
 ```powershell
 # Uruchomienie serwera webowego na porcie 8090:

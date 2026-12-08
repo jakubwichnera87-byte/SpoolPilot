@@ -7,6 +7,7 @@ in both `.3mf` (`before_layer_change_gcode`) and raw `.gcode` files, with strict
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
@@ -174,7 +175,8 @@ def inject_layer_events(
         tpl_lines = ["; === SpoolPilot v8.4 Multi-Layer Events ==="]
         for ev in norm:
             if ev["trigger"] == "layer":
-                tpl_lines.append(f"{{if layer_num == {int(ev['value'])}}}")
+                # Bambu Studio before_layer_change_gcode layer_num is 0-based
+                tpl_lines.append(f"{{if layer_num == {max(0, int(ev['value']) - 1)}}}")
             else:
                 z0 = round(float(ev["value"]), 2)
                 tpl_lines.append(f"{{if layer_z >= {z0} && (layer_z - layer_height) < {z0}}}")
@@ -188,20 +190,30 @@ def inject_layer_events(
         patched_cfg = False
         patched_plates = 0
         total_fired_plates = 0
+        plate_md5s: dict[str, str] = {}
         with zipfile.ZipFile(in_buf, "r") as zin:
             names = zin.namelist()
             has_cfg = "Metadata/project_settings.config" in names
             plate_names = [n for n in names if n.startswith("Metadata/plate_") and n.endswith(".gcode")]
             prefer_gcode_plates = bool(plate_names) and (low_name.endswith(".gcode.3mf") or not has_cfg)
+            if prefer_gcode_plates:
+                patched_plate_bytes: dict[str, bytes] = {}
+                for pn in plate_names:
+                    txt = zin.read(pn).decode("utf-8", errors="replace")
+                    new_txt, fired_cnt = _inject_events_into_gcode_text(txt, norm)
+                    nb = new_txt.encode("utf-8")
+                    patched_plate_bytes[pn] = nb
+                    plate_md5s[pn + ".md5"] = hashlib.md5(nb).hexdigest().upper()
+                    patched_plates += 1
+                    total_fired_plates += fired_cnt
             with zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as zout:
                 for item in zin.infolist():
                     data = zin.read(item.filename)
-                    if prefer_gcode_plates and item.filename in plate_names:
-                        txt = data.decode("utf-8", errors="replace")
-                        new_txt, fired_cnt = _inject_events_into_gcode_text(txt, norm)
-                        zout.writestr(item.filename, new_txt.encode("utf-8"))
-                        patched_plates += 1
-                        total_fired_plates += fired_cnt
+                    if prefer_gcode_plates and item.filename in patched_plate_bytes:
+                        zout.writestr(item.filename, patched_plate_bytes[item.filename])
+                        continue
+                    if prefer_gcode_plates and item.filename in plate_md5s:
+                        zout.writestr(item.filename, plate_md5s[item.filename].encode("ascii"))
                         continue
                     if (not prefer_gcode_plates) and item.filename == "Metadata/project_settings.config":
                         cfg = json.loads(data.decode("utf-8", errors="replace"))
@@ -215,6 +227,13 @@ def inject_layer_events(
                             flags=re.S,
                         ).rstrip()
                         cfg["before_layer_change_gcode"] = (existing + "\n" + tpl).lstrip()
+                        diffs = cfg.get("different_settings_to_system")
+                        if isinstance(diffs, list) and diffs:
+                            last_d = str(diffs[-1] or "")
+                            parts = [p for p in last_d.split(";") if p]
+                            if "before_layer_change_gcode" not in parts:
+                                parts.append("before_layer_change_gcode")
+                                diffs[-1] = ";".join(parts)
                         data = json.dumps(cfg, indent=4, ensure_ascii=False).encode("utf-8")
                         zout.writestr(item.filename, data)
                         patched_cfg = True

@@ -2120,7 +2120,17 @@ class PrinterHub:
             )
             gstate = str(self.state.get("gcode_state") or "").upper()
             if use_fan and bed_c > target_c and gstate not in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
-                await self._engage_active_bed_cooling(target_c, bed_c, reconfirm=False)
+                if not self.is_mqtt_write_restricted():
+                    self._publish_command(
+                        {
+                            "print": {
+                                "sequence_id": self._next_seq(),
+                                "command": "gcode_line",
+                                "param": "M140 S0\nM104 S0\n",
+                            }
+                        }
+                    )
+                    await self._engage_active_bed_cooling(target_c, bed_c, reconfirm=False)
         else:
             self._bed_cooldown_armed = False
             self._bed_cooldown_target_override = None
@@ -2154,7 +2164,7 @@ class PrinterHub:
         """
         prefs = await self.refresh_prefs()
         eff_target = (
-            max(20.0, min(60.0, float(target_c)))
+            max(20.0, min(65.0, float(target_c)))
             if target_c is not None
             else _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
         )

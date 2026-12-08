@@ -606,8 +606,14 @@ def extract_color_changes(file_path: Path, plate_index: int | None = None) -> li
                         if t_idx >= 64:  # T254 external, T255 unload, T1000/T1100 cutter / nozzle ops: not a project filament
                             continue
                         if cur_tool is not None and t_idx != cur_tool and cur_layer >= 1:
-                            out.append({"layer": cur_layer, "tool": t_idx, "remaining_min": max(0, last_r)})
+                            out.append({"layer": cur_layer, "tool": t_idx, "remaining_min": last_r})
                         cur_tool = t_idx
+            total_r = max((int(c["remaining_min"]) for c in out if int(c["remaining_min"]) > 0), default=0)
+            if last_r > total_r:
+                total_r = last_r
+            for c in out:
+                if int(c["remaining_min"]) < 0:
+                    c["remaining_min"] = max(0, total_r)
     except Exception as exc:
         logger.debug("Colour-change extraction failed for %s: %s", file_path, exc)
         return []

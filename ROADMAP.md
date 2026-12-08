@@ -2,10 +2,10 @@
 
 Concrete engineering roadmap for **SpoolPilot** (Windows Desktop, Web UI, Android Companion, G-code Studio, and Elgato Stream Deck SDK v2 plugin).
 
-## Shipped — `v8.4.1` (`main`)
+## Shipped — `v8.4.2` (`main`)
 
 - **Full Windows & Android Settings / Feature Parity:** Complete feature & settings alignment across Windows PC (`desktop_app.py` + Web UI) and Android Companion (including Live Camera, LED, Speed, Stop, PEI Wash reminders, Maintenance lead-time alerts, AMS Humidity alert threshold, Saved Quote Calculator defaults, Spool creation presets, Auto-Archive empty spools, Temperature °C/°F unit, Workshop Themes Dark/OLED/Light & Comfortable/Compact UI density).
-- **G-code Studio v8.4.1 Suite (PC + Offline Android):**
+- **G-code Studio v8.4.2 Suite (PC + Offline Android):**
   - **97 Presets**, **124 Nozzle Process Profiles (0.2–0.8 mm)**, **27 Tuned Filament Profiles**, **12 M1006 Melodies**, and **5 Wizard Templates**.
   - **Calibration Tower Suite:** Pressure Advance K-Factor (`M900 K`), Flow Rate (`M221 S`), Speed (`M220 S`), and Part Cooling Fan (`M106 P1`) towers with Z-height ruler tables.
   - **Deep G-code Layer X-Ray & Safety Inspector:** Per-layer Nozzle/Bed/Fan/Speed SVG profile charts, 10 hardware safety checks, and toolchange/pause event log.

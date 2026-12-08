@@ -457,10 +457,20 @@ def _is_calibration_auto_gcode(title: str) -> bool:
 def _parse_dt(val: Any) -> datetime | None:
     if not val:
         return None
-    s = str(val).strip().replace("T", " ").replace("Z", "")
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+    s = str(val).strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        pass
+    norm = s.replace("T", " ").replace("Z", "").split(".")[0].strip()
+    for fmt, slen in (("%Y-%m-%d %H:%M:%S", 19), ("%Y-%m-%d %H:%M", 16), ("%Y-%m-%d", 10)):
         try:
-            return datetime.strptime(s[: len(fmt)], fmt).replace(tzinfo=timezone.utc)
+            return datetime.strptime(norm[:slen], fmt).replace(tzinfo=timezone.utc)
         except Exception:
             continue
     return None

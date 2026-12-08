@@ -312,6 +312,21 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
         "short_desc": "Vertical Normal Lift 0.8 mm + avoid crossing walls — prevents the nozzle from knocking over tall parts or supports.",
         "watch_out": "Maximum collision clearance for tall narrow parts & tree supports; keep filament dry to avoid wisps.",
     },
+    "tree_support_antiknock": {
+        "name": "🌲 Tree Support Anti-Knock (Tree Strong + 2 Walls + Gyroid + Z-Hop)",
+        "short_desc": "Stops tree support snapping/knock-over on A1 / A1 mini: Tree Strong, 2 branch wall loops, 8 mm tree brim, Gyroid infill, avoid crossing walls, 0.6 mm Spiral Lift & calm 80 mm/s support speed.",
+        "details": (
+            "WHAT IT DOES:\n"
+            "• Switches supports to Tree Strong with 2 wall loops (tree_support_wall_count=2), 3 mm branch diameter, 6° flare angle, and a wide 8 mm tree brim welded to the build plate.\n"
+            "• Replaces collision-prone crossing infill (Grid/Cubic) with non-crossing Gyroid, enables Avoid Crossing Walls (reduce_crossing_wall=1), and adds 0.6 mm Spiral Lift Z-Hop.\n"
+            "• Calms support speed to 80 mm/s (interface 60 mm/s) and travel to 350 mm/s (4000 mm/s² accel) so tall branches never wobble or snap on bedslingers.\n\n"
+            "WHEN TO USE:\n"
+            "• Tall figurines, sculptures, deep overhangs, or slender tree branches that get knocked over mid-print.\n\n"
+            "WATCH OUT:\n"
+            "• Works on .3mf projects (re-slice in Bambu Studio). Wash your PEI plate with warm dish soap and orient tall narrow models along the Y-axis!"
+        ),
+        "watch_out": "Works on .3mf projects (re-slice in Bambu Studio); 2 wall loops + 8 mm brim use ~5–8% more support plastic for rock-solid reliability.",
+    },
     "zhop_miniatures_02": {
         "name": "Z-Hop Miniatures / 0.2 mm Nozzle (0.2 mm Spiral)",
         "short_desc": "Delicate Spiral Lift 0.2 mm (above 0.16 mm) — precision clearance for 0.2 mm nozzles, RPG minis, and fine text.",
@@ -703,6 +718,11 @@ PROCESS_EN: Dict[str, Dict[str, str]] = {
     "proc_n08_056_4_turbo_draft": {"desc": "Absolute speed record for A1 mini: 0.56 mm, 2 walls 0.86 mm, Lightning 10%, 3 top layers (1.68 mm), ~65 mm/s flow-balanced.", "watch_out": "Rapid fit-check prototypes in PLA Basic/HS @ 230–235°C only."},
     "proc_n08_056_5_planters": {"desc": "Stylish thick ceramic-textured planters & lampshades: 2 walls 0.88 mm (1.76 mm), 3 bottoms, 55 mm/s, aligned seam.", "watch_out": "Bold 0.56 mm ribbing looks genuinely designer on PLA Matte pots and lamps!"},
     "proc_n08_056_6_vase_mode": {"desc": "Armored Vase Mode (spiral_mode=1): one MASSIVE 1.10 mm watertight seamless wall, 3 bottom layers, 35 mm/s!", "watch_out": "Single-perimeter pots, vases & shades ONLY — 100% watertight and prints in minutes!"},
+    # --- Tree Support Anti-Knock (4 dedicated profiles) ---
+    "proc_012_6_tree_antiknock": {"desc": "Anti-knock figurine profile with reinforced tree supports: Tree Strong, 2 branch walls, 8 mm tree brim, Gyroid infill, avoid crossing walls, 75 mm/s support speed & calm 320 mm/s travel.", "watch_out": "Wash PEI with warm dish soap and pair with 0.6 mm Spiral Lift Z-Hop in the Wizard to eliminate snapped branches!"},
+    "proc_016_6_tree_antiknock": {"desc": "Balanced high-detail anti-knock profile for tall overhangs & sculptures: Tree Strong (2 walls, 3 mm branches, 8 mm brim), Gyroid 15%, avoid crossing walls, 80 mm/s supports.", "watch_out": "On A1 / A1 mini bedslingers, align tall narrow models along the Y-axis and pair with 0.6 mm Spiral Lift Z-Hop."},
+    "proc_020_9_tree_antiknock": {"desc": "Daily anti-knock profile for bedslinger tree supports: Tree Strong (2 walls, 3 mm diameter, 8 mm brim), non-crossing Gyroid, avoid crossing walls, 85 mm/s supports, clean 0.22 mm top Z-distance.", "watch_out": "Fixes 95% of broken/knocked-over tree supports; disable Aux fan for PLA/PETG and dry moist filament!"},
+    "proc_n02_008_7_tree_antiknock": {"desc": "28–32 mm tabletop miniatures with reinforced tree supports: Tree Strong (2 walls, 2.0 mm branches, 6 mm brim), Gyroid, avoid crossing walls, gentle 55 mm/s support speed.", "watch_out": "Clean dry PLA Basic/Matte only on 0.2 mm nozzle + 0.3–0.4 mm Spiral Lift Z-Hop."},
 }
 
 

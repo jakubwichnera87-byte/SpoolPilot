@@ -24,7 +24,7 @@ def test_all_24_filaments_and_120_processes_have_official_bambu_comparisons() ->
     payload = build_offline_payload()
     assert payload["official_bambu_source"]["commit"] == obs.OFFICIAL_BAMBU_SOURCE["commit"]
     assert len(payload["filament_profiles"]) == 27
-    assert len(payload["process_profiles"]) == 124
+    assert len(payload["process_profiles"]) == 128
 
     # Verify renewed PETG Basic V3.0 official data is accurate
     petg_basic = next(f for f in payload["filament_profiles"] if f["id"] == "tuned_petg_basic")

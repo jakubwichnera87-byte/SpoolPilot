@@ -372,19 +372,7 @@ def compute_self_calibrated_waste_pct(
     }
 
 
-def _read_zip_member_capped(zf: zipfile.ZipFile, name: str, max_bytes: int) -> bytes | None:
-    chunks: list[bytes] = []
-    total = 0
-    with zf.open(name) as fh:
-        while True:
-            chunk = fh.read(65536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                return None
-            chunks.append(chunk)
-    return b"".join(chunks)
+from backend.threemf import _read_zip_member_capped
 
 
 def _read_slice_info_objects(zf: zipfile.ZipFile, plate_index: int) -> dict[int, str]:

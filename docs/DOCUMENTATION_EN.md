@@ -1,0 +1,69 @@
+# SpoolPilot v8.4.2 — Complete Documentation (English)
+
+> **Offline Printable PDF Manuals:**
+> - English PDF: [`docs/SpoolPilot_Manual_PC_Windows_EN.pdf`](SpoolPilot_Manual_PC_Windows_EN.pdf) (also served inside SpoolPilot at `/docs/manual_en.pdf`)
+> - Polish PDF: [`docs/SpoolPilot_Instrukcja_PC_Windows.pdf`](SpoolPilot_Instrukcja_PC_Windows.pdf) (also served at `/docs/manual_pl.pdf`)
+> - Polish Markdown: [`docs/DOKUMENTACJA_PL.md`](DOKUMENTACJA_PL.md)
+
+---
+
+## 1. Overview & Architecture
+SpoolPilot is a **100% local, privacy-first** 3D Printer & Filament Command Center for Windows PC, Android, and Elgato Stream Deck. It tracks spools, deducts exact grams automatically, manages multi-vendor fleets, builds safe Bambu Studio G-code & nozzle profiles, protects prints with AI Spaghetti Guard, and integrates Wi-Fi Smart Plugs — with zero cloud lock-in and zero telemetry.
+
+## 2. Multi-Vendor Printer Fleet
+- **Bambu Lab (Verified):** A1 mini, A1, P1P, P1S, X1C, X1E, H2D (dual-nozzle aware) via LAN TLS MQTT (8883) + FTPS (990) + optional Bambu Cloud Token.
+- **Klipper / Moonraker:** Voron, Creality K1/K2, Sovol, Elegoo via HTTP API (7125).
+- **PrusaLink:** MK4/MK4S, XL, CORE One, MINI+ via Digest Auth / `X-Api-Key`.
+- **OctoPrint:** Any Marlin/RepRap printer via REST API + Application Key.
+- **Auto-Discovery:** 1-click LAN subnet scanner (SSRF-hardened).
+
+## 3. Live Dashboard & AMS Color-Change Timeline
+- Live temperatures for Nozzle 1, Nozzle 2, Bed, and Chamber with real-time `°C` / `°F` switching, Fan %, Progress %, Layer counter, ETA clock, Pause/Resume/Stop, Speed profiles (Silent/Normal/Sport/Ludicrous), Chamber Light, and LAN Camera viewer.
+- **Live AMS Color-Change Timeline (`next_color_change`):** Parses `M73 R` + toolchanges (`T0–T15`) from the active `.3mf`, resolves `ams_mapping` to physical trays (`A1–D4`), collapses consecutive same-tray swaps, dynamically scales countdowns by live printer pace, and shows both a color-segmented progress bar and an expandable upcoming swap schedule (supporting >300-swap marathon prints without truncation) on **both PC and Android**.
+
+## 4. AMS, Virtual RFID, Dryer Feed Bypass & Smart Auto-Refill
+- **1-Click Virtual RFID + K-Factor Push:** Push filament type, nozzle temp range, color hex, and calibrated Pressure Advance K-Factor for any third-party spool.
+- **Dryer Feed Bypass (`🔌`):** Print directly from an external filament dryer into an AMS inlet while maintaining accurate gram accounting and PC↔Android sync.
+- **Smart 0 g Auto-Refill & Spool-Finisher 3MF:** Pair backup spools (`filam_bak`) for zero-pause depletion and burn down remnant rolls cleanly.
+- **AMS High Humidity Alerts:** Monitors enclosed AMS / AMS 2 Pro / AMS HT units (excluding open AMS Lite) against `ams_humidity_alert_pct` with 6h cooldown & 5% hysteresis.
+
+## 5. Spool Inventory, Scale, QR/NFC, AI Label Scanner, Drying & Spoolman
+- Full spool inventory with custom defaults (`default_spool_tare_g`, `default_filament_diameter_mm`), **Kitchen Scale** gross-weight deduction, **Printable QR/NFC Labels**, **AI Spool Label Scanner** (Gemini Vision on PC & Android 4G/5G), **Active Filament Drying** timers with offline early-stop reconciliation, **Auto-Archive Empty Spools** (`auto_archive_empty_g`), **Burn-Rate Forecasting & Smart Shopping List**, and **1-Click Spoolman Import**.
+
+## 6. Print History, 3D Model Library, Pre-Flight, Quotes, Orders & Maintenance
+- Automatic & manual print history with filament + electricity cost tracking, finish-spool self-learning, and **4-way Zero-Double-Deduction sync**.
+- **3D Model Library** (`.3mf`/`.gcode.3mf`/`.stl`/`.step`), **Multi-Color `.3mf` Pre-Flight Check**, and **Universal Slicer Bridge** (Bambu Studio / OrcaSlicer / PrusaSlicer).
+- **Quote Calculator** (with saved margin/VAT/waste/risk defaults), **Client Orders**, **Print Queue**, and **Printer ROI %** tracker.
+- **Maintenance Schedule** (`maintenance_warn_before_hours` + automated daily reminders), **PEI Wash Reminder** (`pei_wash_interval_prints`), 365-day activity heatmap, and optional **3D Printing RPG / Smart Blueprints**.
+
+## 7. AI Spaghetti Guard & Wi-Fi Smart Plugs
+- **AI Spaghetti Guard:** Local CV Sobel anomaly detection + optional Gemini Vision confirmation, auto-pause, and instant alerts.
+- **Smart Plugs (Shelly, Tasmota, TP-Link Kasa/Tapo, Tuya):** Live Wattage/kWh metering + **Safe Night Auto-Off** (waits until nozzle & bed cool safely with `math.isfinite()` protection against corrupt/NaN telemetry).
+
+## 8. G-code Studio v8.4.2 Power Suite (98 Presets • 128 Nozzle Profiles • 27 Filaments)
+- **Keep Cooling Fan On Until Bed Cools (G-code Wizard) vs Live MQTT Bed Cooling:**
+  - *G-code Wizard (`wait_bed_cool`):* Injects Cloud-Safe timed fan cooling (`M140 S0`, `M104 S0`, `M106 P1 S255`, `G4 S...`, `M106 P1 S0` — **zero `M190 R`!**) directly into `machine_end_gcode`. Runs **100% autonomously on the printer even when PC & phone are OFF**.
+  - *Live LAN MQTT (`Cool Bed Now` / `cool_park_center`):* Closed-loop thermistor monitoring via LAN MQTT until `bed_temp <= bed_cooled_temp_c`, auto-stopping fans, parking, disabling motors (`M18`), and sending an alert.
+- **Tree Support Anti-Knock Solution:**
+  - **4 Dedicated Process Profiles** (`0.12mm [6/6]`, `0.16mm [6/6]`, `0.20mm [9/9]` for 0.4 mm nozzle + `0.08mm [7/7]` for 0.2 mm nozzle) with `Tree Strong`, **2 wall loops**, 2.8–3.0 mm branch diameter, 8 mm tree brim, non-crossing **Gyroid**, `reduce_crossing_wall=1`, 75–85 mm/s support speed, and clean `0.20–0.22 mm` top Z-distance.
+  - **1-Click `.3mf` Preset** (`🌲 Tree Support Anti-Knock`) + **Guide #53** + **Print Doctor #13** (PC & Android, EN + PL).
+- **Power Tools (PC + Android Parity):**
+  - **Calibration Tower Suite** (PA K / Flow / Speed / Fan + Temp on `.3mf`, `.gcode.3mf`, `.gcode`) with Z-ruler table.
+  - **Deep Layer X-Ray & 10-Rule Hardware Safety Inspector** with 4 inline SVG sparklines.
+  - **Multi-Layer Event Planner** (Layer `#` / `Z mm` pauses, M600 swaps, beeps, temp/speed/fan on `.3mf`, `.gcode.3mf`, `.gcode`).
+  - **Custom M1006 Melody Composer & RTTTL Importer** (100% offline on Android too) + **🧙 Send to Wizard End G-code**.
+  - **100% Offline Service Utility Macros** (Cold-Pull, Heat-Soak, Safe Nozzle Swap, Color-Flush Purge).
+  - **Profile Manager** with **⚖️ Compare 2** JSON Diff, Live Wizard Factory Diff, Duplicate Cleaner, ZIP Import/Export, and **Searchable Bambu Lab G-code Cheat Sheet**.
+
+## 9. All 4 Power & Connectivity Topologies (PC/Android ON & OFF)
+| Topology | Behavior | Consistency |
+|---|---|---|
+| **PC ON + Android ON** | PC polls LAN MQTT + FTPS `.3mf`; Android syncs live state & history over LAN. | Atomic single spool deduction; full 2-way sync. |
+| **PC OFF + Android ON** | Android runs Direct LAN MQTT / Cloud, widgets, drying & RFID standalone. | PC merges history on boot with Zero Double-Deduction. |
+| **PC ON + Android OFF** | PC tray daemon logs prints, auto-archives, runs Night Auto-Off & push alerts. | Android pulls full bundle when reopened. |
+| **PC OFF + Android OFF** | Printer runs solo from SD / Bambu Handy / Cloud. | **Cloud Catch-Up** reconciles missed `task_id` prints once on next launch! |
+
+## 10. Themes, Languages, Alerts, Stream Deck & Auto-Updater
+- **Themes & Density:** Dark Slate, OLED Pure Black, Workshop Light + Comfortable/Compact density + live `°C`/`°F` + 6 languages (`EN/PL/DE/ES/FR/CS`).
+- **Notifications:** Windows Toast, `ntfy.sh`, Discord webhooks, Quiet Hours (`HH:MM–HH:MM`).
+- **Ecosystem:** Android app with 4 Home-Screen Widgets + QR Pairing, Elgato Stream Deck SDK v2 plugin, automatic post-print SQLite backups, and 1-click GitHub Auto-Updater.

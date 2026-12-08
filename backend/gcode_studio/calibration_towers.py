@@ -7,6 +7,7 @@ and raw `.gcode` files (injected cleanly at `; Z_HEIGHT:` / `;LAYER_CHANGE` tran
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
@@ -232,20 +233,30 @@ def inject_calibration_tower(
         patched_cfg = False
         patched_plates = 0
         applied_total = 0
+        plate_md5s: dict[str, str] = {}
         with zipfile.ZipFile(in_buf, "r") as zin:
             names = zin.namelist()
             has_cfg = "Metadata/project_settings.config" in names
             plate_names = [n for n in names if n.startswith("Metadata/plate_") and n.endswith(".gcode")]
             prefer_gcode_plates = bool(plate_names) and (low_name.endswith(".gcode.3mf") or not has_cfg)
+            patched_plate_bytes: dict[str, bytes] = {}
+            if prefer_gcode_plates:
+                for pn in plate_names:
+                    txt = zin.read(pn).decode("utf-8", errors="replace")
+                    new_txt, applied_cnt = _inject_tower_into_gcode_text(txt, mode_key, bands)
+                    nb = new_txt.encode("utf-8")
+                    patched_plate_bytes[pn] = nb
+                    plate_md5s[pn + ".md5"] = hashlib.md5(nb).hexdigest().upper()
+                    patched_plates += 1
+                    applied_total += applied_cnt
             with zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as zout:
                 for item in zin.infolist():
                     data = zin.read(item.filename)
-                    if prefer_gcode_plates and item.filename in plate_names:
-                        txt = data.decode("utf-8", errors="replace")
-                        new_txt, applied_cnt = _inject_tower_into_gcode_text(txt, mode_key, bands)
-                        zout.writestr(item.filename, new_txt.encode("utf-8"))
-                        patched_plates += 1
-                        applied_total += applied_cnt
+                    if prefer_gcode_plates and item.filename in patched_plate_bytes:
+                        zout.writestr(item.filename, patched_plate_bytes[item.filename])
+                        continue
+                    if prefer_gcode_plates and item.filename in plate_md5s:
+                        zout.writestr(item.filename, plate_md5s[item.filename].encode("ascii"))
                         continue
                     if (not prefer_gcode_plates) and item.filename == "Metadata/project_settings.config":
                         cfg = json.loads(data.decode("utf-8", errors="replace"))
@@ -259,6 +270,13 @@ def inject_calibration_tower(
                             flags=re.S,
                         ).rstrip()
                         cfg["before_layer_change_gcode"] = (existing + "\n" + tpl).lstrip()
+                        diffs = cfg.get("different_settings_to_system")
+                        if isinstance(diffs, list) and diffs:
+                            last_d = str(diffs[-1] or "")
+                            parts = [p for p in last_d.split(";") if p]
+                            if "before_layer_change_gcode" not in parts:
+                                parts.append("before_layer_change_gcode")
+                                diffs[-1] = ";".join(parts)
                         data = json.dumps(cfg, indent=4, ensure_ascii=False).encode("utf-8")
                         zout.writestr(item.filename, data)
                         patched_cfg = True

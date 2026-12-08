@@ -294,7 +294,12 @@ function renderColorTimeline(anchor, ncc, remMin, layer) {
   let head;
   if (upcoming.length) {
     const n = upcoming[0];
-    const hasExactNext = Number.isFinite(Number(ncc.minutes)) && Number(ncc.layer) === Number(n.layer);
+    const hasExactNext =
+      ncc.minutes !== null &&
+      ncc.minutes !== undefined &&
+      ncc.minutes !== "" &&
+      Number.isFinite(Number(ncc.minutes)) &&
+      Number(ncc.layer) === Number(n.layer);
     const nextRealMin = hasExactNext ? Math.max(0, Number(ncc.minutes)) : etaForChange(n);
     head = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${dot(n.color, 16)}<span>🎨 ${pl ? "Następna zmiana" : "Next change"}: <strong style="font-size:0.95rem">${clockReal(nextRealMin)}</strong> (${pl ? "za" : "in"} ${fmtInReal(nextRealMin)}) → ${who(n)}</span><span class="muted-line" style="display:inline;margin-left:auto">${pl ? "warstwa" : "layer"} ${Number(n.layer)} • ${pl ? "zostało" : "left"} ${upcoming.length}/${items.length}</span></div>`;
   } else {
@@ -5425,6 +5430,8 @@ window.localizePcVirtualRfidHub = () => {
   const pl = isPlLang();
   const setT = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
   setT("btn-open-pdf-manual", pl ? "📘 Instrukcja PDF" : "📘 PDF Manual");
+  const manualLink = document.getElementById("btn-open-pdf-manual");
+  if (manualLink) manualLink.href = pl ? "/docs/manual.pdf?lang=pl" : "/docs/manual.pdf?lang=en";
   setT("lbl-refill-auto-restore", pl ? "Automatycznie przywróć prawdziwy kolor slotu i odczyt RFID po zakończeniu wydruku" : "Auto-restore real slot color & RFID auto-read when print finishes");
   setT("btn-refill-smart", pl ? "⚡ 1-Klik: Kontynuuj z innego koloru (0 g, Auto-RFID)" : "⚡ 1-Click Smart 0 g Auto-Refill (Auto RFID Solver)");
   setT("vrfid-hub-title", pl ? "📡 Wirtualny RFID (Kolor + Temp. + K-factor) i 🔓 Odblokowanie AMS / AMS Lite" : "📡 Virtual RFID (Color + Temps + K-Factor) & 🔓 AMS / AMS Lite Unlock");
@@ -13753,7 +13760,7 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "gs_wizard", ico: "🧙", en: "G-code Studio: Custom Printer Profile Wizard", pl: "G-code Studio: Kreator własnego profilu drukarki", catEn: "G-code Studio", catPl: "G-code Studio", kw: "wizard kreator profilu drukarki start end gcode staly", run: () => _openGcodeStudioView("wizard") },
     { id: "gs_manager_dups", ico: "🧹", en: "Bambu Profile Manager & Duplicate Cleaner", pl: "Menedżer profili Bambu Studio i Usuwanie duplikatów", catEn: "G-code Studio", catPl: "G-code Studio", kw: "duplikaty duplicates menedzer profili czyszczenie usun kopia zip", run: () => _openGcodeStudioView("manager") },
     { id: "gs_tools_melodies", ico: "🎵", en: "Temp Tower Generator, .3mf X-Ray & M1006 Melodies", pl: "Wieża Temperatur, Rentgen .3mf, Diff i Melodie M1006", catEn: "G-code Studio", catPl: "G-code Studio", kw: "temp tower wieza temperatur melodie dzwieki m1006 mario star wars nokia tetris zelda rentgen xray diff", run: () => _openGcodeStudioView("tools") },
-    { id: "cheatsheets", ico: "📘", en: "Bambu Studio / OrcaSlicer Cheat Sheets (52 Guides)", pl: "Ściągawki Bambu Studio / OrcaSlicer (52 poradniki)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "cheatsheets sciagawki poradniki ustawienia slicera", run: () => { window.switchTab("studio"); window.setPcStudioSub("cheatsheets"); } },
+    { id: "cheatsheets", ico: "📘", en: "Bambu Studio / OrcaSlicer Cheat Sheets (53 Guides + Tree Support Fix)", pl: "Ściągawki Bambu Studio / OrcaSlicer (53 poradniki + Podpory Drzewiaste)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "cheatsheets sciagawki poradniki ustawienia slicera podpory drzewiaste tree support antiknock", run: () => { window.switchTab("studio"); window.setPcStudioSub("cheatsheets"); } },
     { id: "print_doctor_main", ico: "🩺", en: "Print Doctor — 12 Print Defect Troubleshooters", pl: "Print Doctor — Diagnostyka 12 wad wydruku 3D", catEn: "Diagnostics", catPl: "Diagnostyka", kw: "print doctor diagnostyka wady bledy wydruku pomoc", run: () => { window.switchTab("studio"); window.setPcStudioSub("cheatsheets"); setTimeout(() => window.toggleStudioPrintDoctor(true), 80); } },
     { id: "sdcard_ftps", ico: "💾", en: "Printer SD Card & Timelapse Videos (FTPS)", pl: "Karta microSD drukarki i nagrania Timelapse (FTPS)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "sd card karta pamieci timelapse filmy nagrania ftps", run: () => { window.switchTab("studio"); window.setPcStudioSub("sdcard"); } },
     { id: "models_search", ico: "🌐", en: "6-Engine 3D Model Mega-Search & URL Import", pl: "Mega-Wyszukiwarka Modeli 3D (MakerWorld / Printables / Thangs)", catEn: "Explore 3D", catPl: "Modele 3D", kw: "search wyszukiwarka modeli makerworld printables thangs myminifactory thingiverse import url", run: () => { window.switchTab("models"); window.setPcModelsSub("search"); setTimeout(() => $("#inp-model-query")?.focus(), 120); } },
@@ -13779,7 +13786,7 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "ams_smart_refill", ico: "⚡", en: "1-Click Smart 0 g Auto-Refill Any-Color (Auto RFID Solver)", pl: "1-Klik: Kontynuuj z innego koloru (0 g Auto-Refill + RFID Solver)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "smart auto refill 0g inny kolor rfid solver filam_bak backup bez przekladania szpul", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-ams-mqtt-refill"); } },
     { id: "ams_dryer_feed", ico: "🔥", en: "AMS Dryer Feed Bypass (External Dryer Spool → AMS Inlet)", pl: "Podawanie z Suszarki na wlot AMS (Bypass szpuli na uchwycie)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "dryer feed bypass suszarka zewnetrzna wlot ams lite uchwyt inna szpula sunlu creality polydryer", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-ams-dryer-feed"); } },
     { id: "virtual_rfid_ams_lite", ico: "📡", en: "Virtual RFID (Color + Temps + K-Factor) & AMS Lite 0 g Unlock", pl: "Wirtualny RFID (Kolor + Temp. + K-factor) i Odblokowanie AMS Lite 0 g", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "virtual wirtualny rfid k-factor k factor pressure advance mqtt ams lite unlock odblokowanie 0g", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-virtual-rfid-hub"); } },
-    { id: "pdf_manual", ico: "📘", en: "Full SpoolPilot PC & Windows PDF Manual (All Features)", pl: "Pełna Instrukcja Obsługi SpoolPilot PC / Windows (PDF)", catEn: "Tools", catPl: "Narzędzia", kw: "pdf manual instrukcja pomoc dokumentacja opis funkcji przewodnik windows pc", run: () => window.open("/docs/manual.pdf", "_blank") },
+    { id: "pdf_manual", ico: "📘", en: "Full SpoolPilot PC & Windows PDF Manual (All Features)", pl: "Pełna Instrukcja Obsługi SpoolPilot PC / Windows (PDF)", catEn: "Tools", catPl: "Narzędzia", kw: "pdf manual instrukcja pomoc dokumentacja opis funkcji przewodnik windows pc", run: () => window.open(`/docs/manual.pdf?lang=${isPlLang() ? "pl" : "en"}`, "_blank") },
     { id: "cool_bed_now", ico: "❄️", en: "1-Click Cool Bed Now (Active Fan Cooldown)", pl: "Schłodź stół teraz 1-klikiem (Aktywny nawiew)", catEn: "Workshop", catPl: "Warsztat", kw: "cool bed chlodzenie stolu wentylator pei szybkie studzenie", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#bed-cooldown-bar"); } },
     { id: "set_backups", ico: "💾", en: "Backups, Restore, CSV Export & App Updates", pl: "Kopie zapasowe (Backup / Restore), CSV i Aktualizacje", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc eksport csv json aktualizacja update", run: () => { window.switchTab("settings"); window.setPcSettingsCat("backups"); } },
     { id: "set_lang", ico: "🌐", en: "Interface Language (PL / EN / DE / ES / FR / CS)", pl: "Zmiana języka interfejsu (PL / EN / DE / ES / FR / CS)", catEn: "Settings", catPl: "Ustawienia", kw: "language jezyk polski english deutsch espanol francais cestina tlumaczenie", run: () => { $("#sel-lang")?.focus(); } },
@@ -15951,7 +15958,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.4.1";
+    const curVer = info?.current_version || "8.4.2";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

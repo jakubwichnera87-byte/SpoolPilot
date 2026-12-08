@@ -164,8 +164,8 @@ def test_print_doctor_and_material_comparator_data_bilingual_no_en_leaks():
         for field in ("hdt", "uv", "tough", "ease", "ams", "dry", "cost"):
             assert spec.get(field), f"Missing {field} for {mat_name}"
 
-    assert len(data["en"]) == 12
-    assert len(data["pl"]) == 12
+    assert len(data["en"]) == 13
+    assert len(data["pl"]) == 13
     assert [x["id"] for x in data["en"]] == [x["id"] for x in data["pl"]]
     for item in data["en"]:
         assert len(item["base"]) == 3

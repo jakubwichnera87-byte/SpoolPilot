@@ -42,13 +42,10 @@ from .engine import (
     _apply_keep_bed_warm,
     _apply_no_prime_line,
     _apply_parallel_preheat,
-    _apply_post_print_fan_cool,
     _apply_present_print,
     _apply_short_prime_line,
     _apply_skip_nozzle_wipe,
-    _apply_slow_anneal_cooldown,
     _apply_unified_post_cooling,
-    _apply_wait_bed_cool,
     _bed_cool_seconds_for_target,
     _detect_bambu_preset_version,
     _get_active_bambu_user_dir,
@@ -1092,14 +1089,17 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
         m_cool = re.search(r"(?:Wait for bed to cool to |M190 R)(\d+)", eg)
         if m_tot_cool:
             s_det = int(m_tot_cool.group(1))
-            cfg.wait_bed_cool = True
-            if s_det == 90:
-                cfg.wait_bed_cool_temp = "90s"
-                cfg.wait_bed_cool_sec = 0
+            if cfg.slow_anneal_cooldown and s_det == 180 and not m_cool:
+                cfg.wait_bed_cool = False
             else:
-                best_t = min(("35", "39", "42", "45"), key=lambda x: abs(_bed_cool_seconds_for_target(int(x)) - s_det))
-                cfg.wait_bed_cool_temp = best_t
-                cfg.wait_bed_cool_sec = 0 if abs(_bed_cool_seconds_for_target(int(best_t)) - s_det) <= 5 else s_det
+                cfg.wait_bed_cool = True
+                if s_det == 90:
+                    cfg.wait_bed_cool_temp = "90s"
+                    cfg.wait_bed_cool_sec = 0
+                else:
+                    best_t = min(("35", "39", "42", "45"), key=lambda x: abs(_bed_cool_seconds_for_target(int(x)) - s_det))
+                    cfg.wait_bed_cool_temp = best_t
+                    cfg.wait_bed_cool_sec = 0 if abs(_bed_cool_seconds_for_target(int(best_t)) - s_det) <= 5 else s_det
         elif m_cool:
             cfg.wait_bed_cool = True
             t_det = int(m_cool.group(1))

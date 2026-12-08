@@ -41,6 +41,7 @@ def test_all_7_zhop_presets_exist_and_have_en_translations():
         "zhop_safe_08",
         "zhop_miniatures_02",
         "zhop_custom",
+        "tree_support_antiknock",
     }
     assert expected == eng.ZHOP_PRESET_IDS
     for pid in expected:

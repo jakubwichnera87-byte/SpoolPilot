@@ -7,6 +7,10 @@ datas_list = [
     (os.path.join(ROOT_DIR, 'frontend'), 'frontend'),
     (os.path.join(ROOT_DIR, 'assets'), 'assets'),
 ]
+for _pdf_name in ('SpoolPilot_Instrukcja_PC_Windows.pdf', 'SpoolPilot_Manual_PC_Windows_EN.pdf'):
+    _pdf_path = os.path.join(ROOT_DIR, 'docs', _pdf_name)
+    if os.path.isfile(_pdf_path):
+        datas_list.append((_pdf_path, 'docs'))
 _build_info_path = os.path.join(ROOT_DIR, 'build_info.json')
 if os.path.isfile(_build_info_path):
     datas_list.append((_build_info_path, '.'))
@@ -59,6 +63,11 @@ a = Analysis(
         'backend.drivers.moonraker_driver',
         'backend.drivers.prusalink_driver',
         'backend.drivers.octoprint_driver',
+        'backend.gcode_studio.calibration_towers',
+        'backend.gcode_studio.gcode_inspector',
+        'backend.gcode_studio.gcode_reference',
+        'backend.gcode_studio.layer_events',
+        'backend.gcode_studio.melody_composer',
     ],
     hookspath=[],
     hooksconfig={},
