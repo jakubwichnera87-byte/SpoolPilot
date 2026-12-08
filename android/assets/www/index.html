@@ -416,7 +416,7 @@
       display: none !important;
     }
     /* ==========================================================================
-       v8.4.4 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       v8.4.5 Android Clarity, Simplicity & Readability Overhaul (100% Features)
        ========================================================================== */
     :root {
       --bg: #090e15;
@@ -2219,6 +2219,10 @@
                 <option value="off" id="opt-mob-mqtt-off">Full LAN Writes (Developer Mode)</option>
               </select>
             </label>
+            <details id="mob-mqtt-mode-matrix-details" class="adv-details" style="margin:6px 0">
+              <summary id="lbl-mob-mqtt-matrix-sum">📋 What works in Cloud-Safe vs Full LAN vs Offline?</summary>
+              <div id="mob-mqtt-mode-matrix-body" class="adv-details-body" style="font-size:0.72rem;line-height:1.4;display:grid;gap:5px"></div>
+            </details>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-cloud-sync-on">☁️ Auto-sync Bambu Cloud on PC</span><input type="checkbox" id="st-cloud-sync-on" checked /></label>
             <label class="muted"><span id="lbl-st-cloud-sync-int">☁️ Cloud sync interval on PC (sec)</span><input id="st-cloud-sync-int" type="number" min="15" max="3600" value="60" class="inp" /></label>
             <label class="chk-row" style="background:var(--card);margin-bottom:0"><span id="lbl-st-auto-rfid">🏷️ Auto-add Bambu RFID spools</span><input type="checkbox" id="st-auto-rfid" checked /></label>
@@ -2648,7 +2652,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.4.4",
+      getAppVersion: () => "8.4.5",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -6042,6 +6046,34 @@
       setLbl("lbl-st-bak-dir", "Własny folder kopii na PC (opcjonalnie)", "Custom PC Backup Folder (optional)");
       setLbl("lbl-st-bak-mirrors", "📂 Lokalne kopie w folderach chmury na PC", "📂 Local PC Folder Mirrors");
       setLbl("lbl-st-bak-cloud", "🌐 Synchronizacja chmury API (WebDAV / Dropbox)", "🌐 Cloud API Sync (WebDAV / Dropbox)");
+      setLbl("lbl-mob-mqtt-matrix-sum", "📋 Co działa w jakim trybie? (🛡️ Cloud-Safe vs 🔓 Pełny LAN vs 📴 Offline)", "📋 What works in each mode? (🛡️ Cloud-Safe vs 🔓 Full LAN vs 📴 Offline)");
+      const mobMatBody = document.getElementById("mob-mqtt-mode-matrix-body");
+      if (mobMatBody) {
+        const mRows = pl
+          ? [
+              ["Telemetria Live, Oś zmian koloru, Licznik gramów", "🛡️ Cloud-Safe: ✅ 100% • 🔓 LAN Dev: ✅ 100% • 📴 Offline: ✅ Cache/Cloud"],
+              ["💡 Światło LED komory / głowicy (ledctrl)", "🛡️ Cloud-Safe: ✅ 100% (bez błędów!) • 🔓 LAN Dev: ✅ 100%"],
+              ["📷 Kamera + AI Spaghetti Guard", "🛡️ Cloud-Safe: ✅ Alerty • 🔓 LAN Dev: ✅ Alerty + Auto-Pauza"],
+              ["🌲 G-code Studio (124 profile Anti-Knock, 27 filamentów, .3mf)", "✅ 100% we WSZYSTKICH trybach (również 100% Offline!)"],
+              ["❄️⚡ Hybrydowe Chłodzenie Stołu (G-code + LAN MQTT naraz)", "🛡️ Cloud-Safe / PC OFF: czasówka G-code + alert • 🔓 LAN Dev: + dogaszenie MQTT do dokładnej °C!"],
+              ["❄️ Ciche chłodzenie pasywne na A1 / A1 mini", "Tylko gdy model dotyka sufitu (>175/251 mm, brak miejsca nad wydrukiem dla P1) lub Cloud-Safe blokuje MQTT — chłodzenie w G-code działa zawsze!"],
+              ["⏸️ Pauza / Stop / Prędkość / Ręczny nawiew MQTT", "🛡️ Cloud-Safe: 🔒 Zablokowane (1-tap Bambu Handy) • 🔓 LAN Dev: ✅ 100%"],
+              ["🔀 Końcówka szpuli (AMS Swap) & Smart Plug & Kopie", "✅ 100% (Cloud-Safe: Spool-Finisher .3mf + Suszarka • LAN Dev: + 1-klik MQTT)"],
+            ]
+          : [
+              ["Live Telemetry, Color Timeline, Gram Tracking", "🛡️ Cloud-Safe: ✅ 100% • 🔓 LAN Dev: ✅ 100% • 📴 Offline: ✅ Cache/Cloud"],
+              ["💡 Chamber / Toolhead LED Light (ledctrl)", "🛡️ Cloud-Safe: ✅ 100% (popup-free!) • 🔓 LAN Dev: ✅ 100%"],
+              ["📷 Live Camera + AI Spaghetti Guard", "🛡️ Cloud-Safe: ✅ Alerts • 🔓 LAN Dev: ✅ Alerts + Auto-Pause"],
+              ["🌲 G-code Studio (124 Anti-Knock profiles, 27 filaments, .3mf)", "✅ 100% in ALL modes (including 100% Offline!)"],
+              ["❄️⚡ Hybrid Bed Cooling (G-code + LAN MQTT together)", "🛡️ Cloud-Safe / PC OFF: G-code timer + alert • 🔓 LAN Dev: + MQTT top-up to exact °C!"],
+              ["❄️ Silent passive cooldown on A1 / A1 mini", "Only when a model touches ceiling (>175/251 mm, no overhead space for P1) or Cloud-Safe blocks MQTT — G-code cooling always runs!"],
+              ["⏸️ Pause / Stop / Speed / Manual MQTT Fan", "🛡️ Cloud-Safe: 🔒 Blocked (1-tap Bambu Handy) • 🔓 LAN Dev: ✅ 100%"],
+              ["🔀 Low-Spool Continuation & Smart Plug & Backups", "✅ 100% (Cloud-Safe: Spool-Finisher .3mf + Dryer Feed • LAN Dev: + 1-click MQTT)"],
+            ];
+        mobMatBody.innerHTML = mRows
+          .map(([t, d]) => `<div style="padding:6px 8px;border-radius:8px;background:var(--card);border:1px solid var(--border)"><strong>${escM(t)}</strong><div class="muted" style="margin-top:2px">${escM(d)}</div></div>`)
+          .join("");
+      }
 
       const el = document.getElementById("mob-mqtt-auth-lock-banner");
       if (!el) return;
@@ -20838,7 +20870,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.4.4";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.4.5";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

@@ -1521,8 +1521,19 @@
               ${chk("ams_unload_end", tr("Cofnij filament do AMS po druku", "Unload Filament to AMS at End"), tr("Odcina i zwija filament z powrotem do AMS po zakończeniu wydruku.", "Cuts and retracts filament back into AMS when print finishes."))}
               ${chk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm — bez ryzyka zatkania hotendu), schładza dyszę do 140°C (M109 S140) i 3× strzepuje na wycieraczce.", "Safe -3 mm retract over chute (-4.8 mm total — zero clog risk), cools nozzle to 140°C (M109 S140) & snaps clean 3× on wiper."))}
               ${chk("present_print", tr("Wysuń stół z wydrukiem", "Present Print Forward"), tr("Bezpiecznie odjeżdża głowicą poza stół i wysuwa płytę do przodu.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
-              ${chk("wait_bed_cool", tr("❄️ Chłodzenie CZASOWE w G-code (offline, bez SpoolPilot)", "❄️ Timed Cooling in G-code (Offline, no SpoolPilot needed)"), tr("Stały czas nadmuchu +10 mm nad modelem (90 s – 7 min wg trybu wyżej). Działa bez uruchomionego SpoolPilot; wyklucza tryb LAN MQTT.", "Fixed-duration +10 mm fan sweep (90s – 7 min via mode above). Works standalone without SpoolPilot; mutually exclusive with Live LAN MQTT."))}
-              ${chk("cool_park_center", tr("❄️💨 Chłodzenie LIVE do dokładnej °C (SpoolPilot LAN MQTT — zalecane)", "❄️💨 Live Cooling to Exact °C (SpoolPilot LAN MQTT — Recommended)"), tr("Omiata +10 mm nad modelem do dokładnej temperatury stołu z pola wyżej (np. 35°C), po czym sam odjeżdża, wysuwa stół i wyłącza silniki (blokada 'by object'). Zastępuje chłodzenie czasowe i boczne parkowanie.", "Sweeps +10 mm over the model until the live bed sensor hits the exact °C set above (e.g. 35°C), then auto-parks, presents the plate & disables steppers ('by object' guarded). Replaces timed cooling & side-park."))}
+              <div style="grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:9px;border:1px solid ${cfg.wait_bed_cool && cfg.cool_park_center ? "rgba(34,197,94,0.55)" : "var(--border)"};background:${cfg.wait_bed_cool && cfg.cool_park_center ? "rgba(34,197,94,0.12)" : "rgba(15,23,42,0.22)"}">
+                <div style="font-size:0.79rem;line-height:1.35">
+                  <strong>❄️⚡ ${esc(tr("Hybrydowe Chłodzenie Auto (G-code + LAN MQTT naraz!)", "Hybrid Dual-Mode Bed Cooling (G-code + LAN MQTT together!)"))}</strong>
+                  <div class="muted-line" style="font-size:0.74rem;margin-top:2px">
+                    ${cfg.wait_bed_cool && cfg.cool_park_center
+                      ? esc(tr(`✅ AKTYWNE (do ${Number(cfg.cool_target_temp || 35)}°C): w Cloud-Safe lub bez PC działa czasówka G-code i parkuje bezpiecznie; w LAN Developer + PC dogasza do dokładnego termistora °C!`, `✅ ACTIVE (to ${Number(cfg.cool_target_temp || 35)}°C): Cloud-Safe / PC OFF runs autonomous G-code timer & parks; LAN Developer + PC tops up to exact thermistor °C!`))
+                      : esc(tr("Możesz zaznaczyć OBA chłodzenia jednocześnie — SpoolPilot sam dopasuje działanie do trybu drukarki (Cloud-Safe vs LAN Developer).", "You can enable BOTH cooling modes at once — SpoolPilot automatically adapts to Cloud-Safe vs LAN Developer Mode."))}
+                  </div>
+                </div>
+                <button type="button" class="btn ${cfg.wait_bed_cool && cfg.cool_park_center ? "btn-primary" : "btn-secondary"} btn-xs" onclick="gsWizEnableHybridCool()">${esc(cfg.wait_bed_cool && cfg.cool_park_center ? tr("✅ Tryb Hybrydowy ON", "✅ Hybrid Mode ON") : tr("⚡ Włącz oba (Hybryda)", "⚡ Enable Both (Hybrid)"))}</button>
+              </div>
+              ${chk("wait_bed_cool", tr("❄️ Chłodzenie CZASOWE w G-code (Cloud-Safe / Offline)", "❄️ Timed Cooling in G-code (Cloud-Safe / Offline)"), tr("Autonomiczny nadmuch +10 mm nad modelem w G-code (bez M190 R). Działa bez PC i w Cloud-Safe — możesz łączyć z LAN MQTT (Tryb Hybrydowy)!", "Autonomous +10 mm G-code fan blow (no M190 R). Works PC-off & Cloud-Safe — can be combined with LAN MQTT (Hybrid Mode)!"))}
+              ${chk("cool_park_center", tr("❄️💨 Chłodzenie LIVE do dokładnej °C (LAN MQTT — termistor)", "❄️💨 Live Cooling to Exact °C (LAN MQTT — real thermistor)"), tr("W trybie LAN Developer dogasza omiataniem +10 mm do dokładnej temp. z termistora (np. 35°C), po czym parkuje i wyłącza silniki. Łącz z czasówką G-code dla trybu hybrydowego!", "In LAN Developer Mode sweeps +10 mm to exact thermistor °C (e.g. 35°C), then auto-parks & M18. Combine with G-code timed cooling for Hybrid Mode!"))}
               ${chk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
               ${chk("end_lamp_blink", tr("Mignij 3× lampką LED na koniec", "Blink LED 3× on Finish"), tr("Ciche powiadomienie wizualne — 3× mrugnięcie LED-em kamery przez SpoolPilot LAN MQTT (A1/A1 mini/P1S) oraz M960 na X1C.", "Silent visual alert — flashes camera/chamber LED 3× via SpoolPilot LAN MQTT (A1/A1 mini/P1S) & M960 on X1C."))}
               ${chk("end_showcase_pose", tr("Poza wystawowa (Showcase)", "Showcase Camera Pose"), tr("Parkuje głowicę z boku i zapala światło, by kamera dobrze widziała model.", "Parks toolhead aside with light on for a clean finished-print camera view."))}
@@ -1568,6 +1579,21 @@
     updateWizardPreviewPane();
   }
 
+  window.gsWizEnableHybridCool = function () {
+    if (!gs.wizConfig) return;
+    gs.wizConfig.wait_bed_cool = true;
+    gs.wizConfig.cool_park_center = true;
+    gs.wizConfig.post_fan_cool_90s = false;
+    gs.wizConfig.end_showcase_pose = false;
+    gs.wizConfig.present_print = false;
+    gs.wizConfig.end_bed_mode = "off";
+    const t = Math.max(20, Math.min(65, Number(gs.wizConfig.cool_target_temp || 35)));
+    gs.wizConfig.cool_target_temp = t;
+    gs.wizConfig.wait_bed_cool_temp = String(t <= 37 ? "35" : t <= 40 ? "39" : t <= 43 ? "42" : "45");
+    renderGcodeStudio();
+    gsWizRefresh();
+  };
+
   window.gsWizSet = function (key, val) {
     if (!gs.wizConfig) return;
     gs.wizConfig[key] = val;
@@ -1577,13 +1603,10 @@
       if (el) el.checked = !!v;
     };
     if (key === "cool_park_center" && val) {
-      // Live LAN MQTT sweep replaces timed G-code cooling & conflicting side-park poses
-      syncChk("wait_bed_cool", false);
+      // Allow BOTH wait_bed_cool + cool_park_center simultaneously (Hybrid Dual-Mode!), only clear conflicting park poses
       gs.wizConfig.post_fan_cool_90s = false;
       syncChk("end_showcase_pose", false);
       syncChk("present_print", false);
-    } else if (key === "wait_bed_cool" && val) {
-      syncChk("cool_park_center", false);
     } else if ((key === "present_print" || key === "end_showcase_pose") && val) {
       syncChk("cool_park_center", false);
     }

@@ -4341,6 +4341,62 @@ def _apply_cool_park_center(
     ]
 
 
+def _apply_hybrid_cool_mqtt_markers(
+    end_gcode: str,
+    base_printer: str = "",
+    target_temp: Optional[int] = None,
+) -> Tuple[str, List[str]]:
+    """
+    Hybrid Dual-Mode Bed Cooling markers (emitted AFTER autonomous G-code timed cooling):
+      - Cloud-Safe or PC OFF: printer ALREADY ran overhead G-code timed cooling & parked cleanly (zero stranded head!).
+      - Full LAN Developer Mode + PC ON: if bed_temp is STILL > target_temp at FINISH, SpoolPilot LAN MQTT
+        smoothly re-enters at ZUP -> (XMID, YMID) -> ZHOVER (+10 mm) and sweeps until the exact real bed
+        thermistor hits target_temp, then parks & M18! (Zero overhead crash on tall models.)
+    """
+    env = _detect_printer_envelope(end_gcode, base_printer)
+    max_z = env["max_z"]
+    safe_ceiling = max_z - 5.0
+    bed_min = env["bed_min"]
+    bed_max = env["bed_max"]
+    park_x = env["park_x"]
+    park_y = env["park_y"]
+    is_corexy = bool(env.get("is_corexy"))
+    t_clamped = 35
+    if target_temp is not None:
+        try:
+            t_clamped = max(20, min(65, int(round(float(target_temp)))))
+        except (TypeError, ValueError):
+            t_clamped = 35
+    cond = f'max_layer_z <= {safe_ceiling:.1f} && print_sequence != "by object"'
+    x_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
+    x_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
+    x_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}}"
+    y_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15))}}"
+    y_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85))}}"
+    y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1]))}}"
+    z_up_expr = f"{{min(max_layer_z + 80.0, {max_z:.1f})}}"
+    z_hover_expr = f"{{min(max_layer_z + 10.0, {max_z:.1f})}}"
+    tall_marker = (
+        f"; (Preset) MQTT_COOL_COREXY_AUX_ONLY TARGET={t_clamped}\n"
+        if is_corexy
+        else f"; (Preset) MQTT_COOL_PASSIVE_TALL TARGET={t_clamped}\n"
+    )
+    block = (
+        f"\n; (Preset) Hybrid Dual-Mode Bed Cooling (G-code Cloud-Safe + Live LAN MQTT) TARGET={t_clamped}\n"
+        f"{{if {cond}}}\n"
+        f"; (Preset) MQTT_COOL_SWEEP_SAFE XMIN={x_in_min} XMAX={x_in_max} XMID={x_mid} "
+        f"YMIN={y_in_min} YMAX={y_in_max} YMID={y_mid} ZUP={z_up_expr} ZHOVER={z_hover_expr} "
+        f"PARKX={park_x:g} PARKY={park_y:g} TARGET={t_clamped}\n"
+        "{else}\n"
+        f"{tall_marker}"
+        "{endif}\n"
+    )
+    out = _inject_before_finish_sound_or_m18(end_gcode, block)
+    return out, [
+        f"❄️⚡ Hybrydowe Chłodzenie Auto do {t_clamped}°C (Cloud/Offline: czasówka G-code • LAN Developer: dogaszenie MQTT do dokładnego termistora!)"
+    ]
+
+
 def _merge_diff_list(existing_str: str, new_keys: Any) -> str:
     s = set(x for x in existing_str.split(";") if x)
     s.update(new_keys)

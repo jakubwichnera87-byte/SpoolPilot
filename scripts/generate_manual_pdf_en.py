@@ -174,7 +174,7 @@ def build_manual_html_en() -> str:
         <li><strong>Chapters 1–5:</strong> Installation, Multi-Vendor Fleet Setup, Live Telemetry, Live Color-Change Timeline, AMS / Virtual RFID / Dryer Feed Bypass &amp; Smart 0 g Auto-Refill.</li>
         <li><strong>Chapters 6–10:</strong> Spool Inventory, Kitchen Scale Calibration, QR/NFC, AI Label Scanner, Drying &amp; AMS Humidity Alerts, Burn-Rate &amp; Shopping List, Print History &amp; Zero-Double-Deduction Sync.</li>
         <li><strong>Chapters 11–14:</strong> AI Spaghetti Guard (CV + Gemini), Wi-Fi Smart Plugs (Shelly/Tasmota/Tapo/Tuya) &amp; Night Auto-Off, 3D Model Library, .3mf Pre-Flight Check, Quote Calculator, Orders, Queue, Maintenance &amp; RPG.</li>
-        <li><strong>Chapters 15–19:</strong> Full G-code Studio v8.4.4 Power Suite, exact explanation of <em>Keep Cooling Fan On Until Bed Cools</em> vs Live MQTT Cooling, Tree Support Anti-Knock Profiles &amp; Fix Guide, All 4 PC/Android ON/OFF Topologies, Themes (Dark/OLED/Light), °C/°F &amp; Auto-Updater.</li>
+        <li><strong>Chapters 15–19:</strong> Full G-code Studio v8.4.5 Power Suite, exact explanation of <em>Keep Cooling Fan On Until Bed Cools</em> vs Live MQTT Cooling, Tree Support Anti-Knock Profiles &amp; Fix Guide, All 4 PC/Android ON/OFF Topologies, Themes (Dark/OLED/Light), °C/°F &amp; Auto-Updater.</li>
       </ul>
     </div>
   </div>
@@ -373,25 +373,35 @@ def build_manual_html_en() -> str:
   <p>
     The <strong>Permanent G-code Wizard</strong> builds safe, Cloud-Safe custom printer profiles (Start, End, Before Layer Change, Timelapse) with Live Factory Diff (<code>🔍 Diff vs Factory</code>), estimated time-saved badge (<code>saved_sec</code>), Bambu Studio CLI syntax test, and 100% offline draft support on Android.
   </p>
-  <h3>How „Keep Cooling Fan ON Until Bed Cools” (LAN MQTT) Cooperates Zero-Conflict With G-code Studio Cooling + Live Mode Badge</h3>
+  <h3>How Hybrid Dual-Mode Bed Cooling (G-code + LAN MQTT Together), A1/A1 mini Passive Cooldown &amp; Mode Matrix Work</h3>
   <p>
-    SpoolPilot intentionally offers <strong>two complementary, zero-HMS-error bed cooling systems</strong>. Neither EVER emits <code>M190 R</code> (which causes Bambu Lab firmware HMS limit errors):
+    SpoolPilot offers <strong>two complementary zero-HMS-error bed cooling systems — and in v8.4.5 you can enable BOTH AT ONCE (❄️⚡ Hybrid Dual-Mode)</strong>! Neither ever emits <code>M190 R</code>:
   </p>
   <div class="two-col">
     <div class="mini-card">
-      <strong>1) G-code Wizard Mode — „Keep Cooling Fan On Until Bed Cools” (Autonomous / Offline)</strong>
-      When enabled in <em>G-code Studio → Wizard</em> (<code>wait_bed_cool</code>), SpoolPilot injects a safe timed sequence straight into your printer profile's <code>machine_end_gcode</code>: heaters OFF (<code>M140 S0</code>, <code>M104 S0</code>), safe Z-lift over the print, 100% part cooling fan (<code>M106 P1 S255</code>) for a calibrated duration <code>G4 S...</code> (90 s quick part set, 165 s ≈ 45°C, 220 s ≈ 42°C, 300 s ≈ 39°C, 420 s ≈ 35°C, or your custom seconds), then fan OFF (<code>M106 P1 S0</code>) and park. <strong>Because it lives inside the printed G-code, it runs 100% autonomously on the printer even if your PC and phone are turned OFF!</strong>
+      <strong>1) G-code Wizard Mode (Autonomous / Cloud-Safe / Offline)</strong>
+      Enabling <code>wait_bed_cool</code> injects a safe timed sequence straight into <code>machine_end_gcode</code>: heaters OFF (<code>M140 S0</code>, <code>M104 S0</code>), safe Z-lift over the print (+10 mm), 100% fan (<code>M106 P1 S255</code>) for calibrated <code>G4 S...</code> duration (90 s – 420 s or custom), then <code>M106 P1 S0</code> and clean park. <strong>Runs 100% autonomously on the printer even in Cloud-Safe mode or with PC &amp; phone OFF!</strong>
     </div>
     <div class="mini-card">
-      <strong>2) Live Dashboard Mode — „Cool Bed Now” / „Park Center for Live MQTT Cooling”</strong>
-      Clicking <strong>❄️ Cool Bed Now</strong> on the Dashboard (or enabling <code>cool_park_center</code> in the Wizard) runs <strong>closed-loop real-thermistor cooling</strong> over LAN MQTT: SpoolPilot reads the live bed thermistor every second, runs cooling fans at 100% (with optional safe XY sweep above the bed), and automatically stops fans, parks the toolhead, disables motors (<code>M18</code>), and sends a notification the exact instant the bed reaches <code>bed_cooled_temp_c</code> (e.g. 35°C).
+      <strong>2) Live LAN MQTT Mode (Settings „Keep cooling fan ON until bed cools” / Wizard <code>cool_park_center</code>)</strong>
+      Closed-loop <strong>real bed thermistor cooling</strong> over LAN MQTT (Developer Mode): monitors live bed temperature every second, automatically stops fans, parks head, disables motors (<code>M18</code>), and notifies you the exact instant the bed reaches <code>bed_cooled_temp_c</code> (e.g. 35°C).
     </div>
   </div>
+  <div class="mini-card" style="margin-top:8px">
+    <strong>3) ❄️⚡ Hybrid Dual-Mode (Enable Both Simultaneously!) &amp; Why A1/A1 mini Mentions „Silent Passive Cooldown”</strong><br/>
+    • <strong>Both ON together (<code>⚡ Enable Both (Hybrid)</code>):</strong> in <strong>Cloud-Safe or PC OFF</strong>, the printer runs the autonomous G-code overhead timer and parks cleanly (zero popups!). In <strong>Full LAN Developer Mode + PC ON</strong>, if the bed is still above your target °C after the G-code timer, LAN MQTT smoothly re-enters +10 mm above the model, sweeps to the <strong>exact real thermistor °C</strong>, parks, and alerts you!<br/>
+    • <strong>What „silent passive cooldown” on A1 / A1 mini means:</strong> A1 &amp; A1 mini have no side Aux (<code>P2</code>) or Chamber (<code>P3</code>) fan — only toolhead fan <code>P1</code>. Passive watch (natural cooling + thermistor alert) is used <strong>only</strong> when (a) a ceiling-tall model (<code>&gt;175 mm</code> A1 mini / <code>&gt;251 mm</code> A1) leaves no overhead room so parking beside the purge wiper would loudly blow <code>P1</code> into empty air, or (b) Cloud-Safe blocks MQTT <code>M106</code> writes (while baked-in G-code cooling still runs normally!).
+  </div>
+  <h3>What Works in Each Mode? (🛡️ Cloud-Safe vs 🔓 Full LAN Developer Mode vs 📴 Offline)</h3>
+  <ul>
+    <li><strong>Always Works (Cloud-Safe + Full LAN + Zero Popups):</strong> Live telemetry, temps, layers, AMS Color-Change Timeline, Gram Tracking, History, Spool Inventory, <strong>💡 Chamber/Toolhead LED (<code>ledctrl</code>)</strong>, Live Camera + AI Guard alerts, <strong>full G-code Studio (all 124 Anti-Knock profiles + 27 filaments + Hybrid Cooling)</strong>, Spool-Finisher <code>.3mf</code>, Dryer Feed, Smart Plugs, <strong>100% Android Settings parity (111/111)</strong>, Backups, Quotes &amp; Notifications.</li>
+    <li><strong>Requires 🔓 Full LAN (Developer Mode on printer):</strong> Remote Pause/Stop/Speed, axis jog, manual MQTT fan (<code>M106</code>), live MQTT bed sweep top-up to exact °C, AI Guard auto-pause, and 1-click MQTT AMS Auto-Refill (in Cloud-Safe seamlessly replaced by 1-tap Bambu Handy &amp; Spool-Finisher <code>.3mf</code>).</li>
+  </ul>
 </section>
 
 <!-- ==================== CHAPTER 15 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 15 • G-code Studio v8.4.4 Power Suite</div>
+  <div class="ch-kicker">Chapter 15 • G-code Studio v8.4.5 Power Suite</div>
   <h2>Calibration Towers, Layer X-Ray, Multi-Layer Events, RTTTL, Macros &amp; Cheat Sheet</h2>
   <ul>
     <li><strong>🧪 Calibration Tower Suite (PA K / Flow / Speed / Fan + Temp):</strong> Generates Z-stepped calibration towers with an exact Z-height ruler table on unsliced <code>.3mf</code> projects (updating <code>different_settings_to_system</code> so Bambu Studio honors it), sliced <code>.gcode.3mf</code> (updating plate <code>.md5</code> automatically!), and raw <code>.gcode</code>.</li>
@@ -408,7 +418,7 @@ def build_manual_html_en() -> str:
   <div class="ch-kicker">Chapter 16 • Tree Support Anti-Knock &amp; 53 Guides</div>
   <h2>Stopping Broken Tree Supports + 53 Interactive Guides &amp; Print Doctor</h2>
   <p>
-    Snapped or knocked-over tree supports (especially on Y-axis bedslingers like Bambu Lab A1 / A1 mini) are almost always caused by crossing infill (<em>Grid/Cubic</em>), fragile 1-wall slim branches, tiny auto brims, and fast travel without Z-Hop. SpoolPilot v8.4.4 includes a complete built-in solution:
+    Snapped or knocked-over tree supports (especially on Y-axis bedslingers like Bambu Lab A1 / A1 mini) are almost always caused by crossing infill (<em>Grid/Cubic</em>), fragile 1-wall slim branches, tiny auto brims, and fast travel without Z-Hop. SpoolPilot v8.4.5 includes a complete built-in solution:
   </p>
   <ol>
     <li><strong>Built Into ALL 124 Nozzle Profiles &amp; 27 Filaments (0% Speed Loss!):</strong> Every non-vase SpoolPilot process profile (119/119 across 0.2 / 0.4 / 0.6 / 0.8 mm nozzles) automatically ships with <code>Tree Strong</code>, <strong>2 branch wall loops</strong>, nozzle-matched branch diameter (2 / 2.8–3 / 3.5 / 4 mm), 6° flare, <strong>6–8 mm tree brim</strong>, non-crossing infill, <code>Avoid Crossing Walls</code>, 2 interface layers &amp; clean top Z-distance — at <strong>100% full print &amp; travel speed</strong>! All 27 filament profiles add full-speed <code>0.5–0.6 mm Spiral Lift Z-Hop</code> (<code>0.4 mm Slope Lift</code> on soft TPU).</li>

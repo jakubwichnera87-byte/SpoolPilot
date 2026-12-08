@@ -275,10 +275,80 @@ def test_gcode_timed_cool_detection_and_live_mqtt_mode_badges(tmp_path):
     pc_html = (repo_root / "frontend" / "index.html").read_text(encoding="utf-8")
     mob_html = (repo_root / "android" / "assets" / "www" / "index.html").read_text(encoding="utf-8")
     assert 'id="live-mqtt-mode-pill"' in pc_html
+    assert 'id="pc-mqtt-mode-matrix-details"' in pc_html
     assert 'id="pr-mqtt-mode-badge"' in mob_html
     assert 'id="cfg-mqtt-cloud-safe-badge"' in mob_html
     assert 'id="cfg-mqtt-mode-explain"' in mob_html
+    assert 'id="mob-mqtt-mode-matrix-details"' in mob_html
     assert "auth_locked_fw_suspected" in mob_html
+
+    # Hybrid Dual-Mode Bed Cooling (G-code Cloud-Safe + Live LAN MQTT together!)
+    fake_base = {
+        "setting_id": "GM001",
+        "machine_start_gcode": "; start\nG28\n",
+        "machine_end_gcode": "; end\nM140 S0\nM104 S0\nM18\n",
+        "before_layer_change_gcode": "; layer\n",
+        "time_lapse_gcode": "; tl\n",
+    }
+    orig_loader = wiz_eng.load_printer_templates
+    wiz_eng.load_printer_templates = lambda _bp: fake_base
+    try:
+        hyb_cfg = wiz_eng.WizardConfig(
+            base_printer="Bambu Lab A1 mini 0.4 nozzle",
+            wait_bed_cool=True,
+            wait_bed_cool_temp="35",
+            cool_park_center=True,
+            cool_target_temp=35,
+        )
+        built_hyb = wiz_eng.build_wizard_gcodes(hyb_cfg)
+        eg_hyb = built_hyb["machine_end_gcode"]
+        assert "Unified Post-Print Cooling" in eg_hyb
+        assert "Hybrid Dual-Mode Bed Cooling" in eg_hyb
+        assert "MQTT_COOL_SWEEP_SAFE" in eg_hyb
+        assert "ZHOVER=" in eg_hyb
+        import re as _re
+        assert not _re.search(r"^\s*M190\s+R\d+", eg_hyb, flags=_re.M)
+        hyb_prof = tmp_path / "hyb_profile.json"
+        hyb_prof.write_text(
+            json.dumps(
+                {
+                    "name": "Hybrid Cool Test",
+                    "inherits": "Bambu Lab A1 mini 0.4 nozzle",
+                    "machine_start_gcode": built_hyb["machine_start_gcode"],
+                    "machine_end_gcode": eg_hyb,
+                    "before_layer_change_gcode": built_hyb["before_layer_change_gcode"],
+                    "time_lapse_gcode": built_hyb["time_lapse_gcode"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        reloaded_hyb, _ = wiz_eng.load_wizard_config_from_profile(str(hyb_prof))
+        assert reloaded_hyb.wait_bed_cool is True
+        assert reloaded_hyb.cool_park_center is True
+        assert reloaded_hyb.cool_target_temp == 35
+    finally:
+        wiz_eng.load_printer_templates = orig_loader
+
+    # Verify gcode_analysis parses Hybrid ZHOVER + TARGET cleanly
+    p_hyb = tmp_path / "hybrid_cool.gcode.3mf"
+    buf_h = io.BytesIO()
+    with zipfile.ZipFile(buf_h, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "Metadata/plate_1.gcode",
+            "; layer_height = 0.2\n; total layer number: 5\n"
+            ";CHANGE_LAYER\n;Z_HEIGHT: 0.2\n;LAYER_HEIGHT: 0.2\nG1 X10 Y10 E1.0\n"
+            "; (Preset) Unified Post-Print Cooling (collision-guarded, Bambu-safe, NO M190 R!)\n"
+            "; (Preset) Hybrid Dual-Mode Bed Cooling (G-code Cloud-Safe + Live LAN MQTT) TARGET=35\n"
+            "; (Preset) MQTT_COOL_SWEEP_SAFE XMIN=40.0 XMAX=140.0 XMID=90.0 YMIN=40.0 YMAX=140.0 YMID=90.0 ZUP=110.0 ZHOVER=40.0 PARKX=178 PARKY=175 TARGET=35\n",
+        )
+    p_hyb.write_bytes(buf_h.getvalue())
+    meta_h = analyze_gcode_in_3mf(p_hyb)
+    assert meta_h is not None
+    assert meta_h.has_gcode_timed_cool is True
+    assert meta_h.wants_mqtt_bed_cool is True
+    assert meta_h.mqtt_bed_cool_target_c == 35.0
+    assert meta_h.mqtt_cool_sweep is not None
+    assert meta_h.mqtt_cool_sweep["zhover"] == 40.0
 
     # 100% user settings parity: every non-internal backend setting must exist in Android UI!
     import re

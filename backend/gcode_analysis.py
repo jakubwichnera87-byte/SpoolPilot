@@ -482,7 +482,7 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                             or "Wait for bed to cool" in line
                         ):
                             out.has_gcode_timed_cool = True
-                        elif "Park Center Over Bed for Live MQTT Bed Cooling" in line:
+                        elif "Park Center Over Bed for Live MQTT Bed Cooling" in line or "Hybrid Dual-Mode Bed Cooling" in line:
                             out.wants_mqtt_bed_cool = True
                             mt = re.search(r"\bTARGET=(\d+(?:\.\d+)?)", line)
                             if mt:
@@ -516,7 +516,7 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                         elif "MQTT_COOL_SWEEP_SAFE" in line and "{" not in line:
                             out.wants_mqtt_bed_cool = True
                             kv: dict[str, float] = {}
-                            for km in re.finditer(r"\b(XMIN|XMAX|XMID|YMIN|YMAX|YMID|ZUP|PARKX|PARKY|TARGET)=(-?\d+(?:\.\d+)?)", line):
+                            for km in re.finditer(r"\b(XMIN|XMAX|XMID|YMIN|YMAX|YMID|ZUP|ZHOVER|PARKX|PARKY|TARGET)=(-?\d+(?:\.\d+)?)", line):
                                 try:
                                     kv[km.group(1).lower()] = float(km.group(2))
                                 except ValueError:

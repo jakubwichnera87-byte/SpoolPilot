@@ -1,4 +1,4 @@
-# SpoolPilot v8.4.4 — Complete Documentation (English)
+# SpoolPilot v8.4.5 — Complete Documentation (English)
 
 > **Offline Printable PDF Manuals:**
 > - English PDF: [`docs/SpoolPilot_Manual_PC_Windows_EN.pdf`](SpoolPilot_Manual_PC_Windows_EN.pdf) (also served inside SpoolPilot at `/docs/manual_en.pdf`)
@@ -40,10 +40,14 @@ SpoolPilot is a **100% local, privacy-first** 3D Printer & Filament Command Cent
 - **AI Spaghetti Guard:** Local CV Sobel anomaly detection + optional Gemini Vision confirmation, auto-pause, and instant alerts.
 - **Smart Plugs (Shelly, Tasmota, TP-Link Kasa/Tapo, Tuya):** Live Wattage/kWh metering + **Safe Night Auto-Off** (waits until nozzle & bed cool safely with `math.isfinite()` protection against corrupt/NaN telemetry).
 
-## 8. G-code Studio v8.4.4 Power Suite (98 Presets • 124 Nozzle Profiles • 27 Filaments)
-- **Keep Cooling Fan On Until Bed Cools (G-code Wizard) vs Live MQTT Bed Cooling:**
-  - *G-code Wizard (`wait_bed_cool`):* Injects Cloud-Safe timed fan cooling (`M140 S0`, `M104 S0`, `M106 P1 S255`, `G4 S...`, `M106 P1 S0` — **zero `M190 R`!**) directly into `machine_end_gcode`. Runs **100% autonomously on the printer even when PC & phone are OFF**.
-  - *Live LAN MQTT (`Cool Bed Now` / `cool_park_center`):* Closed-loop thermistor monitoring via LAN MQTT until `bed_temp <= bed_cooled_temp_c`, auto-stopping fans, parking, disabling motors (`M18`), and sending an alert.
+## 8. G-code Studio v8.4.5 Power Suite (98 Presets • 124 Nozzle Profiles • 27 Filaments)
+- **❄️⚡ Hybrid Dual-Mode Bed Cooling (G-code Wizard + Live LAN MQTT Together!) & A1/A1 mini Passive Cooldown:**
+  - *G-code Wizard (`wait_bed_cool`):* Injects Cloud-Safe timed fan cooling (`M140 S0`, `M104 S0`, `M106 P1 S255`, `G4 S...`, `M106 P1 S0` — **zero `M190 R`!**) into `machine_end_gcode`. Runs **100% autonomously even in Cloud-Safe mode or when PC & phone are OFF**.
+  - *Live LAN MQTT (Settings `Keep cooling fan ON until bed cools` / Wizard `cool_park_center`):* Closed-loop real thermistor monitoring via LAN MQTT until `bed_temp <= bed_cooled_temp_c`, auto-stopping fans, parking, `M18`, and alerting you.
+  - *Hybrid Dual-Mode (Enable BOTH simultaneously in Wizard!):* In Cloud-Safe or PC OFF, the printer completes the autonomous G-code overhead timer and parks cleanly; in Full LAN Developer Mode + PC ON, if bed temp is still above target °C after the G-code timer, LAN MQTT smoothly re-enters +10 mm above the part, sweeps to the exact real thermistor °C, then parks and notifies you!
+  - *Why A1 / A1 mini uses "silent passive cooldown":* A1 / A1 mini have only a single head-mounted fan (`P1`, no side Aux/Chamber fan). Passive watch (natural cooling + thermistor alert) is used only when a ceiling-tall model (`>175 mm` A1 mini / `>251 mm` A1) leaves no overhead room so `P1` isn't blown noisily over the side wiper, or when Cloud-Safe blocks MQTT `M106` writes (baked-in G-code cooling still runs normally!).
+- **Mode Compatibility Matrix (Built Into Both PC & Android Apps) & 100% Android Settings Parity (`111 / 111`):**
+  - Clickable live MQTT Mode Badge on PC & Android Live headers (`🛡️ Cloud-Safe`, `⚠️ Auto Auth FW`, `🔓 Full LAN Developer Mode`, `✅ Auto LAN`) opens an interactive feature matrix showing what works in every mode (`ledctrl` LED, telemetry, color timeline, camera, AI Guard alerts, full G-code Studio, Hybrid Cooling, Spool-Finisher `.3mf`, Smart Plugs, Backups & all `111 / 111` settings work in Cloud-Safe; remote Pause/Stop/Speed/manual MQTT fan/AI auto-pause require Full LAN Developer Mode).
 - **Full-Speed Tree Support Anti-Knock (Built Into Every Profile, 0% Slowdown!):**
   - **All 124 Nozzle Process Profiles (119/119 non-vase across 0.2 / 0.4 / 0.6 / 0.8 mm)** ship with built-in `Tree Strong`, **2 wall loops**, nozzle-matched branch diameter (2 / 2.8–3 / 3.5 / 4 mm), 6° flare, 6–8 mm tree brim, non-crossing infill (`gyroid`/`crosshatch`), `reduce_crossing_wall=1`, 2 interface layers & clean top Z-distance — with **zero print/travel speed slowdown**!
   - **All 27 Filament Profiles** include built-in full-speed **Spiral Lift Z-Hop** (`0.5–0.6 mm`, `0.4 mm Slope Lift` on soft TPU).

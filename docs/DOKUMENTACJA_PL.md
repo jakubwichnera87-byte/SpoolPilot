@@ -1,4 +1,4 @@
-# 📖 SpoolPilot v8.4.4 — Pełna Dokumentacja Techniczna i Funkcjonalna (PL)
+# 📖 SpoolPilot v8.4.5 — Pełna Dokumentacja Techniczna i Funkcjonalna (PL)
 
 > **Pełne Instrukcje PDF (Offline — wbudowane w aplikację):**
 > - Instrukcja PDF (Polski): [`docs/SpoolPilot_Instrukcja_PC_Windows.pdf`](SpoolPilot_Instrukcja_PC_Windows.pdf) (w aplikacji: `/docs/manual_pl.pdf`)
@@ -15,7 +15,7 @@
 | :--- | :--- | :--- |
 | **Backend API** | `backend/main.py`, `backend/db.py` | FastAPI + SQLite (WAL) w `%LOCALAPPDATA%\SpoolPilotData` (wersja zainstalowana) lub `SPOOLPILOT_DATA_DIR`. |
 | **Sterowniki Drukarek (4)** | `backend/drivers/` (`bambu`, `moonraker`, `prusalink`, `octoprint`) + `backend/printer_hub.py` | 45 wbudowanych profili drukarek, telemetria LAN/Cloud, tryb Cloud-Safe, oś czasu zmian koloru AMS (`next_color_change`), automatyczne odliczanie gramów z G-code. |
-| **G-code Studio v8.4.4** | `backend/gcode_studio/` (`engine.py`, `wizard_engine.py`, `nozzle_profiles.py`, `official_bambu_specs.py`, `melodies.py`, `calibration_towers.py`, `gcode_inspector.py`, `layer_events.py`, `melody_composer.py`, `gcode_reference.py`) | **98 presetów** (w tym `🌲 Tree Support Anti-Knock — Pełna Prędkość`), **124 profili dysz** (0.2–0.8 mm — wszystkie 119 profili niewazowych z wbudowaną pełnopredkościową ochroną przeciw łamaniu podpór drzewiastych bez zwalniania!), **27 profili filamentów** (z pełnopredkościowym Spiral Lift Z-Hop), Kreator Start/End + Diff + bezpieczne chłodzenie czasowe bez `M190 R` (w 100% bezkonfliktowe z chłodzeniem LAN MQTT), Pakiet Wież Kalibracyjnych (`.3mf`/`.gcode.3mf`/`.gcode`), Layer X-Ray, Multi-Layer Events, Kompozytor RTTTL + Wyślij do Kreatora, Makra Serwisowe Offline, Porównywarka 2 Profili JSON i Ściągawka Bambu offline. |
+| **G-code Studio v8.4.5** | `backend/gcode_studio/` (`engine.py`, `wizard_engine.py`, `nozzle_profiles.py`, `official_bambu_specs.py`, `melodies.py`, `calibration_towers.py`, `gcode_inspector.py`, `layer_events.py`, `melody_composer.py`, `gcode_reference.py`) | **98 presetów** (w tym `🌲 Tree Support Anti-Knock — Pełna Prędkość`), **124 profili dysz** (0.2–0.8 mm — wszystkie 119 profili niewazowych z wbudowaną pełnopredkościową ochroną przeciw łamaniu podpór drzewiastych bez zwalniania!), **27 profili filamentów** (z pełnopredkościowym Spiral Lift Z-Hop), Kreator Start/End + Diff + bezpieczne chłodzenie czasowe bez `M190 R` (w 100% bezkonfliktowe z chłodzeniem LAN MQTT), Pakiet Wież Kalibracyjnych (`.3mf`/`.gcode.3mf`/`.gcode`), Layer X-Ray, Multi-Layer Events, Kompozytor RTTTL + Wyślij do Kreatora, Makra Serwisowe Offline, Porównywarka 2 Profili JSON i Ściągawka Bambu offline. |
 | **Poradniki i Print Doctor** | `frontend/studio_guides_extra.js`, `android/assets/www/index.html` | **53 interaktywne poradniki** (w tym #53 Łamanie Podpór Drzewiastych) + **Print Doctor (13 usterek)** na PC i Androidzie (PL/EN). |
 | **AI Spaghetti Guard & Skaner** | `backend/ai_guard.py`, `backend/label_scanner.py` | Lokalny detektor krawędzi `cv_v2` + Google Gemini Vision (opcjonalny klucz API) + Auto-Pauza + skaner etykiet szpul. |
 | **Slicer Bridge & Cloud** | `backend/bambu_studio.py`, `backend/bambu_cloud.py`, `backend/slicer_bridge.py` | Eksport profili do Bambu Studio, OrcaSlicer, PrusaSlicer i Creality Print + 4-stronna synchronizacja Zero-Double-Deduction (PC/Android ON/OFF). |
@@ -26,9 +26,22 @@
 
 ---
 
-## 2. Jak działa „Keep Cooling Fan On Until Bed Cools” vs Chłodzenie LAN MQTT
-- **W Kreatorze G-code (`wait_bed_cool`):** wstrzykuje do `machine_end_gcode` bezpieczną sekwencję czasową (`M140 S0`, `M104 S0`, `M106 P1 S255`, `G4 S...`, `M106 P1 S0` — **zero `M190 R`**!). Działa **w 100% autonomicznie na drukarce nawet przy wyłączonym PC i telefonie**.
-- **Na żywo przez LAN MQTT (`❄️ Schłodź stół teraz` / `cool_park_center`):** steruje wentylatorem w zamkniętej pętli z termistorem stołu aż `bed_temp <= bed_cooled_temp_c`, po czym zatrzymuje wentylatory, parkuje głowicę, wyłącza silniki (`M18`) i wysyła powiadomienie.
+## 2. Hybrydowe Chłodzenie Stołu (G-code + LAN MQTT), Tryby Pracy i A1/A1 mini
+- **W Kreatorze G-code (`wait_bed_cool`):** wstrzykuje do `machine_end_gcode` bezpieczną sekwencję czasową (`M140 S0`, `M104 S0`, `M106 P1 S255`, `G4 S...`, `M106 P1 S0` — **zero `M190 R`**!). Działa **w 100% autonomicznie na drukarce nawet w trybie Cloud-Safe oraz przy wyłączonym PC i telefonie**.
+- **Na żywo przez LAN MQTT (Ustawienia `Keep cooling fan ON until bed cools` / Kreator `cool_park_center`):** steruje wentylatorem w zamkniętej pętli z prawdziwym termistorem stołu aż `bed_temp <= bed_cooled_temp_c`, po czym zatrzymuje wentylatory, parkuje głowicę, wyłącza silniki (`M18`) i wysyła powiadomienie.
+- **❄️⚡ Tryb Hybrydowy (Oba włączone naraz w Kreatorze G-code!):** w `Cloud-Safe` lub przy wyłączonym PC działa autonomiczna czasówka G-code + bezpieczne parkowanie; w `Pełnym LAN (Developer Mode) + PC ON`, jeśli stół po czasówce ma jeszcze powyżej zadanej °C, LAN MQTT płynnie dogasza go omiataniem +10 mm do **dokładnej temperatury z termistora**, po czym parkuje i wysyła powiadomienie!
+- **Dlaczego na A1 / A1 mini pojawia się „ciche chłodzenie pasywne”?** A1 i A1 mini nie mają bocznego wentylatora Aux (`P2`) ani komory (`P3`) — mają tylko `P1` na głowicy. Ciche chłodzenie pasywne (naturalne stygnięcie + powiadomienie z termistora) włącza się wyłącznie wtedy, gdy: (1) model sięga sufitu (`>175 mm` A1 mini / `>251 mm` A1) i głowica parkuje nad czyścikiem z boku (włączenie `P1` poza stołem robiłoby tylko hałas bez chłodzenia płyty), albo (2) aktywny jest tryb Cloud-Safe blokujący komendę MQTT `M106` (ale chłodzenie w G-code działa wtedy normalnie nad wydrukiem!).
+
+### Tabela zgodności: Co działa w jakim trybie? (dostępna też na żywo w PC i Androidzie)
+| Funkcja | 🛡️ Cloud-Safe (Nowy FW) | 🔓 Pełny LAN (Developer Mode) | 📴 PC Wyłączony / Offline |
+| :--- | :---: | :---: | :---: |
+| Telemetria Live, Temp., Warstwy, Oś zmian koloru, Gramy | ✅ 100% | ✅ 100% | ✅ (Cloud / Cache) |
+| 💡 Światło LED komory / głowicy (`ledctrl`) | ✅ 100% (bez błędów!) | ✅ 100% | — |
+| 📷 Kamera + AI Spaghetti Guard | ✅ Alerty | ✅ Alerty + Auto-Pauza | — |
+| 🌲 G-code Studio (124 profile Anti-Knock + 27 filamentów + `.3mf`) | ✅ 100% | ✅ 100% | ✅ 100% Offline |
+| ❄️⚡ Hybrydowe Chłodzenie Stołu (G-code + LAN MQTT) | ✅ Czasówka G-code + alert | ✅ G-code + dogaszenie MQTT °C | ✅ Czasówka G-code |
+| ⏸️ Pauza / Stop / Prędkość / Ruch osi / Ręczny nawiew MQTT | 🔒 (1-tap Bambu Handy) | ✅ 100% | — |
+| 🔀 Końcówka szpuli (AMS), Smart Plug, 111/111 Ustawień Android, Kopie | ✅ 100% (Spool-Finisher 3MF) | ✅ 100% (+ 1-klik MQTT) | ✅ 100% |
 
 ---
 

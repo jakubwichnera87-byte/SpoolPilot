@@ -1,4 +1,4 @@
-# 🐙 Instrukcja Publikacji i Wydań SpoolPilot na GitHubie (v8.4.4)
+# 🐙 Instrukcja Publikacji i Wydań SpoolPilot na GitHubie (v8.4.5)
 
 Repozytorium **SpoolPilot** jest w pełni zautomatyzowane przez **GitHub Actions** oraz zabezpieczone wielowarstwową bramką bezpieczeństwa, dzięki czemu **żadne prywatne hasła, tokeny Bambu Cloud, numery seryjne, klucze podpisujące (`.keystore`) ani lokalne bazy danych (`*.db`) nigdy nie trafią na GitHuba**.
 
@@ -19,10 +19,10 @@ Wypchnięcie tagu `vX.Y.Z` na GitHuba automatycznie uruchamia workflow `.github/
 ### Jak wypuścić nowe wydanie Stable:
 ```powershell
 git add -A
-git commit -m "feat: opis zmian (v8.4.4)"
+git commit -m "feat: opis zmian (v8.4.5)"
 git push origin main
-git tag -a v8.4.4 -m "SpoolPilot v8.4.4"
-git push origin v8.4.4
+git tag -a v8.4.5 -m "SpoolPilot v8.4.5"
+git push origin v8.4.5
 ```
 
 ---

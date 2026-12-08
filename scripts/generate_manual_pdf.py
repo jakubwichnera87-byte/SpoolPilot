@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_PDF = ROOT / "docs" / "SpoolPilot_Instrukcja_PC_Windows.pdf"
-VERSION = "8.4.4"
+VERSION = "8.4.5"
 
 
 def build_manual_html() -> str:
@@ -1073,25 +1073,37 @@ def build_manual_html() -> str:
 
 <!-- ==================== ROZDZIAŁ 17 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Rozdział 17 • G-code Studio v8.4.4 Power Suite &amp; Chłodzenie</div>
-  <h2>G-code Studio v8.4.4: Wieże, X-Ray, Zdarzenia, RTTTL, Makra i Chłodzenie Stołu</h2>
+  <div class="ch-kicker">Rozdział 17 • G-code Studio v8.4.5 Power Suite &amp; Chłodzenie</div>
+  <h2>G-code Studio v8.4.5: Wieże, X-Ray, Zdarzenia, RTTTL, Makra i Chłodzenie Stołu</h2>
 
-  <h3>17.1 Jak działa „Keep Cooling Fan ON Until Bed Cools” (Ustawienia LAN MQTT) vs Chłodzenie w G-code Studio — i dlaczego się nie gryzą?</h3>
+  <h3>17.1 Jak działa „Keep Cooling Fan ON Until Bed Cools” (Ustawienia LAN MQTT), Chłodzenie w G-code Studio, Tryb Hybrydowy i Chłodzenie Pasywne na A1/A1 mini?</h3>
   <p>
-    W SpoolPilot istnieją <strong>dwa uzupełniające się, w 100% bezpieczne tryby aktywnego chłodzenia stołu po wydruku</strong> — żaden z nich nigdy nie używa niebezpiecznej komendy <code>M190 R</code> (która w firmware Bambu Lab wywołuje błąd HMS zatrzymujący drukarkę):
+    W SpoolPilot istnieją <strong>dwa uzupełniające się tryby chłodzenia stołu — i w v8.4.5 możesz włączyć OBA JEDNOCZEŚNIE (❄️⚡ Tryb Hybrydowy)</strong>! Żaden z nich nigdy nie używa niebezpiecznej komendy <code>M190 R</code> (która w firmware Bambu Lab wywołuje błąd HMS):
   </p>
   <div class="two-col">
     <div class="mini-card">
-      <strong>1) Tryb G-code (Autonomiczny / Offline — „Keep Cooling Fan On Until Bed Cools”)</strong>
-      W <em>G-code Studio → Kreator</em> zaznaczenie <strong>Chłodzenie wentylatorem po druku</strong> (<code>wait_bed_cool</code>) wstrzykuje bezpośrednio do <code>machine_end_gcode</code> profilu drukarki bezpieczną sekwencję czasową: wyłączenie grzałek (<code>M140 S0</code>, <code>M104 S0</code>), podniesienie głowicy nad model, nadmuch wentylatora chłodzenia wydruku na 100% (<code>M106 P1 S255</code>) przez dobrany czas <code>G4 S...</code> (np. 90 s szybkie chłodzenie, 165 s ≈ 45°C, 220 s ≈ 42°C, 300 s ≈ 39°C, 420 s ≈ 35°C lub własny czas w sekundach), a na końcu wyłączenie wentylatora (<code>M106 P1 S0</code>) i zaparkowanie. <strong>Działa całkowicie autonomicznie na samej drukarce — nawet gdy PC i telefon są wyłączone!</strong>
+      <strong>1) Tryb G-code (Autonomiczny / Cloud-Safe / Offline)</strong>
+      W <em>G-code Studio → Kreator</em> zaznaczenie <code>wait_bed_cool</code> wstrzykuje do <code>machine_end_gcode</code> bezpieczną sekwencję czasową: <code>M140 S0</code>, <code>M104 S0</code>, podniesienie Z +15 mm, najazd nad środek modelu (+10 mm), nadmuch <code>M106 P1 S255</code> przez dobrany czas <code>G4 S...</code> (90 s – 420 s lub własny), a na końcu <code>M106 P1 S0</code> i bezpieczne parkowanie. <strong>Działa w 100% autonomicznie nawet w Cloud-Safe i gdy PC oraz telefon są wyłączone!</strong>
     </div>
     <div class="mini-card">
-      <strong>2) Tryb Na Żywo LAN MQTT („Cool Bed Now” / „Park Center for Live MQTT Cooling”)</strong>
-      W zakładce <em>Live</em> przycisk <strong>❄️ Schłodź stół teraz</strong> (oraz opcja Kreatora <code>cool_park_center</code>) steruje chłodzeniem w <strong>zamkniętej pętli z termistorem stołu</strong> przez LAN MQTT: SpoolPilot odczytuje rzeczywistą temperaturę płyty co sekundę, utrzymuje 100% nadmuchu (z opcjonalnym bezpiecznym ruchem XY nad stołem) i samoczynnie wyłącza wentylatory, parkuje głowicę, wyłącza silniki (<code>M18</code>) oraz wysyła powiadomienie dokładnie w chwili, gdy stół osiągnie próg <code>bed_cooled_temp_c</code> (np. 35°C).
+      <strong>2) Tryb Na Żywo LAN MQTT (Ustawienia „Keep cooling fan ON until bed cools” / Kreator <code>cool_park_center</code>)</strong>
+      Działa po sieci <strong>LAN MQTT (Developer Mode)</strong> z prawdziwym termistorem stołu: SpoolPilot odczytuje realną temperaturę płyty co sekundę i gasi wentylatory, parkuje głowicę, wyłącza silniki (<code>M18</code>) oraz wysyła alert dokładnie przy progu <code>bed_cooled_temp_c</code> (np. 35°C).
     </div>
   </div>
+  <div class="mini-card" style="margin-top:8px">
+    <strong>3) ❄️⚡ Tryb Hybrydowy (Oba włączone jednocześnie w Kreatorze!) &amp; Wyjaśnienie „Cichego chłodzenia pasywnego” na A1 / A1 mini</strong><br/>
+    • <strong>Włącz oba naraz (<code>⚡ Włącz oba (Hybryda)</code>):</strong> gdy drukarka działa w <strong>Cloud-Safe lub PC jest wyłączony</strong>, wykonuje pełną czasówkę G-code nad wydrukiem i parkuje bezpiecznie (zero błędów HMS!). Gdy działa w <strong>Pełnym LAN (Developer Mode) + PC ON</strong> i po czasówce G-code stół ma jeszcze np. 41°C &gt; 35°C, SpoolPilot LAN MQTT płynnie wraca nad środek stołu (+10 mm), dogasza omiataniem do <strong>dokładnych 35°C z termistora</strong>, parkuje i powiadamia!<br/>
+    • <strong>Skąd „ciche chłodzenie pasywne” na A1 / A1 mini?</strong> A1 i A1 mini nie mają bocznego wentylatora Aux (<code>P2</code>) ani komory (<code>P3</code>) — mają tylko wentylator <code>P1</code> na samej głowicy. Dlatego przechodzą na ciche chłodzenie pasywne (naturalne stygnięcie + powiadomienie z termistora) <strong>wyłącznie</strong> w dwóch sytuacjach: (a) gdy bardzo wysoki model dotyka sufitu (<code>&gt;175 mm</code> A1 mini / <code>&gt;251 mm</code> A1) i głowica musi zaparkować nad czyścikiem z boku (włączony P1 wyłby bez sensu w pusty czyścik!), albo (b) gdy w trybie Cloud-Safe firmware blokuje komendę MQTT <code>M106</code> (ale chłodzenie zaszyte w G-code działa wtedy normalnie nad wydrukiem!).
+  </div>
 
-  <h3>17.2 Kompletny Pakiet Narzędzi G-code Studio v8.4.4 (98 Presetów • 128 Profili Dyszy • 27 Filamentów)</h3>
+  <h3>17.2 Co działa w jakim trybie? (🛡️ Cloud-Safe vs 🔓 Pełny LAN Developer Mode vs 📴 Offline)</h3>
+  <p>Na pasku Live na PC i Androidzie widnieje klikalna odznaka aktualnego trybu (<code>🛡️ Cloud-Safe</code> / <code>⚠️ Auto Nowy FW</code> / <code>🔓 Pełny LAN Developer Mode</code> / <code>✅ Auto LAN</code>) wraz z pełną tabelą funkcji w Ustawieniach:</p>
+  <ul>
+    <li><strong>Działa ZAWSZE (Cloud-Safe + LAN Dev + 100% bez błędów):</strong> Telemetria Live, temperatury, warstwy, Oś zmian koloru AMS, Licznik gramów, Historia, Magazyn, <strong>💡 Światło LED komory/głowicy (<code>ledctrl</code>)</strong>, Kamera + alerty AI Guard, <strong>całe G-code Studio (124 profile Anti-Knock + 27 filamentów + Kreator + Chłodzenie G-code)</strong>, Spool-Finisher <code>.3mf</code>, Podajnik Suszarki, Smart Plug, 111/111 ustawień na PC i Androidzie, Kopie zapasowe, Wycena i Powiadomienia.</li>
+    <li><strong>Wymaga 🔓 Pełnego LAN (Developer Mode na ekranie drukarki):</strong> zdalne Pauza/Stop/Prędkość, ręczny ruch osi, ręczny nawiew MQTT (<code>M106</code>), dogaszanie stołu MQTT do dokładnej °C, auto-pauza AI Guard oraz 1-klikowe komendy MQTT AMS Auto-Refill (w Cloud-Safe zastępowane przez 1-tap Bambu Handy oraz Spool-Finisher <code>.3mf</code>).</li>
+  </ul>
+
+  <h3>17.3 Kompletny Pakiet Narzędzi G-code Studio v8.4.5 (98 Presetów • 124 Profile Dyszy • 27 Filamentów)</h3>
   <ul>
     <li><strong>Pakiet Wież Kalibracyjnych (PA K / Flow / Prędkość / Wentylator + Temp):</strong> generuje gotowe wieże kalibracyjne z tabelą linijki Z (mm → wartość komendy) bezpośrednio dla projektów <code>.3mf</code>, pociętych <code>.gcode.3mf</code> oraz surowych <code>.gcode</code> (<code>M900 K</code>, <code>M221 S</code>, <code>M220 S</code>, <code>M106 P1</code>, <code>M104 S</code>).</li>
     <li><strong>Inspektor Warstw X-Ray &amp; Audyt 10 Reguł Bezpieczeństwa:</strong> analizuje pocięty plik warstwa po warstwie, rysuje 4 wykresy SVG (temperatura dyszy, stołu, wentylator %, prędkość %), wypisuje listę pauz/zmian narzędzi i weryfikuje 10 reguł sprzętowych (brak <code>M190 R</code>, parzystość bloków <code>M622</code>/<code>M623</code> i <code>M620</code>/<code>M621</code>, włączenie siatki stołu, brak nierozwiniętych zmiennych slicera, granice pola roboczego, zimna ekstruzja, ekstremalna retrakcja, limity temperatur i prędkości).</li>
@@ -1119,7 +1131,7 @@ def build_manual_html() -> str:
 
   <h3>18.2 Profile „🌲 Tree Support Anti-Knock” i Poradnik Naprawy Łamania Podpór Drzewiastych</h3>
   <p>
-    Łamanie i przewracanie podpór drzewiastych (szczególnie na drukarkach z ruchomym stołem Y, jak Bambu Lab A1 / A1 mini) w 95% przypadków wynika z kombinacji: kolizyjnego wypełnienia (<em>Grid/Cubic</em>), 1 cienkiej ścianki podpory, braku szerokiego kołnierza Brim oraz zbyt szybkich ruchów jałowych bez Z-Hop. SpoolPilot v8.4.4 rozwiązuje ten problem na trzech poziomach:
+    Łamanie i przewracanie podpór drzewiastych (szczególnie na drukarkach z ruchomym stołem Y, jak Bambu Lab A1 / A1 mini) w 95% przypadków wynika z kombinacji: kolizyjnego wypełnienia (<em>Grid/Cubic</em>), 1 cienkiej ścianki podpory, braku szerokiego kołnierza Brim oraz zbyt szybkich ruchów jałowych bez Z-Hop. SpoolPilot v8.4.5 rozwiązuje ten problem na trzech poziomach:
   </p>
   <ul>
     <li><strong>Pełnopredkościowa ochrona „🌲 Anti-Knock” wbudowana we WSZYSTKIE 124 profile dysz (0% zwalniania!) + 27 profili filamentów:</strong> Zamiast tworzyć osobne wolne profile, absolutnie każdy z 119 niewazowych profili procesowych (dysze 0.2 / 0.4 / 0.6 / 0.8 mm) ma teraz fabrycznie wbudowany pakiet <strong>Tree Strong</strong>, <strong>2 ścianki gałęzi</strong> (<code>tree_support_wall_count=2</code>), średnicę gałęzi dopasowaną do dyszy (2 / 2.8–3 / 3.5 / 4 mm), kąt rozszerzania 6°, szeroki <strong>Tree Brim 6–8 mm</strong>, bezkolizyjne wypełnienie (<strong>Gyroid / Cross Hatch</strong>), omijanie ścian (<code>reduce_crossing_wall=1</code>) oraz czyste odrywanie (2 warstwy interfejsu + <code>Top Z-dist</code>) — przy zachowaniu <strong>100% pełnej prędkości i przyspieszeń</strong>! Dodatkowo wszystkie 27 profili filamentów mają wbudowany <code>Spiral Lift Z-Hop 0.5–0.6 mm</code> (lub <code>Slope Lift 0.4 mm</code> dla miękkiego TPU).</li>
@@ -1145,7 +1157,7 @@ def build_manual_html() -> str:
     </tbody>
   </table>
 
-  <h3>19.2 Komplet Ustawień Warsztatowych v8.4.4 (Windows PC + Android)</h3>
+  <h3>19.2 Komplet Ustawień Warsztatowych v8.4.5 (Windows PC + Android)</h3>
   <ul>
     <li><strong>Motywy i Gęstość Interfejsu:</strong> <em>Ciemny Grafit (Dark Slate)</em>, <em>OLED Czysta Czerń (Pure Black)</em> oraz wysokokontrastowy <em>Jasny Warsztat (Workshop Light)</em> + tryb gęstości <em>Komfortowy / Kompaktowy</em> i przełącznik jednostek <strong>°C / °F</strong> działający na żywo na temperaturach dyszy, stołu, komory, AMS i chłodzenia PEI.</li>
     <li><strong>Inteligentne Alerty i Automatyka:</strong> alert wysokiej wilgotności AMS (<code>notify_ams_humidity</code> + próg <code>ams_humidity_alert_pct</code> z 6h cooldownem i 5% histerezy, z pominięciem otwartego AMS Lite), przypomnienie o myciu płyty PEI co N wydruków (<code>pei_wash_interval_prints</code>), przypomnienia konserwacyjne z wyprzedzeniem godzinowym (<code>maintenance_warn_before_hours</code> + dzienne powiadomienie), auto-archiwizacja pustych szpul (<code>auto_archive_empty_g</code>), zapisane domyślne stawki Kalkulatora Wycen i nowej szpuli (tara/średnica).</li>

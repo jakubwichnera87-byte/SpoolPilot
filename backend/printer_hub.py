@@ -1425,6 +1425,29 @@ class PrinterHub:
         waypoints = self._build_sweep_waypoints(sweep)
         idx = 0
         try:
+            # Hybrid Dual-Mode: if G-code timed cooling already parked the head off-bed, safely lift to ZUP FIRST,
+            # move to (XMID, YMID), then descend to ZHOVER (+10 mm above model) before gentle XY sweeping!
+            zhover_val = sweep.get("zhover")
+            zup_val = sweep.get("zup")
+            if zhover_val is not None and zup_val is not None:
+                xmid_val = float(sweep.get("xmid", waypoints[0][0]))
+                ymid_val = float(sweep.get("ymid", waypoints[0][1]))
+                safe_zup = max(float(zup_val), float(zhover_val) + 5.0)
+                self._publish_command(
+                    {
+                        "print": {
+                            "sequence_id": self._next_seq(),
+                            "command": "gcode_line",
+                            "param": (
+                                f"G90\n"
+                                f"G1 Z{safe_zup:.1f} F1200\n"
+                                f"G1 X{xmid_val:.1f} Y{ymid_val:.1f} F4500\n"
+                                f"G1 Z{float(zhover_val):.1f} F1200\n"
+                            ),
+                        }
+                    }
+                )
+                await asyncio.sleep(2.5)
             while self._active_cool_fan_on and self._bed_cooldown_armed:
                 gstate = str(self.state.get("gcode_state") or "").upper()
                 if gstate in ("RUNNING", "PREPARE", "PAUSE", "SLICING", "OFFLINE"):

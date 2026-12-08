@@ -1762,6 +1762,7 @@
           <label class="mob-gs-field-lbl">⏱️ ${esc(tr("Własny czas nadmuchu w sek. (0 = wg trybu powyżej)", "Custom Fan Duration in sec (0 = use mode above)"))}</label>
           <input id="mob-wiz-cool-sec" type="number" class="inp" min="0" max="1800" step="15" ${cfg.wait_bed_cool ? "" : "disabled"} value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="mobGsWizSet('wait_bed_cool_sec', Number(this.value || 0))" placeholder="${esc(tr("0 = wg trybu", "0 = use mode"))}" />
         </div>
+        <button type="button" class="btn ${cfg.wait_bed_cool && cfg.cool_park_center ? "btn-p" : "btn-c"} btn-sm" style="width:100%;margin-bottom:9px" onclick="mobGsWizEnableHybridCool()">${esc(cfg.wait_bed_cool && cfg.cool_park_center ? tr(`✅ Hybrydowe Chłodzenie ON (do ${Number(cfg.cool_target_temp || 35)}°C — Cloud + LAN)`, `✅ Hybrid Cooling ON (to ${Number(cfg.cool_target_temp || 35)}°C — Cloud + LAN)`) : tr("❄️⚡ Włącz Hybrydowe Chłodzenie (G-code + LAN MQTT naraz)", "❄️⚡ Enable Hybrid Cooling (G-code + LAN MQTT together)"))}</button>
 
         <div class="row" style="gap:6px;flex-wrap:wrap">
           <button type="button" class="btn btn-sm" style="flex:1" onclick="mobGsWizPreviewBtn()">👁️ ${esc(tr("Podgląd", "Preview"))}</button>
@@ -1834,16 +1835,33 @@
       mobGsRefreshWizard();
     }
   };
+  window.mobGsWizEnableHybridCool = function () {
+    if (!ms.wizCfg) ms.wizCfg = loadMobWizDraft(ms.catalog?.wizard_default || {});
+    ms.wizCfg.wait_bed_cool = true;
+    ms.wizCfg.cool_park_center = true;
+    ms.wizCfg.post_fan_cool_90s = false;
+    ms.wizCfg.end_showcase_pose = false;
+    ms.wizCfg.present_print = false;
+    ms.wizCfg.end_bed_mode = "off";
+    const t = Math.max(20, Math.min(65, Number(ms.wizCfg.cool_target_temp || 35)));
+    ms.wizCfg.cool_target_temp = t;
+    ms.wizCfg.wait_bed_cool_temp = String(t <= 37 ? "35" : t <= 40 ? "39" : t <= 43 ? "42" : "45");
+    saveMobWizDraft();
+    if (!ms.online) {
+      ms.wizPreview = buildMobOfflineWizPreview(ms.wizCfg);
+      renderMobGcodeStudio();
+    } else {
+      renderMobGcodeStudio();
+      mobGsRefreshWizard();
+    }
+  };
   window.mobGsWizSet = function (k, v, refresh) {
     if (!ms.wizCfg) ms.wizCfg = loadMobWizDraft(ms.catalog?.wizard_default || {});
     ms.wizCfg[k] = v;
     if (k === "cool_park_center" && v) {
-      ms.wizCfg.wait_bed_cool = false;
       ms.wizCfg.post_fan_cool_90s = false;
       ms.wizCfg.end_showcase_pose = false;
       ms.wizCfg.present_print = false;
-    } else if (k === "wait_bed_cool" && v) {
-      ms.wizCfg.cool_park_center = false;
     } else if ((k === "present_print" || k === "end_showcase_pose") && v) {
       ms.wizCfg.cool_park_center = false;
     }

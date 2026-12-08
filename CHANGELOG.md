@@ -4,6 +4,18 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.4.5] - 2026-12-08
+
+### Added
+- **❄️⚡ Hybrid Dual-Mode Bed Cooling (G-code Cloud-Safe + Live LAN MQTT Together!):**
+  - You can now enable **BOTH** autonomous G-code timed fan cooling (`wait_bed_cool`) AND Live LAN MQTT exact-thermistor cooling (`cool_park_center`) simultaneously in G-code Studio Wizard (PC & Android, plus a 1-click **⚡ Enable Both (Hybrid)** button):
+    - In **Cloud-Safe or PC OFF**, the printer runs the autonomous overhead G-code timer and parks cleanly (zero stranded head, zero HMS errors).
+    - In **Full LAN Developer Mode + PC ON**, if the bed is still above your target °C after the G-code timer, LAN MQTT safely lifts to `ZUP`, re-centers to `+10 mm` (`ZHOVER`), sweeps until the exact real bed thermistor hits your target °C, then parks and runs `M18`.
+- **📋 Interactive Mode Compatibility Matrix Inside Both PC & Android Apps:**
+  - Added collapsible mode matrices (`#pc-mqtt-mode-matrix-details` on PC, `#mob-mqtt-mode-matrix-details` on Android) directly inside MQTT Control Mode settings showing clearly what works in **`🛡️ Cloud-Safe`**, **`🔓 Full LAN (Developer Mode)`**, and **`📴 PC Off / Offline`**, plus a clear explanation of A1 / A1 mini silent passive cooldown (used only on ceiling-tall models `>175/251 mm` or Cloud-Safe MQTT write blocks).
+- **Updated Complete Bilingual Manuals (PL + EN PDF & Markdown):**
+  - Documented Hybrid Dual-Mode Bed Cooling, Mode Compatibility Matrix, A1/A1 mini passive cooldown explanation, and 100% Android Settings parity (`111 / 111`) in both bundled PDFs and Markdown docs.
+
 ## [8.4.4] - 2026-12-08
 
 ### Added & Fixed

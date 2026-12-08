@@ -4,6 +4,18 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.4.5] - 2026-12-08
+
+### Dodano
+- **❄️⚡ Hybrydowe Chłodzenie Stołu (Oba tryby naraz: G-code Cloud-Safe + LAN MQTT!):**
+  - W Kreatorze G-code Studio (PC i Android) można teraz włączyć **jednocześnie** autonomiczne chłodzenie czasowe w G-code (`wait_bed_cool`) oraz chłodzenie na żywo po LAN MQTT do dokładnej °C (`cool_park_center`) + przycisk 1-klik **⚡ Włącz oba (Hybryda)**:
+    - W trybie **Cloud-Safe lub przy wyłączonym PC** drukarka wykonuje pełną czasówkę G-code nad wydrukiem i bezpiecznie parkuje (zero błędów HMS!).
+    - W trybie **Pełny LAN (Developer Mode) + PC ON**, jeśli stół ma jeszcze powyżej zadanej °C po czasówce, LAN MQTT bezpiecznie podnosi Z (`ZUP`), wraca na `+10 mm` nad wydruk (`ZHOVER`), dogasza omiataniem do dokładnej temperatury z termistora, parkuje i wyłącza silniki (`M18`).
+- **📋 Interaktywna Tabela „Co działa w jakim trybie?” w PC i Androidzie:**
+  - Dodano rozwijaną tabelę zgodności (`#pc-mqtt-mode-matrix-details` na PC, `#mob-mqtt-mode-matrix-details` na Androidzie) bezpośrednio w ustawieniach trybu MQTT — natychmiast widać, co działa w **`🛡️ Cloud-Safe`**, **`🔓 Pełnym LAN (Developer Mode)`** oraz **`📴 Offline`**, w tym jasne wyjaśnienie cichego chłodzenia pasywnego na A1 / A1 mini (wyłącznie przy modelach do sufitu `>175/251 mm` lub blokadzie MQTT Cloud-Safe).
+- **Zaktualizowana Pełna Dokumentacja PL + EN (PDF i Markdown):**
+  - Zaktualizowano obie wbudowane instrukcje PDF oraz dokumentacje Markdown o Tryb Hybrydowy chłodzenia, Tabelę Trybów, wyjaśnienie A1/A1 mini oraz 100% parytet ustawień na Androidzie (`111 / 111`).
+
 ## [8.4.4] - 2026-12-08
 
 ### Dodano i naprawiono

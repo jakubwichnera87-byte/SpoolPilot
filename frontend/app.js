@@ -5240,6 +5240,47 @@ function renderMqttAuthLockBanner(pr) {
         : "Current Bambu MQTT control mode (click to change in Settings)";
     }
   }
+  const matSum = document.getElementById("lbl-pc-mqtt-matrix-sum");
+  const matBody = document.getElementById("pc-mqtt-mode-matrix-body");
+  if (matSum) {
+    matSum.textContent = pl
+      ? "📋 Co działa w jakim trybie? (🛡️ Cloud-Safe vs 🔓 Pełny LAN Developer Mode vs 📴 Offline)"
+      : "📋 What works in each mode? (🛡️ Cloud-Safe vs 🔓 Full LAN Developer Mode vs 📴 Offline)";
+  }
+  if (matBody) {
+    const rows = pl
+      ? [
+          ["Telemetria Live, Temp., Warstwy, Oś zmian koloru, Licznik gramów", "✅ 100%", "✅ 100%", "✅ (Cloud / Cache)"],
+          ["💡 Światło LED komory / głowicy (ledctrl)", "✅ 100% (bez błędów!)", "✅ 100%", "—"],
+          ["📷 Kamera na żywo + AI Spaghetti Guard (alerty)", "✅ 100% (alerty)", "✅ 100% (+ auto-pauza)", "—"],
+          ["🌲 G-code Studio (124 profile Anti-Knock, 27 filamentów, .3mf, Melodie)", "✅ 100%", "✅ 100%", "✅ 100% (Offline)"],
+          ["❄️⚡ Hybrydowe Chłodzenie Stołu (G-code + LAN MQTT razem!)", "✅ Czasówka G-code + alert termistora", "✅ G-code + dogaszenie MQTT do dokładnej °C", "✅ Autonomiczna czasówka G-code"],
+          ["❄️ Chłodzenie pasywne na A1/A1 mini", "Gdy Cloud-Safe lub model >175/251 mm (brak miejsca nad wydrukiem na P1)", "Tylko gdy model dotyka sufitu (>175/251 mm — P1 nie wyje nad czyścikiem!)", "Chłodzenie w G-code działa zawsze"],
+          ["⏸️ Pauza / Stop / Prędkość / Ruch osi / Ręczny nawiew MQTT", "🔒 Zablokowane (1-klik Bambu Handy)", "✅ 100%", "—"],
+          ["🔀 Kontynuacja końcówki szpuli (AMS Swap)", "✅ Spool-Finisher .3mf + Podajnik Suszarki", "✅ 1-klik MQTT + Spool-Finisher .3mf", "✅ Spool-Finisher .3mf"],
+          ["🔌 Gniazdko Smart Plug, Kopie zapasowe, Powiadomienia, Wycena", "✅ 100%", "✅ 100%", "✅ 100%"],
+        ]
+      : [
+          ["Live Telemetry, Temps, Layers, Color-Change Timeline, Gram Tracking", "✅ 100%", "✅ 100%", "✅ (Cloud / Cache)"],
+          ["💡 Chamber / Toolhead LED Light (ledctrl)", "✅ 100% (popup-free!)", "✅ 100%", "—"],
+          ["📷 Live Camera + AI Spaghetti Guard", "✅ 100% (alerts)", "✅ 100% (+ auto-pause)", "—"],
+          ["🌲 G-code Studio (124 Anti-Knock profiles, 27 filaments, .3mf, Melodies)", "✅ 100%", "✅ 100%", "✅ 100% (Offline)"],
+          ["❄️⚡ Hybrid Dual-Mode Bed Cooling (G-code + LAN MQTT together!)", "✅ G-code timer + thermistor alert", "✅ G-code + MQTT top-up to exact °C", "✅ Autonomous G-code timer"],
+          ["❄️ Silent passive cooldown on A1/A1 mini", "When Cloud-Safe or tall model >175/251 mm (no overhead clearance for P1)", "Only on ceiling-tall models (>175/251 mm — avoids screaming P1 over wiper!)", "G-code cooling always runs"],
+          ["⏸️ Pause / Stop / Speed / Axis Jog / Manual MQTT Fan", "🔒 Blocked (use 1-tap Bambu Handy)", "✅ 100%", "—"],
+          ["🔀 Low-Spool Continuation (AMS Swap)", "✅ Spool-Finisher .3mf + Dryer Feed", "✅ 1-click MQTT + Spool-Finisher .3mf", "✅ Spool-Finisher .3mf"],
+          ["🔌 Smart Plug, Backups, Notifications, Quote Calculator", "✅ 100%", "✅ 100%", "✅ 100%"],
+        ];
+    matBody.innerHTML = `<table class="data-table" style="font-size:0.78rem;width:100%">
+      <thead><tr>
+        <th>${esc(pl ? "Funkcja" : "Feature")}</th>
+        <th>🛡️ ${esc(pl ? "Cloud-Safe (Nowy FW)" : "Cloud-Safe (Auth FW)")}</th>
+        <th>🔓 ${esc(pl ? "Pełny LAN (Dev Mode)" : "Full LAN (Dev Mode)")}</th>
+        <th>📴 ${esc(pl ? "PC Wyłączony / Offline" : "PC Off / Offline")}</th>
+      </tr></thead>
+      <tbody>${rows.map(([f, a, b, c]) => `<tr><td><strong>${esc(f)}</strong></td><td>${esc(a)}</td><td>${esc(b)}</td><td>${esc(c)}</td></tr>`).join("")}</tbody>
+    </table>`;
+  }
   if (!banner) return;
   if (!isBambu || !restricted) {
     banner.classList.add("hidden");
@@ -15978,7 +16019,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.4.4";
+    const curVer = info?.current_version || "8.4.5";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);
