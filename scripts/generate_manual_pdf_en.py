@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the exhaustive English PC & Windows PDF Manual for SpoolPilot.
+"""Generate the complete, exhaustive English PDF Manual for SpoolPilot.
 
 Output: docs/SpoolPilot_Manual_PC_Windows_EN.pdf
-Covers ALL 19 chapters — every single SpoolPilot PC, Android, Multi-Vendor,
-AMS, G-code Studio, AI Guard, Smart Plug, Pricing, and Sync feature in detail.
+100% 1:1 parity with the Polish manual (scripts/generate_manual_pdf.py) and
+100% verified against the live codebase (PC Windows + Android + Stream Deck).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-from generate_manual_pdf import VERSION, _render_html_to_pdf  # noqa: E402
+from generate_manual_pdf import MANUAL_CSS, VERSION, _render_html_to_pdf  # noqa: E402
 
 OUT_PDF_EN = ROOT / "docs" / "SpoolPilot_Manual_PC_Windows_EN.pdf"
 
@@ -23,461 +23,493 @@ def build_manual_html_en() -> str:
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>SpoolPilot v{VERSION} — Complete PC, Windows &amp; Android User Manual (EN)</title>
-<style>
-  @page {{ size: A4; margin: 15mm 13mm 15mm 13mm; }}
-  * {{ box-sizing: border-box; }}
-  body {{
-    font-family: "Segoe UI", "DejaVu Sans", "Liberation Sans", Arial, sans-serif;
-    color: #0f172a;
-    background: #ffffff;
-    font-size: 9.1pt;
-    line-height: 1.44;
-    margin: 0;
-    padding: 0;
-  }}
-  .cover {{
-    min-height: 262mm;
-    background: linear-gradient(150deg, #07121c 0%, #0f1f2e 55%, #072619 100%);
-    color: #f8fafc;
-    padding: 18mm 14mm 14mm 14mm;
-    border-radius: 12px;
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    page-break-after: always;
-  }}
-  .cover-badge {{
-    display: inline-block;
-    padding: 6px 14px;
-    border-radius: 999px;
-    background: rgba(0, 174, 66, 0.22);
-    border: 1px solid rgba(0, 174, 66, 0.6);
-    color: #4ade80;
-    font-weight: 700;
-    font-size: 9pt;
-    margin-bottom: 12px;
-  }}
-  .cover h1 {{ font-size: 30pt; line-height: 1.12; margin: 0 0 10px 0; color: #ffffff; }}
-  .cover h1 span {{ color: #00d25b; }}
-  .cover-sub {{ font-size: 11.2pt; color: #cbd5e1; line-height: 1.48; margin-bottom: 16px; }}
-  .cover-stats {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; margin: 14px 0 18px 0; }}
-  .cover-stat {{
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 10px;
-    padding: 10px 9px;
-  }}
-  .cover-stat strong {{ display: block; font-size: 15pt; color: #4ade80; line-height: 1.15; }}
-  .cover-stat span {{ font-size: 7.8pt; color: #cbd5e1; }}
-  .cover-highlights {{
-    background: rgba(0, 0, 0, 0.28);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-left: 4px solid #00d25b;
-    border-radius: 10px;
-    padding: 13px 15px;
-    font-size: 8.8pt;
-    color: #e2e8f0;
-  }}
-  .cover-highlights li {{ margin: 4px 0; }}
-  .cover-foot {{
-    display: flex;
-    justify-content: space-between;
-    font-size: 8.2pt;
-    color: #94a3b8;
-    border-top: 1px solid rgba(255, 255, 255, 0.14);
-    padding-top: 10px;
-  }}
-  .chapter {{ page-break-before: always; }}
-  .chapter.first {{ page-break-before: auto; }}
-  .ch-kicker {{
-    font-size: 7.8pt;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.9px;
-    color: #008f36;
-    margin-bottom: 3px;
-  }}
-  h2 {{
-    font-size: 16pt;
-    color: #0f172a;
-    margin: 0 0 9px 0;
-    padding-bottom: 5px;
-    border-bottom: 2px solid #00ae42;
-  }}
-  h3 {{ font-size: 11.2pt; color: #0f172a; margin: 12px 0 5px 0; }}
-  p {{ margin: 0 0 7px 0; }}
-  ul, ol {{ margin: 4px 0 8px 0; padding-left: 18px; }}
-  li {{ margin: 3px 0; }}
-  code {{
-    font-family: Consolas, "DejaVu Sans Mono", monospace;
-    background: #f1f5f9;
-    border: 1px solid #cbd5e1;
-    border-radius: 4px;
-    padding: 0 4px;
-    font-size: 8.2pt;
-    color: #0f172a;
-  }}
-  table {{ width: 100%; border-collapse: collapse; margin: 7px 0 11px 0; font-size: 8.3pt; }}
-  th {{
-    background: #0f172a;
-    color: #ffffff;
-    text-align: left;
-    padding: 6px 8px;
-    font-weight: 700;
-  }}
-  td {{ border: 1px solid #cbd5e1; padding: 5px 8px; vertical-align: top; }}
-  tr:nth-child(even) td {{ background: #f8fafc; }}
-  .two-col {{ display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 7px 0 10px 0; }}
-  .mini-card {{
-    border: 1px solid #cbd5e1;
-    background: #f8fafc;
-    border-radius: 8px;
-    padding: 8px 10px;
-    font-size: 8.4pt;
-  }}
-  .mini-card strong {{ display: block; color: #0f172a; margin-bottom: 3px; font-size: 9pt; }}
-  .callout {{
-    border-radius: 8px;
-    padding: 9px 11px;
-    margin: 8px 0 10px 0;
-    font-size: 8.5pt;
-    border: 1px solid #cbd5e1;
-    border-left-width: 4px;
-  }}
-  .callout.green {{ background: #f0fdf4; border-color: #86efac; border-left-color: #16a34a; }}
-  .callout.blue {{ background: #eff6ff; border-color: #93c5fd; border-left-color: #2563eb; }}
-  .callout.orange {{ background: #fff7ed; border-color: #fdba74; border-left-color: #ea580c; }}
-  .callout-title {{ font-weight: 700; margin-bottom: 3px; color: #0f172a; }}
-</style>
+<title>SpoolPilot v{VERSION} — Complete User Manual (PC Windows, Android, Stream Deck)</title>
+<style>{MANUAL_CSS}</style>
 </head>
 <body>
 
-<!-- ==================== COVER PAGE ==================== -->
+<!-- ==================== COVER ==================== -->
 <section class="cover">
   <div>
-    <div class="cover-badge">OFFICIAL COMPLETE USER MANUAL • VERSION v{VERSION} (ENGLISH)</div>
-    <h1>Spool<span>Pilot</span> v{VERSION}</h1>
+    <div class="cover-badge">STABLE RELEASE v{VERSION} • WINDOWS PC + ANDROID (versionCode 187) + STREAM DECK</div>
+    <h1><span>SpoolPilot</span> v{VERSION}<br>Complete User Manual</h1>
     <div class="cover-sub">
-      Universal Multi-Vendor 3D Printer &amp; Filament Command Center for Windows PC, Android &amp; Elgato Stream Deck.<br/>
-      Every single feature, setting, G-code tool, safety guard, calibration workflow, and offline/online topology — documented in full with zero omissions.
+      Universal 3D Printing Command Center, Filament Inventory, AMS Suite, AI Spaghetti Guard, and G-code Studio.
+      100% code-verified documentation — covering every single feature, tab, connection topology, and all 121 settings.
     </div>
+
     <div class="cover-stats">
-      <div class="cover-stat"><strong>4 Vendors</strong><span>Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint</span></div>
-      <div class="cover-stat"><strong>124 Profiles</strong><span>Nozzle 0.2/0.4/0.6/0.8 mm • Full-Speed Anti-Knock</span></div>
-      <div class="cover-stat"><strong>98 Presets</strong><span>G-code Studio, X-Ray, Towers, Events, RTTTL &amp; Macros</span></div>
-      <div class="cover-stat"><strong>53 Guides</strong><span>Interactive Slicer Guides + 13-Defect Print Doctor</span></div>
+      <div class="cover-stat"><strong>45</strong><span>Printer presets (Bambu, Klipper, Prusa, OctoPrint)</span></div>
+      <div class="cover-stat"><strong>124 + 27</strong><span>Nozzle profiles (0.2–0.8 mm) + filament profiles</span></div>
+      <div class="cover-stat"><strong>98 + 53</strong><span>G-code Studio presets + 3D guides</span></div>
+      <div class="cover-stat"><strong>121 / 121</strong><span>Settings (100% parity PC Windows ↔ Android)</span></div>
     </div>
+
     <div class="cover-highlights">
-      <strong>What is inside this complete v{VERSION} manual:</strong>
+      <h3>What Sets SpoolPilot v{VERSION} Apart?</h3>
       <ul>
-        <li><strong>Chapters 1–5:</strong> Installation, Multi-Vendor Fleet Setup, Live Telemetry, Live Color-Change Timeline, AMS / Virtual RFID / Dryer Feed Bypass &amp; Smart 0 g Auto-Refill.</li>
-        <li><strong>Chapters 6–10:</strong> Spool Inventory, Kitchen Scale Calibration, QR/NFC, AI Label Scanner, Drying &amp; AMS Humidity Alerts, Burn-Rate &amp; Shopping List, Print History &amp; Zero-Double-Deduction Sync.</li>
-        <li><strong>Chapters 11–14:</strong> AI Spaghetti Guard (CV + Gemini), Wi-Fi Smart Plugs (Shelly/Tasmota/Tapo/Tuya) &amp; Night Auto-Off, 3D Model Library, .3mf Pre-Flight Check, Quote Calculator, Orders, Queue, Maintenance &amp; RPG.</li>
-        <li><strong>Chapters 15–19:</strong> Full G-code Studio v8.4.7 Power Suite, exact explanation of <em>Keep Cooling Fan On Until Bed Cools</em> vs Live MQTT Cooling, Tree Support Anti-Knock Profiles &amp; Fix Guide, All 4 PC/Android ON/OFF Topologies, Themes (Dark/OLED/Light), °C/°F &amp; Auto-Updater.</li>
+        <li><strong>Precision Filament Accounting Engine v2 (Zero Double-Counting):</strong> dynamic pre-layer-1 startup extrusion parsed from G-code + <code>M983</code> / <code>stg_cur==8</code> Flow Cal detection, idle manual Load/Purge deduction (<code>stg_cur==24</code>) strictly outside prints, spool-vs-slicer density correction (e.g., PLA Matte 1.32 vs 1.24), per-material EMA self-calibration (0–6%), dedicated AMS color-change counter (0.10 g/swap), and individual spool tare calibration from weighing a new full 1000 g spool.</li>
+        <li><strong>Spool-Finisher <code>.gcode.3mf</code> Auto-Import (PC + Android + FTPS):</strong> automatic discovery of sliced files from the printer FTPS, 3D Library, Downloads, and Slicer cache, pause-free mid-print color-swap injection for Bambu RFID + AMS Lite spools, <code>.md5</code> recalculation, and automatic 3D Library registration.</li>
+        <li><strong>Hybrid PEI Bed Cooling (Zero <code>M190 R</code> Errors):</strong> simultaneous G-code timed cooling (works in Cloud-Safe and with PC turned OFF) + live LAN MQTT finish-cooling down to the exact thermistor °C target.</li>
+        <li><strong>Full G-code Studio (PC + Android Offline):</strong> 124 nozzle profiles with full-speed <em>Tree Support Anti-Knock</em> (0% speed slowdown), 27 filament profiles with Spiral/Slope Lift Z-Hop, Calibration Towers, X-Ray Inspector (10 safety rules), Event Planner, M1006/RTTTL Melody Composer, Service Macros, and JSON Profile Comparator.</li>
+        <li><strong>Modern Calm Interface (Clean Mode vs Expert Mode):</strong> minimalist 1-glance LIVE dashboard, 1-row AI Guard, tabbed AMS tools, smart auto-expanding Settings search, plus 4 Android home widgets + 6 Elgato Stream Deck SDK v2 keys.</li>
       </ul>
     </div>
   </div>
-  <div class="cover-foot">
-    <span>Open-Source • 100% Local Privacy • github.com/jakubwichnera87-byte/SpoolPilot</span>
-    <span>English Edition • v{VERSION}</span>
+
+  <div class="cover-footer">
+    <span>SpoolPilot v{VERSION} • Local SQLite database: <code>%LOCALAPPDATA%\SpoolPilotData\bambuspool.db</code></span>
+    <span>English Manual (100% parity with PL) • github.com/jakubwichnera87-byte/SpoolPilot</span>
+  </div>
+</section>
+
+<!-- ==================== TABLE OF CONTENTS ==================== -->
+<section class="toc-page">
+  <div class="ch-kicker">Table of Contents • SpoolPilot v{VERSION}</div>
+  <h2>Chapter Guide (16 Chapters • PC + Android + Stream Deck)</h2>
+  <p>This manual documents the complete architecture and every single tool across the Windows desktop app (<code>SpoolPilot_Setup_v{VERSION}.exe</code>), Android Companion app (<code>SpoolPilot-v{VERSION}.apk</code>), and Elgato Stream Deck plugin (<code>SpoolPilot-StreamDeck-v{VERSION}.streamDeckPlugin</code>).</p>
+  <div class="toc-grid">
+    <div class="toc-item"><strong>1. Installation, Architecture &amp; First Launch</strong><span>Windows installer, Android APK, local SQLite database, port 8090, 45 printer presets.</span></div>
+    <div class="toc-item"><strong>2. QR Pairing, Networking &amp; 4 Topologies</strong><span>LAN Wi-Fi, Tailscale VPN, 4G/5G Cloud, Offline, PC/Android ON/OFF matrix, and Cloud Catch-Up.</span></div>
+    <div class="toc-item"><strong>3. Bambu MQTT Modes: Cloud-Safe vs Full LAN</strong><span>Authorization Control (HMS 0500_0500_0001_0007), compatibility matrix, A1 / A1 mini + AMS Lite.</span></div>
+    <div class="toc-item"><strong>4. LIVE Screen, Clean/Expert Mode &amp; Widgets</strong><span>Telemetry, °C/°F, 3-state risk margin, Color Timeline, Camera, AI Guard, 4 Android widgets.</span></div>
+    <div class="toc-item"><strong>5. Spool Inventory, Archive, Shopping &amp; Drying</strong><span>Adding, editing, Archive vs 0 g Finish, dryer timers, NFC, QR, EAN, and Gemini AI scanner.</span></div>
+    <div class="toc-item"><strong>6. Precision Filament Accounting v2 &amp; Weighing</strong><span>Dynamic G-code overhead + M983, stg_cur=24, density, per-material EMA, AMS swaps, 1000 g tare.</span></div>
+    <div class="toc-item"><strong>7. Complete AMS Suite &amp; Running Spools to 0 g</strong><span>Spool-Finisher .3mf Auto-Import, Smart 0 g Auto-Refill, Dryer Feed Bypass, Virtual RFID, Pause Swap.</span></div>
+    <div class="toc-item"><strong>8. Hybrid PEI Bed Cooling (Zero M190 R)</strong><span>G-code timer vs Live LAN MQTT, Hybrid Mode, and quiet passive cooling on A1 / A1 mini.</span></div>
+    <div class="toc-item"><strong>9. G-code Studio: 98 Presets, 124 Nozzles, 27 Filaments</strong><span>Full-speed Tree Support Anti-Knock (0% slowdown), Spiral/Slope Lift Z-Hop, 0.2–0.8 mm nozzles.</span></div>
+    <div class="toc-item"><strong>10. G-code Studio Power Tools (PC + Android Offline)</strong><span>Wizard + Diff, Calibration Towers, X-Ray (10 rules), Event Planner, M1006/RTTTL, Macros, Cheat Sheet.</span></div>
+    <div class="toc-item"><strong>11. 53 3D Guides, Print Doctor, Library &amp; Slicers</strong><span>13 Print Doctor defects, 3D Library, Downloads Watcher, .3mf Pre-Flight, Slicer Bridge.</span></div>
+    <div class="toc-item"><strong>12. 3D Search, Queue, Quoting, ROI, Service &amp; RPG</strong><span>6 3D engines, customer orders, price calculator, stats, PEI wash counter, maintenance, RPG.</span></div>
+    <div class="toc-item"><strong>13. Smart Plugs, Notifications &amp; Multi-Vendor Fleet</strong><span>Shelly/Tasmota/Tapo/Kasa/Tuya/HA, Night Auto-Off, Toast/ntfy/Discord, Klipper/Prusa/OctoPrint.</span></div>
+    <div class="toc-item"><strong>14. Elgato Stream Deck SDK v2 Plugin</strong><span>1-click installation and all 6 live keys including double-tap Safe Pause and AI Guard.</span></div>
+    <div class="toc-item"><strong>15. Complete Reference of All 121 Settings &amp; Backups</strong><span>All 121 synced PC ↔ Android settings, Dark/OLED/Light themes, SHA-256 .zip backups, Stable vs Alpha.</span></div>
+    <div class="toc-item"><strong>16. FAQ, Troubleshooting &amp; Shortcuts</strong><span>RFID on A1 mini + AMS Lite, HMS 0500_0500_0001_0007, snapped tree supports, networking, shortcuts.</span></div>
+  </div>
+  <div class="callout green" style="margin-top:14px">
+    <div class="callout-title">Always Available Offline in Both Languages</div>
+    Both complete PDF manuals are bundled directly inside the Windows installer and served locally without internet at:
+    <code>/docs/manual.pdf?lang=en</code> (or <code>/docs/manual_en.pdf</code>) and <code>/docs/manual.pdf?lang=pl</code> (or <code>/docs/manual_pl.pdf</code>), as well as via the <strong>📘 PDF Manual</strong> button in the left sidebar of the PC app.
   </div>
 </section>
 
 <!-- ==================== CHAPTER 1 ==================== -->
-<section class="chapter first">
-  <div class="ch-kicker">Chapter 1 • Getting Started &amp; Architecture</div>
-  <h2>Installation, Startup Modes, Local Storage &amp; Privacy</h2>
-  <p>
-    <strong>SpoolPilot</strong> is a local-first 3D printing command center built for makers and print farms. On Windows it runs as a native desktop window (with minimize-to-tray background daemon mode) serving its web UI at <code>http://127.0.0.1:8090</code> (and LAN IP for your phone/tablet). All spool records, print history, credentials, camera frames, and G-code files stay <strong>100% local</strong> on your computer with zero external telemetry.
-  </p>
-  <div class="two-col">
-    <div class="mini-card">
-      <strong>Windows Installer (SpoolPilot_Setup_v{VERSION}.exe)</strong>
-      Per-user Inno Setup installer (no admin needed), optional Desktop icon &amp; Start-in-Tray autostart. Data is safely preserved across upgrades in <code>%LOCALAPPDATA%\SpoolPilotData\bambuspool.db</code>.
-    </div>
-    <div class="mini-card">
-      <strong>Built-In 1-Click GitHub Auto-Updater</strong>
-      Checks GitHub Releases for newer Stable builds, downloads the installer with byte-size &amp; redirect verification, and launches silent upgrade cleanly while preserving 100% of your database.
-    </div>
-  </div>
-  <div class="callout blue">
-    <div class="callout-title">🛡️ Cloud-Safe Mode (Zero Printer HMS Errors!)</div>
-    SpoolPilot automatically respects Bambu Lab firmware authorization policies: when Bambu Cloud/Firmware restricts LAN MQTT writes, SpoolPilot stays in read-only monitoring mode, never injects risky commands like <code>M190 R</code>, and keeps all telemetry, FTPS <code>.3mf</code> inspection, and spool accounting working seamlessly.
-  </div>
+<section class="chapter first-inline">
+  <div class="ch-kicker">Chapter 1 • Architecture &amp; Setup</div>
+  <h2>Installation, Local-First Architecture &amp; First Launch</h2>
+  <p>SpoolPilot uses a <strong>Local-First</strong> architecture: its backend server (FastAPI + Python + SQLite) runs locally on your Windows PC on port <code>8090</code>, while the native desktop window (<code>desktop_app.py</code>), Android Companion app, and Stream Deck plugin communicate directly with it or with your printer over LAN — with zero subscription cloud servers.</p>
+
+  <h3>1.1 Release v{VERSION} Installer Packages</h3>
+  <table>
+    <thead><tr><th style="width:28%">Package</th><th style="width:20%">Platform</th><th style="width:52%">Description &amp; Installation</th></tr></thead>
+    <tbody>
+      <tr><td><code>SpoolPilot_Setup_v{VERSION}.exe</code></td><td>Windows 10 / 11 (x64)</td><td>Complete Inno Setup installer with bundled backend, web UI, both PDF manuals (EN+PL), and Windows system tray integration. Upgrading overwrites only program binaries — <strong>never touches your database</strong>.</td></tr>
+      <tr><td><code>SpoolPilot-v{VERSION}.apk</code></td><td>Android 8.0+ (<code>versionCode 187</code>)</td><td>Signed with a permanent release keystore (updates install cleanly in place without data loss). Includes foreground service, lock-screen status bar, 4 widgets, and full offline G-code Studio.</td></tr>
+      <tr><td><code>SpoolPilot-StreamDeck-v{VERSION}.streamDeckPlugin</code></td><td>Elgato Stream Deck (Win/macOS)</td><td>SDK v2 plugin — double-click to install; provides 6 live keys talking directly to the PC server over LAN.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>1.2 Data Directory &amp; SQLite Database Safety</h3>
+  <ul>
+    <li><strong>Database &amp; user files:</strong> stored by default at <code>%LOCALAPPDATA%\SpoolPilotData\bambuspool.db</code> (can be overridden via the <code>SPOOLPILOT_DATA_DIR</code> environment variable for 100% isolated testing or portable setups).</li>
+    <li><strong>Data subdirectories:</strong> <code>library/</code> (3D Library &amp; Downloads Watcher imports), <code>gcode_cache/</code> and <code>temp/</code> (FTPS <code>.gcode.3mf</code> cache), <code>downloads/</code> (generated Spool-Finisher files), <code>thumbnails/</code>, <code>photos/</code> (post-print photos &amp; AI Guard snapshots), and <code>backups/</code> (SHA-256 verified <code>.zip</code> archives).</li>
+    <li><strong>First Launch &amp; Fleet Wizard (45 presets):</strong> opening SpoolPilot on a fresh database launches the printer setup wizard (<em>Settings → Printers &amp; Cloud → + Add Printer</em>). Choose from <strong>45 ready-made presets</strong> covering the entire Bambu Lab lineup (A1 mini, A1, P1P, P1S, X1C, X1E, dual-nozzle H2D), Klipper/Moonraker (Voron, Creality K1/K1C/K2, Elegoo, QIDI, Sovol), PrusaLink (MK4/MK4S, Core One, XL, Mini+), and OctoPrint.</li>
+    <li><strong>Windows Autostart &amp; System Tray:</strong> under <em>Settings → Workshop</em>, enable <code>start_with_windows</code> (boots minimized to tray) and <code>close_to_tray</code> (clicking "X" minimizes to tray so background print monitoring never stops).</li>
+  </ul>
 </section>
 
 <!-- ==================== CHAPTER 2 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 2 • Multi-Vendor Fleet</div>
-  <h2>Adding Printers: Bambu Lab, Klipper/Moonraker, PrusaLink &amp; OctoPrint</h2>
-  <p>
-    Manage a single printer or an entire mixed-brand fleet from the top header switcher or <em>Settings → Printers / Fleet</em>. Use <strong>🔍 Auto-Discover LAN Printers</strong> to scan your local subnet automatically (SSRF-hardened), or configure each printer manually:
-  </p>
+  <div class="ch-kicker">Chapter 2 • Networking, Pairing &amp; Topologies</div>
+  <h2>QR Pairing PC ↔ Android, Network Modes &amp; All 4 Power Topologies</h2>
+
+  <h3>2.1 One-Second QR Pairing (PC ↔ Android)</h3>
+  <ol>
+    <li>On PC, click <strong>Tools ▾ → 📱 Pair Phone</strong> in the top bar (or <em>Settings → Slicers &amp; Phone</em>). SpoolPilot generates a QR code containing your PC LAN URL (<code>http://192.168.x.x:8090</code>), optional Tailscale VPN address, and a secure pairing token (<code>pc_pair_token</code>) protecting sensitive endpoints (SQLite backups, API keys, settings writes).</li>
+    <li>On Android, open <strong>☰ More → 📷 Pair PC QR</strong> (or the QR scanner icon) and point your camera at the PC screen (gallery photo import and manual IP/URL entry are also supported).</li>
+    <li>Your phone immediately downloads the full sync bundle (<code>GET /api/mobile/bundle</code>): printer fleet, spools, AMS slots, print history, customer orders, print queue, maintenance tasks, and all 121 settings.</li>
+  </ol>
+
+  <h3>2.2 Four Android Network Modes</h3>
   <table>
-    <thead><tr><th>Vendor / Driver</th><th>Protocol &amp; Credentials</th><th>Capabilities</th></tr></thead>
+    <thead><tr><th style="width:22%">Network Mode</th><th style="width:30%">When Active</th><th style="width:48%">Available Capabilities</th></tr></thead>
     <tbody>
-      <tr><td><strong>Bambu Lab</strong> (A1 mini, A1, P1P/P1S, X1C/X1E, H2D)</td><td>LAN TLS MQTT (8883) + FTPS (990) + Access Code + Serial + optional Bambu Cloud Token</td><td>Full telemetry, live camera, AMS/AMS Lite/AMS 2 Pro/HT, Virtual RFID, Dryer Bypass, Live Bed Cooling, Color-Change Timeline, Cloud Catch-Up.</td></tr>
-      <tr><td><strong>Klipper / Moonraker</strong> (Voron, Creality K1/K2, Sovol, Elegoo)</td><td>Moonraker HTTP API (port 7125) + optional API Key</td><td>Live temps, progress, layer counts, Pause/Resume/Stop, webcam snapshot, auto spool deduction &amp; history.</td></tr>
-      <tr><td><strong>PrusaLink</strong> (MK4/MK4S, XL, CORE One, MINI+)</td><td>PrusaLink HTTP Digest Auth or <code>X-Api-Key</code></td><td>Live temps, job progress, Pause/Resume/Stop, camera snapshot, automatic job tracking.</td></tr>
-      <tr><td><strong>OctoPrint</strong> (Any Marlin/RepRap printer)</td><td>OctoPrint REST API (port 5000) + Application API Key</td><td>Live status (with strict <code>FAILED</code> vs <code>OFFLINE</code> accuracy), temps, Pause/Resume/Stop, webcam snapshot.</td></tr>
+      <tr><td><strong>Wi-Fi LAN (PC)</strong></td><td>Phone &amp; PC on the same home Wi-Fi network</td><td>Fastest 2-way sync with PC server, live camera, AI Guard, Spool-Finisher Auto-Import, SQLite backups, and printer control.</td></tr>
+      <tr><td><strong>Tailscale VPN</strong></td><td>Away from home (LTE/5G/remote Wi-Fi) with Tailscale active on PC &amp; phone</td><td>Full remote access to your PC server at <code>100.x.y.z:8090</code> (identical features to home LAN).</td></tr>
+      <tr><td><strong>4G/5G Bambu Cloud</strong></td><td>Away from home without VPN, or while PC is powered OFF</td><td>Direct live telemetry and history sync via Bambu Cloud API + local spool inventory, drying timers, quoting, and notifications.</td></tr>
+      <tr><td><strong>Standalone / Offline</strong></td><td>No internet or intentionally working without a PC</td><td>Direct LAN MQTT (phone ↔ printer directly on local Wi-Fi), full <strong>Offline G-code Studio</strong> (124 nozzle profiles, 27 filaments, M1006), quote calculator, spool inventory, and weighing.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>2.3 All 4 Power Topologies (PC ON/OFF × Android ON/OFF) &amp; Cloud Catch-Up</h3>
+  <table>
+    <thead><tr><th style="width:24%">Power Topology</th><th style="width:42%">Behavior During a Print</th><th style="width:34%">Data Integrity &amp; Zero Duplicates</th></tr></thead>
+    <tbody>
+      <tr><td><strong>PC ON + Android ON</strong></td><td>PC collects LAN MQTT, pulls <code>.gcode.3mf</code> via FTPS, calculates grams with Engine v2, snaps post-print photo, and runs AI Guard. Android stays live-synced with PC.</td><td>Atomic single filament deduction (<code>grams_deducted</code> guard); full 2-way sync.</td></tr>
+      <tr><td><strong>PC OFF + Android ON</strong></td><td>Android operates autonomously via Direct LAN MQTT or Bambu Cloud, updating all 4 widgets, lock-screen bar, drying timers, and local offline queue.</td><td>When PC powers back on, offline edits merge idempotently (<code>client_uuid</code> / <code>task_id</code>) — zero double-deduction.</td></tr>
+      <tr><td><strong>PC ON + Android OFF</strong></td><td>PC in Windows tray settles the finished print, archives empty spools, cuts Smart Plug (Night Auto-Off), pushes <code>ntfy.sh</code> / Discord alerts, and creates backups.</td><td>Next time Android opens, it pulls the clean, up-to-date state from <code>/api/mobile/bundle</code>.</td></tr>
+      <tr><td><strong>PC OFF + Android OFF</strong></td><td>Printer runs autonomously from SD card / Bambu Studio / Bambu Handy (and timed G-code bed cooling runs inside the printer itself!).</td><td>When PC or Android starts up later, <strong>Cloud Catch-Up</strong> detects missed jobs by <code>task_id</code>, logs them to history, deducts filament once, and adds runtime hours!</td></tr>
     </tbody>
   </table>
 </section>
 
 <!-- ==================== CHAPTER 3 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 3 • Live Dashboard &amp; Color-Change Timeline</div>
-  <h2>Live Telemetry, Real-Time Filament Deduction &amp; Color-Change Timeline</h2>
+  <div class="ch-kicker">Chapter 3 • Firmware Safety &amp; MQTT Control Modes</div>
+  <h2>Bambu MQTT Modes: Cloud-Safe vs Full LAN Developer Mode</h2>
+  <p>Recent Bambu Lab firmware introduced <strong>Bambu Authorization Control</strong> — when a printer stays connected to Bambu Cloud (without <em>LAN Only + Developer Mode</em>), it rejects third-party MQTT write packets and pops up <code>HMS 0500_0500_0001_0007</code> on the screen. SpoolPilot handles this seamlessly by auto-detecting restricted firmware and exposing 3 explicit modes on the clickable MQTT pill in the LIVE header (PC and Android):</p>
   <ul>
-    <li><strong>Live KPI Cards:</strong> Available Filament (kg &amp; active spool count), Total Filament Used, Total Cost (Filament + Electricity), and Verified Printer Runtime Hours (motogodziny).</li>
-    <li><strong>Live Status Strip:</strong> Printer model badge, online/LAN/Cloud status, Nozzle 1 &amp; 2 (H2D dual-extruder aware!), Heatbed &amp; Chamber temperatures (live <code>°C</code> or <code>°F</code>), Part/Aux/Chamber fan %, Wi-Fi RSSI, progress bar, layer counter, remaining time &amp; finish clock, plus Pause/Resume/Stop, Print Speed (50% Silent / 100% Normal / 124% Sport / 166% Ludicrous), and Chamber Light controls.</li>
-    <li><strong>Active Spool &amp; Live Gram Pill:</strong> Displays the exact physical spool currently printing, grams before print → live remaining now → projected remaining after print, and triggers a high-visibility warning if the spool is short for the job.</li>
-    <li><strong>Live AMS Color-Change Timeline (<code>next_color_change</code>):</strong> Automatically parses the sliced <code>.3mf</code> (<code>M73 R</code> marks + toolchange commands <code>T0–T15</code>), resolves project filaments through your active <code>ams_mapping</code> to physical trays (<code>A1–D4</code>), collapses consecutive swaps mapped to the same physical tray, and displays:
-      <ul>
-        <li>Color-segmented progress bar showing completed vs upcoming color segments across the whole print.</li>
-        <li>Exact clock time &amp; countdown to the next swap (e.g. <em>Next change: 14:22 (in 18 min) → Slot A3 • layer 48 • left 6/12</em>) dynamically scaled by live printer pace (Silent / Sport / Ludicrous).</li>
-        <li>Expandable schedule list of upcoming swaps (windowed cleanly so even 400–1000-swap prints never truncate upcoming changes) on BOTH PC and Android (with offline cache).</li>
-      </ul>
-    </li>
-    <li><strong>Live Camera Feed:</strong> On-demand or live MJPEG/LAN camera viewer right inside the Dashboard (with bounded timeouts so unresponsive streams never freeze the UI).</li>
+    <li><span class="pill info">Auto (Recommended)</span> — automatically detects Authorization Control firmware and responds to the very first <code>HMS 0500_0500_0001_0007</code> signal by switching cleanly to Cloud-Safe. When LAN Developer Mode is active, full MQTT write control is used automatically.</li>
+    <li><span class="pill warn">🛡️ Cloud-Safe (LED + Read)</span> — mutes all blocked MQTT write packets (zero annoying screen popups!). <strong>Chamber/toolhead LED (<code>ledctrl</code>)</strong>, full live telemetry, camera, FTPS, gram accounting, Spool-Finisher 3MF, software Dryer Feed Bypass, and Smart Plugs all continue working 100% error-free!</li>
+    <li><span class="pill">🔓 Full LAN (Developer Mode)</span> — full two-way MQTT control (Pause, Resume, Stop, speed 50–166%, live bed cooling fan, Virtual RFID writes, 1-click MQTT Auto-Refill, AI Guard auto-pause). Requires enabling <em>LAN Only Mode → Developer Mode</em> on the printer touchscreen.</li>
   </ul>
+
+  <h3>3.1 Complete Matrix: What Works in Which Mode? (Also Built Into the App!)</h3>
+  <table class="small-table">
+    <thead><tr><th style="width:31%">SpoolPilot Feature</th><th style="width:23%">🛡️ Cloud-Safe (Cloud / New FW)</th><th style="width:24%">🔓 Full LAN (Developer Mode)</th><th style="width:22%">📴 PC Off / Offline</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Live Telemetry, Temps, Layers, ETA, Color Timeline, Engine v2 Accounting</strong></td><td>✅ 100% (LAN MQTT read + FTPS)</td><td>✅ 100% (LAN MQTT + FTPS)</td><td>✅ Android Direct LAN / Cloud Catch-Up</td></tr>
+      <tr><td><strong>💡 Chamber / Toolhead LED (<code>ledctrl</code>)</strong></td><td>✅ 100% (zero screen errors!)</td><td>✅ 100%</td><td>✅ Android Direct LAN</td></tr>
+      <tr><td><strong>📷 Live Camera + AI Spaghetti Guard</strong></td><td>✅ 100% (scanning + push/Toast alerts)</td><td>✅ 100% (+ automatic print pause)</td><td>— (requires PC server or Bambu Handy)</td></tr>
+      <tr><td><strong>🌲 G-code Studio (98 presets, 124 nozzle profiles, 27 filaments, Towers, X-Ray, Melodies)</strong></td><td>✅ 100%</td><td>✅ 100%</td><td>✅ 100% (including Android Offline!)</td></tr>
+      <tr><td><strong>❄️ Hybrid PEI Bed Cooling (G-code + LAN MQTT)</strong></td><td>✅ Autonomous G-code timer + thermistor alert</td><td>✅ G-code timer + live MQTT finish to exact °C</td><td>✅ Autonomous G-code timer inside printer</td></tr>
+      <tr><td><strong>🥇 Spool-Finisher <code>.gcode.3mf</code> (Auto-Import + FTPS)</strong></td><td>✅ 100% (send via Bambu Connect / Studio)</td><td>✅ 100%</td><td>✅ 100% (local file)</td></tr>
+      <tr><td><strong>🔥 Dryer Feed Bypass (External Dryer)</strong></td><td>✅ 100% (software accounting, zero popups)</td><td>✅ 100% (+ Virtual RFID profile write)</td><td>✅ Local Android state sync</td></tr>
+      <tr><td><strong>⏸️ Pause / Stop / Speed / Manual Fan / Virtual RFID / 1-Click MQTT Auto-Refill</strong></td><td>🔒 Blocked by FW (use 1-click Bambu Handy or Spool-Finisher .3mf)</td><td>✅ 100%</td><td>—</td></tr>
+      <tr><td><strong>🔌 Smart Plugs, Backups, Notifications, Quoting, Stats, Maintenance</strong></td><td>✅ 100%</td><td>✅ 100%</td><td>✅ 100%</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout blue">
+    <div class="callout-title">Key Advice for Bambu Lab A1 / A1 mini + AMS Lite Owners</div>
+    If you keep Bambu Handy cloud access on the latest firmware, pick <strong>Auto</strong> or <strong>Cloud-Safe</strong> — you keep 100% of Bambu Handy, full telemetry, FTPS <code>.gcode.3mf</code> fetching, precision gram accounting, LED control, <strong>Spool-Finisher .3mf</strong> (finish RFID spools on AMS Lite!), and autonomous G-code bed cooling, without a single HMS popup on your printer screen.
+  </div>
 </section>
 
 <!-- ==================== CHAPTER 4 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 4 • AMS, Virtual RFID &amp; Dryer Bypass</div>
-  <h2>AMS / AMS Lite / AMS 2 Pro / HT, Virtual RFID, Dryer Feed Bypass &amp; Smart Auto-Refill</h2>
+  <div class="ch-kicker">Chapter 4 • LIVE Dashboard &amp; Modern UI</div>
+  <h2>LIVE Screen, Clean vs Expert Mode, AI Spaghetti Guard &amp; 4 Android Widgets</h2>
+
+  <h3>4.1 Modern 1-Glance LIVE Layout (PC Windows &amp; Android)</h3>
   <ul>
-    <li><strong>Visual Slot Tiles (A1–D4 + External Spool):</strong> Shows loaded spool color, brand, material, remaining grams, RFID badge, and AMS unit temperature &amp; humidity (% + hygrometer bar).</li>
-    <li><strong>📡 1-Click Virtual RFID + K-Factor Push:</strong> Assign any 3rd-party spool (Sunlu, eSUN, Rosa3D, Prusament, etc.) to an AMS slot and push its exact material type, nozzle temp range, color hex, and calibrated Pressure Advance K-Factor straight to the printer! Includes AMS Lite temporary RFID unlock/restore watch when needed.</li>
-    <li><strong>🔌 Dryer Feed Bypass (Print Straight from Filament Dryer):</strong> Click the plug icon on any AMS slot to mark it as fed directly from an external dryer box — SpoolPilot tracks exact gram deductions and syncs Dryer Bypass status to Android automatically.</li>
-    <li><strong>🔀 AMS Color Swap, Smart 0 g Auto-Refill &amp; Spool-Finisher 3MF:</strong>
-      <ul>
-        <li><strong>Smart 0 g Auto-Refill:</strong> Pairs two matching spools (<code>filam_bak</code>) so when spool #1 empties to 0 g, the AMS continues seamlessly onto spool #2 without pausing — and SpoolPilot deducts exact grams from spool #1 then spool #2!</li>
-        <li><strong>Spool-Finisher 3MF:</strong> Helps burn down partial 30–150 g remnant spools cleanly by computing multi-spool swaps and safe transition margins before you slice.</li>
-      </ul>
-    </li>
-    <li><strong>AMS High Humidity Alerts:</strong> Monitors enclosed AMS / AMS 2 Pro / AMS HT units (automatically excluding open-air AMS Lite) and fires a push alert whenever humidity crosses <code>ams_humidity_alert_pct</code> (with 6-hour per-AMS cooldown and 5% hysteresis to prevent alert spam).</li>
+    <li><strong>Streamlined Printer Header:</strong> active printer name + <strong>1 primary status pill</strong> (<code>Printing %</code> / <code>Cooling PEI</code> / <code>Ready</code> / <code>Offline</code>) + <strong>1 clickable MQTT mode pill</strong> (jumps straight to mode switcher &amp; compatibility matrix). Model, build volume, driver, IP address, firmware version, and Wi-Fi signal sit cleanly in a single understated subtitle line below.</li>
+    <li><strong>Calm IDLE View:</strong> whenever the printer is idle (<code>IDLE</code> / <code>OFFLINE</code> at <code>0%</code>), the redundant <code>0%</code> progress bar and <code>0/0</code> layer counter collapse automatically for visual clarity. The moment a print starts, progress, layers, ETA, fan speeds, and active spool risk unfold smoothly.</li>
+    <li><strong>Max 3 Everyday Actions + <code>⋯ More Actions</code>:</strong> directly below temperatures (Nozzle, Secondary Nozzle on H2D, PEI Bed, Chamber with live <code>°C / °F</code> toggle) sit only core daily buttons (PC: <em>Bed Cooling</em>, <em>Camera</em>, <em>⋯ More</em>; Android: <em>Bambu Handy</em>, <em>Bed Cooling</em>, <em>⋯ More Actions</em>). Infrequent actions (LED, AMS Color Swap, Bed Alert, Night Auto-Off, Lock-Screen Bar) live neatly inside the expandable menu.</li>
+    <li><strong>Active Spool &amp; 3-State Runout Risk Margin:</strong> during printing, SpoolPilot forecasts real consumption using Engine v2 and computes a dynamic <em>drift margin</em> (<code>clamp(grams_since_weigh × 2.5%, 5 g, 30 g)</code>), displaying: <span class="pill">Safe (Green)</span>, <span class="pill warn">Risk (Amber — reserve below margin)</span>, or <strong>Insufficient Filament (Red)</strong>.</li>
+    <li><strong>AMS Color-Change Timeline &amp; G-code Job Details:</strong> displays exact minutes and clock time until the next filament swap plus complete slicer metadata (layer height, walls, infill, Flow Ratio, PA K, temps, and objects skipped via <em>Skip Object</em>).</li>
+  </ul>
+
+  <h3>4.2 Clean Mode (Everyday) vs Expert Mode (Synced PC ↔ Android)</h3>
+  <p>The <code>ui_experience_mode</code> setting (<code>clean</code> / <code>expert</code>) sits at the top of Settings and as a 1-click pill in the bottom-left PC sidebar (<code>✨ Mode: Clean</code>) and inside Android's <em>☰ More</em> drawer. <strong>Clean Mode</strong> (default) hides non-everyday modules (RPG/Gamification, 6-engine 3D search, feature map) while preserving 100% of your core workshop. Switching to <strong>Expert Mode</strong> instantly restores every single power module with zero data loss.</p>
+
+  <h3>4.3 AI Spaghetti Guard (Compact 1-Row Status)</h3>
+  <p>On the PC dashboard, <strong>AI Spaghetti Guard</strong> collapses by default to a single clean status row (status badge, ON/OFF toggle, <em>Scan Frame</em> button). Clicking the header or receiving a warning/alert automatically expands the live frame preview, <em>Sobel Chaos / Blob</em> metrics (local CV v2 + optional Google Gemini Vision API), Auto-Pause safeguard (≥85%, Full LAN), and inspection log.</p>
+
+  <h3>4.4 Lock-Screen Bar &amp; 4 Native Android Home-Screen Widgets</h3>
+  <ul>
+    <li><strong>Background Service (<code>SpoolPilotForegroundService</code>):</strong> persistent silent notification displaying live %, layer, ETA, and temperatures — keeps updating even when the app is closed (including prints started from PC or Bambu Studio).</li>
+    <li><strong>4 Native Android Widgets:</strong> <code>MiniPrinterWidget</code> (compact 2×1), <code>SlimStatusWidget</code> (sleek 4×1 progress bar), <code>PrinterAppWidget</code> (full 4×2 card with temps, layers, and ETA), and <code>SpoolRackWidget</code> (4-slot AMS view with colors and remaining grams).</li>
   </ul>
 </section>
 
 <!-- ==================== CHAPTER 5 ==================== -->
 <section class="chapter">
   <div class="ch-kicker">Chapter 5 • Spool Inventory &amp; Drying</div>
-  <h2>Spool Inventory, Kitchen Scale, QR/NFC, AI Label Scanner, Drying &amp; Spoolman</h2>
+  <h2>Spool Inventory, Archive, Shopping List, Drying &amp; NFC / QR / EAN / AI Scanners</h2>
+
+  <h3>5.1 Managing Spools, Refills &amp; "Physically Empty (0 g)" vs "Archive"</h3>
   <ul>
-    <li><strong>Complete Spool CRUD &amp; Defaults:</strong> Track Brand, Material, Variant (Basic/Matte/Silk/HF/CF/TPU), Color Name &amp; Hex, Net Weight, Empty Spool Tare (<code>default_spool_tare_g</code>), Filament Diameter (<code>default_filament_diameter_mm</code>), Cost, Purchase Store/Notes, Location, and Active/Archived status.</li>
-    <li><strong>⚖️ Kitchen Scale Calibration:</strong> Place any spool on a kitchen scale, enter total gross weight, and SpoolPilot subtracts empty spool tare to calculate exact remaining grams (and remembers your tare per brand!).</li>
-    <li><strong>📷 AI Spool Label Scanner (Gemini Vision — PC &amp; Android 4G/5G):</strong> Snap or upload a photo of any filament box/spool sticker; Gemini Vision automatically extracts brand, material, color, weight, diameter, and nozzle/bed temp ranges into the New Spool form!</li>
-    <li><strong>🏷️ Printable QR / NFC Spool Labels:</strong> Generate printable label sheets with QR codes (<code>spoolpilot://spool/&lt;id&gt;</code>) and NFC tags so scanning a spool with your phone jumps directly to weigh, dry, or load it into an AMS slot.</li>
-    <li><strong>💧 Active Filament Drying Tracker:</strong> Start timed drying sessions per spool with target temperature &amp; duration, live countdown banner, early-stop reconciliation (syncs cleanly between PC &amp; Android offline), and moisture-age reminders for hygroscopic filaments (PETG/TPU/PA/PVA).</li>
-    <li><strong>📦 Auto-Archive Empty Spools &amp; 1-Click Spoolman Import:</strong> Automatically archives depleted spools once remaining weight drops to <code>≤ auto_archive_empty_g</code> (clearing active drying flags cleanly), and imports your existing Spoolman server inventory in 1 click (SSRF-protected).</li>
+    <li><strong>Adding &amp; Editing a Spool:</strong> brand (built-in color catalog with automatic HEX matching), material, subtype (Basic, Matte, Silk, HF, CF, Marble…), label net weight (1000 g / 500 g / 250 g), individual empty spool tare (<code>core_weight</code>), material density <code>density_g_cm3</code> (auto-filled from material/subtype), price/kg, diameter (1.75 / 2.85 mm), calibration profile (Flow Ratio, PA K, nozzle &amp; bed temps), EAN barcode, notes, and the <strong>♻️ Refill</strong> flag (tracks reusable empty cores).</li>
+    <li><strong>Critical Distinction When Finishing a Spool:</strong>
+      <ul>
+        <li><strong>🏁 Physically Empty (0 g → Archive + Calibrate)</strong> (<code>POST /api/spools/{id}/finish</code>) — use <em>only</em> when the spool actually ran all the way down to the bare core! Records exact 0 g, triggers global &amp; per-material EMA calibration, unlinks AMS/queue slots, writes a cloud tombstone (so Bambu Cloud never resurrects an empty spool!), and provides instant <em>Undo</em> (<code>undo-finish</code>).</li>
+        <li><strong>📦 Archive (No Calibration)</strong> — use when storing away, selling, or discarding a partially used spool. Moves it cleanly to Archive without touching calibration factors.</li>
+      </ul>
+    </li>
+    <li><strong>Shopping List &amp; Burn-Rate Forecast:</strong> SpoolPilot calculates your average consumption rate (g/week) and suggests an "Order By" date factoring in delivery lead time (<code>reorder_lead_days</code>). Add low spools (or Refills) to your Shopping List with store links in 1 click.</li>
+  </ul>
+
+  <h3>5.2 Filament Drying, Timers &amp; AMS Hygrometer</h3>
+  <ul>
+    <li>Each material family has its own drying interval (<code>dry_days_pa_tpu</code> = 3 days, <code>dry_days_petg_abs</code> = 7 days, <code>dry_days_pla</code> = 30 days — or overridden per spool).</li>
+    <li>Starting a dryer timer (e.g., 4h / 55°C) runs a synced countdown on PC and Android, alerts on completion, and logs full drying history. Includes a 1-click <strong>Snooze 3 Days</strong> button.</li>
+    <li>On enclosed AMS units (AMS / AMS 2 Pro / AMS HT), exceeding <code>ams_humidity_alert_pct</code> fires a humidity alert (with 6-hour cooldown and 5% hysteresis; open AMS Lite units are intelligently skipped).</li>
+  </ul>
+
+  <h3>5.3 Scanners: QR, NFC, EAN/UPC Barcodes &amp; AI Label Scanner (Gemini Vision)</h3>
+  <ul>
+    <li><strong>Printable QR/NFC Labels (<code>/spools/labels</code>):</strong> generate print-ready QR stickers for spools; on Android, write NTAG213/215 NFC tags with a single tap — later tapping a spool immediately opens its card or assigns it to an AMS slot.</li>
+    <li><strong>EAN/UPC Barcodes + AI Label Scanner:</strong> scan box barcodes or snap a photo of any spool label (Google Gemini Vision API works on PC and Android over both Wi-Fi and 4G/5G) to auto-fill brand, material, color, weight, and recommended temperatures.</li>
   </ul>
 </section>
 
 <!-- ==================== CHAPTER 6 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 6 • Burn-Rate &amp; Smart Shopping List</div>
-  <h2>Consumption Forecasting, Low-Spool Alerts &amp; Smart Restock Planner</h2>
-  <ul>
-    <li><strong>Burn-Rate Forecasting (<code>burn_rate.py</code>):</strong> Analyzes your actual print history per material &amp; color to estimate how many days of printing remain on every active spool.</li>
-    <li><strong>Smart Shopping List:</strong> Automatically flags materials as <em>Order Now</em> or <em>Order Soon</em> based on your lead-time days, low-spool threshold (<code>low_spool_threshold_g</code>, default 100 g), and active orders/queue demand, calculating total recommended rolls and estimated budget.</li>
-    <li><strong>Bulk Cost Estimator:</strong> Quickly adjust roll quantities and prices to plan vendor orders before running dry mid-week.</li>
-  </ul>
+  <div class="ch-kicker">Chapter 6 • Precision Filament Accounting v2</div>
+  <h2>Filament Accounting Engine v2, Kitchen-Scale Weighing &amp; 4 Hard Safeguards</h2>
+  <p>Version v{VERSION} upgrades gram tracking to kitchen-scale accuracy through 5 cooperating engines protected by <strong>4 ironclad safeguards guaranteeing ZERO double-counting of the same waste</strong>:</p>
+
+  <table>
+    <thead><tr><th style="width:27%">Engine v2 Mechanism</th><th style="width:45%">How It Works in Practice</th><th style="width:28%">Settings / Endpoint</th></tr></thead>
+    <tbody>
+      <tr><td><strong>1. Dynamic G-code Startup Overhead + M983</strong></td><td>Instead of a blind flat 1.5 g fee, parses actual extrusion before Layer 1 from <code>.gcode.3mf</code> (e.g., ~0.34 g with Turbo Start / Poop Saver vs ~2.3–2.5 g with stock flush + <code>M983</code> Flow Cal). Also verifies live stage <code>stg_cur == 8</code> (unchecking Flow Dynamics in Bambu Studio never adds phantom 0.95 g!).</td><td><code>dynamic_gcode_overhead</code> (ON), <code>m983_flow_cal_overhead_g</code> (0.95 g), fallback <code>per_print_overhead_g</code> (1.5 g)</td></tr>
+      <tr><td><strong>2. Idle Manual Load / Purge Deduction (<code>stg_cur==24</code>)</strong></td><td>When the printer is <code>IDLE</code> and you trigger a manual Load or Purge from the touchscreen or Handy, SpoolPilot automatically deducts the small purge waste (default 1.0 g) from the active AMS/external slot after completion (respecting Dryer Feed Bypass + 12 s debounce). <strong>Never fires mid-print!</strong></td><td><code>track_manual_load_purge</code> (ON), <code>manual_load_purge_g</code> (1.0 g), logged as <code>manual_purge</code></td></tr>
+      <tr><td><strong>3. Density Correction + Per-Material EMA</strong></td><td>Applies <code>spool_density / slicer_density</code> (e.g., PLA Matte 1.32 vs Generic PLA 1.24 = +6.45% accuracy!). Dedicated EMA self-calibration (<code>α=0.30</code>) learns separate waste factors for <code>PLA</code>, <code>PLA MATTE</code>, <code>PLA-CF</code>, <code>PETG</code>, <code>TPU</code>, etc. — weighing PETG never skews PLA!</td><td><code>use_density_correction</code> (ON), <code>per_material_calibration</code> (ON), spool field <code>density_g_cm3</code></td></tr>
+      <tr><td><strong>4. Dedicated AMS Color-Change Counter</strong></td><td>Separates percentage print loss from mechanical cut/tip micro-waste per AMS tool swap (default 0.10 g/swap — never duplicates slicer flush volume!). Cancelled prints count only swaps executed up to the cancellation layer.</td><td><code>ams_change_waste_g</code> (0.10 g/swap)</td></tr>
+      <tr><td><strong>5. Individual Tare from New Full Spool (1000 g)</strong></td><td>Weigh a brand-new full spool once on a kitchen scale (e.g., 1258 g for a 1000 g net spool) inside the Weigh modal (PC &amp; Android) → SpoolPilot calculates and locks the exact empty core tare of <strong>that specific spool</strong> (<code>258.0 g</code>). Every future check weighs within ±1 g!</td><td><code>POST /api/spools/{id}/calibrate-tare</code> &amp; <em>Weighing a NEW full spool?</em> box</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout green">
+    <div class="callout-title">4 Ironclad Safeguards (Zero Double-Counting &amp; Zero Calibration Drift)</div>
+    <ol style="margin-bottom:0">
+      <li><strong>Either exact G-code measurement OR flat fallback — NEVER both:</strong> flat <code>per_print_overhead_g</code> (1.5 g) applies strictly when <code>.gcode.3mf</code> was unavailable (e.g., Cloud without FTPS) or contained no pre-layer-1 extrusion moves.</li>
+      <li><strong>Outlier Rejection (&gt;12–15% delta):</strong> a single unlogged offline print or discarded tail end will never corrupt your waste factor.</li>
+      <li><strong>EMA Smoothing (α = 0.28–0.30) + Hard 0% – 6% Clamp:</strong> calibration adapts gently spool by spool and can never run away.</li>
+      <li><strong>Zero Retroactive Mutation:</strong> calibration (including the optional on-demand <em>Archived Spools Calibration Preview ≥500 g consumed &amp; 1–80 g residual</em> at <code>GET /api/spools/calibration-preview</code>) applies strictly to <strong>future</strong> prints — never altering history or current spool weights.</li>
+    </ol>
+  </div>
 </section>
 
 <!-- ==================== CHAPTER 7 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 7 • Print History &amp; Zero-Double-Deduction Sync</div>
-  <h2>Print History, Cost Analytics, Self-Learning Weights &amp; Cloud Catch-Up</h2>
-  <ul>
-    <li><strong>Complete Print Log:</strong> Records model name, thumbnail, printer, status (Completed/Failed/Cancelled), duration, exact filament used (per-spool breakdown for multi-color AMS prints!), filament cost, electricity cost (from real Smart Plug Wh or configured printer wattage × kWh tariff), and timestamp.</li>
-    <li><strong>Manual Print Logging &amp; Self-Learning Calibration:</strong> Log ad-hoc prints manually or correct actual post-print weight; SpoolPilot's finish-spool self-learning adjusts future weight estimates automatically.</li>
-    <li><strong>Bulletproof 4-Way Zero-Double-Deduction Sync:</strong> Uses unique Bambu Cloud <code>task_id</code> + normalized fingerprint matching so prints completed via LAN, Bambu Cloud, or Android Standalone are NEVER deducted twice from your spools.</li>
-  </ul>
+  <div class="ch-kicker">Chapter 7 • Complete AMS Toolkit</div>
+  <h2>All AMS Tools &amp; Running Spool Ends Down to Zero</h2>
+  <p>Every AMS tool is organized inside one clean segmented panel: on PC under <strong>Library &amp; Slicers → AMS Color Swap</strong> (5 tabs), and on Android under <strong>⋯ More Actions → AMS Color Swap</strong> (4 tabs):</p>
+
+  <table>
+    <thead><tr><th style="width:23%">AMS Tool</th><th style="width:20%">Mode Compatibility</th><th style="width:57%">Purpose &amp; Workflow</th></tr></thead>
+    <tbody>
+      <tr><td><strong>🥇 Spool-Finisher <code>.gcode.3mf</code> (With Auto-Import!)</strong></td><td>✅ Cloud-Safe, ✅ Full LAN, ✅ Offline, ✅ Bambu RFID + AMS Lite!</td><td>Solves the RFID/AMS Lite lock when continuing with a <em>different color</em> without pausing! Click <strong>⚡ Auto-Import &amp; Analyze</strong> (auto-discovers your latest sliced <code>.gcode.3mf</code> from active FTPS print, 3D Library, Downloads, or Slicer cache — or <strong>📡 Pull from Printer</strong>). SpoolPilot computes the exact safe layer before runout, injects a clean <code>M620/T/M621</code> swap, recalculates <code>.md5</code>, updates <code>slice_info.config</code>, and auto-saves the ready file to 3D Library (1 click → Bambu Connect).</td></tr>
+      <tr><td><strong>⚡ 1-Click Smart 0 g Auto-Refill</strong></td><td>🔓 Full LAN (automatic) or 🛡️ Cloud-Safe (guided)</td><td>Enables firmware <em>AMS Filament Backup</em> and temporarily clones the finishing slot's color/profile onto any backup slot color, running the old spool all the way to 0 g. After printing, <strong>automatically restores the true backup color &amp; RFID reading</strong>!</td></tr>
+      <tr><td><strong>🔥 Dryer Feed Bypass (External Dryer)</strong></td><td>✅ Cloud-Safe (software) &amp; 🔓 Full LAN (+ RFID)</td><td>Have a Bambu RFID spool mounted on an AMS Lite holder, yet want to feed filament straight from an external dryer (Sunlu S2 / Space Pi) into that same feeder without removing the mounted spool? Enable Dryer Feed Bypass: SpoolPilot parks the holder spool, tracks 100% of grams and Pre-Flight checks against the dryer spool (zero screen popups in Cloud-Safe!), and restores the holder spool in 1 click afterwards.</td></tr>
+      <tr><td><strong>🔄 Pause Swap (Mid-Print Refill)</strong></td><td>✅ Cloud-Safe &amp; 🔓 Full LAN</td><td>When a print paused on runout and you physically load a fresh spool into the same slot: enter the current progress %, and SpoolPilot archives the empty spool (0 g + self-calibration) while splitting the ongoing job's grams proportionally between old and new spools.</td></tr>
+      <tr><td><strong>📡 Virtual RFID &amp; 🔓 AMS Lite Unlock</strong></td><td>🔓 Full LAN (Developer Mode)</td><td>Writes color, filament profile (<code>tray_info_idx</code>), min/max temperatures, and K-Factor (Pressure Advance) directly from your SpoolPilot inventory to any AMS slot in 1 click. <em>AMS Lite Unlock</em> disables <code>tray_read_option</code> so even genuine RFID slots can be cloned after retracting/re-inserting the tip by 3 cm.</td></tr>
+    </tbody>
+  </table>
 </section>
 
 <!-- ==================== CHAPTER 8 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 8 • 3D Model Library, Pre-Flight &amp; Slicer Bridge</div>
-  <h2>3D Library (.3mf/.stl/.step/.gcode), Pre-Flight Check &amp; Universal Slicer Bridge</h2>
-  <ul>
-    <li><strong>Local 3D Model Library:</strong> Drag-and-drop or index folders of <code>.3mf</code>, <code>.gcode.3mf</code>, <code>.stl</code>, and <code>.step</code> files. Extracts embedded thumbnails, dimensions, multi-plate filament estimates, print time, and lets you tag/favorite/quote any model.</li>
-    <li><strong>🛫 Multi-Color .3mf Pre-Flight Check:</strong> Before printing, inspects every filament slot in a <code>.3mf</code> against your active spool inventory &amp; AMS slots, checking remaining grams, moisture/drying status, and highlighting exact shortages before you hit Print.</li>
-    <li><strong>🌉 Universal Slicer Bridge:</strong> 1-click launch models into Bambu Studio, OrcaSlicer, or PrusaSlicer, plus automatic sync of your physical spools as custom filament profiles inside your slicer (with auto-sync interval &amp; duplicate profile cleanup).</li>
-  </ul>
+  <div class="ch-kicker">Chapter 8 • Hybrid PEI Bed Cooling</div>
+  <h2>Post-Print Bed Cooling: G-code vs LAN MQTT, Hybrid Mode &amp; A1 / A1 mini</h2>
+  <p>SpoolPilot never uses the hazardous <code>M190 R</code> command (which triggers HMS errors on Bambu Lab firmware). Instead, it provides <strong>two complementary cooling engines — and you can enable BOTH AT ONCE (Hybrid Mode)!</strong></p>
+
+  <table>
+    <thead><tr><th style="width:24%">Cooling Engine</th><th style="width:22%">Where to Enable</th><th style="width:54%">How It Works &amp; When It Excels</th></tr></thead>
+    <tbody>
+      <tr><td><strong>1. G-code Timed Cooling (<code>machine_end_gcode</code>)</strong></td><td>G-code Studio → Wizard → <em>Bed Cooling (G-code)</em></td><td>Bakes a safe hover sequence + <code>G4 S...</code> timer at 100% part-fan straight into your printer profile / <code>.3mf</code> file. <strong>Works 100% in Cloud-Safe AND even when both PC and phone are turned OFF!</strong></td></tr>
+      <tr><td><strong>2. Live LAN MQTT Cooling</strong></td><td>Settings (PC &amp; Android) → <em>Keep cooling fan ON until bed cools</em> + target °C (e.g., 35°C)</td><td>Monitors the real bed thermistor over LAN MQTT after print finish, keeping cooling fan at 100% (with a 25 min safety cap) until the bed physically reaches your exact °C threshold, then shuts off the fan and parks. Requires PC ON + Full LAN Developer Mode.</td></tr>
+      <tr><td><strong>3. Hybrid Mode (BOTH AT ONCE!)</strong></td><td>G-code Studio Wizard → <strong>⚡ Enable Both (Hybrid)</strong> button</td><td>In Cloud-Safe or with PC OFF, the autonomous G-code timer runs completely and parks cleanly. In Full LAN + PC ON, if the bed is still above your target °C after the G-code timer finishes, LAN MQTT safely raises Z (<code>ZUP</code>), sweeps back over the print (<code>ZHOVER +10 mm</code>), finishes cooling to exact thermistor °C, parks, and sends <code>M18</code>! <strong>Zero conflicts and zero trapped toolhead!</strong></td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout amber">
+    <div class="callout-title">Why Does "Quiet Passive Cooling" Appear on A1 / A1 mini?</div>
+    On open-frame printers (A1 / A1 mini), hovering the part-cooling fan (<code>P1</code>) above the print cools the PEI plate rapidly. There are <strong>two specific exceptions</strong>:
+    <ul style="margin-bottom:0">
+      <li><strong>Very tall prints near the Z ceiling</strong> (&gt;175 mm on A1 mini or &gt;251 mm on A1): there is no vertical clearance to hover safely over the model, and blasting <code>P1</code> at 100% over the side rubber wiper does not cool the bed and only whines loudly — so SpoolPilot automatically switches to quiet passive cooldown + exact thermistor alert.</li>
+      <li><strong>Cloud-Safe Mode (MQTT writes blocked):</strong> if G-code timed cooling is not baked into the file, SpoolPilot never sends blocked MQTT fan commands (zero HMS errors); instead, it silently watches the live thermistor and notifies you the moment the bed hits ≤35°C.</li>
+    </ul>
+  </div>
 </section>
 
 <!-- ==================== CHAPTER 9 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 9 • Commercial Workshop &amp; Orders</div>
-  <h2>Quote Calculator, Saved Quote Defaults, Client Orders, Print Queue &amp; ROI</h2>
-  <ul>
-    <li><strong>3D Print Quote Calculator:</strong> Computes exact material cost (+ waste/purge %), electricity cost, machine depreciation/hr, post-processing labor, failure risk buffer, profit margin, and VAT/tax — with your preferred defaults persisted in Settings (<code>quote_default_margin_pct</code>, <code>quote_default_vat_pct</code>, <code>quote_default_waste_pct</code>, <code>quote_default_risk_pct</code>).</li>
-    <li><strong>Client Orders &amp; Print Queue:</strong> Convert any quote straight into a Client Order (tracking status: New → Printing → Post-Processing → Ready → Delivered, payment &amp; net profit), schedule jobs into the Print Queue, and track <strong>Printer ROI %</strong> against your purchase price.</li>
-  </ul>
+  <div class="ch-kicker">Chapter 9 • G-code Studio: Profile Library &amp; Anti-Knock</div>
+  <h2>98 Presets, 124 Nozzle Profiles (0.2–0.8 mm) with Tree Anti-Knock &amp; 27 Filaments</h2>
+  <p><strong>G-code Studio</strong> runs 100% on PC and <strong>100% OFFLINE on Android</strong> (identical catalog synced via <code>export_gcode_studio_offline.py</code>). Every preset and profile installs in 1 click directly into Bambu Studio / OrcaSlicer or injects straight into any <code>.3mf</code> / <code>.gcode</code> file.</p>
+
+  <h3>9.1 Breakdown of All 124 Nozzle Process Profiles &amp; Built-In Full-Speed Anti-Knock</h3>
+  <table>
+    <thead><tr><th style="width:18%">Nozzle Size</th><th style="width:14%">Profile Count</th><th style="width:68%">Use Cases &amp; Built-In Tree Support Protection</th></tr></thead>
+    <tbody>
+      <tr><td><strong>0.2 mm</strong></td><td>30 profiles</td><td>Miniatures, figurines, micro-text, jewelry, lithophanes (0.06–0.14 mm layers) with reinforced slim tree branches.</td></tr>
+      <tr><td><strong>0.4 mm</strong></td><td>31 profiles</td><td>All-purpose quality, speed, structural strength, mechanical parts, vase mode, and multi-color AMS prints.</td></tr>
+      <tr><td><strong>0.6 mm</strong></td><td>33 profiles</td><td>Fast functional parts, Gridfinity, enclosures, and fiber-filled composites (PLA-CF, PETG-CF, PA6-CF).</td></tr>
+      <tr><td><strong>0.8 mm</strong></td><td>30 profiles</td><td>Heavy structural parts, rapid drafts, planters, thick walls, and maximum volumetric flow.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout green">
+    <div class="callout-title">Full-Speed Tree Support Anti-Knock (0% Print Slowdown!) Built Into EVERY Profile</div>
+    Snapping or knocking over tree supports (especially on A1 / A1 mini bed-slingers) is eliminated <strong>without slowing print speed</strong> — SpoolPilot ships this protection baked into <strong>all 119 non-vase process profiles</strong> (out of 124 total) and <strong>all 27 filament profiles</strong>:
+    <ul style="margin-bottom:0">
+      <li><strong>Non-crossing infill:</strong> strictly <code>gyroid</code> or <code>crosshatch</code> (zero self-intersecting <em>Grid/Cubic</em> ridges catching the nozzle).</li>
+      <li><strong>Reinforced tree geometry:</strong> <code>tree_support_wall_count = 2</code>, wide <code>tree_support_brim_width = 7–8 mm</code>, 40° branch angle, sturdy trunk diameter, and clean <code>0.20–0.22 mm</code> top Z-distance.</li>
+      <li><strong><code>reduce_crossing_wall = 1</code> + <code>reduce_infill_retraction = 0</code>:</strong> travel moves detour around outer walls and execute a clean Z-Hop on every jump.</li>
+      <li><strong>All 27 filament profiles feature Spiral / Slope Lift Z-Hop:</strong> <code>0.5 mm Spiral Lift</code> for PLA, <code>0.6 mm Spiral Lift</code> for PETG &amp; composites (CF/ABS/ASA/PA), <code>0.4 mm Slope Lift</code> for soft TPU — the nozzle glides cleanly over curled tips at full speed!</li>
+      <li><strong>1-Click Repair Preset:</strong> <code>tree_support_antiknock</code> (preset #98) upgrades any existing MakerWorld <code>.3mf</code> project in a single click!</li>
+    </ul>
+  </div>
 </section>
 
 <!-- ==================== CHAPTER 10 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 10 • Maintenance, PEI Wash &amp; Analytics</div>
-  <h2>Maintenance Schedule, PEI Wash Counter, 365-Day Heatmap &amp; RPG Gamification</h2>
-  <ul>
-    <li><strong>Runtime-Driven Maintenance Tracker:</strong> Tracks carbon rod cleaning, lead-screw lubrication, belt tension, PTFE tubes, extruder gears, cutter blade, and nozzle wear against actual printer hours. Marks tasks <em>Soon</em> at <code>≤ maintenance_warn_before_hours</code> (or ≥80% worn) and sends automated daily reminders (<code>notify_maintenance_due</code>).</li>
-    <li><strong>🧼 PEI Plate Wash Reminder:</strong> Counts prints since your last dish-soap wash and alerts you every <code>pei_wash_interval_prints</code> prints (with 1-click <em>Washed PEI</em> reset on both PC and Android!).</li>
-    <li><strong>Analytics &amp; 3D Printing RPG:</strong> Monthly gram/cost charts, 365-day activity heatmap, brand/material leaderboards, personal records, plus optional Gamification (XP, levels, weekly quests, skill trees, and Smart Blueprint recommendations).</li>
-  </ul>
+  <div class="ch-kicker">Chapter 10 • G-code Studio Power Tools</div>
+  <h2>Start/End Wizard, Calibration Towers, X-Ray Inspector, Events, Melodies &amp; Macros</h2>
+  <p>Every advanced Power Tool works both on PC and 100% offline on Android (exporting ready-to-print <code>.gcode</code> / <code>.3mf</code> / profile templates):</p>
+  <table>
+    <thead><tr><th style="width:27%">G-code Studio Tool</th><th style="width:73%">Capabilities &amp; Practical Use</th></tr></thead>
+    <tbody>
+      <tr><td><strong>🧙 Start/End G-code Wizard + Diff vs Stock</strong></td><td>5 curated templates (including <em>Turbo Start + Poop Saver</em> saving time and ~1.1 g on every print, <em>Silent Start</em>, and <em>Hybrid Cooling</em>). Live <strong>Diff vs Stock</strong> highlights every added/removed G-code line in green/red before saving.</td></tr>
+      <tr><td><strong>🗼 Calibration Towers Suite</strong></td><td>Injects exact calibration steps directly into any <code>.3mf</code>, <code>.gcode.3mf</code>, or <code>.gcode</code> file: <strong>PA K-Factor</strong> (<code>M900</code>), <strong>Flow %</strong> (<code>M221</code>), <strong>Speed %</strong> (<code>M220</code>), <strong>Fan %</strong> (<code>M106</code>), and <strong>Temperature</strong> (<code>M104</code>) — complete with a printable <strong>Z-height ruler table (mm → value)</strong> for caliper inspection.</td></tr>
+      <tr><td><strong>🔬 Layer X-Ray Inspector &amp; Safety Audit</strong></td><td>Parses any sliced file to render 4 SVG charts (nozzle temp, bed temp, fan %, speed/Z) and runs <strong>10 hardware safety rules</strong> (catching forbidden <code>M190 R</code>, printer X/Y/Z axis bounds overflow, PTFE/material over-temp, missing cooling, excessive retractions, missing <code>G90</code> reset).</td></tr>
+      <tr><td><strong>🎯 Multi-Layer Event Planner</strong></td><td>Schedules unlimited actions by layer index or <code>Z mm</code> height: magnet/nut insertion pauses (<code>M400 U1</code>), color changes (<code>M600</code>), buzzer cues (<code>M1006</code>), and dynamic temperature, speed, or fan overrides.</td></tr>
+      <tr><td><strong>🎵 M1006 Melody Composer &amp; RTTTL Importer</strong></td><td>12 built-in end-of-print melodies + visual note sequencer (with volume control and 100% offline Web Audio preview!) + classic RTTTL ringtone importer and <strong>🧙 Send to End G-code Wizard</strong> button.</td></tr>
+      <tr><td><strong>🔧 4 Offline Service Macros</strong></td><td>Generates printer-specific <code>.gcode</code> files: <strong>Cold-Pull</strong> (nylon/PLA nozzle declogging), <strong>Heat-Soak</strong> (bed/chamber pre-warming), <strong>Safe Nozzle Swap</strong> (front-center parking), and <strong>Color-Flush Purge</strong> (clearing dark pigments).</td></tr>
+      <tr><td><strong>📂 Profile Manager + JSON Comparator + Cheat Sheet</strong></td><td>Browse and deduplicate Bambu/Orca profiles, <strong>⚖️ Compare 2 Profiles</strong> (color-coded JSON parameter Diff), export/import <code>.zip</code> bundles, plus a searchable offline <strong>25-Command Bambu G-code Cheat Sheet</strong>.</td></tr>
+    </tbody>
+  </table>
 </section>
 
 <!-- ==================== CHAPTER 11 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 11 • AI Spaghetti Guard &amp; Safety</div>
-  <h2>AI Spaghetti Guard (Local CV + Gemini Vision)</h2>
-  <p>
-    Protects long and overnight prints automatically using your printer's local LAN camera (zero cloud video streaming required unless you opt in to Gemini Vision confirmation):
-  </p>
+  <div class="ch-kicker">Chapter 11 • Knowledge Base, 3D Library &amp; Slicers</div>
+  <h2>53 3D Guides, Print Doctor (13 Defects), 3D Library &amp; Slicer Bridge</h2>
+
+  <h3>11.1 53 Bilingual 3D Guides + Print Doctor + Reference Tables</h3>
   <ul>
-    <li><strong>Two-Stage Detection:</strong> Stage 1 runs fast local Computer Vision (Sobel edge / frame-diff anomaly scoring) on your PC; Stage 2 optionally confirms anomalies with Gemini Vision to eliminate false positives.</li>
-    <li><strong>Auto-Pause &amp; Instant Alerts:</strong> Configurable sensitivity, check interval, alert-only vs auto-pause on confirmed spaghetti/blob/detachment, manual <em>AI Check</em> button, and live status badge on PC, Android, and Stream Deck.</li>
+    <li><strong>53 practical guides (EN + PL):</strong> grouped by topic (calibration, PLA/PETG/TPU/ABS/PA-CF materials, 0.2–0.8 mm nozzles, tree supports, AMS, drying, PEI adhesion, threads &amp; hardware, safety). Includes dedicated <strong>Guide #53</strong> on eliminating snapped tree supports without slowing down.</li>
+    <li><strong>Print Doctor (13 common defects):</strong> interactive symptom → root cause → exact fix parameters (stringing, corner warping, Z-seam, weak first layer, nozzle clogs, snapped tree supports #13, and more).</li>
+    <li><strong>Workshop Reference Tools:</strong> metric M2–M8 bolt &amp; heat-set insert clearance table plus an interactive <strong>Material Comparator</strong> (strength, HDT heat resistance, flexibility, drying intervals).</li>
+  </ul>
+
+  <h3>11.2 3D Library, Downloads Watcher, Pre-Flight Check &amp; Slicer Bridge</h3>
+  <ul>
+    <li><strong>Windows Downloads Watcher (<code>watch_windows_downloads</code>):</strong> automatically captures downloaded <code>.stl</code>, <code>.3mf</code>, <code>.gcode.3mf</code>, <code>.step</code>, <code>.obj</code>, and <code>.zip</code> archives (e.g., Thingiverse/Cults3D), renders an isometric 3D thumbnail, calculates X×Y×Z dimensions, volume cm³, A1 mini plate fit, and estimated grams. Inspects <code>Zone.Identifier</code> streams so files opened directly from MakerWorld into Bambu Studio are never duplicated.</li>
+    <li><strong><code>.3mf</code> Pre-Flight Check:</strong> drop any sliced <code>.gcode.3mf</code> before printing to verify every color's gram demand against live AMS spool balances (including drift margin) and catch nozzle diameter mismatches or runout risks early.</li>
+    <li><strong>Slicer Bridge (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print):</strong> auto-syncs active spools, HEX colors, prices/kg, and calibration profiles (Flow / PA K) directly into slicer filament presets (<code>studio_auto_sync_spools</code>, <code>export_all_slicers</code>) and opens models with live AMS slots pre-injected (<code>studio_inject_ams_spools</code>).</li>
   </ul>
 </section>
 
 <!-- ==================== CHAPTER 12 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 12 • Wi-Fi Smart Plugs &amp; Night Auto-Off</div>
-  <h2>Shelly, Tasmota, TP-Link Kasa/Tapo &amp; Tuya Integration</h2>
-  <ul>
-    <li><strong>Live Power &amp; Energy Metering:</strong> Displays real-time Watts (W) and session kWh directly on the Dashboard, feeding exact energy costs into print history.</li>
-    <li><strong>🌙 Safe Night Auto-Off:</strong> Arm Night Auto-Off before bed; once the print finishes, SpoolPilot waits until <strong>both</strong> nozzle(s) and heatbed cool safely below your threshold (hardened with <code>math.isfinite()</code> so corrupt/<code>NaN</code> readings can NEVER trigger premature power-off!) before cutting power cleanly.</li>
-    <li><strong>Full PC &amp; Android Configuration:</strong> Supports Shelly Gen1/Gen2/Gen3, Tasmota HTTP, TP-Link Kasa/Tapo (IP + email/password), and Tuya Local (IP + Device ID + Local Key) with SSRF validation and clean socket teardown.</li>
-  </ul>
+  <div class="ch-kicker">Chapter 12 • Workshop, Business, Maintenance &amp; Discovery</div>
+  <h2>3D Search, Print Queue, Quoting, ROI, Statistics, PEI Maintenance &amp; RPG</h2>
+  <div class="two-col">
+    <div class="box">
+      <h4>🔍 3D Search &amp; Discovery (Expert Mode)</h4>
+      <p>Bilingual EN+PL search (<code>search_bilingual_enabled</code>) querying <strong>6 engines simultaneously</strong> (MakerWorld, Printables, Thingiverse with optional API token, Thangs, Cults3D, GrabCAD), personalized <em>For You (200+ models)</em> matched to your spools and history, 48 categories, and 260 Blueprint ideas.</p>
+    </div>
+    <div class="box">
+      <h4>📋 Print Queue &amp; Customer Orders</h4>
+      <p>Schedule print batches with assigned spool, 3D Library model, priority, customer name, quoted price, and <em>Night Auto-Off</em> toggle. The <strong>Orders &amp; ROI</strong> tracker calculates revenue, filament + power cost, net margin, and printer payback progress (<code>printer_purchase_price_pln</code>).</p>
+    </div>
+    <div class="box">
+      <h4>💰 Quote Calculator (1 Click from History or Manual)</h4>
+      <p>Computes accurate client or friend pricing factoring in actual grams, spool cost, electricity (including <strong>dual-zone night tariff</strong>), machine depreciation (/h), manual labor, waste %, failure risk %, profit margin %, and VAT %.</p>
+    </div>
+    <div class="box">
+      <h4>📊 Statistics, 7×4 Heatmap &amp; PEI Maintenance</h4>
+      <p>Complete print log with per-AMS-slot breakdown, finish photo, kWh cost, and archived <code>.3mf</code>. 7×4 activity heatmap, inventory valuation, runtime hours, maintenance schedule (axis lubrication, nozzle cleaning, belts) with <code>maintenance_warn_before_hours</code> lead alerts, and PEI plate wash counter (<code>pei_wash_interval_prints</code>).</p>
+    </div>
+  </div>
+  <p style="margin-top:6px"><strong>🏆 RPG &amp; Gamification (optional, hidden in Clean Mode):</strong> 156 workshop goals and challenges, ranks, printing streaks, and XP badges for calibrations, drying, and clean prints — completely toggleable via <code>gamification_enabled</code>.</p>
 </section>
 
 <!-- ==================== CHAPTER 13 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 13 • G-code Studio (Core &amp; Profiles)</div>
-  <h2>G-code Studio: 98 Presets, 124 Nozzle Profiles &amp; 27 Tuned Filaments</h2>
+  <div class="ch-kicker">Chapter 13 • Automation, Alerts &amp; Multi-Vendor Fleet</div>
+  <h2>Smart Plugs, Notifications, Quiet Hours &amp; Multi-Printer Fleet</h2>
+
+  <h3>13.1 Smart Plugs &amp; Safe Night Auto-Off</h3>
   <ul>
-    <li><strong>98 Curated Presets (<code>.3mf</code> / <code>.gcode</code> Modifier):</strong> Start speedups, quiet night modes, Z-hop presets (<code>0.2</code>/<code>0.4</code>/<code>0.6</code>/<code>0.8 mm</code>), <strong><code>🌲 Tree Support Anti-Knock</code></strong>, AMS poop savers, melodies, showcase poses, and custom multi-preset Combos.</li>
-    <li><strong>124 Nozzle Process Profiles (0.2 / 0.4 / 0.6 / 0.8 mm) + 27 Filament Profiles — Built-in Full-Speed Anti-Knock:</strong> CLI-verified Bambu Studio profiles spanning ultra-detail miniatures, silk mirror finish, daily gold, functional PETG/TPU, heavy armor, vase mode, and turbo drafts. Every single non-vase process profile (119/119) includes built-in <strong>0%-slowdown Tree Support Anti-Knock</strong> (<code>Tree Strong</code>, 2 wall loops, 6–8 mm tree brim, 6° flare, non-crossing infill, <code>reduce_crossing_wall=1</code>) and all 27 filament profiles include <strong>Spiral Lift Z-Hop</strong> — with live comparison against Official Factory Bambu profiles and 1-click install!</li>
-    <li><strong>27 Tuned Filament Profiles:</strong> Calibrated profiles for Bambu PLA Basic/Matte/Silk/Tough/CF/Wood, PETG Basic/HF, TPU, ABS/ASA, and Generic HS spools with safe flow caps and cooling curves.</li>
-    <li><strong>Bambu Studio Profile Manager:</strong> Browse, search, quick-edit parameters or Raw JSON in-place (preserving Bambu Cloud IDs!), rename, duplicate, delete, batch ZIP import/export, toggle Cloud Sync, clean up duplicate profiles, and compare any 2 profiles side-by-side with <strong><code>⚖️ Compare 2</code></strong> (JSON Diff panel).</li>
+    <li><strong>7 Supported Integrations (100% PC + Android Parity):</strong> <code>Shelly</code> (Gen1/Gen2/Gen3), <code>Tasmota</code>, <code>TP-Link Tapo</code>, <code>TP-Link Kasa</code>, <code>Tuya</code> (Local Key + Device ID), <code>Home Assistant</code>, and custom <code>Webhook</code> (SSRF-hardened).</li>
+    <li><strong>Night Auto-Off (<code>smart_plug_auto_off_night</code>):</strong> after a print completes, SpoolPilot <strong>never cuts power while the hotend is hot</strong> — it waits until nozzle temperature drops safely below <code>smart_plug_off_nozzle_c</code> (default 50°C), with <code>NaN</code> sensor protection, before cleanly cutting mains power.</li>
   </ul>
+
+  <h3>13.2 Notification Channels &amp; Quiet Hours</h3>
+  <ul>
+    <li><strong>4 Parallel Channels:</strong> native Windows Toast notifications, browser notification center (+ optional chime &amp; TTS voice announcements), <strong>ntfy.sh</strong> (account-free mobile push), and <strong>Discord Webhook</strong>.</li>
+    <li><strong>Quiet Hours (<code>quiet_hours_enabled</code>, default 22:00–07:00):</strong> mutes non-critical alerts (progress milestones, stage transitions) overnight while always letting safety-critical alarms (AI Spaghetti Guard) through.</li>
+  </ul>
+
+  <h3>13.3 Multi-Vendor Fleet (45 Presets, 1-Click Switching)</h3>
+  <table>
+    <thead><tr><th style="width:22%">Driver</th><th style="width:26%">Protocol</th><th style="width:52%">Capabilities</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Bambu Lab (Verified)</strong></td><td>LAN MQTT (8883) + FTPS (990) + Cloud API</td><td>Full telemetry, AMS/AMS Lite/AMS 2 Pro/AMS HT, H2D dual-nozzle, <code>.gcode.3mf</code>, camera, LED, Cloud-Safe &amp; Developer Mode.</td></tr>
+      <tr><td><strong>Klipper / Moonraker</strong></td><td>HTTP REST (default port 7125)</td><td>Live telemetry, exact <code>filament_used_mm → g</code> using spool density, pause/resume/stop, MJPEG/snapshot camera for AI Guard.</td></tr>
+      <tr><td><strong>PrusaLink</strong></td><td>REST API v1 (API Key)</td><td>Supports Prusa MK4/MK4S, Core One, XL, Mini+ — status, temps, progress, print control, and active spool deduction.</td></tr>
+      <tr><td><strong>OctoPrint / Marlin</strong></td><td>OctoPrint REST API (API Key)</td><td>Universal support for Marlin/Ender/Anycubic/Artillery printers with camera streaming and gram tracking.</td></tr>
+    </tbody>
+  </table>
 </section>
 
 <!-- ==================== CHAPTER 14 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 14 • G-code Studio (Wizard &amp; Bed Cooling Explained!)</div>
-  <h2>Permanent G-code Wizard &amp; Exact Guide to Bed Cooling Modes</h2>
-  <p>
-    The <strong>Permanent G-code Wizard</strong> builds safe, Cloud-Safe custom printer profiles (Start, End, Before Layer Change, Timelapse) with Live Factory Diff (<code>🔍 Diff vs Factory</code>), estimated time-saved badge (<code>saved_sec</code>), Bambu Studio CLI syntax test, and 100% offline draft support on Android.
-  </p>
-  <h3>How Hybrid Dual-Mode Bed Cooling (G-code + LAN MQTT Together), A1/A1 mini Passive Cooldown &amp; Mode Matrix Work</h3>
-  <p>
-    SpoolPilot offers <strong>two complementary zero-HMS-error bed cooling systems — and in v8.4.7 you can enable BOTH AT ONCE (❄️⚡ Hybrid Dual-Mode)</strong>! Neither ever emits <code>M190 R</code>:
-  </p>
-  <div class="two-col">
-    <div class="mini-card">
-      <strong>1) G-code Wizard Mode (Autonomous / Cloud-Safe / Offline)</strong>
-      Enabling <code>wait_bed_cool</code> injects a safe timed sequence straight into <code>machine_end_gcode</code>: heaters OFF (<code>M140 S0</code>, <code>M104 S0</code>), safe Z-lift over the print (+10 mm), 100% fan (<code>M106 P1 S255</code>) for calibrated <code>G4 S...</code> duration (90 s – 420 s or custom), then <code>M106 P1 S0</code> and clean park. <strong>Runs 100% autonomously on the printer even in Cloud-Safe mode or with PC &amp; phone OFF!</strong>
-    </div>
-    <div class="mini-card">
-      <strong>2) Live LAN MQTT Mode (Settings „Keep cooling fan ON until bed cools” / Wizard <code>cool_park_center</code>)</strong>
-      Closed-loop <strong>real bed thermistor cooling</strong> over LAN MQTT (Developer Mode): monitors live bed temperature every second, automatically stops fans, parks head, disables motors (<code>M18</code>), and notifies you the exact instant the bed reaches <code>bed_cooled_temp_c</code> (e.g. 35°C).
-    </div>
-  </div>
-  <div class="mini-card" style="margin-top:8px">
-    <strong>3) ❄️⚡ Hybrid Dual-Mode (Enable Both Simultaneously!) &amp; Why A1/A1 mini Mentions „Silent Passive Cooldown”</strong><br/>
-    • <strong>Both ON together (<code>⚡ Enable Both (Hybrid)</code>):</strong> in <strong>Cloud-Safe or PC OFF</strong>, the printer runs the autonomous G-code overhead timer and parks cleanly (zero popups!). In <strong>Full LAN Developer Mode + PC ON</strong>, if the bed is still above your target °C after the G-code timer, LAN MQTT smoothly re-enters +10 mm above the model, sweeps to the <strong>exact real thermistor °C</strong>, parks, and alerts you!<br/>
-    • <strong>What „silent passive cooldown” on A1 / A1 mini means:</strong> A1 &amp; A1 mini have no side Aux (<code>P2</code>) or Chamber (<code>P3</code>) fan — only toolhead fan <code>P1</code>. Passive watch (natural cooling + thermistor alert) is used <strong>only</strong> when (a) a ceiling-tall model (<code>&gt;175 mm</code> A1 mini / <code>&gt;251 mm</code> A1) leaves no overhead room so parking beside the purge wiper would loudly blow <code>P1</code> into empty air, or (b) Cloud-Safe blocks MQTT <code>M106</code> writes (while baked-in G-code cooling still runs normally!).
-  </div>
-  <h3>What Works in Each Mode? (🛡️ Cloud-Safe vs 🔓 Full LAN Developer Mode vs 📴 Offline)</h3>
-  <ul>
-    <li><strong>Always Works (Cloud-Safe + Full LAN + Zero Popups):</strong> Live telemetry, temps, layers, AMS Color-Change Timeline, Gram Tracking, History, Spool Inventory, <strong>💡 Chamber/Toolhead LED (<code>ledctrl</code>)</strong>, Live Camera + AI Guard alerts, <strong>full G-code Studio (all 124 Anti-Knock profiles + 27 filaments + Hybrid Cooling)</strong>, Spool-Finisher <code>.3mf</code>, Dryer Feed, Smart Plugs, <strong>100% Android Settings parity (111/111)</strong>, Backups, Quotes &amp; Notifications.</li>
-    <li><strong>Requires 🔓 Full LAN (Developer Mode on printer):</strong> Remote Pause/Stop/Speed, axis jog, manual MQTT fan (<code>M106</code>), live MQTT bed sweep top-up to exact °C, AI Guard auto-pause, and 1-click MQTT AMS Auto-Refill (in Cloud-Safe seamlessly replaced by 1-tap Bambu Handy &amp; Spool-Finisher <code>.3mf</code>).</li>
-  </ul>
+  <div class="ch-kicker">Chapter 14 • Elgato Stream Deck</div>
+  <h2>Elgato Stream Deck SDK v2 Plugin (6 Live Hardware Keys)</h2>
+  <p>Download <code>SpoolPilot-StreamDeck-v{VERSION}.streamDeckPlugin</code> from GitHub Releases and double-click to install into the Elgato Stream Deck app. In the Property Inspector, enter your PC server URL (default <code>http://127.0.0.1:8090</code> or LAN IPv4 / bracketed IPv6) and optional pairing token.</p>
+  <table>
+    <thead><tr><th style="width:26%">Key Action (UUID)</th><th style="width:30%">Live Display (SVG)</th><th style="width:44%">Button Press Action</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Print Progress &amp; ETA</strong><br><code>com.spoolpilot.progress</code></td><td>Progress ring %, current layer, remaining ETA, or Ready/Offline badge.</td><td>Forces an instant telemetry refresh and opens the SpoolPilot LIVE dashboard.</td></tr>
+      <tr><td><strong>Nozzle &amp; Bed Temps</strong><br><code>com.spoolpilot.temps</code></td><td>Live nozzle and PEI bed temperatures (°C or °F) with color heat state.</td><td>Quick temperature check / arms PEI bed cooling assist.</td></tr>
+      <tr><td><strong>Spool / AMS Slot</strong><br><code>com.spoolpilot.spool</code></td><td>Color swatch, material, and remaining grams of the selected AMS slot (A1–D4 or external).</td><td>Cycles view or opens quick weighing for that slot.</td></tr>
+      <tr><td><strong>Chamber LED</strong><br><code>com.spoolpilot.led</code></td><td>Live chamber/toolhead light state (ON/OFF).</td><td>Toggles LED lighting (<code>ledctrl</code>) — <strong>works even in Cloud-Safe mode!</strong></td></tr>
+      <tr><td><strong>Safe Pause / Resume</strong><br><code>com.spoolpilot.pause</code></td><td>Current print state (Printing / Paused).</td><td><strong>Double-tap Safe Pause</strong> (prevents accidental elbow bumps from pausing prints!).</td></tr>
+      <tr><td><strong>AI Spaghetti Guard</strong><br><code>com.spoolpilot.aiguard</code></td><td>AI Guard armed state and latest inspection verdict.</td><td>Triggers an immediate on-demand camera frame AI inspection.</td></tr>
+    </tbody>
+  </table>
 </section>
 
 <!-- ==================== CHAPTER 15 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 15 • G-code Studio v8.4.7 Power Suite</div>
-  <h2>Calibration Towers, Layer X-Ray, Multi-Layer Events, RTTTL, Macros &amp; Cheat Sheet</h2>
+  <div class="ch-kicker">Chapter 15 • All 121 Settings, Backups &amp; Auto-Updater</div>
+  <h2>Complete Reference of All 121 Settings (PC ↔ Android 100%), Backups &amp; Updater</h2>
+  <p>The top of Settings (both PC and Android) surfaces your <strong>Everyday Essentials</strong> (Clean/Expert Mode, Theme, Language, Printer + MQTT Mode), while advanced options sit neatly in collapsible accordions. Typing any keyword (e.g., <code>m983</code>, <code>tuya</code>, <code>webdav</code>, <code>tare</code>) into the Settings search bar <strong>automatically expands matching accordions and highlights the target control</strong>!</p>
+
+  <table class="small-table">
+    <thead><tr><th style="width:22%">Category</th><th style="width:78%">All 121 User-Editable Settings Keys (100% Synced PC Windows ↔ Android)</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Appearance, Language &amp; Mode (7)</strong></td><td><code>language</code> (EN/PL/DE/ES/FR/CS), <code>ui_experience_mode</code> (<code>clean</code>/<code>expert</code>), <code>ui_theme</code> (<code>dark</code>/<code>oled</code>/<code>light</code>), <code>ui_density</code> (<code>comfortable</code>/<code>compact</code>), <code>temp_unit</code> (<code>C</code>/<code>F</code>), <code>gamification_enabled</code>, <code>voice_tts_enabled</code>.</td></tr>
+      <tr><td><strong>Precision Filament Accounting v2 (10)</strong></td><td><code>dynamic_gcode_overhead</code>, <code>m983_flow_cal_overhead_g</code>, <code>per_print_overhead_g</code>, <code>waste_multiplier_pct</code>, <code>auto_calibrate_waste_factor</code>, <code>per_material_calibration</code>, <code>use_density_correction</code>, <code>ams_change_waste_g</code>, <code>track_manual_load_purge</code>, <code>manual_load_purge_g</code>.</td></tr>
+      <tr><td><strong>Spools, Drying &amp; Maintenance (13)</strong></td><td><code>low_spool_threshold_g</code>, <code>auto_archive_empty_g</code>, <code>default_spool_tare_g</code>, <code>default_filament_diameter_mm</code>, <code>extra_reusable_spools</code>, <code>reorder_lead_days</code>, <code>dry_days_pa_tpu</code>, <code>dry_days_petg_abs</code>, <code>dry_days_petg_tpu</code>, <code>dry_days_pla</code>, <code>prints_since_pei_wash</code>, <code>pei_wash_interval_prints</code>, <code>maintenance_warn_before_hours</code>.</td></tr>
+      <tr><td><strong>Rates, Power &amp; Quoting (15)</strong></td><td><code>currency</code> (PLN/EUR/USD/GBP/CZK), <code>default_cost_per_kg</code>, <code>energy_cost_per_kwh</code>, <code>energy_night_tariff_enabled</code>, <code>energy_night_rate_kwh</code>, <code>energy_night_start</code>, <code>energy_night_end</code>, <code>printer_avg_watts</code>, <code>machine_depreciation_pln_h</code>, <code>labor_rate_pln_h</code>, <code>printer_purchase_price_pln</code>, <code>quote_default_margin_pct</code>, <code>quote_default_vat_pct</code>, <code>quote_default_waste_pct</code>, <code>quote_default_risk_pct</code>.</td></tr>
+      <tr><td><strong>Printer Automation &amp; Cloud (11)</strong></td><td><code>active_fan_until_bed_cooled</code>, <code>bed_cooled_temp_c</code>, <code>auto_clear_finished_after_cooldown</code>, <code>blink_led_on_finish</code>, <code>auto_finish_photo</code>, <code>cloud_sync_enabled</code>, <code>cloud_sync_interval_sec</code>, <code>cloud_baseline_task_id</code>, <code>auto_create_rfid_spools</code>, <code>start_with_windows</code>, <code>close_to_tray</code>.</td></tr>
+      <tr><td><strong>AI Spaghetti Guard &amp; Smart Plug (15)</strong></td><td><code>ai_guard_enabled</code>, <code>ai_guard_interval_sec</code>, <code>ai_guard_sensitivity</code>, <code>ai_guard_auto_pause</code>, <code>ai_guard_auto_light</code>, <code>gemini_api_key</code>, <code>smart_plug_enabled</code>, <code>smart_plug_type</code> (7 types), <code>smart_plug_ip</code>, <code>smart_plug_user</code>, <code>smart_plug_password</code>, <code>smart_plug_device_id</code>, <code>smart_plug_local_key</code>, <code>smart_plug_auto_off_night</code>, <code>smart_plug_off_nozzle_c</code>.</td></tr>
+      <tr><td><strong>Notifications &amp; Quiet Hours (20)</strong></td><td><code>quiet_hours_enabled</code>, <code>quiet_hours_start</code>, <code>quiet_hours_end</code>, <code>notify_windows_toast</code>, <code>notify_browser</code>, <code>notify_sound</code>, <code>notify_print_finish</code>, <code>notify_print_failed</code>, <code>notify_stage_changes</code>, <code>notify_progress_milestones</code>, <code>notify_bed_cooled</code>, <code>notify_drying_reminder</code>, <code>notify_low_spool</code>, <code>notify_maintenance_due</code>, <code>notify_ams_humidity</code>, <code>ams_humidity_alert_pct</code>, <code>notify_printer_offline</code>, <code>notify_printer_online</code>, <code>ntfy_topic</code>, <code>discord_webhook_url</code>.</td></tr>
+      <tr><td><strong>Slicers, Downloads &amp; 3D Search (12)</strong></td><td><code>preferred_slicer</code>, <code>export_all_slicers</code>, <code>watch_windows_downloads</code>, <code>auto_open_caught_in_studio</code>, <code>studio_inject_ams_spools</code>, <code>studio_auto_sync_spools</code>, <code>studio_sync_interval_min</code>, <code>studio_weight_in_preset_name</code>, <code>search_bilingual_enabled</code>, <code>search_default_sort</code> (<code>smart</code>/<code>popular</code>/<code>newest</code>), <code>rec_preferred_themes</code>, <code>thingiverse_api_token</code>.</td></tr>
+      <tr><td><strong>Backups, CSV &amp; Updates (18)</strong></td><td><code>backup_auto_enabled</code>, <code>backup_interval_hours</code>, <code>backup_after_print</code>, <code>backup_keep_count</code>, <code>backup_include_thumbnails</code>, <code>backup_local_dir</code>, <code>backup_sync_documents_local</code>, <code>backup_sync_gdrive_local</code>, <code>backup_sync_onedrive_local</code>, <code>backup_sync_dropbox_local</code>, <code>backup_sync_mega_local</code>, <code>dropbox_access_token</code>, <code>webdav_url</code>, <code>webdav_user</code>, <code>webdav_password</code>, <code>csv_delimiter</code> (<code>;</code>/<code>,</code>), <code>auto_check_updates</code>, <code>update_channel</code> (<code>stable</code>/<code>alpha</code>).</td></tr>
+    </tbody>
+  </table>
+
+  <h3>15.1 Verified .zip SHA-256 Backups &amp; Auto-Updater (Stable vs Alpha)</h3>
   <ul>
-    <li><strong>🧪 Calibration Tower Suite (PA K / Flow / Speed / Fan + Temp):</strong> Generates Z-stepped calibration towers with an exact Z-height ruler table on unsliced <code>.3mf</code> projects (updating <code>different_settings_to_system</code> so Bambu Studio honors it), sliced <code>.gcode.3mf</code> (updating plate <code>.md5</code> automatically!), and raw <code>.gcode</code>.</li>
-    <li><strong>🔬 Deep Layer X-Ray &amp; 10-Rule Hardware Safety Inspector (PC + Android):</strong> Scans any sliced <code>.gcode</code> / <code>.gcode.3mf</code> layer-by-layer (deduplicating Bambu/Orca markers cleanly), plots 4 inline SVG sparklines (Nozzle °C, Bed °C, Part Fan %, Speed %), lists pauses/toolchanges, and audits 10 hardware safety rules (zero <code>M190 R</code>, balanced <code>M622/M623</code> &amp; <code>M620/M621</code> pairs, bed mesh, unexpanded placeholders, thermal limits, cold extrusion, build volume bounds, extreme retraction, speed sanity).</li>
-    <li><strong>📌 Multi-Layer Event Planner (PC + Android):</strong> Schedule multiple pauses (<code>M400 U1</code> for magnets/nuts), filament swaps (<code>M600</code>), audible beeps (<code>M1006</code>), temperature, speed, fan, or safe custom commands at exact 1-based Layer <code>#</code> (auto-converted to Bambu 0-based <code>layer_num</code> in <code>.3mf</code>) or <code>Z mm</code> height — works on <code>.3mf</code>, <code>.gcode.3mf</code>, and <code>.gcode</code>!</li>
-    <li><strong>🎹 Custom M1006 Melody Composer &amp; RTTTL Importer (PC + 100% Offline Android):</strong> Converts any RTTTL ringtone string into authentic 3-voice Bambu Lab <code>M17</code> / <code>M400 S1</code> / <code>M1006</code> G-code (sanitized against G-code injection) with Web Audio synth preview and 1-click <strong>🧙 Send to Wizard End G-code</strong>.</li>
-    <li><strong>🛠️ 100% Offline Service Utility Macros (PC + Android):</strong> Instant copy &amp; <code>.gcode</code> download for <strong>🧊 Cold-Pull Nozzle Clean</strong> (Cloud-Safe timed fan cooldown — zero <code>M190 R</code>), <strong>🔥 Bed &amp; Chamber Heat-Soak</strong>, <strong>🔧 Safe Nozzle Swap / Hot-Tighten</strong>, and <strong>🎨 Color-Flush Purge</strong> (auto-chunked into <code>≤25 mm</code> <code>M83</code> extrusions).</li>
-    <li><strong>📚 Searchable Bambu Lab G-code Cheat Sheet:</strong> 100% offline command reference with safety badges and 1-click snippet copy on both PC and Android.</li>
+    <li><strong>SHA-256 Verified <code>.zip</code> Backups:</strong> created automatically after every print (<code>backup_after_print</code>), on a schedule, and on demand — mirrored in parallel to Documents, local Google Drive / OneDrive / Dropbox / MEGA folders, plus remote <strong>WebDAV</strong> (Nextcloud/Synology) or Dropbox API. CSV exports (history, spools, orders) support both comma <code>,</code> and semicolon <code>;</code> Excel delimiters.</li>
+    <li><strong>1-Click Auto-Updater (PC &amp; Android):</strong> checks GitHub Releases on your chosen channel — <strong>Stable</strong> (recommended) or <strong>Alpha</strong> — verifies integrity, takes an automatic safety backup of your SQLite DB, and downloads the <code>.exe</code> or <code>.apk</code> in 1 click.</li>
   </ul>
 </section>
 
 <!-- ==================== CHAPTER 16 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 16 • Tree Support Anti-Knock &amp; 53 Guides</div>
-  <h2>Stopping Broken Tree Supports + 53 Interactive Guides &amp; Print Doctor</h2>
-  <p>
-    Snapped or knocked-over tree supports (especially on Y-axis bedslingers like Bambu Lab A1 / A1 mini) are almost always caused by crossing infill (<em>Grid/Cubic</em>), fragile 1-wall slim branches, tiny auto brims, and fast travel without Z-Hop. SpoolPilot v8.4.7 includes a complete built-in solution:
-  </p>
-  <ol>
-    <li><strong>Built Into ALL 124 Nozzle Profiles &amp; 27 Filaments (0% Speed Loss!):</strong> Every non-vase SpoolPilot process profile (119/119 across 0.2 / 0.4 / 0.6 / 0.8 mm nozzles) automatically ships with <code>Tree Strong</code>, <strong>2 branch wall loops</strong>, nozzle-matched branch diameter (2 / 2.8–3 / 3.5 / 4 mm), 6° flare, <strong>6–8 mm tree brim</strong>, non-crossing infill, <code>Avoid Crossing Walls</code>, 2 interface layers &amp; clean top Z-distance — at <strong>100% full print &amp; travel speed</strong>! All 27 filament profiles add full-speed <code>0.5–0.6 mm Spiral Lift Z-Hop</code> (<code>0.4 mm Slope Lift</code> on soft TPU).</li>
-    <li><strong>Patch Any MakerWorld <code>.3mf</code> in 1 Click (Full Speed):</strong> Select preset <strong><code>🌲 Tree Support Anti-Knock — Full Speed</code></strong> in <em>G-code Studio → Presets</em> to inject all anti-knock settings + <code>0.6 mm Spiral Lift Z-Hop</code> directly into your <code>.3mf</code> without slowing down your print.</li>
-    <li><strong>Live MQTT Control Mode Badge (PC &amp; Android):</strong> Both Live Dashboard headers show a clickable mode badge (<code>🛡️ Cloud-Safe (LED + Read)</code>, <code>🔓 Full LAN (Developer Mode)</code>, or <code>✅ Auto LAN</code>). If both G-code timed cooling and Settings <code>Keep cooling fan ON until bed cools</code> are enabled, SpoolPilot detects finished G-code cooling automatically and avoids redundant fan restart over the purge wiper.</li>
-    <li><strong>Follow Guide #53 &amp; Print Doctor #13 (PC + Android):</strong> Dish-soap wash your PEI plate (never IPA alone!), orient tall narrow prints along the Y-axis on A1/A1 mini, turn Aux Fan to 0% for PLA/PETG, and dry moist PETG/PLA so hardened nozzle blobs never clip branches.</li>
-  </ol>
-  <p>
-    All <strong>53 Interactive Guides</strong> (slicer settings, materials, AMS multi-material, miniatures, overhangs, Print-in-Place, Vase/Fuzzy Skin, TPU, CF/GF, CAD/DFM, Gridfinity, cosplay, G-code pauses, maintenance, acoustics, safety, Klipper, business pricing) and the <strong>13-Defect Print Doctor</strong> are available 100% offline on both PC and Android.
-  </p>
-</section>
+  <div class="ch-kicker">Chapter 16 • FAQ &amp; Troubleshooting</div>
+  <h2>Frequently Asked Questions, Troubleshooting &amp; Keyboard Shortcuts</h2>
 
-<!-- ==================== CHAPTER 17 ==================== -->
-<section class="chapter">
-  <div class="ch-kicker">Chapter 17 • Android Companion App &amp; Stream Deck</div>
-  <h2>Android App (120Hz WebView), 4 Home-Screen Widgets, QR Pairing &amp; Stream Deck</h2>
-  <ul>
-    <li><strong>1-Scan QR Pairing:</strong> Open <em>Settings → Slicers &amp; Phone</em> on PC → click <strong>📱 Pair Phone (QR)</strong> and scan with the Android app to pair LAN URL + sync token automatically.</li>
-    <li><strong>Full Offline &amp; Standalone Support:</strong> Works seamlessly via PC LAN, Tailscale VPN, Direct Printer LAN MQTT, or Bambu Cloud. Includes full Offline G-code Studio (98 presets, 124 profiles, RTTTL composer, Service Utility Macros, Cheat Sheet, Wizard drafts), 53 Guides, Print Doctor, Spool CRUD, Dryer timers, and AI Label Scanner.</li>
-    <li><strong>4 Native Android Home-Screen Widgets:</strong> Compact Print Status, Detailed Telemetry + ETA, AMS 4-Slot Rack, and Spool Inventory Quick Glance.</li>
-    <li><strong>Elgato Stream Deck SDK v2 Plugin:</strong> Live SVG hardware keys for print progress %, nozzle/bed temps, AI Spaghetti Guard status, active spool remaining grams, chamber light, pause/resume, and quick bed cooldown.</li>
-  </ul>
-</section>
-
-<!-- ==================== CHAPTER 18 ==================== -->
-<section class="chapter">
-  <div class="ch-kicker">Chapter 18 • Operational Topologies (PC/Android ON &amp; OFF)</div>
-  <h2>How SpoolPilot Works Across All 4 Power &amp; Connectivity Scenarios</h2>
+  <h3>16.1 Solving the Most Common Questions</h3>
   <table>
-    <thead><tr><th>Topology</th><th>What Happens During &amp; After the Print</th><th>Data Consistency Guarantee</th></tr></thead>
+    <thead><tr><th style="width:30%">Issue / Question</th><th style="width:70%">Verified Solution in SpoolPilot v{VERSION}</th></tr></thead>
     <tbody>
-      <tr><td><strong>PC ON + Android ON</strong></td><td>PC polls LAN MQTT + FTPS <code>.3mf</code>, computes exact gram deductions &amp; live Color-Change Timeline; Android syncs live state &amp; history over LAN.</td><td>Single atomic spool deduction; full 2-way LAN synchronization.</td></tr>
-      <tr><td><strong>PC OFF + Android ON</strong></td><td>Android connects directly via Direct LAN MQTT / Bambu Cloud, updates home widgets, tracks drying timers &amp; Virtual RFID standalone.</td><td>When PC boots later, Cloud Sync + mobile sync merge records cleanly with <strong>Zero Double-Deduction</strong>.</td></tr>
-      <tr><td><strong>PC ON + Android OFF</strong></td><td>PC tray daemon deducts spools, auto-archives empty rolls, triggers Bed Cooldown &amp; Night Auto-Off Smart Plug, sends <code>ntfy.sh</code>/Discord pushes, and updates PEI wash &amp; maintenance hours.</td><td>Opening Android later pulls the complete up-to-date snapshot from <code>/api/mobile/bundle</code>.</td></tr>
-      <tr><td><strong>PC OFF + Android OFF</strong></td><td>Printer prints completely solo from SD card, Bambu Handy, or Cloud.</td><td>Next time PC or Android opens, <strong>Bambu Cloud Catch-Up</strong> detects missed jobs by <code>task_id</code>, logs them once, deducts filament accurately, and updates runtime hours!</td></tr>
+      <tr><td><strong>Ending a genuine Bambu RFID spool on A1 mini + AMS Lite — how to continue with another color?</strong></td><td>Use <strong>🥇 Spool-Finisher <code>.gcode.3mf</code></strong> (PC or Android → <em>AMS Color Swap</em>). Click <strong>⚡ Auto-Import &amp; Analyze</strong> (pulls your latest sliced file from Printer FTPS / 3D Library / Downloads) and click <strong>✨ Build</strong>. Works 100% with RFID, AMS Lite, and Cloud-Safe — zero pauses and zero spool swapping!</td></tr>
+      <tr><td><strong>Error <code>HMS 0500_0500_0001_0007</code> on the Bambu Lab screen</strong></td><td>Caused by active <em>Bambu Authorization Control</em> on recent firmware while cloud-connected. Click the MQTT mode pill in the LIVE header and pick <strong>🛡️ Cloud-Safe</strong> (or <strong>Auto</strong>). Popups vanish immediately while LED, telemetry, camera, FTPS, gram accounting, Spool-Finisher, and Dryer Feed all keep working 100%! Full MQTT writes require enabling <em>LAN Only + Developer Mode</em> on the printer.</td></tr>
+      <tr><td><strong>Printer snaps or knocks over tree supports (especially A1 / A1 mini)</strong></td><td>Use any of SpoolPilot's <strong>119 non-vase nozzle profiles</strong> + any of the <strong>27 Spiral Lift Z-Hop filament profiles</strong> in G-code Studio (0% print slowdown!). For an existing MakerWorld <code>.3mf</code>, apply the 1-click preset <code>tree_support_antiknock</code>. See also <em>Guide #53</em> and <em>Print Doctor #13</em>.</td></tr>
+      <tr><td><strong>Android cannot reach the PC server over Wi-Fi or LTE</strong></td><td>On home Wi-Fi, make sure port <code>8090</code> is allowed in Windows Firewall (added automatically by the installer) and re-scan <strong>📱 Pair Phone</strong> (your router may have assigned a new LAN IP). Away from home, install free <strong>Tailscale</strong> on PC and phone and enter <code>http://100.x.y.z:8090</code> in Android Settings — or use the built-in 4G/5G Bambu Cloud mode.</td></tr>
+      <tr><td><strong>How do I get ±1 g kitchen-scale spool accuracy?</strong></td><td>When opening a brand-new full spool (1000 g), weigh it once on a kitchen scale, open the Weigh modal, and click <strong>⚖️ Weighing a NEW full spool? → Save Exact Tare</strong> (e.g., 1258 g → 258 g tare). Keep <em>Precision Accounting v2</em> enabled (dynamic G-code overhead, density correction, <code>stg_cur==24</code>, per-material EMA). Always finish empty spools with <strong>🏁 Physically Empty (0 g)</strong> rather than plain "Archive".</td></tr>
+      <tr><td><strong>Can I calibrate waste factors from previously finished spools in my Archive?</strong></td><td>Yes — go to <em>Settings → Alerts, Rates &amp; Calibration → 🔬 Preview Calibration from Archived Spools</em>. SpoolPilot shows a read-only preview strictly for eligible spools (≥500 g consumed &amp; realistic 1–80 g residual, rejecting &gt;12% outliers) and applies it strictly to future prints only after you confirm.</td></tr>
     </tbody>
   </table>
-</section>
 
-<!-- ==================== CHAPTER 19 ==================== -->
-<section class="chapter">
-  <div class="ch-kicker">Chapter 19 • Workshop Settings, Themes, Alerts &amp; Shortcuts</div>
-  <h2>All Workshop Settings, Themes (Dark/OLED/Light), °C/°F, Notifications &amp; Backup</h2>
-  <ul>
-    <li><strong>Workshop Themes &amp; UI Density (PC + Android):</strong> Choose between <em>Dark Slate</em>, <em>OLED Pure Black</em>, and high-contrast <em>Workshop Light</em>, plus <em>Comfortable</em> or <em>Compact</em> density and live <strong>°C / °F</strong> temperature unit switching across Nozzle, Bed, Chamber, AMS, and Bed Cooldown UI.</li>
-    <li><strong>6 Languages:</strong> Instant switching between English (EN), Polish (PL), German (DE), Spanish (ES), French (FR), and Czech (CS).</li>
-    <li><strong>External Push Alerts &amp; Quiet Hours:</strong> Windows Toasts, in-app alert center, <strong>ntfy.sh</strong> and <strong>Discord</strong> webhooks (SSRF-hardened), plus configurable Quiet Hours (<code>HH:MM–HH:MM</code>) that silence non-critical alerts overnight.</li>
-    <li><strong>Automated Backups &amp; Restore:</strong> Automatic SQLite backup after every print (<code>backup_after_print</code>), full JSON/DB export, and 1-click Restore.</li>
-    <li><strong>Precision Filament Accounting Engine v2 (Zero Double-Counting):</strong> Dynamic G-code pre-layer-1 startup overhead + <code>M983</code> / <code>stg_cur == 8</code> Flow Cal detection (replaces flat 1.5 g — never both), idle manual Load/Purge deduction (<code>stg_cur == 24</code> strictly outside prints), spool-vs-slicer density correction (e.g. PLA Matte 1.32 vs 1.24 g/cm³), per-material EMA self-calibration (0–6% clamp, &gt;12–15% outlier guard), dedicated AMS color-change micro-waste (<code>0.10 g/swap</code>), individual spool tare calibration from weighing a new full 1000 g spool, and read-only archived-spools calibration preview (≥500 g, 1–80 g residual, future prints only).</li>
-    <li><strong>Spool-Finisher <code>.gcode.3mf</code> Auto-Import &amp; Calm Modern UI (PC + Android):</strong> 1-click auto-discovery from Printer FTPS, 3D Library, Downloads &amp; Slicer cache + automatic 3D Library registration, synced <strong>Clean Mode vs Expert Mode</strong>, minimalist 1-glance Live screen (hidden 0% bar when idle, 1-row AI Guard, max 3 actions + <code>⋯ More</code>), segmented AMS Swap tabs, and Settings smart search that auto-expands matching accordions.</li>
-  </ul>
-  <div class="callout orange" style="margin-top:10px">
-    <div class="callout-title">⚡ Quick Keyboard &amp; Workflow Cheat Sheet</div>
+  <div class="callout green" style="margin-top:8px">
+    <div class="callout-title">⚡ Quick Shortcuts &amp; Power-User Clicks</div>
     <p style="margin:0">
-      <code>Ctrl + K</code> — Global Omnibox (all features, spools, prints, 3D models) &nbsp;•&nbsp;
-      <code>🔌 on AMS slot</code> — Dryer Feed Bypass &nbsp;•&nbsp;
-      <code>📡 on AMS slot</code> — 1-Click Virtual RFID + K-Factor &nbsp;•&nbsp;
-      <code>⚖️ / click grams</code> — Quick Kitchen Scale Weigh &nbsp;•&nbsp;
-      <code>📘 PDF Manual</code> — Offline EN (<code>/docs/manual_en.pdf</code>) &amp; PL (<code>/docs/manual_pl.pdf</code>) manuals always built in!
+      <code>Ctrl + K</code> — Global Omnibox Search (all features, spools, prints, 3D models) &nbsp;•&nbsp;
+      <code>Click spool grams</code> — Quick Weigh / 1000 g Tare Calibration &nbsp;•&nbsp;
+      <code>Header MQTT Pill</code> — Instant Cloud-Safe / Full LAN switch &amp; mode table &nbsp;•&nbsp;
+      <code>✨ Mode: Clean / Expert</code> — 1-click toggle between everyday &amp; full UI &nbsp;•&nbsp;
+      <code>📘 PDF Manual</code> — Always built in offline (EN: <code>/docs/manual_en.pdf</code>, PL: <code>/docs/manual_pl.pdf</code>).
     </p>
   </div>
 </section>
@@ -491,15 +523,15 @@ def generate_pdf_en() -> Path:
     html = build_manual_html_en()
     header_tpl = (
         '<div style="width:100%;font-family:Segoe UI,DejaVu Sans,Arial,sans-serif;font-size:7.5pt;'
-        'color:#64748b;padding:0 14mm;display:flex;justify-content:space-between;'
+        'color:#64748b;padding:0 13mm;display:flex;justify-content:space-between;'
         'border-bottom:0.5px solid #e2e8f0;padding-bottom:3px;">'
-        f'<span>SpoolPilot v{VERSION} — Complete User Manual (PC, Windows &amp; Android)</span>'
-        '<span>Full Feature Reference (EN)</span>'
+        f'<span>SpoolPilot v{VERSION} — Complete User Manual (PC Windows, Android, Stream Deck)</span>'
+        '<span>Full Documentation (EN)</span>'
         '</div>'
     )
     footer_tpl = (
         '<div style="width:100%;font-family:Segoe UI,DejaVu Sans,Arial,sans-serif;font-size:7.5pt;'
-        'color:#64748b;padding:0 14mm;display:flex;justify-content:space-between;'
+        'color:#64748b;padding:0 13mm;display:flex;justify-content:space-between;'
         'border-top:0.5px solid #e2e8f0;padding-top:3px;">'
         '<span>github.com/jakubwichnera87-byte/SpoolPilot</span>'
         '<span>Page <span class="pageNumber"></span> of <span class="totalPages"></span></span>'
