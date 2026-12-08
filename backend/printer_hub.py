@@ -3919,6 +3919,43 @@ class PrinterHub:
         except Exception as exc:
             logger.debug("AMS humidity log skipped: %s", exc)
 
+        # v8.4.1 AMS High Humidity Alert (honors notify_ams_humidity & ams_humidity_alert_pct with 6h cooldown + 5% hysteresis)
+        if pct_val is not None:
+            try:
+                ams_type_cur = str(self.state.get("ams_type") or "").strip().lower()
+                if ams_type_cur != "ams_lite":
+                    prefs = await self._get_prefs()
+                    if (prefs.get("notify_ams_humidity") or "true").lower() == "true":
+                        thr = max(10.0, min(95.0, _safe_float_pref(prefs, "ams_humidity_alert_pct", 35.0)))
+                        alert_map = getattr(self, "_last_ams_hum_alert", None)
+                        if alert_map is None:
+                            alert_map = {}
+                            self._last_ams_hum_alert = alert_map
+                        last_ts = alert_map.get(ams_id)
+                        if pct_val <= thr - 5.0:
+                            alert_map.pop(ams_id, None)
+                        elif pct_val >= thr and (last_ts is None or (now_m - last_ts) >= 21600.0):
+                            alert_map[ams_id] = now_m
+                            is_pl = str(prefs.get("language") or "en").strip().lower() == "pl"
+                            unit_lbl = f"AMS HT #{ams_id - 127}" if ams_id >= 128 else f"AMS #{ams_id + 1}"
+                            await emit_notification(
+                                category="ams_humidity",
+                                severity="warning",
+                                title=(
+                                    f"💧 Wysoka wilgotność {unit_lbl} ({pct_val:.0f}% RH)"
+                                    if is_pl
+                                    else f"💧 High Humidity in {unit_lbl} ({pct_val:.0f}% RH)"
+                                ),
+                                body=(
+                                    f"Wilgotność w {unit_lbl} osiągnęła {pct_val:.0f}% (próg: {thr:.0f}%). Wymień lub wysusz żel krzemionkowy!"
+                                    if is_pl
+                                    else f"Humidity in {unit_lbl} reached {pct_val:.0f}% (alert threshold: {thr:.0f}%). Replace or recharge silica desiccant!"
+                                ),
+                                broadcast_ws_cb=self.broadcast_raw,
+                            )
+            except Exception as exc:
+                logger.debug("AMS humidity alert skipped: %s", exc)
+
     async def _update_ams_and_trays(self, pr: dict[str, Any]) -> None:
         ams_block = pr.get("ams")
         trays_updated = False
@@ -5948,10 +5985,10 @@ class PrinterHub:
                                     rem_after = max(0.0, float(sp_after["label_weight"] or 1000.0) - float(sp_after["weight_used"] or 0.0))
                                     if auto_arch_g > 0 and rem_after <= auto_arch_g:
                                         await conn.execute(
-                                            "UPDATE spools SET archived = 1, drying_started_at = NULL, drying_duration_hours = NULL, drying_temp_c = NULL, updated_at = datetime('now') WHERE id = ?",
+                                            "UPDATE spools SET archived = 1, drying_started_at = NULL, drying_until = NULL, drying_target_temp = NULL, updated_at = datetime('now') WHERE id = ?",
                                             (sp_id,),
                                         )
-                                    if low_thresh_g > 0 and rem_after <= low_thresh_g:
+                                    elif low_thresh_g > 0 and rem_after <= low_thresh_g:
                                         low_spool_warnings.append(
                                             f"#{sp_id} {sp_after['brand']} {sp_after['material']} {sp_after['color_name']} ({rem_after:.0f} g)"
                                         )
@@ -6188,10 +6225,10 @@ class PrinterHub:
                                     rem_after = max(0.0, float(sp_after["label_weight"] or 1000.0) - float(sp_after["weight_used"] or 0.0))
                                     if auto_arch_g > 0 and rem_after <= auto_arch_g:
                                         await conn.execute(
-                                            "UPDATE spools SET archived = 1, drying_started_at = NULL, drying_duration_hours = NULL, drying_temp_c = NULL, updated_at = datetime('now') WHERE id = ?",
+                                            "UPDATE spools SET archived = 1, drying_started_at = NULL, drying_until = NULL, drying_target_temp = NULL, updated_at = datetime('now') WHERE id = ?",
                                             (target_sid,),
                                         )
-                                    if low_thresh_g > 0 and rem_after <= low_thresh_g:
+                                    elif low_thresh_g > 0 and rem_after <= low_thresh_g:
                                         low_spool_warnings.append(
                                             f"#{target_sid} {sp_after['brand']} {sp_after['material']} {sp_after['color_name']} ({rem_after:.0f} g)"
                                         )

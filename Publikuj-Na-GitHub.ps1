@@ -1,9 +1,12 @@
-# ==============================================================================
-# SpoolPilot v8.3.16 — Safe GitHub Release & Repository Publisher
+﻿# ==============================================================================
+# SpoolPilot — Safe GitHub Release & Repository Publisher
 # ==============================================================================
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $RepoRoot
+
+$MainPyText = Get-Content (Join-Path $RepoRoot "backend\main.py") -Raw -ErrorAction SilentlyContinue
+$AppVersion = if ($MainPyText -match 'version="([^"]+)"') { $Matches[1] } else { "8.4.1" }
 
 function Resolve-ToolPath {
     param([string]$CmdName, [string[]]$Fallbacks)
@@ -75,6 +78,9 @@ with zipfile.ZipFile(apk_path, "r") as zf:
             leaks.append(f"prints ({len(data['prints'])} rekordów)")
         if len(data.get("spools") or []) > 0:
             leaks.append(f"spools ({len(data['spools'])} rekordów)")
+        raw_seed = zf.read("assets/www/seed_bundle.json").decode("utf-8")
+        if data.get("paired_gemini_api_key") or data.get("gemini_api_key") or (data.get("settings") or {}).get("gemini_api_key") or "AIza" in raw_seed:
+            leaks.append("gemini_api_key")
 
 if leaks:
     print("LEAKS:" + ", ".join(leaks))
@@ -93,7 +99,7 @@ print("CLEAN_APK_OK")
 
 Write-Host ""
 Write-Host "================================================================" -ForegroundColor Green
-Write-Host " 🟢 SpoolPilot v8.3.16 — Safe GitHub Repository & Release Publisher" -ForegroundColor Green
+Write-Host " 🟢 SpoolPilot v$AppVersion — Safe GitHub Repository & Release Publisher" -ForegroundColor Green
 Write-Host "================================================================" -ForegroundColor Green
 
 if (-not $GitExe) {
@@ -138,8 +144,8 @@ if (-not $authOk) {
 
 # 3. Wybór nazwy i widoczności repozytorium
 Write-Host "`n[3/4] Konfiguracja repozytorium GitHub..." -ForegroundColor Cyan
-$repoName = Read-Host "Podaj nazwę repozytorium na GitHubie [domyślnie: BambuSpool-Ultimate]"
-if ([string]::IsNullOrWhiteSpace($repoName)) { $repoName = "BambuSpool-Ultimate" }
+$repoName = Read-Host "Podaj nazwę repozytorium na GitHubie [domyślnie: SpoolPilot]"
+if ([string]::IsNullOrWhiteSpace($repoName)) { $repoName = "SpoolPilot" }
 
 $visChoice = Read-Host "Widoczność repozytorium: [1] Prywatne (zalecane na start)  [2] Publiczne (Portfolio / Open Source) [domyślnie: 1]"
 $visFlag = "--private"
@@ -155,21 +161,15 @@ if ([string]::IsNullOrWhiteSpace($existingOrigin)) {
     & $GitExe push -u origin main
 }
 
-# 4. Opcjonalna publikacja wydania Release v8.3.16 (.exe + .apk + .streamDeckPlugin)
+# 4. Opcjonalna publikacja wydania Release v$AppVersion (.exe + .apk + .streamDeckPlugin)
 $sdBuilder = Join-Path $RepoRoot "integrations\streamdeck\build_plugin.py"
-$sdPluginFile = Join-Path $RepoRoot "dist\SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin"
+$sdPluginFile = Join-Path $RepoRoot "dist\SpoolPilot-StreamDeck-v$AppVersion.streamDeckPlugin"
 if ((-not (Test-Path $sdPluginFile)) -and (Test-Path $sdBuilder) -and $PyExe) {
     & $PyExe $sdBuilder
 }
 
-$setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.3.16.exe"
-if (-not (Test-Path $setupFile)) {
-    $setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v8.1.1.exe"
-}
-$apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.3.16.apk"
-if (-not (Test-Path $apkFile)) {
-    $apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v8.1.1.apk"
-}
+$setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v$AppVersion.exe"
+$apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v$AppVersion.apk"
 
 $releaseAssets = @()
 if (Test-Path $setupFile) { $releaseAssets += $setupFile }
@@ -180,13 +180,18 @@ if ($releaseAssets.Count -gt 0) {
     Write-Host "`n[4/4] Publikacja instalatorów w GitHub Releases (opcjonalnie)..." -ForegroundColor Cyan
     Write-Host "Wykryte paczki do załączenia:" -ForegroundColor Gray
     $releaseAssets | ForEach-Object { Write-Host "  • $(Split-Path -Leaf $_)" -ForegroundColor Gray }
-    $relAns = Read-Host "Czy utworzyć wydanie v8.3.16 na GitHubie z powyższymi plikami (.exe / .apk / .streamDeckPlugin)? [t/N]"
+    $relAns = Read-Host "Czy utworzyć wydanie v$AppVersion na GitHubie z powyższymi plikami (.exe / .apk / .streamDeckPlugin)? [t/N]"
     if ($relAns -match '^[tTyY]') {
         if (Test-Path $apkFile) {
             Assert-CleanApkForRelease -ApkPath $apkFile
         }
-        & $GhExe release create "v8.3.16" @releaseAssets --title "SpoolPilot v8.3.16 — 120Hz Android Overhaul, Zero-Double-Deduction Sync, Auto-Updater, AI Label Scanner, .3mf Pre-Flight, Spoolman & 4 Widgets" --notes "SpoolPilot v8.3.16 delivers a lag-free 120Hz Android overhaul, bulletproof 4-way zero-double-deduction spool sync, 1-click GitHub Auto-Updater, AI Spool Label Scanner (Gemini 3 Flash on PC & 4G/5G), multi-color .3mf Pre-Flight check, 1-click Spoolman importer, and a 4-widget Android gallery."
-        Write-Host "✅ Utworzono wydanie Release v8.3.16!" -ForegroundColor Green
+        $notesFile = Join-Path $RepoRoot "docs\releases\v$AppVersion.md"
+        if (Test-Path $notesFile) {
+            & $GhExe release create "v$AppVersion" @releaseAssets --title "SpoolPilot v$AppVersion" --notes-file $notesFile
+        } else {
+            & $GhExe release create "v$AppVersion" @releaseAssets --title "SpoolPilot v$AppVersion" --generate-notes
+        }
+        Write-Host "✅ Utworzono wydanie Release v$AppVersion!" -ForegroundColor Green
     }
 }
 

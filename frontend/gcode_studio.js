@@ -50,6 +50,7 @@
     mgrShowDups: false,
     mgrDupSelected: new Set(),
     mgrEditing: null, // { path, kind, name, data, tab: 'params'|'raw', rawText, draftParams, bedType }
+    mgrDiffRes: null,
     // Melodies
     melodyKey: "mario",
     melodyVol: 100,
@@ -2048,6 +2049,7 @@
 
     container.innerHTML = `
       ${renderMgrEditorPanel()}
+      ${renderMgrDiffPanel()}
       ${dupPanelHtml}
       <div class="card">
         <div class="card-header" style="margin-bottom:12px">
@@ -2080,6 +2082,9 @@
               📥 ${esc(tr("Import ZIP", "Import ZIP"))}
               <input type="file" accept=".zip" class="hidden" onchange="gsMgrImportZip(this.files[0])" />
             </label>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrCompareSelected()" ${gs.mgrSelectedPaths.size === 2 ? "" : "disabled"}>
+              ⚖️ ${esc(tr("Porównaj 2", "Compare 2"))}
+            </button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="gsMgrExportZip()" ${gs.mgrSelectedPaths.size ? "" : "disabled"}>
               📤 ${esc(tr("Eksport ZIP", "Export ZIP"))} (${gs.mgrSelectedPaths.size})
             </button>
@@ -2119,6 +2124,7 @@
   window.gsMgrSetTab = function (t) {
     gs.mgrTab = t;
     gs.mgrEditing = null;
+    gs.mgrDiffRes = null;
     gs.mgrSelectedPaths.clear();
     renderGcodeStudio();
   };
@@ -2766,6 +2772,186 @@
   gs.v84RefData = null;
   gs.v84RefQuery = "";
   gs.v84RefCat = "all";
+  gs.v84MacroKind = "cold_pull";
+  gs.v84MacroParams = {
+    meltC: 250,
+    pullC: 95,
+    coolSec: 45,
+    bedC: 100,
+    soakMin: 15,
+    auxFanPct: 40,
+    swapC: 220,
+    liftZ: 120,
+    purgeC: 240,
+    purgeMm: 80,
+  };
+
+  function renderMgrDiffPanel() {
+    const d = gs.mgrDiffRes;
+    if (!d) return "";
+    const rows = Array.isArray(d.diffs) ? d.diffs : [];
+    const fmtVal = (v) => {
+      if (v === null || v === undefined) return "—";
+      if (typeof v === "string") return v.length > 120 ? v.slice(0, 120) + "…" : v;
+      try {
+        const s = JSON.stringify(v);
+        return s.length > 120 ? s.slice(0, 120) + "…" : s;
+      } catch (_) {
+        return String(v);
+      }
+    };
+    return `
+      <div class="card" id="gs-mgr-diff-panel" style="margin-bottom:14px;border-color:rgba(56,189,248,0.45)">
+        <div class="card-header" style="margin-bottom:10px">
+          <div>
+            <h3>⚖️ ${esc(tr("Porównanie 2 profili JSON", "2-Profile JSON Comparison"))}</h3>
+            <div class="muted-line" style="font-size:0.78rem">
+              <b>A:</b> ${esc(d.name_a || "")} &nbsp;vs&nbsp; <b>B:</b> ${esc(d.name_b || "")}
+              &nbsp;·&nbsp; <span class="gs-badge">${Number(d.diff_count ?? d.total_diffs ?? rows.length)} ${esc(tr("różnic", "diffs"))}</span>
+            </div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="gsMgrCloseDiff()">✖ ${esc(tr("Zamknij", "Close"))}</button>
+        </div>
+        ${
+          rows.length
+            ? `<div class="gs-diff-table" style="max-height:300px;overflow:auto">
+                ${rows
+                  .map(
+                    (r) => `<div class="gs-diff-row" style="grid-template-columns:minmax(140px,1.2fr) minmax(120px,1fr) minmax(120px,1fr);gap:8px">
+                      <code>${esc(r.key)}</code>
+                      <span style="color:var(--danger);word-break:break-word">${esc(fmtVal(r.val_a !== undefined ? r.val_a : r.a))}</span>
+                      <span style="color:var(--accent);word-break:break-word">${esc(fmtVal(r.val_b !== undefined ? r.val_b : r.b))}</span>
+                    </div>`
+                  )
+                  .join("")}
+              </div>`
+            : `<div class="muted-line">${esc(tr("Oba profile mają identyczne parametry JSON!", "Both profiles have identical JSON parameters!"))}</div>`
+        }
+      </div>
+    `;
+  }
+
+  window.gsMgrCloseDiff = function () {
+    gs.mgrDiffRes = null;
+    renderGcodeStudio();
+  };
+
+  window.gsMgrCompareSelected = async function () {
+    const paths = Array.from(gs.mgrSelectedPaths || []);
+    if (paths.length !== 2) {
+      return showToast(tr("Zaznacz dokładnie 2 profile do porównania.", "Select exactly 2 profiles to compare."), "error");
+    }
+    try {
+      gs.mgrDiffRes = await gsFetch("/api/gcode-studio/profiles/diff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path_a: paths[0], path_b: paths[1] }),
+      });
+      renderGcodeStudio();
+      const panel = document.getElementById("gs-mgr-diff-panel");
+      if (panel) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  };
+
+  function gsBuildUtilityMacroGcode(kind, p) {
+    const num = (v, fb, lo, hi) => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return fb;
+      return Math.max(lo, Math.min(hi, Math.round(n)));
+    };
+    const chime = [
+      "M17",
+      "M400 S1",
+      "M1006 S1",
+      "M1006 A52 B10 L80 C52 D10 M80 E52 F10 N80",
+      "M1006 A64 B14 L80 C64 D14 M80 E64 F14 N80",
+      "M1006 W",
+    ].join("\n");
+
+    if (kind === "cold_pull") {
+      const meltC = num(p.meltC, 250, 180, 300);
+      const pullC = num(p.pullC, 95, 70, 160);
+      const coolSec = num(p.coolSec, 45, 10, 180);
+      return [
+        `; SpoolPilot v8.4.1 — Safe Cold-Pull Nozzle Clean (Melt ${meltC}C -> Pull ${pullC}C)`,
+        "; Cloud-Safe: uses timed fan cooldown (never M190 R)",
+        "G90",
+        "G28",
+        "G1 X90 Y20 Z80 F3000 ; Front service position",
+        `M109 S${meltC} ; Heat nozzle to melt residue`,
+        "M83 ; Relative extrusion",
+        "G1 E10 F120 ; Prime filament tip slightly",
+        `M104 S${pullC} ; Set cold-pull target`,
+        "M106 P1 S255 ; Part fan 100% for fast controlled cooldown",
+        `G4 S${coolSec} ; Timed cooldown to pull window`,
+        chime,
+        "M400 U1 ; PAUSE — firmly pull filament straight up out of extruder!",
+        "M106 P1 S0 ; Part fan OFF",
+        "M104 S0 ; Hotend OFF",
+        "M84 ; Motors OFF",
+      ].join("\n");
+    }
+    if (kind === "heat_soak") {
+      const bedC = num(p.bedC, 100, 40, 120);
+      const soakMin = num(p.soakMin, 15, 1, 60);
+      const auxPct = num(p.auxFanPct, 40, 0, 100);
+      const auxPwm = Math.round((auxPct * 255) / 100);
+      return [
+        `; SpoolPilot v8.4.1 — Bed & Chamber Thermal Heat-Soak (${bedC}C for ${soakMin} min)`,
+        "G90",
+        "G28",
+        "G1 Z40 F1200 ; Position bed for air circulation",
+        `M140 S${bedC} ; Start bed heating`,
+        `M190 S${bedC} ; Wait for target bed temp (heating only)`,
+        `M106 P2 S${auxPwm} ; Aux fan ${auxPct}% to circulate warm chamber air`,
+        `G4 S${soakMin * 60} ; Heat-soak timer (${soakMin} min)`,
+        "M106 P2 S0 ; Aux fan OFF",
+        chime,
+        "; Chamber is thermally stabilized — ready for ABS/ASA/PC print!",
+      ].join("\n");
+    }
+    if (kind === "nozzle_swap") {
+      const swapC = num(p.swapC, 220, 170, 290);
+      const liftZ = num(p.liftZ, 120, 60, 220);
+      return [
+        `; SpoolPilot v8.4.1 — Safe Nozzle Swap / Hot-Tighten (${swapC}C, Z=${liftZ}mm)`,
+        "G90",
+        "G28",
+        `G1 X90 Y25 Z${liftZ} F3000 ; Ergonomic nozzle access position`,
+        `M109 S${swapC} ; Heat nozzle for safe filament retract / hot-tighten`,
+        "M83",
+        "G1 E-15 F600 ; Retract filament clear of meltzone",
+        chime,
+        "M400 U1 ; PAUSE — swap or hot-tighten nozzle safely, then Resume",
+        "M104 S0 ; Hotend OFF",
+        "M84 ; Motors OFF",
+      ].join("\n");
+    }
+    // color_flush
+    const purgeC = num(p.purgeC, 240, 180, 300);
+    const purgeMm = num(p.purgeMm, 80, 15, 250);
+    const chunks = [];
+    let rem = purgeMm;
+    while (rem > 0) {
+      const step = Math.min(25, rem);
+      chunks.push(`G1 E${step} F180 ; Safe <=25mm extrusion chunk`);
+      chunks.push("M400");
+      rem -= step;
+    }
+    return [
+      `; SpoolPilot v8.4.1 — Color-Flush Nozzle Purge (${purgeMm} mm @ ${purgeC}C)`,
+      "; Automatically split into <=25mm M83 chunks to avoid firmware extrude limits",
+      "G90",
+      `M109 S${purgeC} ; Heat nozzle for purge`,
+      "M83 ; Relative extrusion",
+      ...chunks,
+      "G1 E-2 F1200 ; Anti-ooze retract",
+      "M104 S0 ; Hotend OFF",
+      chime,
+    ].join("\n");
+  }
 
   function gsTranslateWizLog(rawTxt) {
     const s = String(rawTxt || "");
@@ -2824,19 +3010,19 @@
       const t = ln.trim();
       if (t && !setA.has(t)) {
         added++;
-        rows.push(`<div style="background:rgba(34,197,94,0.16);color:#86efac;padding:1px 6px">+ ${esc(ln)}</div>`);
+        rows.push(`<div style="background:rgba(34,197,94,0.16);color:var(--accent);padding:1px 6px">+ ${esc(ln)}</div>`);
       } else {
-        rows.push(`<div style="opacity:0.62;padding:1px 6px">  ${esc(ln)}</div>`);
+        rows.push(`<div style="opacity:0.72;padding:1px 6px">  ${esc(ln)}</div>`);
       }
     });
     a.forEach((ln) => {
       const t = ln.trim();
       if (t && !setB.has(t)) {
         removed++;
-        rows.push(`<div style="background:rgba(239,68,68,0.16);color:#fca5a5;padding:1px 6px">- ${esc(ln)}</div>`);
+        rows.push(`<div style="background:rgba(239,68,68,0.16);color:var(--danger);padding:1px 6px">- ${esc(ln)}</div>`);
       }
     });
-    return `<div style="margin-bottom:6px;font-size:0.78rem"><b>🔍 ${esc(tr("Różnice vs fabryczny Bambu", "Diff vs Stock Bambu"))}</b>: <span style="color:#86efac">+${added}</span> / <span style="color:#fca5a5">-${removed}</span></div><div class="gs-code-area" style="max-height:320px;overflow:auto;font-family:monospace;font-size:0.76rem;white-space:pre">${rows.join("")}</div>`;
+    return `<div style="margin-bottom:6px;font-size:0.78rem"><b>🔍 ${esc(tr("Różnice vs fabryczny Bambu", "Diff vs Stock Bambu"))}</b>: <span style="color:var(--accent)">+${added}</span> / <span style="color:var(--danger)">-${removed}</span></div><div class="gs-code-area" style="max-height:320px;overflow:auto;font-family:monospace;font-size:0.76rem;white-space:pre">${rows.join("")}</div>`;
   }
 
   window.gsWizToggleDiff = function () {
@@ -2856,7 +3042,7 @@
       const y = (h - 4 - ((v - lo) / span) * (h - 8)).toFixed(1);
       return `${x},${y}`;
     }).join(" ");
-    return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:44px;background:rgba(15,23,42,0.45);border-radius:6px;border:1px solid var(--border)"><polyline fill="none" stroke="${color}" stroke-width="2" points="${coords}" /></svg>`;
+    return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:44px;background:var(--bg-elev);border-radius:6px;border:1px solid var(--border)"><polyline fill="none" stroke="${color}" stroke-width="2" points="${coords}" /></svg>`;
   }
 
   async function ensureV84RefLoaded() {
@@ -2967,7 +3153,7 @@
                       : ""
                   }
                   <div style="display:grid;gap:4px;margin-top:8px">
-                    ${chks.map((c) => `<div style="font-size:0.78rem;padding:4px 7px;border-radius:6px;background:rgba(15,23,42,0.45);border-left:3px solid ${c.status === "fail" ? "#ef4444" : (c.status === "warn" ? "#f59e0b" : (c.status === "info" ? "#38bdf8" : "#22c55e"))}"><b>${esc(pl ? c.title_pl : c.title_en)}</b> — <span class="muted-line">${esc(pl ? c.detail_pl : c.detail_en)}</span></div>`).join("")}
+                    ${chks.map((c) => `<div style="font-size:0.78rem;padding:4px 7px;border-radius:6px;background:var(--bg-elev);border-left:3px solid ${c.status === "fail" ? "#ef4444" : (c.status === "warn" ? "#f59e0b" : (c.status === "info" ? "#38bdf8" : "#22c55e"))}"><b>${esc(pl ? c.title_pl : c.title_en)}</b> — <span class="muted-line">${esc(pl ? c.detail_pl : c.detail_en)}</span></div>`).join("")}
                   </div>
                   ${evs.length ? `<div class="muted-line" style="margin-top:6px"><b>${esc(tr("Zdarzenia", "Events"))} (${evs.length}):</b> ${evs.slice(0, 10).map((e) => `L${e.layer} (${e.z_mm}mm): ${esc(e.detail)}`).join(" • ")}</div>` : ""}
                 </div>`;
@@ -2983,7 +3169,7 @@
         </div>
         <div style="display:grid;gap:6px;margin-bottom:8px">
           ${gs.v84Events.map((ev, idx) => `
-            <div style="display:grid;gap:5px;padding:7px;border-radius:8px;background:rgba(15,23,42,0.42);border:1px solid var(--border)">
+            <div style="display:grid;gap:5px;padding:7px;border-radius:8px;background:var(--bg-elev);border:1px solid var(--border)">
               <div style="display:grid;grid-template-columns:minmax(78px,1fr) minmax(62px,0.8fr) minmax(110px,1.5fr) 30px;gap:5px;align-items:center">
                 <select class="input select-sm" style="min-width:0;width:100%" onchange="gsV84UpdateEvent(${idx},'trigger',this.value)">
                   <option value="layer" ${ev.trigger === "layer" ? "selected" : ""}>${esc(tr("Warstwa #", "Layer #"))}</option>
@@ -3043,12 +3229,47 @@
         <div class="btn-row wrap" style="margin-bottom:8px">
           <button type="button" class="btn btn-primary btn-sm" onclick="gsV84ParseRtttl(true)">▶ ${esc(tr("Kompiluj i odsłuchaj", "Compile & Preview"))}</button>
           ${gs.v84RtttlRes ? `<button type="button" class="btn btn-secondary btn-sm" onclick="gsV84CopyRtttl()">📋 ${esc(tr("Kopiuj M1006", "Copy M1006"))}</button>` : ""}
+          <button type="button" class="btn btn-secondary btn-sm" onclick="gsV84SendRtttlToWizard()">🧙 ${esc(tr("Wyślij do Kreatora (End G-code)", "Send to Wizard End G-code"))}</button>
         </div>
         ${
           gs.v84RtttlRes
             ? `<div class="muted-line" style="margin-bottom:4px">🎵 <b>${esc(gs.v84RtttlRes.name)}</b> • ${gs.v84RtttlRes.notes_count} ${esc(tr("nut", "notes"))} • ${gs.v84RtttlRes.duration_sec}s</div><textarea class="gs-code-area compact" readonly>${esc(gs.v84RtttlRes.gcode)}</textarea>`
             : ""
         }
+      </div>
+
+      <div class="card" id="gs-v84-macros-card" style="grid-column: 1 / -1">
+        <div class="card-header" style="margin-bottom:8px">
+          <h3>🛠️ ${esc(tr("Generator Makr Serwisowych G-code (100% Offline — Cold-Pull / Heat-Soak / Dysza / Płukanie)", "Utility Service G-code Macro Generator (100% Offline — Cold-Pull / Heat-Soak / Nozzle Swap / Purge)"))}</h3>
+        </div>
+        <div class="gs-cat-pills sub" style="margin-bottom:8px">
+          <button type="button" class="gs-pill ${gs.v84MacroKind === "cold_pull" ? "active" : ""}" onclick="gsV84SetMacroKind('cold_pull')">🧊 Cold-Pull</button>
+          <button type="button" class="gs-pill ${gs.v84MacroKind === "heat_soak" ? "active" : ""}" onclick="gsV84SetMacroKind('heat_soak')">🔥 ${esc(tr("Wygrzewanie stołu", "Heat-Soak"))}</button>
+          <button type="button" class="gs-pill ${gs.v84MacroKind === "nozzle_swap" ? "active" : ""}" onclick="gsV84SetMacroKind('nozzle_swap')">🔧 ${esc(tr("Wymiana dyszy", "Nozzle Swap"))}</button>
+          <button type="button" class="gs-pill ${gs.v84MacroKind === "color_flush" ? "active" : ""}" onclick="gsV84SetMacroKind('color_flush')">🎨 ${esc(tr("Płukanie dyszy", "Color Purge"))}</button>
+        </div>
+        <div class="gs-form-grid" style="margin-bottom:8px">
+          ${
+            gs.v84MacroKind === "cold_pull"
+              ? `<label class="gs-field"><span>${esc(tr("Topienie °C", "Melt °C"))}</span><input type="number" class="input select-sm" value="${gs.v84MacroParams.meltC}" oninput="gsV84SetMacroParam('meltC',this.value)" /></label>
+                 <label class="gs-field"><span>${esc(tr("Wyciąganie °C", "Pull °C"))}</span><input type="number" class="input select-sm" value="${gs.v84MacroParams.pullC}" oninput="gsV84SetMacroParam('pullC',this.value)" /></label>
+                 <label class="gs-field"><span>${esc(tr("Chłodzenie (s)", "Cooldown (s)"))}</span><input type="number" class="input select-sm" value="${gs.v84MacroParams.coolSec}" oninput="gsV84SetMacroParam('coolSec',this.value)" /></label>`
+              : gs.v84MacroKind === "heat_soak"
+              ? `<label class="gs-field"><span>${esc(tr("Stół °C", "Bed °C"))}</span><input type="number" class="input select-sm" value="${gs.v84MacroParams.bedC}" oninput="gsV84SetMacroParam('bedC',this.value)" /></label>
+                 <label class="gs-field"><span>${esc(tr("Czas (min)", "Duration (min)"))}</span><input type="number" class="input select-sm" value="${gs.v84MacroParams.soakMin}" oninput="gsV84SetMacroParam('soakMin',this.value)" /></label>
+                 <label class="gs-field"><span>${esc(tr("Wentylator AUX %", "AUX Fan %"))}</span><input type="number" class="input select-sm" value="${gs.v84MacroParams.auxFanPct}" oninput="gsV84SetMacroParam('auxFanPct',this.value)" /></label>`
+              : gs.v84MacroKind === "nozzle_swap"
+              ? `<label class="gs-field"><span>${esc(tr("Temp. robocza °C", "Service Temp °C"))}</span><input type="number" class="input select-sm" value="${gs.v84MacroParams.swapC}" oninput="gsV84SetMacroParam('swapC',this.value)" /></label>
+                 <label class="gs-field"><span>${esc(tr("Wysokość Z (mm)", "Z Lift (mm)"))}</span><input type="number" class="input select-sm" value="${gs.v84MacroParams.liftZ}" oninput="gsV84SetMacroParam('liftZ',this.value)" /></label>`
+              : `<label class="gs-field"><span>${esc(tr("Temp. dyszy °C", "Nozzle Temp °C"))}</span><input type="number" class="input select-sm" value="${gs.v84MacroParams.purgeC}" oninput="gsV84SetMacroParam('purgeC',this.value)" /></label>
+                 <label class="gs-field"><span>${esc(tr("Długość płukania (mm)", "Purge Length (mm)"))}</span><input type="number" class="input select-sm" value="${gs.v84MacroParams.purgeMm}" oninput="gsV84SetMacroParam('purgeMm',this.value)" /></label>`
+          }
+        </div>
+        <textarea id="gs-v84-macro-ta" class="gs-code-area compact" readonly style="min-height:145px">${esc(gsBuildUtilityMacroGcode(gs.v84MacroKind, gs.v84MacroParams))}</textarea>
+        <div class="btn-row wrap" style="margin-top:8px">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="gsV84CopyMacro()">📋 ${esc(tr("Kopiuj G-code", "Copy G-code"))}</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="gsV84DownloadMacro()">⬇️ ${esc(tr("Pobierz plik .gcode", "Download .gcode"))}</button>
+        </div>
       </div>
 
       <div class="card" id="gs-v84-ref-card" style="grid-column: 1 / -1">
@@ -3066,9 +3287,9 @@
   function buildV84RefCardsHtml(list) {
     if (!list.length) return `<div class="muted-line">${esc(tr("Brak pasujących komend G-code.", "No matching G-code commands."))}</div>`;
     return list.map((item) => `
-      <div style="padding:8px 10px;border-radius:8px;background:rgba(15,23,42,0.45);border:1px solid ${item.safety === "danger" ? "rgba(239,68,68,0.55)" : (item.safety === "caution" ? "rgba(245,158,11,0.45)" : "var(--border)")}">
+      <div style="padding:8px 10px;border-radius:8px;background:var(--bg-elev);border:1px solid ${item.safety === "danger" ? "rgba(239,68,68,0.55)" : (item.safety === "caution" ? "rgba(245,158,11,0.45)" : "var(--border)")}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-          <code style="font-weight:700;color:${item.safety === "danger" ? "#f87171" : "#4ade80"}">${esc(item.cmd)}</code>
+          <code style="font-weight:700;color:${item.safety === "danger" ? "var(--danger)" : "var(--accent)"}">${esc(item.cmd)}</code>
           <button type="button" class="btn btn-ghost btn-xs" onclick="gsV84CopySnippet(${esc(JSON.stringify(item.snippet))})">📋</button>
         </div>
         <div style="font-size:0.8rem;font-weight:600;margin:3px 0">${esc(isPl() ? item.title_pl : item.title_en)}</div>
@@ -3225,5 +3446,62 @@
       await navigator.clipboard.writeText(txt);
       showToast(tr("📋 Skopiowano snippet G-code!", "📋 Copied G-code snippet!"));
     } catch (_) {}
+  };
+  window.gsV84SendRtttlToWizard = async function () {
+    if (!gs.v84RtttlRes?.gcode) {
+      await window.gsV84ParseRtttl(false);
+    }
+    const m1006 = gs.v84RtttlRes?.gcode;
+    if (!m1006) return;
+    if (!gs.wizConfig && gs.catalog?.wizard_default) {
+      gs.wizConfig = Object.assign({}, gs.catalog.wizard_default);
+    }
+    if (!gs.wizPreview) {
+      try {
+        await refreshWizardPreview();
+      } catch (_) {}
+    }
+    const baseEnd = String(gs.wizOverrides.machine_end_gcode || gs.wizPreview?.generated?.machine_end_gcode || "");
+    const m1006BlockRe = /(?:^|\n)(?:;\s*SpoolPilot Custom Melody[^\n]*\n)?(?:M17\s*\n)?(?:M400 S1\s*\n)?M1006 S1[\s\S]*?M1006 W[^\n]*/m;
+    const cleanedBlock = m1006.trim();
+    const updatedEnd = m1006BlockRe.test(baseEnd)
+      ? baseEnd.replace(m1006BlockRe, "\n" + cleanedBlock)
+      : (baseEnd.trimEnd() + "\n\n" + cleanedBlock + "\n");
+    gs.wizOverrides.machine_end_gcode = updatedEnd.trim() + "\n";
+    gs.wizManualEdit = true;
+    gs.wizCodeTab = "machine_end_gcode";
+    gs.subView = "wizard";
+    renderGcodeStudio();
+    showToast(tr("🧙 Wstawiono melodię RTTTL do End G-code w Kreatorze!", "🧙 Inserted RTTTL melody into Wizard End G-code!"));
+  };
+  window.gsV84SetMacroKind = function (k) {
+    gs.v84MacroKind = k;
+    renderGcodeStudio();
+  };
+  window.gsV84SetMacroParam = function (k, v) {
+    gs.v84MacroParams[k] = Number(v);
+    const ta = document.getElementById("gs-v84-macro-ta");
+    if (ta) ta.value = gsBuildUtilityMacroGcode(gs.v84MacroKind, gs.v84MacroParams);
+  };
+  window.gsV84CopyMacro = async function () {
+    const txt = gsBuildUtilityMacroGcode(gs.v84MacroKind, gs.v84MacroParams);
+    try {
+      await navigator.clipboard.writeText(txt);
+      showToast(tr("📋 Skopiowano makro serwisowe!", "📋 Copied service macro G-code!"));
+    } catch (_) {}
+  };
+  window.gsV84DownloadMacro = function () {
+    const txt = gsBuildUtilityMacroGcode(gs.v84MacroKind, gs.v84MacroParams);
+    const fname = `SpoolPilot_${gs.v84MacroKind}.gcode`;
+    const blob = new Blob([txt + "\n"], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    showToast(tr(`⬇️ Pobrano ${fname}`, `⬇️ Downloaded ${fname}`));
   };
 })();

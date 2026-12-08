@@ -33,6 +33,8 @@ class PrusaLinkDriver(BasePrinterDriver):
         super().__init__(*args, **kwargs)
         self._last_job_id: int | None = None
         self._use_digest: bool = False
+        self._digest_auth_obj: httpx.DigestAuth | None = None
+        self._digest_auth_key: str = ""
 
     def _headers(self) -> dict[str, str]:
         hdrs = {"Accept": "application/json"}
@@ -41,14 +43,23 @@ class PrusaLinkDriver(BasePrinterDriver):
         return hdrs
 
     def _digest_auth(self) -> httpx.DigestAuth | None:
-        if self.api_key:
-            return httpx.DigestAuth("maker", self.api_key)
-        return None
+        if not self.api_key:
+            return None
+        if self._digest_auth_obj is None or self._digest_auth_key != self.api_key:
+            self._digest_auth_obj = httpx.DigestAuth("maker", self.api_key)
+            self._digest_auth_key = self.api_key
+        return self._digest_auth_obj
 
     async def _request(self, client: httpx.AsyncClient, method: str, path: str) -> httpx.Response:
         url = f"{self.base_url}{path}"
         if self._use_digest and self.api_key:
-            return await client.request(method, url, headers={"Accept": "application/json"}, auth=self._digest_auth())
+            resp = await client.request(method, url, headers={"Accept": "application/json"}, auth=self._digest_auth())
+            if resp.status_code == 401:
+                alt = await client.request(method, url, headers={"Accept": "application/json", "X-Api-Key": self.api_key})
+                if alt.status_code != 401:
+                    self._use_digest = False
+                    return alt
+            return resp
         resp = await client.request(method, url, headers=self._headers())
         if resp.status_code == 401 and self.api_key:
             www_auth = (resp.headers.get("www-authenticate") or "").lower()
@@ -110,6 +121,8 @@ class PrusaLinkDriver(BasePrinterDriver):
                 parsed_jid = safe_int(job_id, -1)
                 if parsed_jid >= 0:
                     self._last_job_id = parsed_jid
+            elif j_resp.status_code == 204 or not has_job:
+                self._last_job_id = None
 
             raw_prog = j_data.get("progress") if j_data.get("progress") is not None else st_job.get("progress")
             pct = int(round(max(0.0, min(100.0, finite_float(raw_prog, 0.0)))))

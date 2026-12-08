@@ -69,9 +69,6 @@ RTTTL_STARTER_PRESETS: list[dict[str, str]] = [
     },
 ]
 
-_TOKEN_RE = re.compile(r"^(\d+)?([a-hp]#?)(\.? )?(\d)?(\.)?$", re.I)
-
-
 def parse_rtttl_to_m1006(
     rtttl: str,
     volume_pct: int = 80,
@@ -86,7 +83,7 @@ def parse_rtttl_to_m1006(
     if len(parts) < 3:
         raise ValueError("Invalid RTTTL format. Expected 'Name:d=4,o=5,b=120:notes...'")
 
-    name = parts[0].strip()[:48] or "Custom Melody"
+    name = re.sub(r"[\r\n;]+", " ", parts[0]).strip()[:48] or "Custom Melody"
     defaults_str = parts[1].strip()
     notes_str = ":".join(parts[2:]).strip()
 
@@ -114,7 +111,7 @@ def parse_rtttl_to_m1006(
     trans = max(-24, min(24, int(round(transpose_semitones))))
     whole_ms = (60000.0 / eff_bpm) * 4.0
 
-    # Bambu M1006 note mapping: MIDI note - 12 (A4=69 -> Bambu 57; C5=72 -> 60, etc.)
+    # Bambu M1006 note mapping: MIDI note - 24 (A4=69 -> Bambu 45; C5=72 -> 48; E5=76 -> 52)
     tuples: list[tuple[int, int, int]] = []
     preview_notes: list[dict[str, Any]] = []
     raw_tokens = [tok.strip().lower() for tok in notes_str.split(",") if tok.strip()]

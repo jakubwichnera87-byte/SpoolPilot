@@ -202,6 +202,8 @@ class SmartPlugManager:
                 pw = settings.get("smart_plug_password") or ""
                 creds = Credentials(user, pw) if user else None
                 dev = await Discover.discover_single(ip, credentials=creds, timeout=8)
+                if dev is None:
+                    raise RuntimeError("Kasa/Tapo plug did not respond")
                 try:
                     await dev.update()
                     if turn_on:
@@ -209,7 +211,10 @@ class SmartPlugManager:
                     else:
                         await dev.turn_off()
                 finally:
-                    await dev.disconnect()
+                    try:
+                        await dev.disconnect()
+                    except Exception:
+                        pass
             elif ptype == "tasmota":
                 base = _plug_http_base(ip)
                 async with httpx.AsyncClient(timeout=8.0) as client:
@@ -225,7 +230,14 @@ class SmartPlugManager:
                     )
                     d.set_version(3.3)
                     d.set_socketTimeout(4)
-                    res = d.turn_on() if turn_on else d.turn_off()
+                    d.set_socketRetryLimit(1)
+                    try:
+                        res = d.turn_on() if turn_on else d.turn_off()
+                    finally:
+                        try:
+                            d.close()
+                        except Exception:
+                            pass
                     if not isinstance(res, dict) or res.get("Error") or res.get("Err"):
                         err_msg = (res.get("Error") if isinstance(res, dict) else None) or "Tuya command failed"
                         raise RuntimeError(str(err_msg))
@@ -284,10 +296,16 @@ class SmartPlugManager:
             or hub.state.get("lan_connected")
             or hub.state.get("cloud_mqtt_connected")
         )
+        import math
         nozzle_c = float(hub.state.get("nozzle_temp") or 0.0)
         nozzle_2_c = float(hub.state.get("nozzle_2_temp") or 0.0)
-        eff_nozzle_c = max(nozzle_c, nozzle_2_c)
         bed_c = float(hub.state.get("bed_temp") or 0.0)
+        if not (math.isfinite(nozzle_c) and math.isfinite(nozzle_2_c) and math.isfinite(bed_c)):
+            self._cooldown_reached_mono = None
+            self.state["countdown_sec"] = None
+            self.state["auto_off_status_pl"] = "⚠️ Oczekiwanie na ważną telemetrię temperatury drukarki przed wyłączeniem…"
+            return
+        eff_nozzle_c = max(nozzle_c, nozzle_2_c)
         if not is_online or gstate == "OFFLINE" or eff_nozzle_c <= 5.0:
             self._cooldown_reached_mono = None
             self.state["countdown_sec"] = None

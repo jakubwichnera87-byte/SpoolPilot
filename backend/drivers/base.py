@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import math
 import re
+import time
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -263,7 +264,10 @@ class BasePrinterDriver(ABC):
                                 b_tok = m_b.group(1).lstrip("-") if m_b else ""
                                 boundary_bytes = (b"--" + b_tok.encode("ascii", errors="ignore")) if b_tok else b""
                                 buf = bytearray()
+                                deadline = time.monotonic() + max(5.0, float(self.timeout_sec or 4.0) * 2.5)
                                 async for chunk in resp.aiter_bytes(chunk_size=16384):
+                                    if time.monotonic() > deadline:
+                                        break
                                     buf.extend(chunk)
                                     start = buf.find(b"\xff\xd8")
                                     if start >= 0:
@@ -298,7 +302,11 @@ class BasePrinterDriver(ABC):
                             else:
                                 raw_buf = bytearray()
                                 max_snap = 10 * 1024 * 1024
+                                deadline = time.monotonic() + max(5.0, float(self.timeout_sec or 4.0) * 2.5)
                                 async for chunk in resp.aiter_bytes(chunk_size=32768):
+                                    if time.monotonic() > deadline:
+                                        raw_buf.clear()
+                                        break
                                     raw_buf.extend(chunk)
                                     if len(raw_buf) > max_snap:
                                         raw_buf.clear()

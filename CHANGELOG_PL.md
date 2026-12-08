@@ -4,6 +4,29 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.4.1] - 2026-12-08
+
+### Dodano
+- **G-code Studio v8.4.1 — Addytywne Ulepszenia (PC + Android):**
+  - Dodano przycisk **`⚖️ Porównaj 2`** oraz panel porównania JSON w Menedżerze Profili na PC (`POST /api/gcode-studio/profiles/diff`).
+  - Dodano przycisk **`🧙 Wyślij do Kreatora (End G-code)`** w Kompozytorze Melodii RTTTL na PC i Androidzie oraz ujednolicono silnik offline RTTTL na Androidzie do pełnego 3-głosowego `M17`/`M400 S1`/`M1006`.
+  - Dodano **Generator Makr Serwisowych G-code 100% Offline** na PC i Androidzie: **Cold-Pull** (bez `M190 R`), **Wygrzewanie stołu/komory (Heat-Soak)**, **Bezpieczna wymiana/dokręcanie dyszy** oraz **Płukanie koloru** (bezpieczne segmenty `<=25 mm` w `M83`) z kopiowaniem i pobieraniem `.gcode`.
+  - Dodano na Androidzie pełny parytet v8.4.1: **Podgląd Diff vs Fabryczny** w Kreatorze, **Inspektor Warstw X-Ray & 10 Reguł Bezpieczeństwa** (z wykresami SVG) oraz **Planer Zdarzeń Wielowarstwowych**.
+  - Dodano pełną obsługę pociętych plików **`.gcode.3mf`** (`Metadata/plate_*.gcode`) w Wieżach Kalibracyjnych i Planerze Zdarzeń.
+- **Alerty i Telemetria Warsztatowa:**
+  - Podpięto codzienne przypomnienia serwisowe (`check_daily_maintenance_reminders`) oraz alert wysokiej wilgotności AMS (`notify_ams_humidity`, `ams_humidity_alert_pct`, 6h cooldown + 5% histerezy, z wyłączeniem otwartego AMS Lite).
+  - Podpięto `maintenance_warn_before_hours` do statusu konserwacji oraz pełne przeliczanie `°C`/`°F` w telemetrii dyszy, stołu, komory, chłodzenia PEI i AMS na PC i Androidzie.
+
+### Naprawiono
+- **Krytyczne Poprawki Backendu i Sterowników:**
+  - Naprawiono krytyczny błąd `TypeError` w `backend/notifier.py` (`discord_only=False`), który blokował powiadomienia `ntfy.sh` i przerywał wysyłkę do Discorda.
+  - Naprawiono błąd SQL `OperationalError` w auto-archiwizacji pustych szpul w `backend/printer_hub.py` (poprawne kolumny `drying_started_at`, `drying_until`, `drying_target_temp`).
+  - Wzmocniono `backend/smart_plug.py` (ochrona `math.isfinite` przed obejściem chłodzenia przez `NaN` + zamykanie połączeń Kasa/Tuya), `MoonrakerDriver` / `OctoPrintDriver` (zerowanie nieaktualnych pól w stanie `IDLE` oraz priorytet `FAILED` przed `OFFLINE`), `PrusaLinkDriver` i limit czasu strumieniowania kamer w `base.py`.
+- **Utwardzenie G-code Studio, Motywów i Skryptów:**
+  - Naprawiono fałszywe alarmy `M622.1 S1` i `M620 M` w `gcode_inspector.py`, deduplikację sąsiednich znaczników `; CHANGE_LAYER` / `; LAYER_CHANGE` (dokładna liczba warstw), śledzenie `G90`/`G91`, odrzucanie pustych/binarnych plików, sanityzację nazw RTTTL przed wstrzyknięciem nowej linii G-code i walidację JSON w `profiles/diff`.
+  - Dopracowano kontrast motywów **Jasny Warsztat** i **OLED Czysta Czerń** na PC i Androidzie (karty G-code Studio, aktywne przyciski, nagłówek Szybkiego Startu i chipy statusu) oraz przetłumaczono modal dodawania drukarki na Androidzie.
+  - Zaktualizowano `build_apk.ps1`, `Publikuj-Na-GitHub.ps1` i `scripts/generate_manual_pdf.py` (dynamiczna wersja i wykrywanie wycieku klucza Gemini).
+
 ## [8.4.0] - 2026-12-08
 
 ### Dodano

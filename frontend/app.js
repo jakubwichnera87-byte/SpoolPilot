@@ -1409,9 +1409,10 @@ function renderPrinterLive(pr) {
     }
   }
 
-  // Nozzle 1 & Dual Nozzle (#box-nozzle-2 for H2D / H2D Laser)
-  $("#live-nozzle-temp").textContent = connected ? Number(pr.nozzle_temp || 0).toFixed(1) : "—";
-  $("#live-nozzle-target").textContent = connected ? Math.round(Number(pr.nozzle_target || 0)) : "—";
+  // Nozzle 1 & Dual Nozzle (#box-nozzle-2 for H2D / H2D Laser) — respects temp_unit (°C / °F)
+  const _tNum = (c, d = 1) => (typeof window.convTempNum === "function" ? window.convTempNum(c, d) : Number(c || 0).toFixed(d));
+  $("#live-nozzle-temp").textContent = connected ? _tNum(pr.nozzle_temp || 0, 1) : "—";
+  $("#live-nozzle-target").textContent = connected ? _tNum(pr.nozzle_target || 0, 0) : "—";
 
   const boxNoz2 = $("#box-nozzle-2");
   const rawNoz2 = pr.nozzle_2_temp ?? pr.nozzle2_temp ?? pr.right_nozzle_temp ?? null;
@@ -1424,14 +1425,14 @@ function renderPrinterLive(pr) {
     }
     if (showDualNozzle) {
       if ($("#lbl-nozzle-2")) $("#lbl-nozzle-2").textContent = _t("live.nozzle_right", "Dysza P (Hotend 2)");
-      if ($("#live-nozzle2-temp")) $("#live-nozzle2-temp").textContent = connected ? Number(rawNoz2 || 0).toFixed(1) : "—";
-      if ($("#live-nozzle2-target")) $("#live-nozzle2-target").textContent = connected ? Math.round(Number(rawNoz2Target || 0)) : "—";
+      if ($("#live-nozzle2-temp")) $("#live-nozzle2-temp").textContent = connected ? _tNum(rawNoz2 || 0, 1) : "—";
+      if ($("#live-nozzle2-target")) $("#live-nozzle2-target").textContent = connected ? _tNum(rawNoz2Target || 0, 0) : "—";
     }
   }
 
   // Heatbed
-  $("#live-bed-temp").textContent = connected ? Number(pr.bed_temp || 0).toFixed(1) : "—";
-  $("#live-bed-target").textContent = connected ? Math.round(Number(pr.bed_target || 0)) : "—";
+  $("#live-bed-temp").textContent = connected ? _tNum(pr.bed_temp || 0, 1) : "—";
+  $("#live-bed-target").textContent = connected ? _tNum(pr.bed_target || 0, 0) : "—";
 
   // Chamber Temperature (#box-chamber-temp for enclosed printers P1S / X1 / X1C / X1E / H2D)
   const boxChamber = $("#box-chamber-temp");
@@ -1441,13 +1442,13 @@ function renderPrinterLive(pr) {
     const showChamber = Boolean(spec.enclosed || spec.heated_chamber);
     boxChamber.classList.toggle("hidden", !showChamber);
     if (showChamber) {
-      if ($("#live-chamber-temp")) $("#live-chamber-temp").textContent = connected ? Number(rawChamber || 0).toFixed(1) : "—";
+      if ($("#live-chamber-temp")) $("#live-chamber-temp").textContent = connected ? _tNum(rawChamber || 0, 1) : "—";
       const showChamberTarget = Boolean(spec.heated_chamber || Number(rawChamberTarget || 0) > 0);
       if ($("#live-chamber-target-wrap")) {
         $("#live-chamber-target-wrap").classList.toggle("hidden", !showChamberTarget || !connected);
       }
       if (showChamberTarget && $("#live-chamber-target")) {
-        $("#live-chamber-target").textContent = connected ? Math.round(Number(rawChamberTarget || 0)) : "—";
+        $("#live-chamber-target").textContent = connected ? _tNum(rawChamberTarget || 0, 0) : "—";
       }
     }
   }
@@ -1583,17 +1584,26 @@ function renderPrinterLive(pr) {
   const cdBtn = $("#btn-toggle-cooldown");
   const coolNowBtn = $("#btn-cool-bed-now");
   const cdTargetRound = Math.round(cdTarget);
+  const cdTargetDisp = typeof window.fmtTemp === "function" ? window.fmtTemp(cdTargetRound, 0) : `${cdTargetRound}°C`;
+  const cdCurDisp = typeof window.fmtTemp === "function" ? window.fmtTemp(Number(pr.bed_temp || 0), 1) : `${Number(pr.bed_temp || 0).toFixed(1)}°C`;
   const isActivelyPrinting = ["RUNNING", "PREPARE", "PAUSE", "SLICING"].includes(String(pr.gcode_state || "").toUpperCase());
   if (pr.bed_cooldown_waiting) {
     cdBar.classList.add("armed");
     const cdKey = pr.active_bed_sweep
       ? "live.cooldown_active_sweep"
       : (pr.active_bed_cooling ? "live.cooldown_active_fan" : "live.cooldown_armed");
-    $("#bed-cooldown-text").innerHTML = `<strong>${esc(_t(cdKey, { cur: Number(pr.bed_temp || 0).toFixed(1), target: cdTargetRound }))}</strong>`;
+    const rawCd = _t(cdKey, { cur: Number(pr.bed_temp || 0).toFixed(1), target: cdTargetRound });
+    const dispCd = typeof window.fmtTemp === "function" && window.getTempUnit && window.getTempUnit() === "F"
+      ? rawCd.replace(`${Number(pr.bed_temp || 0).toFixed(1)}°C`, cdCurDisp).replace(`${cdTargetRound}°C`, cdTargetDisp)
+      : rawCd;
+    $("#bed-cooldown-text").innerHTML = `<strong>${esc(dispCd)}</strong>`;
     cdBtn.textContent = _t("live.cancel", "Anuluj");
   } else {
     cdBar.classList.remove("armed");
-    $("#bed-cooldown-text").textContent = _t("live.cooldown_idle", { target: cdTargetRound });
+    const rawIdle = _t("live.cooldown_idle", { target: cdTargetRound });
+    $("#bed-cooldown-text").textContent = (typeof window.fmtTemp === "function" && window.getTempUnit && window.getTempUnit() === "F")
+      ? rawIdle.replace(`${cdTargetRound}°C`, cdTargetDisp)
+      : rawIdle;
     cdBtn.textContent = _t("live.watch_now", "Czuwaj teraz");
   }
   if (coolNowBtn) {
@@ -1601,7 +1611,7 @@ function renderPrinterLive(pr) {
     coolNowBtn.disabled = isActivelyPrinting && !coolingActive;
     coolNowBtn.textContent = coolingActive
       ? (pl ? "⏹️ Zatrzymaj chłodzenie" : "⏹️ Stop Cooling")
-      : (pl ? `❄️ Schłodź stół teraz (≤${cdTargetRound}°C)` : `❄️ Cool Bed Now (≤${cdTargetRound}°C)`);
+      : (pl ? `❄️ Schłodź stół teraz (≤${cdTargetDisp})` : `❄️ Cool Bed Now (≤${cdTargetDisp})`);
     coolNowBtn.title = isActivelyPrinting
       ? (pl ? "Niedostępne podczas aktywnego wydruku" : "Unavailable while actively printing")
       : (pl ? "Wyłącza grzałki (M140/M104 S0) i włącza nawiew 100% aż stół ostygnie do zadanej temp." : "Turns heaters off (M140/M104 S0) and blasts cooling fan(s) 100% until bed reaches target °C.");
@@ -2167,7 +2177,8 @@ function buildAmsUnitTelemetryBarHtml(groupName, amsTypeRaw, telemetry, amsId = 
   if (isEnclosedUnit && humPct !== null && humPct > 0) {
     const idxPart = humIdx !== null && humIdx > 0 ? ` (${_t("ams.index", { idx: humIdx })})` : "";
     const valStr = `${Math.round(humPct)}%${idxPart}`;
-    const isGood = humPct <= 38;
+    const humLim = Number(state.dashboard?.settings?.ams_humidity_alert_pct ?? 35);
+    const isGood = humPct < humLim;
     badges.push(`<span class="ams-badge ${isGood ? "hum-good" : "hum-warn"}">${esc(_t("ams.humidity", { val: valStr }))}</span>`);
     const sparkHtml = buildAmsHumiditySparklineHtml(amsId, isGood);
     if (sparkHtml) badges.push(sparkHtml);
@@ -2177,7 +2188,7 @@ function buildAmsUnitTelemetryBarHtml(groupName, amsTypeRaw, telemetry, amsId = 
   }
 
   if (isEnclosedUnit && tel.temp_c !== null && tel.temp_c !== undefined && Number(tel.temp_c) > 0) {
-    badges.push(`<span class="ams-badge">🌡️ ${Number(tel.temp_c).toFixed(1)}°C</span>`);
+    badges.push(`<span class="ams-badge">🌡️ ${window.fmtTemp(tel.temp_c, 1)}</span>`);
   }
 
   const dryMin = Number(tel.dry_time_min || 0);
@@ -13157,20 +13168,33 @@ function applyWorkshopAppearance(s) {
   if (!s) return;
   const theme = String(s.ui_theme || localStorage.getItem("sp_ui_theme") || "dark").toLowerCase();
   const density = String(s.ui_density || localStorage.getItem("sp_ui_density") || "comfortable").toLowerCase();
+  const tUnit = String(s.temp_unit || localStorage.getItem("sp_temp_unit") || "C").toUpperCase();
   const cleanTheme = ["dark", "oled", "light"].includes(theme) ? theme : "dark";
   const cleanDensity = ["comfortable", "compact"].includes(density) ? density : "comfortable";
+  const cleanUnit = tUnit === "F" ? "F" : "C";
   document.documentElement.dataset.theme = cleanTheme;
   document.documentElement.dataset.density = cleanDensity;
+  document.querySelectorAll(".temp-unit-lbl").forEach((el) => {
+    el.textContent = cleanUnit === "F" ? "°F" : "°C";
+  });
   try {
     localStorage.setItem("sp_ui_theme", cleanTheme);
     localStorage.setItem("sp_ui_density", cleanDensity);
+    localStorage.setItem("sp_temp_unit", cleanUnit);
   } catch {}
 }
+
+window.convTempNum = (tempC, digits = 0) => {
+  const n = Number(tempC);
+  if (!Number.isFinite(n)) return "—";
+  const unit = String(state.dashboard?.settings?.temp_unit || localStorage.getItem("sp_temp_unit") || "C").toUpperCase();
+  return unit === "F" ? ((n * 9) / 5 + 32).toFixed(digits) : n.toFixed(digits);
+};
 
 window.fmtTemp = (tempC, digits = 0) => {
   const n = Number(tempC);
   if (!Number.isFinite(n)) return "—";
-  const unit = String(state.dashboard?.settings?.temp_unit || "C").toUpperCase();
+  const unit = String(state.dashboard?.settings?.temp_unit || localStorage.getItem("sp_temp_unit") || "C").toUpperCase();
   if (unit === "F") return `${((n * 9) / 5 + 32).toFixed(digits)}°F`;
   return `${n.toFixed(digits)}°C`;
 };
@@ -15772,7 +15796,7 @@ window.reopenPrintInStudio = async (printId) => {
           ...((($("#inp-thingiverse-token")?.value || "").trim()) ? { thingiverse_api_token: $("#inp-thingiverse-token").value.trim() } : {}),
         }),
       });
-      applyWorkshopAppearance({ ui_theme: uiThemeVal, ui_density: uiDensityVal });
+      applyWorkshopAppearance({ ui_theme: uiThemeVal, ui_density: uiDensityVal, temp_unit: ($("#sel-temp-unit")?.value || "C").toUpperCase() });
       toast(isPlLang() ? "✅ Zapisano stawki wyceny, walutę, progi szpul i automatyzację!" : "✅ Saved pricing rates, currency, thresholds & automation!");
       loadDashboard();
     } catch (err) {
@@ -15927,7 +15951,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.4.0";
+    const curVer = info?.current_version || "8.4.1";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

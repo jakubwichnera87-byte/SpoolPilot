@@ -11,10 +11,21 @@
       --danger: #ef4444; --cloud: #38bdf8; --slate: #94a3b8; --radius: 14px; --radius-sm: 9px;
     }
     html[data-theme="oled"] { --bg: #000000; --card: #080b0f; --elev: #10161f; --border: #1d2633; --text: #f8fafc; --muted: #94a3b8; }
-    html[data-theme="oled"] .bnav { background: #000000; }
+    html[data-theme="oled"] .bnav, html[data-theme="oled"] .hdr, html[data-theme="oled"] .mob-gsearch-bar, html[data-theme="oled"] .mob-subtabs { background: #000000; }
     html[data-theme="light"] { --bg: #f1f5f9; --card: #ffffff; --elev: #f8fafc; --border: #cbd5e1; --border-hover: #94a3b8; --text: #0f172a; --muted: #475569; --accent: #008f36; --accent-soft: rgba(0,143,54,0.12); }
-    html[data-theme="light"] .bnav { background: #ffffff; border-top-color: #cbd5e1; }
+    html[data-theme="light"] .bnav, html[data-theme="light"] .hdr, html[data-theme="light"] .mob-gsearch-bar, html[data-theme="light"] .mob-gsearch-drop, html[data-theme="light"] .mob-subtabs { background: #ffffff; border-color: #cbd5e1; color: #0f172a; }
+    html[data-theme="light"] .mob-gsearch-inp { background: #f8fafc; color: #0f172a; border-color: #cbd5e1; }
+    html[data-theme="light"] .mob-gsearch-item, html[data-theme="light"] .adv-details summary { color: #0f172a; }
+    html[data-theme="light"] .card.mob-live-offline { background: linear-gradient(180deg, rgba(254,226,226,0.55), #ffffff); }
+    html[data-theme="light"] .bar, html[data-theme="light"] .spool-bar-mini, html[data-theme="light"] .cc-bar { background: #e2e8f0; }
+    html[data-theme="light"] .adv-details, html[data-theme="light"] .onboard-step-row, html[data-theme="light"] .empty-mob-box, html[data-theme="light"] .forecast-strip, html[data-theme="light"] .mob-cat-tag, html[data-theme="light"] .mob-swatch-grid, html[data-theme="light"] #cfg-cloud-box { background: #f1f5f9; border-color: #cbd5e1; color: #0f172a; }
     html[data-theme="light"] .inp, html[data-theme="light"] select.inp, html[data-theme="light"] textarea.inp { background: #ffffff; color: #0f172a; border-color: #cbd5e1; }
+    html[data-theme="light"] .badge, html[data-theme="light"] .bnav button.act, html[data-theme="light"] .mob-subtab.act, html[data-theme="light"] .mob-cat-pill.act, html[data-theme="light"] .path-box, html[data-theme="light"] .pill-tab.foryou, html[data-theme="light"] .mob-cs-val, html[data-theme="light"] #pr-pct { color: #15803d !important; }
+    html[data-theme="light"] .badge.info, html[data-theme="light"] .btn-c, html[data-theme="light"] .sec-hdr, html[data-theme="light"] .reason-pill, html[data-theme="light"] .mob-ptr-ind, html[data-theme="light"] #pr-cool-title { color: #0369a1 !important; }
+    html[data-theme="light"] .badge.warn, html[data-theme="light"] .badge.alpha, html[data-theme="light"] .btn-w, html[data-theme="light"] .xp-pill { color: #b45309 !important; }
+    html[data-theme="light"] .badge.off, html[data-theme="light"] .btn-d { color: #b91c1c !important; }
+    html[data-theme="light"] .badge.purp, html[data-theme="light"] .taste-chip { color: #334155 !important; }
+    html[data-theme="light"] #pr-finish-ready-box, html[data-theme="light"] #pr-finish-last-model, html[data-theme="light"] #mob-onb-title { color: #166534 !important; }
     html[data-density="compact"] .card { padding: 10px 10px; margin-bottom: 8px; }
     html[data-density="compact"] .spool { padding: 8px 9px; margin-bottom: 6px; }
     html[data-density="compact"] .kpi { padding: 7px 9px; }
@@ -405,7 +416,7 @@
       display: none !important;
     }
     /* ==========================================================================
-       v8.4.0 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       v8.4.1 Android Clarity, Simplicity & Readability Overhaul (100% Features)
        ========================================================================== */
     :root {
       --bg: #090e15;
@@ -665,19 +676,19 @@
         </div>
         <div class="bar" id="pr-main-bar-wrap"><div id="pr-bar" style="width:0%"></div></div>
         <div class="row muted" id="pr-meta-row">
-          <span><span data-i18n="lbl_layer">Layer</span>: <strong id="pr-layer" style="color:#fff">0/0</strong></span>
-          <span><span data-i18n="lbl_fan">Fan</span>: <strong id="pr-fan" style="color:#fff">0%</strong></span>
-          <span>ETA: <strong id="pr-eta" style="color:#fff">—</strong></span>
+          <span><span data-i18n="lbl_layer">Layer</span>: <strong id="pr-layer" style="color:var(--text)">0/0</strong></span>
+          <span><span data-i18n="lbl_fan">Fan</span>: <strong id="pr-fan" style="color:var(--text)">0%</strong></span>
+          <span>ETA: <strong id="pr-eta" style="color:var(--text)">—</strong></span>
         </div>
         <div id="pr-direct-controls" class="row hidden" style="gap:6px;margin-top:8px;flex-wrap:wrap">
           <button type="button" class="btn btn-sm" id="btn-mob-pause" style="flex:1" onclick="mobSendPrintAction('pause')">⏸ Pause</button>
           <button type="button" class="btn btn-p btn-sm hidden" id="btn-mob-resume" style="flex:1" onclick="mobSendPrintAction('resume')">▶ Resume</button>
           <button type="button" class="btn btn-d btn-sm" id="btn-mob-stop" onclick="mobSendPrintAction('stop')">⏹ Stop</button>
           <select id="mob-live-speed" class="inp" style="width:auto;min-width:115px;margin:0;padding:5px 7px;font-size:0.74rem" onchange="mobSetPrintSpeed(this.value)">
-            <option value="1">🐢 Silent 50%</option>
-            <option value="2" selected>⚖️ Standard</option>
-            <option value="3">🚀 Sport 124%</option>
-            <option value="4">🔥 Ludicrous</option>
+            <option value="1" id="opt-mob-spd-1">🐢 Silent 50%</option>
+            <option value="2" id="opt-mob-spd-2" selected>⚖️ Standard</option>
+            <option value="3" id="opt-mob-spd-3">🚀 Sport 124%</option>
+            <option value="4" id="opt-mob-spd-4">🔥 Ludicrous</option>
           </select>
         </div>
       </div>
@@ -703,7 +714,7 @@
           <button type="button" class="btn btn-p" id="btn-mob-cool-now-box" onclick="mobCoolBedNow()">❄️ Cool Bed Now</button>
           <button class="btn" onclick="clearFinishedPlateMobile(false)" data-i18n="btn_clear_plate">Removed from plate (Clear)</button>
         </div>
-        <button type="button" class="btn btn-sm" style="width:100%;margin-top:6px" onclick="clearFinishedPlateMobile(true)">🧼 Washed PEI Plate</button>
+        <button type="button" class="btn btn-sm" id="btn-mob-washed-pei-cool" style="width:100%;margin-top:6px" onclick="clearFinishedPlateMobile(true)">🧼 Washed PEI Plate</button>
       </div>
 
       <!-- PRINT COMPLETED & BED COLD READY BOX -->
@@ -712,7 +723,7 @@
         <div class="muted" id="pr-finish-last-model" style="margin-top:4px;color:#d1fae5"></div>
         <div class="grid2" style="margin-top:8px">
           <button class="btn btn-p btn-lg" onclick="clearFinishedPlateMobile(false)" data-i18n="btn_clear_plate">Removed from plate (Clear)</button>
-          <button type="button" class="btn btn-lg" onclick="clearFinishedPlateMobile(true)">🧼 Washed PEI</button>
+          <button type="button" class="btn btn-lg" id="btn-mob-washed-pei-ready" onclick="clearFinishedPlateMobile(true)">🧼 Washed PEI</button>
         </div>
       </div>
 
@@ -720,19 +731,19 @@
       <div id="pr-kpi-grid" class="live-temps-strip">
         <div class="temp-pill-ro" id="kpi-noz">
           <span class="muted" id="lbl-noz-title" data-i18n="lbl_noz">Nozzle</span>
-          <strong><span id="pr-noz">0.0</span><span id="pr-noz-tar" class="muted" style="font-size:0.7rem"></span>°C</strong>
+          <strong><span id="pr-noz">0.0</span><span id="pr-noz-tar" class="muted" style="font-size:0.7rem"></span><span class="mob-temp-unit">°C</span></strong>
         </div>
         <div class="temp-pill-ro hidden" id="kpi-noz2">
           <span class="muted" id="lbl-noz2-title" data-i18n="lbl_noz2">Nozzle 2</span>
-          <strong><span id="pr-noz2">0.0</span><span id="pr-noz2-tar" class="muted" style="font-size:0.7rem"></span>°C</strong>
+          <strong><span id="pr-noz2">0.0</span><span id="pr-noz2-tar" class="muted" style="font-size:0.7rem"></span><span class="mob-temp-unit">°C</span></strong>
         </div>
         <div class="temp-pill-ro" id="kpi-bed">
           <span class="muted" data-i18n="lbl_bed">PEI Bed</span>
-          <strong><span id="pr-bed">0.0</span><span id="pr-bed-tar" class="muted" style="font-size:0.7rem"></span>°C</strong>
+          <strong><span id="pr-bed">0.0</span><span id="pr-bed-tar" class="muted" style="font-size:0.7rem"></span><span class="mob-temp-unit">°C</span></strong>
         </div>
         <div class="temp-pill-ro hidden" id="kpi-chamber">
           <span class="muted" data-i18n="lbl_chamber">Chamber</span>
-          <strong><span id="pr-chamber">—</span><span id="pr-ch-tar" class="muted" style="font-size:0.7rem"></span>°C</strong>
+          <strong><span id="pr-chamber">—</span><span id="pr-ch-tar" class="muted" style="font-size:0.7rem"></span><span class="mob-temp-unit">°C</span></strong>
         </div>
       </div>
 
@@ -2234,7 +2245,7 @@
         <button class="btn btn-sm" onclick="document.getElementById('printer-add-modal').classList.add('hidden')">✖</button>
       </div>
       <div class="grid2">
-        <label class="muted">Driver / Protocol
+        <label class="muted"><span id="lbl-addp-drv">Driver / Protocol</span>
           <select id="addp-driver" class="inp" onchange="onAddPrinterDriverPick(this.value)">
             <option value="bambu">🟢 Bambu Lab</option>
             <option value="moonraker">⚡ Klipper / Moonraker</option>
@@ -2242,7 +2253,7 @@
             <option value="octoprint">🐙 OctoPrint</option>
           </select>
         </label>
-        <label class="muted">Model Preset
+        <label class="muted"><span id="lbl-addp-model">Model Preset</span>
           <select id="addp-model" class="inp" onchange="onAddPrinterModelPick(this.value)">
             <option value="P1S">Bambu P1S (256³)</option>
             <option value="A1 Mini">Bambu A1 Mini (180³)</option>
@@ -2264,17 +2275,17 @@
         </label>
       </div>
       <div class="grid2">
-        <label class="muted">Printer Name<input id="addp-name" class="inp" value="Bambu Lab P1S" /></label>
-        <label class="muted">IP (LAN)<input id="addp-ip" class="inp" placeholder="192.168.1.x" /></label>
+        <label class="muted"><span id="lbl-addp-name">Printer Name</span><input id="addp-name" class="inp" value="Bambu Lab P1S" /></label>
+        <label class="muted"><span id="lbl-addp-ip">IP (LAN)</span><input id="addp-ip" class="inp" placeholder="192.168.1.x" /></label>
       </div>
       <div id="addp-bambu-box" class="grid2">
-        <label class="muted">Serial Number (SN)<input id="addp-sn" class="inp" placeholder="01P00A..." /></label>
-        <label class="muted">Access Code<input id="addp-code" class="inp" placeholder="8 chars" /></label>
+        <label class="muted"><span id="lbl-addp-sn">Serial Number (SN)</span><input id="addp-sn" class="inp" placeholder="01P00A..." /></label>
+        <label class="muted"><span id="lbl-addp-code">Access Code</span><input id="addp-code" class="inp" placeholder="8 chars" /></label>
       </div>
       <div id="addp-rest-box" class="hidden">
         <div class="grid2">
-          <label class="muted">Port<input id="addp-port" type="number" class="inp" value="7125" /></label>
-          <label class="muted">API Key<input id="addp-apikey" type="password" class="inp" placeholder="Optional / X-Api-Key" /></label>
+          <label class="muted"><span id="lbl-addp-port">Port</span><input id="addp-port" type="number" class="inp" value="7125" /></label>
+          <label class="muted"><span id="lbl-addp-key">API Key</span><input id="addp-apikey" type="password" class="inp" placeholder="Optional / X-Api-Key" /></label>
         </div>
         <div class="grid3">
           <label class="muted">Bed X<input id="addp-bed-x" type="number" class="inp" value="220" /></label>
@@ -2283,8 +2294,8 @@
         </div>
       </div>
       <div class="grid2" style="margin-top:4px">
-        <button type="button" class="btn btn-c" onclick="testMobilePrinterConnection('addp')">🔌 Test Connection</button>
-        <button type="button" class="btn btn-p" onclick="submitAddPrinterModal()">➕ Add &amp; Activate</button>
+        <button type="button" class="btn btn-c" id="btn-addp-test" onclick="testMobilePrinterConnection('addp')">🔌 Test Connection</button>
+        <button type="button" class="btn btn-p" id="btn-addp-submit" onclick="submitAddPrinterModal()">➕ Add &amp; Activate</button>
       </div>
     </div>
   </div>
@@ -2584,7 +2595,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.4.0",
+      getAppVersion: () => "8.4.1",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -8552,13 +8563,16 @@
         const dryMin = Number(src.dryTime ?? src.dry_time_min ?? 0);
         const dryTemp = src.dryTempTarget ?? src.dry_temp_c ?? maxDryC ?? 65;
         if (!isOpenLite) {
-          if (humPct !== undefined && humPct !== null && Number(humPct) > 0) parts.push(`💧 ${Math.round(Number(humPct))}% RH`);
-          else if (humIdx !== undefined && humIdx !== null && Number(humIdx) > 0) parts.push(`💧 Idx ${humIdx}/5`);
+          const humLim = Number(store.settings?.ams_humidity_alert_pct ?? 35);
+          if (humPct !== undefined && humPct !== null && Number(humPct) > 0) {
+            const hInt = Math.round(Number(humPct));
+            parts.push(hInt >= humLim ? `⚠️💧 ${hInt}% RH` : `💧 ${hInt}% RH`);
+          } else if (humIdx !== undefined && humIdx !== null && Number(humIdx) > 0) parts.push(`💧 Idx ${humIdx}/5`);
         }
-        if (tempVal !== undefined && tempVal !== null && Number.isFinite(Number(tempVal)) && Number(tempVal) > 0) parts.push(`🌡️ ${Number(tempVal).toFixed(1)}°C`);
-        if (dryMin > 0) parts.push(`🔥 ${dryTemp}°C (${Math.round(dryMin)}m)`);
-        else if (maxDryC > 0) parts.push(`🔥 max ${maxDryC}°C`);
-      } else if (maxDryC > 0) parts.push(`🔥 ${maxDryC}°C`);
+        if (tempVal !== undefined && tempVal !== null && Number.isFinite(Number(tempVal)) && Number(tempVal) > 0) parts.push(`🌡️ ${fmtMobTemp(tempVal, 1)}`);
+        if (dryMin > 0) parts.push(`🔥 ${fmtMobTemp(dryTemp, 0)} (${Math.round(dryMin)}m)`);
+        else if (maxDryC > 0) parts.push(`🔥 max ${fmtMobTemp(maxDryC, 0)}`);
+      } else if (maxDryC > 0) parts.push(`🔥 ${fmtMobTemp(maxDryC, 0)}`);
       return parts.join(" • ");
     }
 
@@ -14696,12 +14710,28 @@
       closeSettingsModal();
     }
 
+    function convMobTempNum(c, digits = 1) {
+      const n = Number(c);
+      if (!Number.isFinite(n)) return "—";
+      const u = String(store.settings?.temp_unit || "C").toUpperCase();
+      return u === "F" ? ((n * 9) / 5 + 32).toFixed(digits) : n.toFixed(digits);
+    }
+
+    function fmtMobTemp(c, digits = 0) {
+      const n = Number(c);
+      if (!Number.isFinite(n)) return "—";
+      const u = String(store.settings?.temp_unit || "C").toUpperCase();
+      return u === "F" ? `${((n * 9) / 5 + 32).toFixed(digits)}°F` : `${n.toFixed(digits)}°C`;
+    }
+
     function applyMobAppearance(st) {
       const s = st || store.settings || {};
       const th = String(s.ui_theme || "dark").toLowerCase();
       const dn = String(s.ui_density || "comfortable").toLowerCase();
+      const tu = String(s.temp_unit || "C").toUpperCase() === "F" ? "°F" : "°C";
       document.documentElement.dataset.theme = ["dark", "oled", "light"].includes(th) ? th : "dark";
       document.documentElement.dataset.density = ["comfortable", "compact"].includes(dn) ? dn : "comfortable";
+      document.querySelectorAll(".mob-temp-unit").forEach(el => { el.textContent = tu; });
     }
 
     async function clearGeminiKeyFromMobile() {
@@ -14794,17 +14824,23 @@
         const mList = document.getElementById("mob-maint-list");
         if (mList) {
           const plM = isMobPl();
+          const warnH = Math.max(0, Number(store.settings?.maintenance_warn_before_hours ?? 5));
           mList.innerHTML = (store.maintenance || []).length
             ? (store.maintenance || []).map(it => {
                 const idNum = Number(it.id) || 0;
                 const dispName = translateMobMaintTitle(it.name, plM);
+                const remH = Number(it.interval_hours || 50) - Number(it.hours_since || 0);
+                const effSt = remH <= 0 ? "due" : ((warnH > 0 && remH <= warnH) || Number(it.pct_worn || 0) >= 80 ? "soon" : "ok");
+                const stPill = effSt === "due"
+                  ? `<span class="badge off" style="margin-left:5px">${plM ? "Do serwisu" : "Due"}</span>`
+                  : (effSt === "soon" ? `<span class="badge warn" style="margin-left:5px">${plM ? "Wkrótce" : "Soon"} (${Math.max(0, remH).toFixed(1)}h)</span>` : "");
                 return `<div class="spool" style="flex-wrap:wrap;gap:8px">
                   <div style="flex:1;min-width:140px">
-                    <strong>${escM(it.icon || "🔧")} ${escM(dispName)}</strong>
+                    <strong>${escM(it.icon || "🔧")} ${escM(dispName)}</strong>${stPill}
                     <div class="muted">${Number(it.hours_since || 0).toFixed(1)}h / ${escM(it.interval_hours)}h (${Number(it.pct_worn || 0).toFixed(0)}%)</div>
                   </div>
                   <div style="display:flex;gap:5px;align-items:center">
-                    <button type="button" class="btn btn-sm ${it.status === 'due' ? 'btn-p' : ''}" onclick="markMaintMobile(${idNum})">${escM(tM("btn_done"))}</button>
+                    <button type="button" class="btn btn-sm ${effSt === 'due' ? 'btn-p' : ''}" onclick="markMaintMobile(${idNum})">${escM(tM("btn_done"))}</button>
                     <button type="button" class="btn btn-sm" onclick="editMaintIntervalMobile(${idNum})" title="${plM ? 'Zmień interwał (h)' : 'Edit interval (h)'}">✏️</button>
                     <button type="button" class="btn btn-sm btn-d" onclick="deleteMaintMobile(${idNum})" title="${plM ? 'Usuń zadanie' : 'Delete task'}">🗑️</button>
                   </div>
@@ -15667,30 +15703,30 @@
 
       document.getElementById("lbl-noz-title").textContent = showDual ? tM("lbl_nozzle1") : tM("lbl_nozzle");
       document.getElementById("lbl-noz2-title").textContent = tM("lbl_nozzle2");
-      document.getElementById("pr-noz").textContent = isOnline ? Number(live.noz || 0).toFixed(1) : "—";
-      document.getElementById("pr-noz-tar").textContent = (isOnline && Number(live.nozTarget) > 0) ? `/${Math.round(live.nozTarget)}` : "";
-      document.getElementById("pr-bed").textContent = isOnline ? Number(live.bed || 0).toFixed(1) : "—";
-      document.getElementById("pr-bed-tar").textContent = (isOnline && Number(live.bedTarget) > 0) ? `/${Math.round(live.bedTarget)}` : "";
+      document.getElementById("pr-noz").textContent = isOnline ? convMobTempNum(live.noz || 0, 1) : "—";
+      document.getElementById("pr-noz-tar").textContent = (isOnline && Number(live.nozTarget) > 0) ? `/${convMobTempNum(live.nozTarget, 0)}` : "";
+      document.getElementById("pr-bed").textContent = isOnline ? convMobTempNum(live.bed || 0, 1) : "—";
+      document.getElementById("pr-bed-tar").textContent = (isOnline && Number(live.bedTarget) > 0) ? `/${convMobTempNum(live.bedTarget, 0)}` : "";
 
       const noz2Card = document.getElementById("kpi-noz2");
       if (showDual) {
         noz2Card.classList.remove("hidden");
-        document.getElementById("pr-noz2").textContent = (isOnline && live.noz2 !== null) ? Number(live.noz2).toFixed(1) : "—";
-        document.getElementById("pr-noz2-tar").textContent = (isOnline && Number(live.noz2Target) > 0) ? `/${Math.round(live.noz2Target)}` : "";
+        document.getElementById("pr-noz2").textContent = (isOnline && live.noz2 !== null) ? convMobTempNum(live.noz2, 1) : "—";
+        document.getElementById("pr-noz2-tar").textContent = (isOnline && Number(live.noz2Target) > 0) ? `/${convMobTempNum(live.noz2Target, 0)}` : "";
       } else noz2Card.classList.add("hidden");
 
       const chCard = document.getElementById("kpi-chamber");
       if (showChamber) {
         chCard.classList.remove("hidden");
-        document.getElementById("pr-chamber").textContent = (isOnline && live.chamber !== null && live.chamber !== undefined) ? Number(live.chamber).toFixed(1) : "—";
-        document.getElementById("pr-ch-tar").textContent = (isOnline && Number(live.chamberTarget) > 0) ? `/${Math.round(live.chamberTarget)}` : "";
+        document.getElementById("pr-chamber").textContent = (isOnline && live.chamber !== null && live.chamber !== undefined) ? convMobTempNum(live.chamber, 1) : "—";
+        document.getElementById("pr-ch-tar").textContent = (isOnline && Number(live.chamberTarget) > 0) ? `/${convMobTempNum(live.chamberTarget, 0)}` : "";
       } else chCard.classList.add("hidden");
 
       const bwBtn = document.getElementById("btn-bed-watch");
       if (bwBtn) {
         bwBtn.textContent = bedWatchArmed
           ? (pl ? "❄️ Alert stołu: AKTYWNY ✓" : "❄️ Bed Alert: ARMED ✓")
-          : (pl ? `❄️ Alert stołu ≤${Math.round(coolLim)}°C` : `❄️ Bed Alert ≤${Math.round(coolLim)}°C`);
+          : (pl ? `❄️ Alert stołu ≤${fmtMobTemp(coolLim, 0)}` : `❄️ Bed Alert ≤${fmtMobTemp(coolLim, 0)}`);
         bwBtn.className = bedWatchArmed ? "btn btn-sm btn-p" : "btn btn-sm";
       }
 
@@ -15706,7 +15742,21 @@
       const coolBoxBtn = document.getElementById("btn-mob-cool-now-box");
       const coolLbl = mobCoolingActive
         ? (pl ? "⏹️ Stop nawiewu" : "⏹️ Stop Cooling")
-        : (pl ? `❄️ Schłodź stół (≤${Math.round(coolLim)}°C)` : `❄️ Cool Bed (≤${Math.round(coolLim)}°C)`);
+        : (pl ? `❄️ Schłodź stół (≤${fmtMobTemp(coolLim, 0)})` : `❄️ Cool Bed (≤${fmtMobTemp(coolLim, 0)})`);
+      const peiCntM = Number(store.settings?.prints_since_pei_wash || 0);
+      const peiIntM = Number(store.settings?.pei_wash_interval_prints ?? 15);
+      const peiDueM = peiIntM > 0 && peiCntM >= peiIntM;
+      const peiSfx = peiCntM > 0 ? ` (${peiCntM}${peiIntM > 0 ? "/" + peiIntM : ""}${peiDueM ? (pl ? " — UMYJ!" : " — WASH!") : ""})` : "";
+      const wCool = document.getElementById("btn-mob-washed-pei-cool");
+      const wRdy = document.getElementById("btn-mob-washed-pei-ready");
+      if (wCool) {
+        wCool.textContent = (pl ? "🧼 Umyto płytę PEI" : "🧼 Washed PEI Plate") + peiSfx;
+        if (peiDueM) wCool.classList.add("btn-w"); else wCool.classList.remove("btn-w");
+      }
+      if (wRdy) {
+        wRdy.textContent = (pl ? "🧼 Umyto PEI" : "🧼 Washed PEI") + peiSfx;
+        if (peiDueM) wRdy.classList.add("btn-w"); else wRdy.classList.remove("btn-w");
+      }
       if (coolBtn) {
         coolBtn.textContent = coolLbl;
         coolBtn.disabled = isPrinting && !mobCoolingActive;
@@ -20558,7 +20608,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.4.0";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.4.1";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21431,6 +21481,24 @@
       setT("lbl-mob-plug-pass", pl ? "Hasło Tapo (opcj.)" : "Tapo Password (optional)");
       setT("lbl-mob-plug-devid", pl ? "Tuya Device ID (opcj.)" : "Tuya Device ID (optional)");
       setT("lbl-mob-plug-lkey", pl ? "Tuya Local Key (opcj.)" : "Tuya Local Key (optional)");
+      setT("btn-mob-stop", pl ? "⏹ Zatrzymaj" : "⏹ Stop");
+      setT("opt-mob-spd-1", pl ? "🐢 Cichy 50%" : "🐢 Silent 50%");
+      setT("opt-mob-spd-2", pl ? "⚖️ Standard" : "⚖️ Standard");
+      setT("opt-mob-spd-3", pl ? "🚀 Sport 124%" : "🚀 Sport 124%");
+      setT("opt-mob-spd-4", pl ? "🔥 Ludicrous" : "🔥 Ludicrous");
+      setT("btn-mob-washed-pei-cool", pl ? "🧼 Umyto płytę PEI" : "🧼 Washed PEI Plate");
+      setT("btn-mob-washed-pei-ready", pl ? "🧼 Umyto PEI" : "🧼 Washed PEI");
+      setT("addp-hdr", pl ? "🖨️ Dodaj Drukarkę 3D (Kreator Multi-Vendor)" : "🖨️ Add 3D Printer (Multi-Vendor Wizard)");
+      setT("lbl-addp-drv", pl ? "Sterownik / Protokół" : "Driver / Protocol");
+      setT("lbl-addp-model", pl ? "Profil modelu" : "Model Preset");
+      setT("lbl-addp-name", pl ? "Nazwa drukarki" : "Printer Name");
+      setT("lbl-addp-ip", pl ? "Adres IP (LAN)" : "IP (LAN)");
+      setT("lbl-addp-sn", pl ? "Numer seryjny (SN)" : "Serial Number (SN)");
+      setT("lbl-addp-code", pl ? "Kod dostępu (Access Code)" : "Access Code");
+      setT("lbl-addp-port", pl ? "Port" : "Port");
+      setT("lbl-addp-key", pl ? "Klucz API" : "API Key");
+      setT("btn-addp-test", pl ? "🔌 Testuj połączenie" : "🔌 Test Connection");
+      setT("btn-addp-submit", pl ? "➕ Dodaj i aktywuj" : "➕ Add & Activate");
       applyMobAppearance(store.settings);
     }
 

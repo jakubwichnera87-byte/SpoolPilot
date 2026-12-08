@@ -4,6 +4,29 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.4.1] - 2026-12-08
+
+### Added
+- **G-code Studio v8.4.1 Additive Upgrades (PC & Android Parity):**
+  - Added **2-Profile JSON Diff** (`⚖️ Compare 2`) button & side-by-side comparison panel in PC Profile Manager (`POST /api/gcode-studio/profiles/diff`).
+  - Added **1-Click `🧙 Send to Wizard End G-code`** in Custom RTTTL Melody Composer on both PC and Android, and upgraded Android offline RTTTL compilation to authentic 3-voice `M17`/`M400 S1`/`M1006` parity.
+  - Added **100% Offline Service Utility G-code Macro Generator** on both PC and Android (Cold-Pull Nozzle Clean with zero `M190 R`, Bed & Chamber Heat-Soak, Safe Nozzle Swap / Hot-Tighten, and chunked `<=25mm` Color-Flush Purge) with Copy & `.gcode` download.
+  - Added Android **Wizard Live Factory Diff** (`🔍 Diff` + `saved_sec`), **Deep Layer X-Ray & 10-Rule Safety Audit** (with SVG sparklines), and **Multi-Layer Event Planner** cards.
+  - Added native **sliced `.gcode.3mf`** (`Metadata/plate_*.gcode`) support to Calibration Tower Suite and Multi-Layer Event Planner.
+- **Alerts & Live Workshop Telemetry:**
+  - Wired daily maintenance reminders (`check_daily_maintenance_reminders`) and AMS High Humidity push alerts (`notify_ams_humidity`, `ams_humidity_alert_pct`, 6h cooldown + 5% hysteresis, excluding open AMS Lite).
+  - Wired `maintenance_warn_before_hours` into maintenance status serialization and live `°C`/`°F` conversion across PC & Android temperatures, AMS, and Bed Cooldown UI.
+
+### Fixed
+- **Critical Backend & Driver Fixes:**
+  - Fixed `TypeError` in `backend/notifier.py` (`discord_only=False` keyword-only arg) that broke `ntfy.sh` pushes and aborted Discord pushes.
+  - Fixed `OperationalError` in `backend/printer_hub.py` `auto_archive_empty_g` SQL (replaced invalid drying column names with `drying_started_at`, `drying_until`, `drying_target_temp`).
+  - Hardened `backend/smart_plug.py` (`math.isfinite` guard against `NaN` temp bypass + Kasa/Tuya cleanup), `MoonrakerDriver` / `OctoPrintDriver` (`IDLE` stale field zeroing & `FAILED` priority over `OFFLINE`), `PrusaLinkDriver` (DigestAuth cache + 401 fallback + job reset), and `base.py` snapshot stream wall-clock deadlines.
+- **G-code Studio Edge-Case & Theme Polish:**
+  - Fixed `gcode_inspector.py` `M622.1 S1` false `FAIL`, `M620 M` false `WARN`, consecutive `; CHANGE_LAYER` / `; LAYER_CHANGE` double-counting, `G90`/`G91` tracking, empty/binary upload rejection, RTTTL newline injection sanitization, and non-dict profile diff validation.
+  - Polished Workshop Light & OLED Pure Black theme contrast across PC & Android (including G-code Studio cards, active pills, Quick Start headers, and status chips) and translated Android Add Printer modal into Polish.
+  - Updated `build_apk.ps1`, `Publikuj-Na-GitHub.ps1`, and `scripts/generate_manual_pdf.py` to derive versions dynamically and check for Gemini key leaks.
+
 ## [8.4.0] - 2026-12-08
 
 ### Added

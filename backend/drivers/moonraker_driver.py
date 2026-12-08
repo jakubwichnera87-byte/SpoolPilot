@@ -114,13 +114,15 @@ class MoonrakerDriver(BasePrinterDriver):
             pct = int(round(prog_float * 100.0))
             if mapped_state == "FINISH":
                 pct = 100
+            elif mapped_state == "IDLE":
+                pct = 0
 
             info_blk = as_dict(p_stats.get("info"))
-            cur_layer = safe_int(info_blk.get("current_layer"), 0)
-            tot_layers = safe_int(info_blk.get("total_layer"), 0)
+            cur_layer = 0 if mapped_state == "IDLE" else safe_int(info_blk.get("current_layer"), 0)
+            tot_layers = 0 if mapped_state == "IDLE" else safe_int(info_blk.get("total_layer"), 0)
 
-            fil_mm = max(0.0, finite_float(p_stats.get("filament_used"), 0.0))
-            fil_g = finite_float(mm_to_grams(fil_mm, self.material_hint), 0.0)
+            fil_mm = 0.0 if mapped_state == "IDLE" else max(0.0, finite_float(p_stats.get("filament_used"), 0.0))
+            fil_g = 0.0 if mapped_state == "IDLE" else finite_float(mm_to_grams(fil_mm, self.material_hint), 0.0)
 
             gcode_file = str(p_stats.get("filename") or "").strip()
             job_name = _clean_job_title(gcode_file)

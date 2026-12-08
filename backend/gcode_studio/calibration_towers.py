@@ -106,7 +106,7 @@ def build_tower_ruler(
         raise ValueError(f"{mode_key} values must be between {lo} and {hi}")
     if step_val <= 0:
         raise ValueError("step_val must be > 0")
-    if step_height_mm <= 0 or step_height_mm > 100:
+    if step_height_mm < 0.2 or step_height_mm > 100:
         raise ValueError("step_height_mm must be between 0.2 and 100 mm")
     if base_height_mm < 0 or base_height_mm > 100:
         raise ValueError("base_height_mm must be between 0 and 100 mm")
@@ -157,6 +157,49 @@ def _build_bambu_layer_template(mode_key: str, bands: list[dict[str, Any]]) -> s
     return "\n".join(lines)
 
 
+def _inject_tower_into_gcode_text(text: str, mode_key: str, bands: list[dict[str, Any]]) -> tuple[str, int]:
+    lines = text.splitlines()
+    out_lines: list[str] = []
+    cur_band_idx = -1
+    applied_steps = 0
+    rel_xyz = False
+    z_cmt_re = re.compile(r"^;\s*(?:Z_HEIGHT|Z):\s*([0-9]+(?:\.[0-9]+)?)", re.I)
+    z_cmd_re = re.compile(r"^G[01]\s+.*\bZ([0-9]+(?:\.[0-9]+)?)", re.I)
+
+    for ln in lines:
+        out_lines.append(ln)
+        s = ln.strip()
+        z_val: float | None = None
+        if s.startswith(";"):
+            mc = z_cmt_re.match(s)
+            if mc:
+                z_val = float(mc.group(1))
+        else:
+            code = s.split(";", 1)[0].strip().upper()
+            if code.startswith("G91") and (len(code) == 3 or code[3].isspace()):
+                rel_xyz = True
+            elif code.startswith("G90") and (len(code) == 3 or code[3].isspace()):
+                rel_xyz = False
+            elif not rel_xyz:
+                mg = z_cmd_re.match(code)
+                if mg:
+                    z_val = float(mg.group(1))
+        if z_val is not None:
+            target_idx = -1
+            for idx, b in enumerate(bands):
+                if z_val >= b["z_from_mm"] - 1e-4:
+                    target_idx = idx
+            if target_idx >= 0 and target_idx != cur_band_idx:
+                b = bands[target_idx]
+                out_lines.append(
+                    f"{b['gcode_cmd']} ; SpoolPilot v8.4 {mode_key.upper()} Tower Step {b['step']} (Z={z_val:.2f}mm -> {b['display']})"
+                )
+                cur_band_idx = target_idx
+                applied_steps += 1
+
+    return "\n".join(out_lines) + "\n", applied_steps
+
+
 def inject_calibration_tower(
     raw_bytes: bytes,
     filename: str,
@@ -167,7 +210,9 @@ def inject_calibration_tower(
     step_height_mm: float = 5.0,
     base_height_mm: float = 1.0,
 ) -> tuple[bytes, dict[str, Any]]:
-    """Inject a PA K / Flow / Speed / Fan calibration tower into a `.3mf` or `.gcode` file."""
+    """Inject a PA K / Flow / Speed / Fan calibration tower into a `.3mf`, `.gcode.3mf`, or `.gcode` file."""
+    if not raw_bytes or not raw_bytes.strip():
+        raise ValueError("Uploaded file is empty.")
     mode_key = str(mode or "").strip().lower()
     bands = build_tower_ruler(
         mode=mode_key,
@@ -185,63 +230,60 @@ def inject_calibration_tower(
         in_buf = io.BytesIO(raw_bytes)
         out_buf = io.BytesIO()
         patched_cfg = False
-        with zipfile.ZipFile(in_buf, "r") as zin, zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as zout:
-            for item in zin.infolist():
-                data = zin.read(item.filename)
-                if item.filename == "Metadata/project_settings.config":
-                    cfg = json.loads(data.decode("utf-8", errors="replace"))
-                    existing = str(cfg.get("before_layer_change_gcode") or "")
-                    # Strip any previous SpoolPilot calibration block for idempotency
-                    existing = re.sub(
-                        r"; === SpoolPilot v8\.4 Calibration Tower.*?=== End SpoolPilot Calibration Tower ===\s*",
-                        "",
-                        existing,
-                        flags=re.S,
-                    ).rstrip()
-                    cfg["before_layer_change_gcode"] = (existing + "\n" + tpl).lstrip()
-                    data = json.dumps(cfg, indent=4, ensure_ascii=False).encode("utf-8")
-                    patched_cfg = True
-                zout.writestr(item, data)
-        if not patched_cfg:
-            raise ValueError("Uploaded .3mf is missing Metadata/project_settings.config (export from Bambu Studio / OrcaSlicer).")
+        patched_plates = 0
+        applied_total = 0
+        with zipfile.ZipFile(in_buf, "r") as zin:
+            names = zin.namelist()
+            has_cfg = "Metadata/project_settings.config" in names
+            plate_names = [n for n in names if n.startswith("Metadata/plate_") and n.endswith(".gcode")]
+            prefer_gcode_plates = bool(plate_names) and (low_name.endswith(".gcode.3mf") or not has_cfg)
+            with zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as zout:
+                for item in zin.infolist():
+                    data = zin.read(item.filename)
+                    if prefer_gcode_plates and item.filename in plate_names:
+                        txt = data.decode("utf-8", errors="replace")
+                        new_txt, applied_cnt = _inject_tower_into_gcode_text(txt, mode_key, bands)
+                        zout.writestr(item.filename, new_txt.encode("utf-8"))
+                        patched_plates += 1
+                        applied_total += applied_cnt
+                        continue
+                    if (not prefer_gcode_plates) and item.filename == "Metadata/project_settings.config":
+                        cfg = json.loads(data.decode("utf-8", errors="replace"))
+                        if not isinstance(cfg, dict):
+                            raise ValueError("Metadata/project_settings.config is not a valid JSON object.")
+                        existing = str(cfg.get("before_layer_change_gcode") or "")
+                        existing = re.sub(
+                            r"; === SpoolPilot v8\.4 Calibration Tower.*?=== End SpoolPilot Calibration Tower ===\s*",
+                            "",
+                            existing,
+                            flags=re.S,
+                        ).rstrip()
+                        cfg["before_layer_change_gcode"] = (existing + "\n" + tpl).lstrip()
+                        data = json.dumps(cfg, indent=4, ensure_ascii=False).encode("utf-8")
+                        zout.writestr(item.filename, data)
+                        patched_cfg = True
+                        continue
+                    zout.writestr(item, data)
+        if not patched_cfg and patched_plates == 0:
+            raise ValueError("Uploaded .3mf is missing both Metadata/project_settings.config and sliced Metadata/plate_*.gcode.")
         return out_buf.getvalue(), {
             "ok": True,
             "mode": mode_key,
             "mode_name_en": spec["name_en"],
             "mode_name_pl": spec["name_pl"],
-            "file_type": "3mf",
+            "file_type": "gcode.3mf" if patched_plates else "3mf",
             "steps_count": len(bands),
+            "injected_transitions": applied_total if patched_plates else len(bands),
             "bands": bands,
-            "injected_template": tpl,
+            "injected_template": tpl if patched_cfg else "",
         }
 
     # Raw .gcode injection at Z height transitions
+    if b"\x00" in raw_bytes[:8192]:
+        raise ValueError("Uploaded .gcode file appears to be binary, not text G-code.")
     text = raw_bytes.decode("utf-8", errors="replace")
-    lines = text.splitlines()
-    out_lines: list[str] = []
-    cur_band_idx = -1
-    applied_steps = 0
-    z_re = re.compile(r"^;\s*Z_HEIGHT:\s*([0-9]+(?:\.[0-9]+)?)|^G[01]\s+.*\bZ([0-9]+(?:\.[0-9]+)?)", re.I)
-
-    for ln in lines:
-        out_lines.append(ln)
-        m = z_re.match(ln.strip())
-        if m:
-            z_val = float(m.group(1) or m.group(2))
-            target_idx = -1
-            for idx, b in enumerate(bands):
-                if z_val >= b["z_from_mm"] - 1e-4:
-                    target_idx = idx
-            if target_idx >= 0 and target_idx != cur_band_idx:
-                b = bands[target_idx]
-                out_lines.append(
-                    f"{b['gcode_cmd']} ; SpoolPilot v8.4 {mode_key.upper()} Tower Step {b['step']} (Z={z_val:.2f}mm -> {b['display']})"
-                )
-                cur_band_idx = target_idx
-                applied_steps += 1
-
-    out_bytes = ("\n".join(out_lines) + "\n").encode("utf-8")
-    return out_bytes, {
+    out_text, applied_steps = _inject_tower_into_gcode_text(text, mode_key, bands)
+    return out_text.encode("utf-8"), {
         "ok": True,
         "mode": mode_key,
         "mode_name_en": spec["name_en"],

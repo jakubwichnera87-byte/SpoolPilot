@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.4.0 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.4.1 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.4.0</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.4.1</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -208,28 +208,28 @@
                 <span>🔥</span>
                 <div>
                   <span class="temp-chip-lbl" id="lbl-nozzle-1" data-i18n="live.nozzle">Dysza</span>
-                  <strong><span id="live-nozzle-temp">0.0</span>°C <span class="temp-target">/ <span id="live-nozzle-target">0</span>°C</span></strong>
+                  <strong><span id="live-nozzle-temp">0.0</span><span class="temp-unit-lbl">°C</span> <span class="temp-target">/ <span id="live-nozzle-target">0</span><span class="temp-unit-lbl">°C</span></span></strong>
                 </div>
               </div>
               <div id="box-nozzle-2" class="temp-chip hidden" data-i18n-title="live.nozzle2_tip" title="Druga dysza (H2D)">
                 <span>🔥🔥</span>
                 <div>
                   <span class="temp-chip-lbl" id="lbl-nozzle-2" data-i18n="live.nozzle_right">Dysza P</span>
-                  <strong><span id="live-nozzle2-temp">0.0</span>°C <span class="temp-target">/ <span id="live-nozzle2-target">0</span>°C</span></strong>
+                  <strong><span id="live-nozzle2-temp">0.0</span><span class="temp-unit-lbl">°C</span> <span class="temp-target">/ <span id="live-nozzle2-target">0</span><span class="temp-unit-lbl">°C</span></span></strong>
                 </div>
               </div>
               <div class="temp-chip" data-i18n-title="live.bed_tip" title="Temperatura stołu PEI (tylko do odczytu)">
                 <span>🛏️</span>
                 <div>
                   <span class="temp-chip-lbl" data-i18n="live.bed">Stół PEI</span>
-                  <strong><span id="live-bed-temp">0.0</span>°C <span class="temp-target">/ <span id="live-bed-target">0</span>°C</span></strong>
+                  <strong><span id="live-bed-temp">0.0</span><span class="temp-unit-lbl">°C</span> <span class="temp-target">/ <span id="live-bed-target">0</span><span class="temp-unit-lbl">°C</span></span></strong>
                 </div>
               </div>
               <div id="box-chamber-temp" class="temp-chip hidden" data-i18n-title="live.chamber_tip" title="Temperatura komory">
                 <span>🌡️</span>
                 <div>
                   <span class="temp-chip-lbl" data-i18n="live.chamber">Komora</span>
-                  <strong><span id="live-chamber-temp">0.0</span>°C <span id="live-chamber-target-wrap" class="temp-target hidden">/ <span id="live-chamber-target">0</span>°C</span></strong>
+                  <strong><span id="live-chamber-temp">0.0</span><span class="temp-unit-lbl">°C</span> <span id="live-chamber-target-wrap" class="temp-target hidden">/ <span id="live-chamber-target">0</span><span class="temp-unit-lbl">°C</span></span></strong>
                 </div>
               </div>
             </div>
@@ -281,7 +281,7 @@
             </div>
           </div>
 
-          <div id="live-camera-panel" class="hidden" style="margin-top:10px;border:1px solid var(--border);border-radius:10px;padding:10px;background:rgba(15,23,42,0.45)">
+          <div id="live-camera-panel" class="hidden" style="margin-top:10px;border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--bg-elev)">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
               <strong style="font-size:0.84rem" data-i18n="live.cam_title">📷 Live Printer Camera</strong>
               <div class="btn-row wrap">
@@ -2244,7 +2244,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.4.0 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.4.1 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

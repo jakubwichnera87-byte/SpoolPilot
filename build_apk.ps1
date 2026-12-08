@@ -1,4 +1,4 @@
-# Compiles & signs standalone SpoolPilot-v8.0.0.apk using JDK 17 + Android SDK 34 build-tools.
+# Compiles & signs standalone SpoolPilot APK using JDK 17 + Android SDK 34 build-tools.
 param(
     [switch]$EmbedPersonalCreds = $false
 )
@@ -186,7 +186,9 @@ if (-not (Test-Path $keystore)) {
     if ($LASTEXITCODE -ne 0) { throw "Step 7a failed: keytool exited with code $LASTEXITCODE" }
 }
 
-$outApk = "$appDir\dist\SpoolPilot-v8.3.0.apk"
+$manifestText = Get-Content "$appDir\android\AndroidManifest.xml" -Raw
+$appVersion = if ($manifestText -match 'android:versionName="([^"]+)"') { $Matches[1] } else { "8.4.1" }
+$outApk = "$appDir\dist\SpoolPilot-v$appVersion.apk"
 & "$bt\apksigner.bat" sign `
     --ks "$keystore" `
     --ks-pass "pass:bambuspool123" `
@@ -194,7 +196,6 @@ $outApk = "$appDir\dist\SpoolPilot-v8.3.0.apk"
     --out "$outApk" `
     "$work\aligned.apk"
 if ($LASTEXITCODE -ne 0) { throw "Step 7b failed: apksigner sign exited with code $LASTEXITCODE" }
-Copy-Item -Path "$outApk" -Destination "$appDir\dist\SpoolPilot-v8.1.1.apk" -Force
 Copy-Item -Path "$outApk" -Destination "$appDir\dist\BambuSpool-Android.apk" -Force
 
 $verifyLines = & "$bt\apksigner.bat" verify --verbose "$outApk"
@@ -202,11 +203,11 @@ if ($LASTEXITCODE -ne 0) { throw "Step 7c failed: apksigner verify failed with c
 $verifyLines | Select-Object -First 8
 
 # 8. Final structural & privacy assertion on signed APK (classes.dex + sanitized seed_bundle.json + ZERO gemini_api_key!)
+$env:BS_VERIFY_APK_PATH = $outApk
 @'
 import json, os, zipfile
 from pathlib import Path
-app_dir = Path(os.environ["PYTHONPATH"]).resolve()
-apk_path = app_dir / "dist" / "SpoolPilot-v8.3.0.apk"
+apk_path = Path(os.environ["BS_VERIFY_APK_PATH"]).resolve()
 embed_creds = os.environ.get("BS_EMBED_PERSONAL_CREDS", "0") == "1"
 with zipfile.ZipFile(apk_path, "r") as zf:
     names = set(zf.namelist())
@@ -227,6 +228,8 @@ with zipfile.ZipFile(apk_path, "r") as zf:
         assert "AIza" not in raw_seed, "LEAK: Google API key pattern (AIza...) detected in dist APK seed_bundle.json!"
 print(f"APK_INTEGRITY_VERIFIED: classes.dex={zf.getinfo('classes.dex').file_size}B, entries={len(names)}")
 '@ | & "$appDir\.venv\Scripts\python.exe" -
-if ($LASTEXITCODE -ne 0) { throw "Step 8 failed: final APK integrity/privacy assertion failed!" }
+$step8Exit = $LASTEXITCODE
+Remove-Item Env:BS_VERIFY_APK_PATH -ErrorAction SilentlyContinue
+if ($step8Exit -ne 0) { throw "Step 8 failed: final APK integrity/privacy assertion failed!" }
 
 Get-Item "$outApk" | Select-Object FullName, @{N="SizeMB";E={[math]::Round($_.Length/1MB, 2)}}

@@ -80,6 +80,9 @@ class OctoPrintDriver(BasePrinterDriver):
                 mapped_state = "FINISH"
                 pct = 100
                 self._was_printing = False
+            elif flags.get("cancelling") or flags.get("error") or "cancelling" in low_text:
+                mapped_state = "FAILED"
+                self._was_printing = False
             elif (
                 ("offline" in low_text or "closed" in low_text)
                 and not flags.get("printing")
@@ -92,7 +95,7 @@ class OctoPrintDriver(BasePrinterDriver):
             ):
                 mapped_state = "OFFLINE"
                 self._was_printing = False
-            elif flags.get("cancelling") or flags.get("error") or "cancelling" in low_text or "error" in low_text:
+            elif "error" in low_text:
                 mapped_state = "FAILED"
                 self._was_printing = False
             elif flags.get("paused") or flags.get("pausing") or "paused" in low_text or "pausing" in low_text:
@@ -156,6 +159,14 @@ class OctoPrintDriver(BasePrinterDriver):
 
             cur_layer = safe_int(prog.get("currentLayer") or prog.get("layer"), 0)
             tot_layers = safe_int(prog.get("totalLayers") or prog.get("total_layers"), 0)
+
+            if mapped_state == "IDLE":
+                pct = 0
+                rem_min = 0
+                fil_mm = 0.0
+                fil_g = 0.0
+                cur_layer = 0
+                tot_layers = 0
 
             tel.online = mapped_state != "OFFLINE"
             tel.state = mapped_state

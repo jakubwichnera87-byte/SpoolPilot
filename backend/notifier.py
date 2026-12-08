@@ -466,7 +466,7 @@ async def _send_external_pushes(
         if ntfy_topic.strip():
             topic = ntfy_topic.strip().strip("/")
             url = topic if topic.lower().startswith(("http://", "https://")) else f"https://ntfy.sh/{topic}"
-            if await asyncio.to_thread(_is_safe_external_push_url, url, False):
+            if await asyncio.to_thread(_is_safe_external_push_url, url, discord_only=False):
                 prio = "4" if severity in ("warning", "error") else "3"
                 try:
                     await client.post(
@@ -704,3 +704,74 @@ async def check_daily_drying_reminders(
         broadcast_ws_cb=broadcast_ws_cb,
     )
     return len(due_names)
+
+
+async def check_daily_maintenance_reminders(
+    broadcast_ws_cb: Callable[[dict[str, Any]], Any] | None = None,
+) -> int:
+    """Emit at most one daily reminder if any enabled printer maintenance tasks are due or within lead-time."""
+    conn = await get_db()
+    try:
+        settings = await get_all_settings(conn)
+        if (settings.get("notify_maintenance_due") or "true").lower() != "true":
+            return 0
+        if is_quiet_hours_active(settings):
+            return 0
+
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        if settings.get("last_maintenance_reminder_date") == today_str:
+            return 0
+
+        try:
+            warn_h = max(0.0, float(settings.get("maintenance_warn_before_hours") or 5.0))
+        except (TypeError, ValueError):
+            warn_h = 5.0
+
+        cur_pr = await conn.execute(
+            "SELECT id, name, runtime_seconds, print_hours_offset FROM printers WHERE is_active = 1 ORDER BY id ASC LIMIT 1"
+        )
+        pr = await cur_pr.fetchone()
+        if not pr:
+            return 0
+        pid = int(pr["id"])
+        total_h = (float(pr["runtime_seconds"] or 0.0) / 3600.0) + float(pr["print_hours_offset"] or 0.0)
+        cur_m = await conn.execute(
+            "SELECT name, interval_hours, last_performed_hours FROM maintenance_items WHERE printer_id = ? AND enabled = 1",
+            (pid,),
+        )
+        is_pl = str(settings.get("language") or "en").strip().lower() == "pl"
+        due_list: list[str] = []
+        for row in await cur_m.fetchall():
+            interval_h = max(1.0, float(row["interval_hours"] or 50.0))
+            since_h = max(0.0, total_h - float(row["last_performed_hours"] or 0.0))
+            rem_h = interval_h - since_h
+            if rem_h <= 0:
+                due_list.append(f"{row['name']} ({'po terminie' if is_pl else 'overdue'})")
+            elif warn_h > 0 and rem_h <= warn_h:
+                due_list.append(f"{row['name']} ({rem_h:.1f}h)")
+
+        if not due_list:
+            return 0
+
+        await set_setting(conn, "last_maintenance_reminder_date", today_str)
+        await conn.commit()
+    finally:
+        await conn.close()
+
+    preview = ", ".join(due_list[:3]) + (f" (+{len(due_list) - 3})" if len(due_list) > 3 else "")
+    await emit_notification(
+        category="maintenance",
+        severity="warning",
+        title=(
+            f"🔧 Przypomnienie serwisowe ({len(due_list)})"
+            if is_pl
+            else f"🔧 Printer Maintenance Due ({len(due_list)})"
+        ),
+        body=(
+            f"Wymagany lub zbliżający się serwis: {preview}."
+            if is_pl
+            else f"Maintenance due or coming up soon: {preview}."
+        ),
+        broadcast_ws_cb=broadcast_ws_cb,
+    )
+    return len(due_list)

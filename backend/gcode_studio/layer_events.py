@@ -75,7 +75,10 @@ def normalize_layer_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]
         if not math.isfinite(val) or val <= 0:
             raise ValueError(f"Event #{idx + 1}: trigger value must be > 0.")
         if trig == "layer":
-            val = float(int(round(val)))
+            layer_int = int(round(val))
+            if layer_int < 1:
+                raise ValueError(f"Event #{idx + 1}: layer number must be >= 1.")
+            val = float(layer_int)
         action = str(ev.get("action") or "pause").strip().lower()
         param = str(ev.get("param") if ev.get("param") is not None else "")
         label = str(ev.get("label") or "").strip()[:60]
@@ -94,11 +97,76 @@ def normalize_layer_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]
     return norm
 
 
+def _inject_events_into_gcode_text(text: str, norm: list[dict[str, Any]]) -> tuple[str, int]:
+    out_lines: list[str] = []
+    fired: set[int] = set()
+    cur_layer = 0
+    has_seen_marker = False
+    has_moved_since_marker = False
+    rel_xyz = False
+    z_cmt_re = re.compile(r"^;\s*(?:Z_HEIGHT|Z):\s*([0-9]+(?:\.[0-9]+)?)", re.I)
+    z_cmd_re = re.compile(r"^G[01]\s+.*\bZ([0-9]+(?:\.[0-9]+)?)", re.I)
+    l_re = re.compile(r"^;\s*(?:LAYER:|layer num/total_layer_count:)\s*(\d+)", re.I)
+
+    for ln in text.splitlines():
+        out_lines.append(ln)
+        s = ln.strip()
+        low = s.lower()
+        if low.startswith("; layer_change") or low.startswith(";layer_change") or low.startswith("; change_layer") or low.startswith(";change_layer"):
+            if not has_seen_marker or has_moved_since_marker:
+                cur_layer += 1
+                has_seen_marker = True
+                has_moved_since_marker = False
+                for i, ev in enumerate(norm):
+                    if i not in fired and ev["trigger"] == "layer" and int(ev["value"]) == cur_layer:
+                        out_lines.append(ev["gcode"])
+                        fired.add(i)
+            continue
+        ml = l_re.match(s)
+        if ml:
+            parsed_l = int(ml.group(1))
+            if parsed_l != cur_layer:
+                cur_layer = parsed_l
+                has_seen_marker = True
+                has_moved_since_marker = False
+            for i, ev in enumerate(norm):
+                if i not in fired and ev["trigger"] == "layer" and int(ev["value"]) == cur_layer:
+                    out_lines.append(ev["gcode"])
+                    fired.add(i)
+            continue
+        z_val: float | None = None
+        if s.startswith(";"):
+            mc = z_cmt_re.match(s)
+            if mc:
+                z_val = float(mc.group(1))
+        else:
+            code = s.split(";", 1)[0].strip().upper()
+            if code.startswith("G91") and (len(code) == 3 or code[3].isspace()):
+                rel_xyz = True
+            elif code.startswith("G90") and (len(code) == 3 or code[3].isspace()):
+                rel_xyz = False
+            elif code.startswith("G0 ") or code.startswith("G1 "):
+                has_moved_since_marker = True
+                if not rel_xyz:
+                    mg = z_cmd_re.match(code)
+                    if mg:
+                        z_val = float(mg.group(1))
+        if z_val is not None:
+            for i, ev in enumerate(norm):
+                if i not in fired and ev["trigger"] == "z_mm" and z_val >= float(ev["value"]) - 1e-4:
+                    out_lines.append(ev["gcode"])
+                    fired.add(i)
+
+    return "\n".join(out_lines) + "\n", len(fired)
+
+
 def inject_layer_events(
     raw_bytes: bytes,
     filename: str,
     events: list[dict[str, Any]],
 ) -> tuple[bytes, dict[str, Any]]:
+    if not raw_bytes or not raw_bytes.strip():
+        raise ValueError("Uploaded file is empty.")
     norm = normalize_layer_events(events)
     low_name = (filename or "print.3mf").lower()
 
@@ -109,8 +177,7 @@ def inject_layer_events(
                 tpl_lines.append(f"{{if layer_num == {int(ev['value'])}}}")
             else:
                 z0 = round(float(ev["value"]), 2)
-                z1 = round(z0 + 0.25, 2)
-                tpl_lines.append(f"{{if layer_z >= {z0} && layer_z < {z1}}}")
+                tpl_lines.append(f"{{if layer_z >= {z0} && (layer_z - layer_height) < {z0}}}")
             tpl_lines.append(ev["gcode"])
             tpl_lines.append("{endif}")
         tpl_lines.append("; === End SpoolPilot Multi-Layer Events ===")
@@ -118,73 +185,61 @@ def inject_layer_events(
 
         in_buf = io.BytesIO(raw_bytes)
         out_buf = io.BytesIO()
-        patched = False
-        with zipfile.ZipFile(in_buf, "r") as zin, zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as zout:
-            for item in zin.infolist():
-                data = zin.read(item.filename)
-                if item.filename == "Metadata/project_settings.config":
-                    cfg = json.loads(data.decode("utf-8", errors="replace"))
-                    existing = str(cfg.get("before_layer_change_gcode") or "")
-                    existing = re.sub(
-                        r"; === SpoolPilot v8\.4 Multi-Layer Events.*?=== End SpoolPilot Multi-Layer Events ===\s*",
-                        "",
-                        existing,
-                        flags=re.S,
-                    ).rstrip()
-                    cfg["before_layer_change_gcode"] = (existing + "\n" + tpl).lstrip()
-                    data = json.dumps(cfg, indent=4, ensure_ascii=False).encode("utf-8")
-                    patched = True
-                zout.writestr(item, data)
-        if not patched:
-            raise ValueError("Uploaded .3mf is missing Metadata/project_settings.config.")
+        patched_cfg = False
+        patched_plates = 0
+        total_fired_plates = 0
+        with zipfile.ZipFile(in_buf, "r") as zin:
+            names = zin.namelist()
+            has_cfg = "Metadata/project_settings.config" in names
+            plate_names = [n for n in names if n.startswith("Metadata/plate_") and n.endswith(".gcode")]
+            prefer_gcode_plates = bool(plate_names) and (low_name.endswith(".gcode.3mf") or not has_cfg)
+            with zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as zout:
+                for item in zin.infolist():
+                    data = zin.read(item.filename)
+                    if prefer_gcode_plates and item.filename in plate_names:
+                        txt = data.decode("utf-8", errors="replace")
+                        new_txt, fired_cnt = _inject_events_into_gcode_text(txt, norm)
+                        zout.writestr(item.filename, new_txt.encode("utf-8"))
+                        patched_plates += 1
+                        total_fired_plates += fired_cnt
+                        continue
+                    if (not prefer_gcode_plates) and item.filename == "Metadata/project_settings.config":
+                        cfg = json.loads(data.decode("utf-8", errors="replace"))
+                        if not isinstance(cfg, dict):
+                            raise ValueError("Metadata/project_settings.config is not a valid JSON object.")
+                        existing = str(cfg.get("before_layer_change_gcode") or "")
+                        existing = re.sub(
+                            r"; === SpoolPilot v8\.4 Multi-Layer Events.*?=== End SpoolPilot Multi-Layer Events ===\s*",
+                            "",
+                            existing,
+                            flags=re.S,
+                        ).rstrip()
+                        cfg["before_layer_change_gcode"] = (existing + "\n" + tpl).lstrip()
+                        data = json.dumps(cfg, indent=4, ensure_ascii=False).encode("utf-8")
+                        zout.writestr(item.filename, data)
+                        patched_cfg = True
+                        continue
+                    zout.writestr(item, data)
+        if not patched_cfg and patched_plates == 0:
+            raise ValueError("Uploaded .3mf is missing both Metadata/project_settings.config and sliced Metadata/plate_*.gcode.")
         return out_buf.getvalue(), {
             "ok": True,
-            "file_type": "3mf",
+            "file_type": "gcode.3mf" if patched_plates else "3mf",
             "events_count": len(norm),
-            "injected_events": len(norm),
+            "injected_events": total_fired_plates if patched_plates else len(norm),
             "events": norm,
-            "injected_template": tpl,
+            "injected_template": tpl if patched_cfg else "",
         }
 
     # Raw .gcode injection
+    if b"\x00" in raw_bytes[:8192]:
+        raise ValueError("Uploaded .gcode file appears to be binary, not text G-code.")
     text = raw_bytes.decode("utf-8", errors="replace")
-    out_lines: list[str] = []
-    fired: set[int] = set()
-    cur_layer = 0
-    z_re = re.compile(r"^;\s*Z_HEIGHT:\s*([0-9]+(?:\.[0-9]+)?)|^G[01]\s+.*\bZ([0-9]+(?:\.[0-9]+)?)", re.I)
-    l_re = re.compile(r"^;\s*LAYER:\s*(\d+)", re.I)
-
-    for ln in text.splitlines():
-        out_lines.append(ln)
-        s = ln.strip()
-        low = s.lower()
-        if low.startswith("; layer_change") or low.startswith(";layer_change"):
-            cur_layer += 1
-            for i, ev in enumerate(norm):
-                if i not in fired and ev["trigger"] == "layer" and int(ev["value"]) == cur_layer:
-                    out_lines.append(ev["gcode"])
-                    fired.add(i)
-            continue
-        ml = l_re.match(s)
-        if ml:
-            cur_layer = int(ml.group(1))
-            for i, ev in enumerate(norm):
-                if i not in fired and ev["trigger"] == "layer" and int(ev["value"]) == cur_layer:
-                    out_lines.append(ev["gcode"])
-                    fired.add(i)
-            continue
-        mz = z_re.match(s)
-        if mz:
-            z_val = float(mz.group(1) or mz.group(2))
-            for i, ev in enumerate(norm):
-                if i not in fired and ev["trigger"] == "z_mm" and z_val >= float(ev["value"]) - 1e-4:
-                    out_lines.append(ev["gcode"])
-                    fired.add(i)
-
-    return ("\n".join(out_lines) + "\n").encode("utf-8"), {
+    out_text, fired_cnt = _inject_events_into_gcode_text(text, norm)
+    return out_text.encode("utf-8"), {
         "ok": True,
         "file_type": "gcode",
         "events_count": len(norm),
-        "injected_events": len(fired),
+        "injected_events": fired_cnt,
         "events": norm,
     }

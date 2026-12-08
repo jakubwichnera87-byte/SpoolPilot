@@ -20,8 +20,11 @@ PRINTER_VOLUMES: dict[str, tuple[float, float, float]] = {
     "large_350": (350.0, 350.0, 350.0),
 }
 
-_RE_Z_COMMENT = re.compile(r"^;\s*Z_HEIGHT:\s*([0-9]+(?:\.[0-9]+)?)", re.I)
+_RE_Z_COMMENT = re.compile(r"^;\s*(?:Z_HEIGHT|Z):\s*([0-9]+(?:\.[0-9]+)?)", re.I)
 _RE_LAYER_NUM = re.compile(r"^;\s*LAYER:\s*(\d+)", re.I)
+_RE_M622 = re.compile(r"^M622(?:\s|$)")
+_RE_M623 = re.compile(r"^M623(?:\s|$)")
+_RE_M0_PAUSE = re.compile(r"^(?:M400\s+U1|M600|M0|PAUSE)(?:\s|$)")
 _RE_NOZ = re.compile(r"^M10[49]\b.*\bS([0-9]+(?:\.[0-9]+)?)", re.I)
 _RE_BED = re.compile(r"^M1[49]0\b.*\bS([0-9]+(?:\.[0-9]+)?)", re.I)
 _RE_FAN = re.compile(r"^M106\b(?:\s+P1\b)?.*\bS([0-9]+(?:\.[0-9]+)?)", re.I)
@@ -35,6 +38,8 @@ _RE_UNEXPANDED = re.compile(r"\{[a-z_][a-z0-9_\[\]]*\}|\[[a-z_][a-z0-9_]*\]", re
 
 
 def _extract_gcode_text(raw_bytes: bytes, filename: str) -> tuple[str, str]:
+    if not raw_bytes or not raw_bytes.strip():
+        raise ValueError("Uploaded file is empty.")
     low = (filename or "print.gcode").lower()
     if low.endswith(".3mf"):
         with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as zf:
@@ -43,7 +48,12 @@ def _extract_gcode_text(raw_bytes: bytes, filename: str) -> tuple[str, str]:
                 raise ValueError("No sliced .gcode found inside .3mf (export a sliced .gcode.3mf from Bambu Studio / OrcaSlicer).")
             gcodes.sort()
             chosen = gcodes[0]
-            return zf.read(chosen).decode("utf-8", errors="replace"), chosen
+            txt = zf.read(chosen).decode("utf-8", errors="replace")
+            if not txt.strip():
+                raise ValueError("Sliced .gcode inside .3mf is empty.")
+            return txt, chosen
+    if b"\x00" in raw_bytes[:8192]:
+        raise ValueError("Uploaded .gcode file appears to be binary, not text G-code.")
     return raw_bytes.decode("utf-8", errors="replace"), (filename or "print.gcode")
 
 
@@ -65,6 +75,7 @@ def inspect_gcode_layers(
     cur_spd = 100.0
     cur_tool = 0
     relative_e = False
+    relative_xyz = False
     cur_e = 0.0
     in_ams_macro = False
 
@@ -92,6 +103,8 @@ def inspect_gcode_layers(
     layer_snapshots: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
     total_lines = 0
+    has_moved_since_layer_marker = False
+    has_seen_layer_marker = False
 
     def _record_layer() -> None:
         layer_snapshots.append(
@@ -114,16 +127,23 @@ def inspect_gcode_layers(
 
         if s.startswith(";"):
             low_c = s.lower()
-            if low_c.startswith("; layer_change") or low_c.startswith(";layer_change"):
-                if cur_layer > 0 or cur_z > 0:
-                    _record_layer()
-                cur_layer += 1
+            if low_c.startswith("; layer_change") or low_c.startswith(";layer_change") or low_c.startswith("; change_layer") or low_c.startswith(";change_layer"):
+                if not has_seen_layer_marker or has_moved_since_layer_marker:
+                    if cur_layer > 0 or cur_z > 0:
+                        _record_layer()
+                    cur_layer += 1
+                    has_seen_layer_marker = True
+                    has_moved_since_layer_marker = False
             else:
                 ml = _RE_LAYER_NUM.match(s)
                 if ml:
-                    if cur_layer > 0:
-                        _record_layer()
-                    cur_layer = int(ml.group(1))
+                    parsed_layer = int(ml.group(1))
+                    if parsed_layer != cur_layer:
+                        if cur_layer > 0 and has_moved_since_layer_marker:
+                            _record_layer()
+                        cur_layer = parsed_layer
+                        has_seen_layer_marker = True
+                        has_moved_since_layer_marker = False
                 mz = _RE_Z_COMMENT.match(s)
                 if mz:
                     cur_z = float(mz.group(1))
@@ -142,6 +162,12 @@ def inspect_gcode_layers(
             unexpanded_lines.append(line_no)
 
         up = code.upper()
+        if up.startswith("G91") and (len(up) == 3 or up[3].isspace()):
+            relative_xyz = True
+            continue
+        if up.startswith("G90") and (len(up) == 3 or up[3].isspace()):
+            relative_xyz = False
+            continue
         if up.startswith("M83"):
             relative_e = True
             continue
@@ -157,27 +183,26 @@ def inspect_gcode_layers(
             if len(m190_r_lines) < 5:
                 m190_r_lines.append(line_no)
 
-        # Rule 2 & 3: M620/M621 & M622/M623 balance
-        if up.startswith("M620") and not up.startswith("M620.1") and not up.startswith("M620.2") and not up.startswith("M620.3") and not up.startswith("M620.6"):
+        # Rule 2 & 3: M620 S / M621 S & exact M622 / M623 balance (exclude M620 M and M622.1)
+        mm620 = _RE_M620_S.match(up)
+        if mm620:
             m620_cnt += 1
             in_ams_macro = True
-            mm = _RE_M620_S.match(up)
-            if mm:
-                slot = int(mm.group(1))
-                if slot < 255:
-                    cur_tool = slot
-                    if len(events) < 80:
-                        events.append({"line": line_no, "layer": cur_layer, "z_mm": round(cur_z, 2), "kind": "toolchange", "detail": f"AMS Load T{slot}"})
-        elif up.startswith("M621"):
+            slot = int(mm620.group(1))
+            if slot < 255:
+                cur_tool = slot
+                if len(events) < 80:
+                    events.append({"line": line_no, "layer": cur_layer, "z_mm": round(cur_z, 2), "kind": "toolchange", "detail": f"AMS Load T{slot}"})
+        elif _RE_M621_S.match(up):
             m621_cnt += 1
             in_ams_macro = False
-        elif up.startswith("M622"):
+        elif _RE_M622.match(up):
             m622_cnt += 1
-        elif up.startswith("M623"):
+        elif _RE_M623.match(up):
             m623_cnt += 1
         elif up.startswith("G29.2") and "S1" in up:
             has_mesh_enable = True
-        elif up.startswith("M400 U1") or up.startswith("M600") or up.startswith("M0") or up.startswith("PAUSE"):
+        elif _RE_M0_PAUSE.match(up):
             if len(events) < 80:
                 events.append({"line": line_no, "layer": cur_layer, "z_mm": round(cur_z, 2), "kind": "pause", "detail": code[:42]})
 
@@ -214,26 +239,30 @@ def inspect_gcode_layers(
 
         mg = _RE_G01.match(up)
         if mg:
+            has_moved_since_layer_marker = True
             args = mg.group(1)
             for ax, val_s in _RE_AXIS.findall(args):
                 v = float(val_s)
                 if ax == "X":
-                    if cur_layer >= 1:
+                    if cur_layer >= 1 and not relative_xyz:
                         min_x = min(min_x, v)
                         max_x = max(max_x, v)
                         if (v < -5.0 or v > vol_x + 12.0) and len(out_of_bounds_lines) < 5:
                             out_of_bounds_lines.append(line_no)
                 elif ax == "Y":
-                    if cur_layer >= 1:
+                    if cur_layer >= 1 and not relative_xyz:
                         min_y = min(min_y, v)
                         max_y = max(max_y, v)
                         if (v < -15.0 or v > vol_y + 15.0) and len(out_of_bounds_lines) < 5:
                             out_of_bounds_lines.append(line_no)
                 elif ax == "Z":
-                    cur_z = v
-                    if v > max_z:
-                        max_z = v
-                    if v > vol_z + 5.0 and len(out_of_bounds_lines) < 5:
+                    if relative_xyz:
+                        cur_z = max(0.0, cur_z + v)
+                    else:
+                        cur_z = v
+                    if cur_z > max_z:
+                        max_z = cur_z
+                    if cur_z > vol_z + 5.0 and len(out_of_bounds_lines) < 5:
                         out_of_bounds_lines.append(line_no)
                 elif ax == "F":
                     if v > max_f:
@@ -340,8 +369,8 @@ def inspect_gcode_layers(
             "status": "warn" if (speed_anomaly_lines or has_hidden_modifiers) else "ok",
             "title_en": "Feedrate & Speed Modifiers",
             "title_pl": "Prędkości posuwu i modyfikatory",
-            "detail_en": f"Peak F={max_f:.0f} mm/min" + (" (high feedrate!)" if speed_anomaly_lines else ""),
-            "detail_pl": f"Maks. posuw F={max_f:.0f} mm/min" + (" (bardzo wysoki!)" if speed_anomaly_lines else ""),
+            "detail_en": f"Peak F={max_f:.0f} mm/min" + (" (high feedrate!)" if speed_anomaly_lines else "") + (" (slow speed modifier detected)" if has_hidden_modifiers else ""),
+            "detail_pl": f"Maks. posuw F={max_f:.0f} mm/min" + (" (bardzo wysoki!)" if speed_anomaly_lines else "") + (" (wykryto modyfikator zwalniający)" if has_hidden_modifiers else ""),
         },
     ]
 

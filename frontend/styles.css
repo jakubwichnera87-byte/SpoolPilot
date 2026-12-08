@@ -30,6 +30,18 @@ html[data-theme="oled"] {
 html[data-theme="oled"] body {
   background: #000000;
 }
+html[data-theme="oled"] .sidebar-rail,
+html[data-theme="oled"] .subtab-pills,
+html[data-theme="oled"] .settings-sticky-bar,
+html[data-theme="oled"] .global-search-dropdown,
+html[data-theme="oled"] .gs-code-area {
+  background: #000000;
+}
+html[data-theme="oled"] .input,
+html[data-theme="oled"] select.input,
+html[data-theme="oled"] textarea.input {
+  background: #06090e;
+}
 
 html[data-theme="light"] {
   --bg: #f1f5f9;
@@ -52,15 +64,140 @@ html[data-theme="light"] .modal,
 html[data-theme="light"] .kpi-card {
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
 }
+html[data-theme="light"] .sidebar-rail,
+html[data-theme="light"] .subtab-pills,
+html[data-theme="light"] .settings-sticky-bar,
+html[data-theme="light"] .global-search-dropdown {
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+html[data-theme="light"] .toast {
+  background: #ffffff;
+  color: #0f172a;
+  border-color: #cbd5e1;
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.14);
+}
+html[data-theme="light"] .live-status-strip.is-offline {
+  background: linear-gradient(180deg, rgba(254, 226, 226, 0.55), #ffffff);
+}
+html[data-theme="light"] .live-strip-progress,
+html[data-theme="light"] .live-strip-watchers .cooldown-bar.compact,
+html[data-theme="light"] .live-strip-temps .temp-chip,
+html[data-theme="light"] .ai-guard-dash-card .ai-mini-bar,
+html[data-theme="light"] .spool-card .spool-forecast-bar,
+html[data-theme="light"] .spool-dry-box,
+html[data-theme="light"] .slot-tag,
+html[data-theme="light"] .ams-unit-bar,
+html[data-theme="light"] .spool-usage-kpi,
+html[data-theme="light"] .spool-usage-row,
+html[data-theme="light"] .conn-test-box,
+html[data-theme="light"] .saved-path-row,
+html[data-theme="light"] .cat-browser-box,
+html[data-theme="light"] .cat-info-tag,
+html[data-theme="light"] .cs-icon-btn,
+html[data-theme="light"] .cs-calc-drawer,
+html[data-theme="light"] .shop-bulk-calc,
+html[data-theme="light"] .gs-details-box,
+html[data-theme="light"] .gs-cmp-box,
+html[data-theme="light"] .gs-cmp-matrix-wrap,
+html[data-theme="light"] .gs-result-box,
+html[data-theme="light"] .gs-kv,
+html[data-theme="light"] .gs-accordion {
+  background: #f1f5f9;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+html[data-theme="light"] .gs-code-area,
+html[data-theme="light"] .gs-code-area.editable {
+  background: #0f172a;
+  color: #e2e8f0;
+}
+html[data-theme="light"] .progress-track,
+html[data-theme="light"] .mini-bar,
+html[data-theme="light"] .xp-bar-track,
+html[data-theme="light"] .dash-rpg-bar-mini,
+html[data-theme="light"] .updater-progress-track {
+  background: #e2e8f0;
+}
 html[data-theme="light"] .input,
 html[data-theme="light"] select.input,
-html[data-theme="light"] textarea.input {
+html[data-theme="light"] textarea.input,
+html[data-theme="light"] select.status-pill option {
   background: #ffffff;
   color: #0f172a;
   border-color: #cbd5e1;
 }
 html[data-theme="light"] .btn-secondary,
 html[data-theme="light"] .btn-ghost {
+  color: #0f172a;
+}
+html[data-theme="light"] .btn-secondary:hover {
+  background: #e2e8f0;
+}
+html[data-theme="light"] .version-pill,
+html[data-theme="light"] .quote-price-big,
+html[data-theme="light"] .accent-text,
+html[data-theme="light"] .state-badge.running,
+html[data-theme="light"] .job-pct,
+html[data-theme="light"] .slot-tag.rfid,
+html[data-theme="light"] .dry-pill.ok,
+html[data-theme="light"] .dry-pill.dry,
+html[data-theme="light"] .print-row-cost,
+html[data-theme="light"] .ams-badge.hum-good,
+html[data-theme="light"] .printer-online-pill.is-online,
+html[data-theme="light"] .driver-badge-pill.verified,
+html[data-theme="light"] .conn-test-box.ok,
+html[data-theme="light"] .sidebar-rail .nav-tab.active,
+html[data-theme="light"] .nav-sub-btn.active,
+html[data-theme="light"] .subtab-pill.active,
+html[data-theme="light"] .gs-diff-b,
+html[data-theme="light"] #live-active-spool-chip {
+  color: #15803d;
+}
+html[data-theme="light"] .cooldown-bar.armed,
+html[data-theme="light"] .state-badge.idle,
+html[data-theme="light"] .state-badge.cooling,
+html[data-theme="light"] .source-pill.cloud,
+html[data-theme="light"] .model-spec-pill,
+html[data-theme="light"] .ams-badge.dryer-cap,
+html[data-theme="light"] .model-hint-box,
+html[data-theme="light"] .db-path-mono,
+html[data-theme="light"] .driver-badge-pill.beta,
+html[data-theme="light"] .dry-pill.drying,
+html[data-theme="light"] .gs-cmp-head strong,
+html[data-theme="light"] .gs-badge-info,
+html[data-theme="light"] #qr-modal-deep,
+html[data-theme="light"] #dry-active-countdown {
+  color: #0369a1;
+}
+html[data-theme="light"] .dry-pill.soon,
+html[data-theme="light"] .ams-badge.hum-warn,
+html[data-theme="light"] .ams-badge.drying-active,
+html[data-theme="light"] .rec-xp-gold,
+html[data-theme="light"] .spool-forecast-bar.order_soon,
+html[data-theme="light"] .updater-alpha-badge,
+html[data-theme="light"] .preflight-moisture-bar,
+html[data-theme="light"] .gs-watchout,
+html[data-theme="light"] .ams-spoof-banner {
+  color: #b45309;
+}
+html[data-theme="light"] .state-badge.failed,
+html[data-theme="light"] .state-badge.offline,
+html[data-theme="light"] .dry-pill.due,
+html[data-theme="light"] .dry-pill.wet,
+html[data-theme="light"] .btn-danger-ghost,
+html[data-theme="light"] .printer-online-pill.is-offline,
+html[data-theme="light"] .spool-forecast-bar.order_now,
+html[data-theme="light"] .conn-test-box.err,
+html[data-theme="light"] .gs-diff-a {
+  color: #b91c1c;
+}
+html[data-theme="light"] .adv-settings-box summary,
+html[data-theme="light"] .driver-badge-pill,
+html[data-theme="light"] .cs-card h3,
+html[data-theme="light"] .cs-calc-box h4,
+html[data-theme="light"] .gs-cmp-note,
+html[data-theme="light"] .gs-mgr-summary {
   color: #0f172a;
 }
 

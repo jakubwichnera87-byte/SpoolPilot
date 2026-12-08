@@ -95,6 +95,28 @@
         border-color: #00ae42;
         color: #ffffff;
       }
+      html[data-theme="light"] .mob-gs-chip {
+        background: #f1f5f9;
+        border-color: #cbd5e1;
+        color: #334155;
+      }
+      html[data-theme="light"] .mob-gs-chip.act {
+        background: #15803d;
+        border-color: #15803d;
+        color: #ffffff;
+      }
+      html[data-theme="light"] .mob-gs-offline-note {
+        background: rgba(245, 158, 11, 0.14);
+        border-color: rgba(180, 83, 9, 0.45);
+        color: #92400e;
+      }
+      html[data-theme="light"] .mob-gs-field-lbl {
+        color: #475569;
+      }
+      html[data-theme="light"] .mob-gs-chk {
+        background: #f8fafc;
+        border-color: #cbd5e1;
+      }
       .mob-gs-offline-note {
         padding: 8px 10px;
         border-radius: 9px;
@@ -1728,12 +1750,18 @@
                   <button type="button" class="mob-gs-chip ${ms.wizCodeTab === "machine_end_gcode" ? "act" : ""}" onclick="mobGsWizTab('machine_end_gcode')">End</button>
                   <button type="button" class="mob-gs-chip ${ms.wizCodeTab === "before_layer_change_gcode" ? "act" : ""}" onclick="mobGsWizTab('before_layer_change_gcode')">Layer</button>
                   <button type="button" class="mob-gs-chip ${ms.wizCodeTab === "time_lapse_gcode" ? "act" : ""}" onclick="mobGsWizTab('time_lapse_gcode')">Timelapse</button>
+                  <button type="button" class="mob-gs-chip ${ms.wizShowDiff ? "act" : ""}" onclick="mobGsWizToggleDiff()">🔍 ${esc(tr("Diff", "Diff"))}</button>
                 </div>
+                ${Number(pv.saved_sec || 0) > 0 ? `<div class="muted" style="font-size:0.72rem;margin-bottom:5px;color:var(--ok)">⚡ ${esc(tr(`Oszczędność startu: ~${pv.saved_sec} s`, `Start time saved: ~${pv.saved_sec} s`))}</div>` : ""}
                 <label style="display:flex;align-items:center;gap:6px;font-size:0.75rem;margin-bottom:6px">
                   <input type="checkbox" ${ms.wizManualEdit ? "checked" : ""} onchange="mobGsWizManualToggle(this.checked)" />
                   <span>✏️ ${esc(tr("Edytuj G-code ręcznie", "Edit G-code manually"))}</span>
                 </label>
-                <textarea id="mob-wiz-code-ta" class="inp" ${ms.wizManualEdit ? "" : "readonly"} oninput="mobGsWizManualInput(this.value)" style="min-height:150px;font-family:monospace;font-size:0.7rem">${esc(gcodeTxt)}</textarea>
+                ${
+                  ms.wizShowDiff && pv.original && pv.original[ms.wizCodeTab]
+                    ? mobBuildLineDiffHtml(pv.original[ms.wizCodeTab], gcodeTxt)
+                    : `<textarea id="mob-wiz-code-ta" class="inp" ${ms.wizManualEdit ? "" : "readonly"} oninput="mobGsWizManualInput(this.value)" style="min-height:150px;font-family:monospace;font-size:0.7rem">${esc(gcodeTxt)}</textarea>`
+                }
               </div>`
             : ""
         }
@@ -2345,24 +2373,144 @@
   };
 
   // =========================================================================
-  // v8.4.0 100% ADDITIVE ANDROID G-CODE STUDIO POWER TOOLS (OFFLINE + PC)
-  // 1. Calibration Tower Suite (PA K / Flow / Speed / Fan)
-  // 2. Offline RTTTL Custom M1006 Composer (Pure JS + Web Audio)
-  // 3. Offline Searchable Bambu Lab G-code Cheat Sheet
+  // v8.4.1 100% ADDITIVE ANDROID G-CODE STUDIO POWER TOOLS (OFFLINE + PC)
+  // 1. Wizard Live Factory Diff   2. Calibration Tower Suite (PA K/Flow/Speed/Fan)
+  // 3. Deep Layer X-Ray & 10-Rule Safety Inspector   4. Multi-Layer Event Planner
+  // 5. Offline RTTTL Custom M1006 Composer + Send to Wizard
+  // 6. Offline Service Macros (Cold-Pull / Heat-Soak / Nozzle Swap / Color Purge)
+  // 7. Offline Searchable Bambu Lab G-code Cheat Sheet
   // =========================================================================
+  ms.wizShowDiff = false;
   ms.v84CalMode = "pa_k";
   ms.v84CalStart = "0.010";
   ms.v84CalEnd = "0.060";
   ms.v84CalStep = "0.005";
   ms.v84CalRes = null;
+  ms.v84XrayPrinter = "a1";
+  ms.v84XrayRes = null;
+  ms.v84Events = [{ trigger: "layer", value: 15, action: "pause", param: "", label: "Insert Magnet" }];
+  ms.v84EventsRes = null;
   ms.v84Rtttl = "WorkshopChime:d=8,o=5,b=160:c,e,g,4c6";
   ms.v84RtttlGcode = "";
   ms.v84RefQ = "";
+  ms.v84MacroKind = "cold_pull";
+  ms.v84MacroParams = { meltC: 250, pullC: 95, coolSec: 45, bedC: 100, soakMin: 15, auxFanPct: 40, swapC: 220, liftZ: 120, purgeC: 240, purgeMm: 80 };
+
+  function mobBuildLineDiffHtml(origTxt, newTxt) {
+    const a = String(origTxt || "").split(/\r?\n/);
+    const b = String(newTxt || "").split(/\r?\n/);
+    const setA = new Set(a.map((x) => x.trim()).filter(Boolean));
+    const setB = new Set(b.map((x) => x.trim()).filter(Boolean));
+    const rows = [];
+    let added = 0, removed = 0;
+    b.forEach((ln) => {
+      const t = ln.trim();
+      if (t && !setA.has(t)) {
+        added++;
+        rows.push(`<div style="background:rgba(34,197,94,0.16);color:var(--ok);padding:1px 4px">+ ${esc(ln)}</div>`);
+      } else {
+        rows.push(`<div style="opacity:0.7;padding:1px 4px">  ${esc(ln)}</div>`);
+      }
+    });
+    a.forEach((ln) => {
+      const t = ln.trim();
+      if (t && !setB.has(t)) {
+        removed++;
+        rows.push(`<div style="background:rgba(239,68,68,0.16);color:var(--err);padding:1px 4px">- ${esc(ln)}</div>`);
+      }
+    });
+    return `<div style="font-size:0.72rem;margin-bottom:4px"><b>🔍 ${esc(tr("Diff vs fabryczny", "Diff vs Factory"))}</b>: <span style="color:var(--ok)">+${added}</span> / <span style="color:var(--err)">-${removed}</span></div><div class="inp" style="max-height:200px;overflow:auto;font-family:monospace;font-size:0.66rem;white-space:pre;padding:6px">${rows.join("")}</div>`;
+  }
+
+  window.mobGsWizToggleDiff = function () {
+    ms.wizShowDiff = !ms.wizShowDiff;
+    renderMobGcodeStudio();
+  };
+
+  function mobBuildSparklineSvg(points, key, color, maxFallback) {
+    if (!points || points.length < 2) return "";
+    const vals = points.map((p) => Number(p[key] || 0));
+    const hi = Math.max(maxFallback || 1, ...vals);
+    const lo = Math.min(0, ...vals);
+    const span = Math.max(1, hi - lo);
+    const w = 180, h = 38;
+    const coords = vals.map((v, i) => {
+      const x = ((i / (vals.length - 1)) * w).toFixed(1);
+      const y = (h - 4 - ((v - lo) / span) * (h - 8)).toFixed(1);
+      return `${x},${y}`;
+    }).join(" ");
+    return `<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:38px;background:var(--elev);border-radius:6px;border:1px solid var(--border)"><polyline fill="none" stroke="${color}" stroke-width="2" points="${coords}" /></svg>`;
+  }
+
+  function mobBuildUtilityMacroGcode(kind, p) {
+    const num = (v, fb, lo, hi) => {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return fb;
+      return Math.max(lo, Math.min(hi, Math.round(n)));
+    };
+    const chime = buildM1006Offline([[52, 10, 80], [64, 14, 80]], 100).trim();
+    if (kind === "cold_pull") {
+      const meltC = num(p.meltC, 250, 180, 300);
+      const pullC = num(p.pullC, 95, 70, 160);
+      const coolSec = num(p.coolSec, 45, 10, 180);
+      return [
+        `; SpoolPilot v8.4.1 — Safe Cold-Pull Nozzle Clean (${meltC}C -> ${pullC}C)`,
+        "; Cloud-Safe: timed fan cooldown (never M190 R)",
+        "G90", "G28", "G1 X90 Y20 Z80 F3000",
+        `M109 S${meltC}`, "M83", "G1 E10 F120",
+        `M104 S${pullC}`, "M106 P1 S255", `G4 S${coolSec}`,
+        chime,
+        "M400 U1 ; PAUSE — pull filament straight up out of extruder!",
+        "M106 P1 S0", "M104 S0", "M84",
+      ].join("\n");
+    }
+    if (kind === "heat_soak") {
+      const bedC = num(p.bedC, 100, 40, 120);
+      const soakMin = num(p.soakMin, 15, 1, 60);
+      const auxPct = num(p.auxFanPct, 40, 0, 100);
+      const auxPwm = Math.round((auxPct * 255) / 100);
+      return [
+        `; SpoolPilot v8.4.1 — Bed & Chamber Heat-Soak (${bedC}C / ${soakMin} min)`,
+        "G90", "G28", "G1 Z40 F1200",
+        `M140 S${bedC}`, `M190 S${bedC}`,
+        `M106 P2 S${auxPwm}`, `G4 S${soakMin * 60}`, "M106 P2 S0",
+        chime,
+      ].join("\n");
+    }
+    if (kind === "nozzle_swap") {
+      const swapC = num(p.swapC, 220, 170, 290);
+      const liftZ = num(p.liftZ, 120, 60, 220);
+      return [
+        `; SpoolPilot v8.4.1 — Safe Nozzle Swap / Hot-Tighten (${swapC}C, Z=${liftZ}mm)`,
+        "G90", "G28", `G1 X90 Y25 Z${liftZ} F3000`,
+        `M109 S${swapC}`, "M83", "G1 E-15 F600",
+        chime,
+        "M400 U1 ; PAUSE — swap/tighten nozzle safely",
+        "M104 S0", "M84",
+      ].join("\n");
+    }
+    const purgeC = num(p.purgeC, 240, 180, 300);
+    const purgeMm = num(p.purgeMm, 80, 15, 250);
+    const chunks = [];
+    let rem = purgeMm;
+    while (rem > 0) {
+      const step = Math.min(25, rem);
+      chunks.push(`G1 E${step} F180`, "M400");
+      rem -= step;
+    }
+    return [
+      `; SpoolPilot v8.4.1 — Color-Flush Purge (${purgeMm} mm @ ${purgeC}C)`,
+      "G90", `M109 S${purgeC}`, "M83",
+      ...chunks,
+      "G1 E-2 F1200", "M104 S0",
+      chime,
+    ].join("\n");
+  }
 
   function mobParseRtttlOffline(rawStr) {
     const parts = String(rawStr || "").trim().split(":");
     if (parts.length < 3) throw new Error(tr("Nieprawidłowy format RTTTL (Nazwa:d=4,o=5,b=120:nuty)", "Invalid RTTTL format (Name:d=4,o=5,b=120:notes)"));
-    const name = parts[0].trim() || "Custom";
+    const name = parts[0].replace(/[\r\n;]+/g, " ").trim().slice(0, 64) || "Custom";
     let dDef = 4, oDef = 5, bpm = 120;
     parts[1].split(",").forEach((kv) => {
       const [k, v] = kv.trim().toLowerCase().split("=");
@@ -2374,7 +2522,7 @@
     const semi = { c: 0, "c#": 1, d: 2, "d#": 3, e: 4, f: 5, "f#": 6, g: 7, "g#": 8, a: 9, "a#": 10, b: 11, h: 11 };
     const wholeMs = (60000 / bpm) * 4;
     const notes = [];
-    const lines = [`; SpoolPilot Custom Melody: ${name}`, "M1006 S1"];
+    const tuples = [];
     parts.slice(2).join(":").split(",").slice(0, 100).forEach((tok) => {
       const m = tok.trim().toLowerCase().match(/^(\d+)?([a-hp]#?)(\.?)(\d)?(\.?)$/);
       if (!m) return;
@@ -2384,7 +2532,7 @@
       const dur10 = Math.max(2, Math.min(250, Math.round(msVal / 10)));
       if (m[2] === "p") {
         notes.push({ freq: 0, durMs: dur10 * 10 });
-        lines.push(`M1006 A0 B${dur10} L0`);
+        tuples.push([0, dur10, 0]);
         return;
       }
       const sVal = semi[m[2]];
@@ -2394,10 +2542,10 @@
       const bNote = Math.max(24, Math.min(72, midi - 24));
       const freq = 440 * Math.pow(2, (midi - 69) / 12);
       notes.push({ freq, durMs: dur10 * 10 });
-      lines.push(`M1006 A${bNote} B${dur10} L80`);
+      tuples.push([bNote, dur10, 80]);
     });
-    lines.push("M1006 W");
-    return { name, gcode: lines.join("\n"), notes };
+    const gcode = `; SpoolPilot Custom Melody: ${name}\n` + buildM1006Offline(tuples, 100).trim();
+    return { name, gcode, notes };
   }
 
   function renderMobV840PowerToolsHtml(lib3mf) {
@@ -2407,6 +2555,20 @@
     const q = (ms.v84RefQ || "").trim().toLowerCase();
     const filteredRef = refList.filter((item) => !q || `${item.cmd} ${item.title_en} ${item.title_pl} ${item.desc_en} ${item.desc_pl}`.toLowerCase().includes(q));
     const pl = isPl();
+
+    const xrayHtml = ms.v84XrayRes && ms.online
+      ? (() => {
+          const sm = ms.v84XrayRes.summary || {};
+          const tl = ms.v84XrayRes.timeline || [];
+          const chks = ms.v84XrayRes.checks || [];
+          return `<div style="margin-top:8px">
+            <div style="font-size:0.78rem;font-weight:700;margin-bottom:4px">${sm.safety_grade === "PASS" ? "🟢 PASS" : (sm.safety_grade === "WARN" ? "🟡 WARN" : "🔴 FAIL")} — ${esc(ms.v84XrayRes.source_name || "")}</div>
+            <div class="muted" style="font-size:0.7rem;margin-bottom:6px">${sm.total_layers} ${esc(tr("warstw", "layers"))} • Z ${sm.max_z_mm} mm • ${sm.peak_nozzle_c}°C / ${sm.peak_bed_c}°C</div>
+            ${tl.length >= 2 ? `<div class="grid2" style="gap:6px;margin-bottom:6px"><div><div class="muted" style="font-size:0.66rem">🔥 Nozzle</div>${mobBuildSparklineSvg(tl, "nozzle_c", "#f97316", 260)}</div><div><div class="muted" style="font-size:0.66rem">❄️ Fan %</div>${mobBuildSparklineSvg(tl, "fan_pct", "#38bdf8", 100)}</div></div>` : ""}
+            <div style="display:grid;gap:4px">${chks.map((c) => `<div style="font-size:0.7rem;padding:4px 6px;border-radius:6px;background:var(--elev);border-left:3px solid ${c.status === "fail" ? "#ef4444" : (c.status === "warn" ? "#f59e0b" : (c.status === "info" ? "#38bdf8" : "#22c55e"))}"><b>${esc(pl ? c.title_pl : c.title_en)}</b> — <span class="muted">${esc(pl ? c.detail_pl : c.detail_en)}</span></div>`).join("")}</div>
+          </div>`;
+        })()
+      : "";
 
     return `
       <div class="card">
@@ -2429,14 +2591,82 @@
       </div>
 
       <div class="card">
+        <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🔬 ${esc(tr("Inspektor Warstw X-Ray & 10 Reguł Bezpieczeństwa", "Deep Layer X-Ray & 10-Rule Safety Audit"))}</strong>
+        <select id="mob-xray-printer" class="inp" style="margin-bottom:6px" onchange="mobGsV84SetField('v84XrayPrinter',this.value)">
+          <option value="a1_mini" ${ms.v84XrayPrinter === "a1_mini" ? "selected" : ""}>A1 mini (180³ mm)</option>
+          <option value="a1" ${ms.v84XrayPrinter === "a1" ? "selected" : ""}>A1 / P1 / X1 (256³ mm)</option>
+          <option value="h2d" ${ms.v84XrayPrinter === "h2d" ? "selected" : ""}>H2D (350×320×325 mm)</option>
+          <option value="large_350" ${ms.v84XrayPrinter === "large_350" ? "selected" : ""}>Large 350³ mm</option>
+        </select>
+        <select id="mob-xray-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz pocięty plik z biblioteki PC", "Pick sliced file from PC Library"))} —</option>${lib3mf}</select>
+        <input type="file" id="mob-xray-file" accept=".3mf,.gcode" class="inp" style="margin-bottom:6px" />
+        <button type="button" class="btn ${ms.online ? "btn-p" : ""} btn-sm" style="width:100%" onclick="mobGsV84RunXray()">🔬 ${esc(ms.online ? tr("Skanuj warstwy i bezpieczeństwo", "Run X-Ray & Safety Audit") : tr("Wymaga PC Online", "Requires PC Online"))}</button>
+        ${xrayHtml}
+      </div>
+
+      <div class="card">
+        <div class="row" style="margin-bottom:6px;gap:6px">
+          <strong style="font-size:0.86rem;flex:1">📌 ${esc(tr("Planer Zdarzeń Wielowarstwowych", "Multi-Layer Event Planner"))}</strong>
+          <button type="button" class="btn btn-sm" onclick="mobGsV84AddEvent()">+ ${esc(tr("Dodaj", "Add"))}</button>
+        </div>
+        <div style="display:grid;gap:6px;margin-bottom:6px">
+          ${ms.v84Events.map((ev, idx) => `
+            <div style="padding:6px;border-radius:8px;background:var(--elev);border:1px solid var(--border);display:grid;gap:5px">
+              <div style="display:grid;grid-template-columns:1fr 0.7fr 1.2fr 30px;gap:4px">
+                <select class="inp" onchange="mobGsV84UpdEvent(${idx},'trigger',this.value)">
+                  <option value="layer" ${ev.trigger === "layer" ? "selected" : ""}>Layer #</option>
+                  <option value="z_mm" ${ev.trigger === "z_mm" ? "selected" : ""}>Z mm</option>
+                </select>
+                <input type="number" step="any" class="inp" value="${esc(ev.value)}" oninput="mobGsV84UpdEvent(${idx},'value',Number(this.value))" />
+                <select class="inp" onchange="mobGsV84UpdEvent(${idx},'action',this.value)">
+                  <option value="pause" ${ev.action === "pause" ? "selected" : ""}>⏸️ Pause</option>
+                  <option value="m600_swap" ${ev.action === "m600_swap" ? "selected" : ""}>🎨 M600</option>
+                  <option value="beep" ${ev.action === "beep" ? "selected" : ""}>🔔 Beep</option>
+                  <option value="nozzle_temp" ${ev.action === "nozzle_temp" ? "selected" : ""}>🔥 Nozzle</option>
+                  <option value="bed_temp" ${ev.action === "bed_temp" ? "selected" : ""}>🛏️ Bed</option>
+                  <option value="speed_pct" ${ev.action === "speed_pct" ? "selected" : ""}>⚡ Speed</option>
+                  <option value="fan_pct" ${ev.action === "fan_pct" ? "selected" : ""}>❄️ Fan</option>
+                </select>
+                <button type="button" class="btn btn-sm" onclick="mobGsV84DelEvent(${idx})">✕</button>
+              </div>
+              <div class="grid2" style="gap:4px">
+                <input type="text" class="inp" value="${esc(ev.param || "")}" placeholder="${esc(tr("Wartość", "Value"))}" oninput="mobGsV84UpdEvent(${idx},'param',this.value)" />
+                <input type="text" class="inp" value="${esc(ev.label || "")}" placeholder="${esc(tr("Opis np. Magnes", "Label e.g. Magnet"))}" oninput="mobGsV84UpdEvent(${idx},'label',this.value)" />
+              </div>
+            </div>
+          `).join("")}
+        </div>
+        <select id="mob-ev-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz .3mf / .gcode z biblioteki PC", "Pick .3mf / .gcode from PC Library"))} —</option>${lib3mf}</select>
+        <input type="file" id="mob-ev-file" accept=".3mf,.gcode" class="inp" style="margin-bottom:6px" />
+        <button type="button" class="btn ${ms.online ? "btn-p" : ""} btn-sm" style="width:100%" onclick="mobGsV84RunEvents()">📌 ${esc(ms.online ? tr("Wstrzyknij zdarzenia", "Inject Events") : tr("Wymaga PC Online", "Requires PC Online"))}</button>
+        ${ms.v84EventsRes && ms.online ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-c btn-sm" style="flex:1" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.v84EventsRes.download_url))}, ${esc(JSON.stringify(ms.v84EventsRes.output_filename))}, false)">⬇️ ${esc(ms.v84EventsRes.output_filename)}</button><button type="button" class="btn btn-sm" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.v84EventsRes.download_url))}, ${esc(JSON.stringify(ms.v84EventsRes.output_filename))}, true)">📤</button></div>` : ""}
+      </div>
+
+      <div class="card">
         <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🎹 ${esc(tr("Kompozytor M1006 / RTTTL (100% Offline)", "M1006 / RTTTL Composer (100% Offline)"))}</strong>
         ${rtttlPresets.length ? `<div class="mob-gs-chips" style="margin-bottom:6px">${rtttlPresets.map((p) => `<button type="button" class="mob-gs-chip" onclick="mobGsV84LoadRtttl(${esc(JSON.stringify(p.rtttl))})">${esc(pl ? p.name_pl : p.name_en)}</button>`).join("")}</div>` : ""}
         <input type="text" class="inp" value="${esc(ms.v84Rtttl)}" oninput="mobGsV84SetField('v84Rtttl',this.value)" style="margin-bottom:6px" />
-        <div class="grid2" style="gap:6px">
+        <div class="grid2" style="gap:6px;margin-bottom:6px">
           <button type="button" class="btn btn-p btn-sm" onclick="mobGsV84PlayRtttl()">▶ ${esc(tr("Kompiluj i graj", "Compile & Play"))}</button>
           <button type="button" class="btn btn-sm" onclick="mobGsV84CopyRtttl()">📋 ${esc(tr("Kopiuj M1006", "Copy M1006"))}</button>
         </div>
+        <button type="button" class="btn btn-sm" style="width:100%" onclick="mobGsV84SendRtttlToWizard()">🧙 ${esc(tr("Wyślij do Kreatora (End G-code)", "Send to Wizard End G-code"))}</button>
         ${ms.v84RtttlGcode ? `<textarea class="inp" readonly style="margin-top:6px;min-height:90px;font-family:monospace;font-size:0.68rem">${esc(ms.v84RtttlGcode)}</textarea>` : ""}
+      </div>
+
+      <div class="card">
+        <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🛠️ ${esc(tr("Makra Serwisowe G-code (100% Offline)", "Service Utility G-code Macros (100% Offline)"))}</strong>
+        <div class="mob-gs-chips" style="margin-bottom:6px">
+          <button type="button" class="mob-gs-chip ${ms.v84MacroKind === "cold_pull" ? "act" : ""}" onclick="mobGsV84MacroKind('cold_pull')">🧊 Cold-Pull</button>
+          <button type="button" class="mob-gs-chip ${ms.v84MacroKind === "heat_soak" ? "act" : ""}" onclick="mobGsV84MacroKind('heat_soak')">🔥 Heat-Soak</button>
+          <button type="button" class="mob-gs-chip ${ms.v84MacroKind === "nozzle_swap" ? "act" : ""}" onclick="mobGsV84MacroKind('nozzle_swap')">🔧 ${esc(tr("Dysza", "Nozzle"))}</button>
+          <button type="button" class="mob-gs-chip ${ms.v84MacroKind === "color_flush" ? "act" : ""}" onclick="mobGsV84MacroKind('color_flush')">🎨 ${esc(tr("Płukanie", "Purge"))}</button>
+        </div>
+        <textarea id="mob-gs-v84-macro-ta" class="inp" readonly style="min-height:110px;font-family:monospace;font-size:0.68rem;margin-bottom:6px">${esc(mobBuildUtilityMacroGcode(ms.v84MacroKind, ms.v84MacroParams))}</textarea>
+        <div class="grid2" style="gap:6px">
+          <button type="button" class="btn btn-sm" onclick="mobGsV84CopyMacro()">📋 ${esc(tr("Kopiuj", "Copy"))}</button>
+          <button type="button" class="btn btn-p btn-sm" onclick="mobGsV84DownloadMacro()">⬇️ .gcode</button>
+        </div>
       </div>
 
       <div class="card">
@@ -2526,5 +2756,92 @@
   };
   window.mobGsV84CopySnippet = function (txt) {
     if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => mobToast(tr("📋 Skopiowano!", "📋 Copied!"))).catch(() => {});
+  };
+  window.mobGsV84RunXray = async function () {
+    if (!ms.online) return mobToast(tr("Wymaga połączenia z PC.", "PC connection required."), true);
+    const file = document.getElementById("mob-xray-file")?.files?.[0];
+    const libId = document.getElementById("mob-xray-lib")?.value || "";
+    if (!file && !libId) return mobToast(tr("Wybierz pocięty .gcode lub .gcode.3mf.", "Choose a sliced .gcode or .gcode.3mf."), true);
+    const fd = new FormData();
+    fd.append("printer_profile", ms.v84XrayPrinter || "a1");
+    if (file) fd.append("file", file); else fd.append("library_model_id", libId);
+    try {
+      ms.v84XrayRes = await apiPc("/api/gcode-studio/tools/inspect-layers", { method: "POST", body: fd });
+      mobToast(tr("🔬 Skan X-Ray zakończony!", "🔬 Layer X-Ray scan complete!"));
+      renderMobGcodeStudio();
+    } catch (err) { mobToast(err.message, true); }
+  };
+  window.mobGsV84AddEvent = function () {
+    ms.v84Events.push({ trigger: "layer", value: 25, action: "pause", param: "", label: "" });
+    renderMobGcodeStudio();
+  };
+  window.mobGsV84DelEvent = function (idx) {
+    if (ms.v84Events.length <= 1) return;
+    ms.v84Events.splice(idx, 1);
+    renderMobGcodeStudio();
+  };
+  window.mobGsV84UpdEvent = function (idx, field, val) {
+    if (ms.v84Events[idx]) ms.v84Events[idx][field] = val;
+  };
+  window.mobGsV84RunEvents = async function () {
+    if (!ms.online) return mobToast(tr("Wymaga połączenia z PC.", "PC connection required."), true);
+    const file = document.getElementById("mob-ev-file")?.files?.[0];
+    const libId = document.getElementById("mob-ev-lib")?.value || "";
+    if (!file && !libId) return mobToast(tr("Wybierz .3mf lub .gcode.", "Choose a .3mf or .gcode."), true);
+    const fd = new FormData();
+    fd.append("events_json", JSON.stringify(ms.v84Events));
+    if (file) fd.append("file", file); else fd.append("library_model_id", libId);
+    try {
+      ms.v84EventsRes = await apiPc("/api/gcode-studio/tools/inject-layer-events", { method: "POST", body: fd });
+      mobToast(tr("📌 Zdarzenia zostały wstrzyknięte!", "📌 Multi-layer events injected!"));
+      renderMobGcodeStudio();
+    } catch (err) { mobToast(err.message, true); }
+  };
+  window.mobGsV84SendRtttlToWizard = async function () {
+    try {
+      if (!ms.v84RtttlGcode) {
+        const parsed = mobParseRtttlOffline(ms.v84Rtttl);
+        ms.v84RtttlGcode = parsed.gcode;
+      }
+    } catch (err) {
+      return mobToast(err.message, true);
+    }
+    if (!ms.wizCfg && ms.catalog?.wizard_default) {
+      ms.wizCfg = loadMobWizDraft(ms.catalog.wizard_default);
+    }
+    if (!ms.wizPreview) {
+      try { await mobGsRefreshWizard(); } catch (_) {}
+    }
+    const baseEnd = String(ms.wizOverrides.machine_end_gcode || ms.wizPreview?.generated?.machine_end_gcode || "");
+    const m1006Re = /(?:^|\n)(?:;\s*SpoolPilot Custom Melody[^\n]*\n)?(?:M17\s*\n)?(?:M400 S1\s*\n)?M1006 S1[\s\S]*?M1006 W[^\n]*/m;
+    const block = ms.v84RtttlGcode.trim();
+    const nextEnd = m1006Re.test(baseEnd)
+      ? baseEnd.replace(m1006Re, "\n" + block)
+      : (baseEnd.trimEnd() + "\n\n" + block + "\n");
+    ms.wizOverrides.machine_end_gcode = nextEnd.trim() + "\n";
+    ms.wizManualEdit = true;
+    ms.wizCodeTab = "machine_end_gcode";
+    ms.subView = "wizard";
+    renderMobGcodeStudio();
+    mobToast(tr("🧙 Wstawiono melodię RTTTL do End G-code Kreatora!", "🧙 Inserted RTTTL melody into Wizard End G-code!"));
+  };
+  window.mobGsV84MacroKind = function (k) {
+    ms.v84MacroKind = k;
+    renderMobGcodeStudio();
+  };
+  window.mobGsV84CopyMacro = function () {
+    const txt = mobBuildUtilityMacroGcode(ms.v84MacroKind, ms.v84MacroParams);
+    if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => mobToast(tr("📋 Skopiowano makro!", "📋 Macro copied!"))).catch(() => {});
+  };
+  window.mobGsV84DownloadMacro = function () {
+    const txt = mobBuildUtilityMacroGcode(ms.v84MacroKind, ms.v84MacroParams);
+    const fname = `SpoolPilot_${ms.v84MacroKind}.gcode`;
+    const blob = new Blob([txt + "\n"], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = fname;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    mobToast(tr(`⬇️ Pobrano ${fname}`, `⬇️ Downloaded ${fname}`));
   };
 })();

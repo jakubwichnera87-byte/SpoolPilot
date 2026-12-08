@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_PDF = ROOT / "docs" / "SpoolPilot_Instrukcja_PC_Windows.pdf"
-VERSION = "8.3.85"
+VERSION = "8.4.1"
 
 
 def build_manual_html() -> str:
@@ -510,8 +510,8 @@ def build_manual_html() -> str:
     komunikatem <code>HMS_0500_0500_0001_0007</code> (<em>MQTT command verification failed</em>) — o ile nie włączono trybu
     <em>LAN-Only + Developer Mode</em>.
   </p>
-  <div class="callout info">
-    <div class="c-title">🛡️ Automatyczny Tryb Cloud-Safe (Zero błędów na drukarce!)</div>
+  <div class="callout blue">
+    <div class="callout-title">🛡️ Automatyczny Tryb Cloud-Safe (Zero błędów na drukarce!)</div>
     Gdy SpoolPilot wykryje z telemetrii kod <code>HMS_0500_0500_0001_0007</code> (lub gdy użytkownik ustawi <em>Cloud-Safe</em>
     w <em>Ustawienia → Drukarki → Tryb sterowania Bambu MQTT</em>), aplikacja automatycznie wycisza blokowane komendy zapisu,
     dzięki czemu na ekranie drukarki nie pojawiają się żadne komunikaty błędu:
@@ -1099,10 +1099,19 @@ def generate_pdf() -> Path:
         '</div>'
     )
 
-    chrome_path = "/usr/bin/google-chrome"
+    chrome_candidates = [
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ]
     launch_kwargs = {"headless": True, "args": ["--no-sandbox", "--disable-gpu"]}
-    if os.path.exists(chrome_path):
-        launch_kwargs["executable_path"] = chrome_path
+    for cand in chrome_candidates:
+        if os.path.exists(cand):
+            launch_kwargs["executable_path"] = cand
+            break
 
     with sync_playwright() as p:
         browser = p.chromium.launch(**launch_kwargs)

@@ -1,4 +1,4 @@
-# 📖 SpoolPilot v8.4.0 — Dokumentacja Techniczna (PL)
+# 📖 SpoolPilot v8.4.1 — Dokumentacja Techniczna (PL)
 
 **SpoolPilot** to działające w 100% lokalnie (**local-first**) centrum zarządzania drukarkami 3D, magazynem filamentów, kosztami i G-code dla **Windows 10/11**, **Web**, **Androida** oraz **Elgato Stream Deck**.
 

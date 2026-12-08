@@ -1317,10 +1317,12 @@ async def diff_user_profiles(req: ProfileDiffReq) -> dict[str, Any]:
     if not pa.is_file() or not pb.is_file():
         raise HTTPException(status_code=404, detail="One or both profile files do not exist.")
     try:
-        da = json.loads(pa.read_text(encoding="utf-8", errors="replace"))
-        db = json.loads(pb.read_text(encoding="utf-8", errors="replace"))
+        da = json.loads(await asyncio.to_thread(pa.read_text, encoding="utf-8", errors="replace"))
+        db = json.loads(await asyncio.to_thread(pb.read_text, encoding="utf-8", errors="replace"))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to parse profile JSON: {exc}") from exc
+    if not isinstance(da, dict) or not isinstance(db, dict):
+        raise HTTPException(status_code=400, detail="Both profile JSON files must contain JSON objects.")
 
     all_keys = sorted(set(da.keys()) | set(db.keys()))
     diffs = []
