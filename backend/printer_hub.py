@@ -73,7 +73,10 @@ from .smart_plug import smart_plug_manager
 from .gcode_analysis import (
     analyze_gcode_in_3mf,
     apply_filament_loss_factor,
+    compute_density_ratio,
     compute_segmented_used_g,
+    default_density_for_material,
+    resolve_effective_waste_pct,
     settings_summary,
     slot_grams_from_analysis,
 )
@@ -531,6 +534,10 @@ class ActivePrintSession:
     wet_spool_checked: bool = False
     mid_print_swaps: list[dict[str, Any]] = field(default_factory=list)
     finished_swap_spools: set[int] = field(default_factory=set)
+    # Precision Filament Accounting v2 live signals (v8.4.7)
+    saw_flow_cali: bool = False
+    saw_prepare_stages: bool = False
+    live_ams_swaps: int = 0
 
 
 class PrinterHub:
@@ -573,6 +580,13 @@ class PrinterHub:
         self._bed_cooldown_target_c: float = 35.0
         self._bed_cooldown_target_override: float | None = None
         self._bed_cooldown_title: str = ""
+
+        # Idle manual Load / Purge (stg_cur == 24) tracker outside active prints (v8.4.7)
+        self._idle_load_active: bool = False
+        self._idle_load_started_mono: float = 0.0
+        self._idle_load_tray: tuple[int, int] | None = None
+        self._idle_load_printer_id: int | None = None
+        self._last_idle_load_deduct_mono: float = 0.0
         self._active_cool_fan_on: bool = False
         self._active_cool_aux_only: bool = False
         self._active_cool_started_mono: float | None = None
@@ -3699,7 +3713,29 @@ class PrinterHub:
             if pair_tr not in sess_tr.active_trays_seen:
                 sess_tr.active_trays_seen.append(pair_tr)
             if not sess_tr.tray_log or sess_tr.tray_log[-1][1] != pair_tr:
+                if sess_tr.tray_log and int(self.state.get("current_layer") or 0) >= 1:
+                    sess_tr.live_ams_swaps += 1
                 sess_tr.tray_log.append((int(self.state.get("current_layer") or 0), pair_tr))
+
+        # Track live PREPARE / Flow Dynamics Calibration (stg_cur == 8) during active print,
+        # OR idle manual filament Load / Purge (stg_cur == 24) strictly OUTSIDE active prints.
+        cur_stg_val = int(self.state.get("stage_code") if self.state.get("stage_code") is not None else -1)
+        cur_gstate_up = str(self.state.get("gcode_state") or "").upper()
+        is_printing_now = (
+            (self._active_session is not None and not self._active_session.finalized)
+            or cur_gstate_up in ("RUNNING", "PREPARE", "PAUSE")
+        )
+        if is_printing_now:
+            self._idle_load_active = False
+            self._idle_load_tray = None
+            if self._active_session is not None and not self._active_session.finalized:
+                if cur_stg_val == 8:
+                    self._active_session.saw_flow_cali = True
+                    self._active_session.saw_prepare_stages = True
+                elif cur_stg_val in (1, 2, 3, 7, 14, 15, 22):
+                    self._active_session.saw_prepare_stages = True
+        else:
+            await self._track_idle_manual_load_purge(cur_stg_val)
 
         s_obj = pr.get("s_obj")
         sess_o = self._active_session
@@ -3766,6 +3802,125 @@ class PrinterHub:
         if mono - self._last_broadcast_mono >= 0.8 or "gcode_state" in pr:
             self._last_broadcast_mono = mono
             await self.broadcast("state")
+
+    async def _track_idle_manual_load_purge(self, cur_stg: int) -> None:
+        """Detect manual Load / Purge (`stg_cur == 24`) performed while printer is IDLE and deduct purge grams once per cycle."""
+        now_m = time.monotonic()
+        cur_slot = self.state.get("active_slot")
+        cur_pair: tuple[int, int] | None = None
+        if isinstance(cur_slot, dict) and cur_slot.get("ams_id") is not None and cur_slot.get("slot_id") is not None:
+            cur_pair = (int(cur_slot["ams_id"]), int(cur_slot["slot_id"]))
+
+        if cur_stg == 24:
+            if not self._idle_load_active:
+                self._idle_load_active = True
+                self._idle_load_started_mono = now_m
+                self._idle_load_tray = cur_pair
+                self._idle_load_printer_id = self.state.get("printer_id")
+            elif cur_pair is not None:
+                # Update tray if Bambu reports the newly loaded tray mid-stage
+                self._idle_load_tray = cur_pair
+            return
+
+        if not self._idle_load_active:
+            return
+
+        # Exited stg_cur == 24 while idle -> complete the manual load/purge cycle
+        tray_pair = cur_pair or self._idle_load_tray
+        pid = self._idle_load_printer_id or self.state.get("printer_id")
+        self._idle_load_active = False
+        self._idle_load_tray = None
+        self._idle_load_printer_id = None
+
+        # Debounce rapid MQTT reconnect/chatter (min 12s between manual purge deductions)
+        if self._last_idle_load_deduct_mono > 0.0 and (now_m - self._last_idle_load_deduct_mono) < 12.0:
+            return
+        self._last_idle_load_deduct_mono = now_m
+        await self._deduct_idle_manual_load_purge(pid, tray_pair)
+
+    async def _deduct_idle_manual_load_purge(
+        self,
+        printer_id: int | None,
+        tray_pair: tuple[int, int] | None,
+    ) -> dict[str, Any] | None:
+        """Deduct configured manual Load/Purge waste grams from the active tray's spool when idle."""
+        conn = await get_db()
+        try:
+            settings = await get_all_settings(conn)
+            enabled = (settings.get("track_manual_load_purge") or "true").lower() == "true"
+            purge_g = round(max(0.0, min(10.0, _safe_float_pref(settings, "manual_load_purge_g", 1.0))), 2)
+            if not enabled or purge_g <= 0.0:
+                return None
+            default_cost_kg = _safe_float_pref(settings, "default_cost_per_kg", 60.0)
+            is_pl = (settings.get("language") or "en").lower() == "pl"
+
+            spool = None
+            ams_id = tray_pair[0] if tray_pair else EXTERNAL_AMS_ID
+            slot_id = tray_pair[1] if tray_pair else EXTERNAL_SLOT_ID
+            if printer_id is not None:
+                cur_sa = await conn.execute(
+                    """
+                    SELECT s.*
+                    FROM slot_assignments sa
+                    JOIN spools s ON s.id = sa.spool_id
+                    WHERE sa.printer_id = ? AND sa.ams_id = ? AND sa.slot_id = ? AND s.archived = 0
+                    LIMIT 1
+                    """,
+                    (int(printer_id), int(ams_id), int(slot_id)),
+                )
+                spool = await cur_sa.fetchone()
+                if spool is None and ams_id in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2):
+                    cur_ms = await conn.execute("SELECT mounted_spool_id FROM printers WHERE id = ?", (int(printer_id),))
+                    r_ms = await cur_ms.fetchone()
+                    if r_ms and r_ms["mounted_spool_id"] is not None:
+                        cur_sp = await conn.execute(
+                            "SELECT * FROM spools WHERE id = ? AND archived = 0",
+                            (int(r_ms["mounted_spool_id"]),),
+                        )
+                        spool = await cur_sp.fetchone()
+            if spool is None:
+                return None
+
+            sp_id = int(spool["id"])
+            cost_kg = float(spool["cost_per_kg"]) if spool["cost_per_kg"] is not None else default_cost_kg
+            cost_pln = round((purge_g / 1000.0) * cost_kg, 3)
+            now_iso = datetime.now(timezone.utc).isoformat()
+            slot_lbl = format_slot_label(ams_id, slot_id, self.state.get("ams_type", "ams_lite"))
+            title = (
+                f"Ręczne ładowanie / płukanie ({slot_lbl})"
+                if is_pl
+                else f"Manual Load / Purge ({slot_lbl})"
+            )
+
+            await conn.execute(
+                """
+                UPDATE spools
+                SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
+                    grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
+                    last_used_at = ?,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (purge_g, purge_g, now_iso, sp_id),
+            )
+            await conn.execute(
+                """
+                INSERT INTO spool_usage_logs (
+                    spool_id, print_id, printer_id, print_title,
+                    grams_used, cost_pln, status, source, created_at
+                ) VALUES (?, NULL, ?, ?, ?, ?, 'completed', 'manual_purge', ?)
+                """,
+                (sp_id, printer_id, title, purge_g, cost_pln, now_iso),
+            )
+            await conn.commit()
+            logger.info("Idle manual Load/Purge (stg_cur=24): deducted %.2fg from spool #%d (%s)", purge_g, sp_id, slot_lbl)
+            await self.broadcast("refresh")
+            return {"spool_id": sp_id, "grams_deducted": purge_g, "slot_label": slot_lbl}
+        except Exception as exc:
+            logger.debug("Idle manual load/purge deduction skipped: %s", exc)
+            return None
+        finally:
+            await conn.close()
 
     async def _check_stage_notification(self, stg: int) -> None:
         sess = self._active_session
@@ -5688,6 +5843,20 @@ class PrinterHub:
 
             per_print_overhead_g = max(0.0, _safe_float_pref(settings, "per_print_overhead_g", 1.5))
             waste_mult_pct = max(0.0, _safe_float_pref(settings, "waste_multiplier_pct", 2.0))
+            use_dynamic_overhead = (settings.get("dynamic_gcode_overhead") or "true").lower() == "true"
+            m983_extra_g = max(0.0, min(5.0, _safe_float_pref(settings, "m983_flow_cal_overhead_g", 0.95)))
+            use_density_corr = (settings.get("use_density_correction") or "true").lower() == "true"
+            use_per_mat_cal = (settings.get("per_material_calibration") or "true").lower() == "true"
+            ams_change_waste_g = max(0.0, min(3.0, _safe_float_pref(settings, "ams_change_waste_g", 0.10)))
+            mat_waste_factors: dict[str, Any] = {}
+            raw_mwf = settings.get("material_waste_factors_json") or ""
+            if raw_mwf:
+                try:
+                    parsed_mwf = json.loads(raw_mwf)
+                    if isinstance(parsed_mwf, dict):
+                        mat_waste_factors = parsed_mwf
+                except Exception:
+                    mat_waste_factors = {}
 
             if sess.parsed_3mf and sess.parsed_3mf.slots:
                 parsed = sess.parsed_3mf
@@ -5714,22 +5883,25 @@ class PrinterHub:
                         sess.max_layer,
                         float(sess.max_progress),
                     )
-                # Apply configurable waste multiplier + per-print overhead ONCE to raw slicer grams
-                if started_extruding and (waste_mult_pct > 0.0 or per_print_overhead_g > 0.0):
-                    overhead_added = False
-                    for s_obj in parsed.slots:
-                        raw_sg = float(slot_grams.get(s_obj.slot_id, 0.0) or 0.0)
-                        if raw_sg > 0.0:
-                            slot_grams[s_obj.slot_id] = apply_filament_loss_factor(
-                                raw_sg,
-                                waste_multiplier_pct=waste_mult_pct,
-                                per_print_overhead_g=per_print_overhead_g,
-                                add_overhead=not overhead_added,
-                            )
-                            overhead_added = True
-                    if not overhead_added and per_print_overhead_g > 0.0 and parsed.slots:
-                        # Cancelled early after extrusion started (e.g. prime line / layer 1): charge overhead once
-                        slot_grams[parsed.slots[0].slot_id] = round(per_print_overhead_g, 2)
+
+                # Dynamic startup overhead from G-code (strictly mutually exclusive with static per_print_overhead_g: ZERO double-counting!)
+                eff_overhead_g = per_print_overhead_g
+                overhead_meta: dict[str, Any] = {"source": "static_fallback", "overhead_g": round(per_print_overhead_g, 2)}
+                if ga is not None and use_dynamic_overhead:
+                    first_mat = str(parsed.slots[0].filament_type or "PLA") if parsed.slots else "PLA"
+                    first_slicer_dens = ga.slicer_density_for_tool(0, first_mat)
+                    saw_fc_arg: bool | None = bool(sess.saw_flow_cali) if sess.saw_prepare_stages else None
+                    eff_overhead_g, overhead_meta = ga.compute_dynamic_startup_overhead_g(
+                        fallback_overhead_g=per_print_overhead_g,
+                        m983_extra_g=m983_extra_g,
+                        density_g_cm3=first_slicer_dens,
+                        saw_flow_cali=saw_fc_arg,
+                    )
+
+                tool_swap_counts: dict[int, int] = ga.color_changes_count_by_tool(stop_layer) if ga is not None else {}
+                single_t0_acct = bool(ga is not None and len(parsed.slots) == 1 and ga.tools() == [0])
+                fallback_live_swaps = int(sess.live_ams_swaps or 0) if (ga is None and len(parsed.slots) >= 2) else 0
+                overhead_added = False
 
                 breakdown: list[dict[str, Any]] = []
                 primary_type = None
@@ -5759,7 +5931,7 @@ class PrinterHub:
                         db_mounted_id = int(r_ms_3mf["mounted_spool_id"])
 
                 for s_idx, s_est in enumerate(parsed.slots):
-                    g = round(float(slot_grams.get(s_est.slot_id, 0.0)), 2)
+                    raw_sg = round(float(slot_grams.get(s_est.slot_id, 0.0) or 0.0), 2)
                     if primary_type is None and s_est.filament_type:
                         primary_type = s_est.filament_type
                     if primary_col is None and s_est.color_hex:
@@ -5872,6 +6044,48 @@ class PrinterHub:
                         spool = await resolve_spool_for_slot(
                             conn, printer_id, hw_ams, hw_slot, s_est.filament_type, s_est.color_hex
                         )
+
+                    # Precision Filament Accounting v2: density ratio + per-material waste % + dynamic G-code overhead + AMS swap micro-waste
+                    sp_keys = set(spool.keys()) if spool is not None else set()
+                    sp_mat = str(spool["material"] or s_est.filament_type or "PLA") if spool is not None else str(s_est.filament_type or "PLA")
+                    sp_sub = str(spool["subtype"] or "") if (spool is not None and "subtype" in sp_keys) else ""
+                    sp_dens = float(spool["density_g_cm3"]) if (spool is not None and "density_g_cm3" in sp_keys and spool["density_g_cm3"] is not None) else None
+                    tool_idx_acct = 0 if single_t0_acct else max(0, int(s_est.slot_id) - 1)
+                    slicer_dens = ga.slicer_density_for_tool(tool_idx_acct, s_est.filament_type or sp_mat) if ga is not None else default_density_for_material(s_est.filament_type or sp_mat, "")
+                    dens_ratio = (
+                        compute_density_ratio(sp_dens, sp_mat, sp_sub, slicer_dens, s_est.filament_type or sp_mat)
+                        if (use_density_corr and spool is not None)
+                        else 1.0
+                    )
+                    eff_waste_pct, waste_src = resolve_effective_waste_pct(
+                        waste_mult_pct, mat_waste_factors, sp_mat, sp_sub, use_per_material=use_per_mat_cal
+                    )
+                    if ga is not None:
+                        slot_swaps = int(tool_swap_counts.get(tool_idx_acct, 0))
+                    elif fallback_live_swaps > 0:
+                        slot_swaps = max(0, int(round(fallback_live_swaps / max(1, len(parsed.slots)))))
+                    else:
+                        slot_swaps = 0
+
+                    slot_over_g = 0.0
+                    if started_extruding and raw_sg > 0.0:
+                        add_ov = (not overhead_added) and (eff_overhead_g > 0.0)
+                        if add_ov:
+                            slot_over_g = eff_overhead_g
+                            overhead_added = True
+                        g = apply_filament_loss_factor(
+                            raw_sg,
+                            waste_multiplier_pct=eff_waste_pct,
+                            per_print_overhead_g=eff_overhead_g,
+                            add_overhead=add_ov,
+                            density_ratio=dens_ratio,
+                            ams_changes_count=slot_swaps,
+                            ams_change_waste_g=ams_change_waste_g,
+                        )
+                    else:
+                        g = raw_sg
+                    slot_grams[s_est.slot_id] = g
+
                     cost_kg = (
                         float(spool["cost_per_kg"])
                         if (spool is not None and spool["cost_per_kg"] is not None)
@@ -5896,8 +6110,33 @@ class PrinterHub:
                             else ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
                             "filament_label": format_spool_filament_label(spool) if spool else "",
                             "cost_pln": c_pln,
+                            "accounting": {
+                                "raw_g": raw_sg,
+                                "density_ratio": dens_ratio,
+                                "waste_pct": round(eff_waste_pct, 2),
+                                "waste_source": waste_src,
+                                "overhead_g": round(slot_over_g, 2),
+                                "overhead_source": overhead_meta.get("source", "static_fallback"),
+                                "flow_cali_active": bool(overhead_meta.get("flow_cali_active", False)),
+                                "ams_swaps": slot_swaps,
+                                "ams_swap_waste_g": round(slot_swaps * ams_change_waste_g, 2),
+                            },
                         }
                     )
+
+                # Cancelled early after extrusion started (e.g. prime line / layer 1): charge startup overhead ONCE
+                if started_extruding and not overhead_added and eff_overhead_g > 0.0 and breakdown:
+                    b0 = breakdown[0]
+                    b0["grams"] = round(eff_overhead_g, 2)
+                    b0_cost_kg = default_cost_kg
+                    if b0.get("spool_id"):
+                        cur_b0 = await conn.execute("SELECT cost_per_kg FROM spools WHERE id = ?", (int(b0["spool_id"]),))
+                        r_b0 = await cur_b0.fetchone()
+                        if r_b0 and r_b0["cost_per_kg"] is not None:
+                            b0_cost_kg = float(r_b0["cost_per_kg"])
+                    b0["cost_pln"] = round((b0["grams"] / 1000.0) * b0_cost_kg, 2)
+                    if isinstance(b0.get("accounting"), dict):
+                        b0["accounting"]["overhead_g"] = round(eff_overhead_g, 2)
 
                 # Mid-print spool reassignments and AMS backup switches: share the filament between the spools.
                 try:
@@ -6081,15 +6320,27 @@ class PrinterHub:
                     spool = await resolve_spool_for_slot(conn, printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
 
                 mat_type = str(spool["material"] or "PLA") if spool else "PLA"
+                sp_sub_s = str(spool["subtype"] or "") if (spool is not None and "subtype" in spool.keys()) else ""
                 col_hex = hex6(spool["rgba"]) if spool else "#00AE42"
                 diam_mm = float(spool["diameter_mm"] or 1.75) if (spool is not None and "diameter_mm" in spool.keys() and spool["diameter_mm"]) else 1.75
-                raw_single_g = mm_to_grams(used_mm, mat_type, diameter_mm=diam_mm) if used_mm > 0.0 else round(fallback_g, 2)
-                if raw_single_g > 0.0 and (waste_mult_pct > 0.0 or per_print_overhead_g > 0.0):
+                sp_dens_s = float(spool["density_g_cm3"]) if (spool is not None and "density_g_cm3" in spool.keys() and spool["density_g_cm3"] is not None) else None
+                if used_mm > 0.0:
+                    eff_dens_s = sp_dens_s if (sp_dens_s is not None and 0.6 <= sp_dens_s <= 3.0) else default_density_for_material(mat_type, sp_sub_s)
+                    raw_single_g = round((used_mm * math.pi * ((diam_mm / 2.0) ** 2) / 1000.0) * eff_dens_s, 2)
+                else:
+                    raw_single_g = round(fallback_g, 2)
+                eff_waste_single, _ = resolve_effective_waste_pct(
+                    waste_mult_pct, mat_waste_factors, mat_type, sp_sub_s, use_per_material=use_per_mat_cal
+                )
+                single_over_g = round(per_print_overhead_g + (m983_extra_g if (use_dynamic_overhead and sess.saw_flow_cali) else 0.0), 2)
+                if raw_single_g > 0.0 and (eff_waste_single > 0.0 or single_over_g > 0.0 or (sess.live_ams_swaps > 0 and ams_change_waste_g > 0.0)):
                     g_used = apply_filament_loss_factor(
                         raw_single_g,
-                        waste_multiplier_pct=waste_mult_pct,
-                        per_print_overhead_g=per_print_overhead_g,
+                        waste_multiplier_pct=eff_waste_single,
+                        per_print_overhead_g=single_over_g,
                         add_overhead=True,
+                        ams_changes_count=int(sess.live_ams_swaps or 0),
+                        ams_change_waste_g=ams_change_waste_g,
                     )
                 else:
                     g_used = raw_single_g

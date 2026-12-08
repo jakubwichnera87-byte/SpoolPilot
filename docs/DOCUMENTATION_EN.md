@@ -1,4 +1,4 @@
-# SpoolPilot v8.4.6 — Complete Documentation (English)
+# SpoolPilot v8.4.7 — Complete Documentation (English)
 
 > **Offline Printable PDF Manuals:**
 > - English PDF: [`docs/SpoolPilot_Manual_PC_Windows_EN.pdf`](SpoolPilot_Manual_PC_Windows_EN.pdf) (also served inside SpoolPilot at `/docs/manual_en.pdf`)
@@ -40,7 +40,7 @@ SpoolPilot is a **100% local, privacy-first** 3D Printer & Filament Command Cent
 - **AI Spaghetti Guard:** Local CV Sobel anomaly detection + optional Gemini Vision confirmation, auto-pause, and instant alerts.
 - **Smart Plugs (Shelly, Tasmota, TP-Link Kasa/Tapo, Tuya):** Live Wattage/kWh metering + **Safe Night Auto-Off** (waits until nozzle & bed cool safely with `math.isfinite()` protection against corrupt/NaN telemetry).
 
-## 8. G-code Studio v8.4.6 Power Suite (98 Presets • 124 Nozzle Profiles • 27 Filaments)
+## 8. G-code Studio v8.4.7 Power Suite (98 Presets • 124 Nozzle Profiles • 27 Filaments)
 - **❄️⚡ Hybrid Dual-Mode Bed Cooling (G-code Wizard + Live LAN MQTT Together!) & A1/A1 mini Passive Cooldown:**
   - *G-code Wizard (`wait_bed_cool`):* Injects Cloud-Safe timed fan cooling (`M140 S0`, `M104 S0`, `M106 P1 S255`, `G4 S...`, `M106 P1 S0` — **zero `M190 R`!**) into `machine_end_gcode`. Runs **100% autonomously even in Cloud-Safe mode or when PC & phone are OFF**.
   - *Live LAN MQTT (Settings `Keep cooling fan ON until bed cools` / Wizard `cool_park_center`):* Closed-loop real thermistor monitoring via LAN MQTT until `bed_temp <= bed_cooled_temp_c`, auto-stopping fans, parking, `M18`, and alerting you.
@@ -70,7 +70,18 @@ SpoolPilot is a **100% local, privacy-first** 3D Printer & Filament Command Cent
 | **PC ON + Android OFF** | PC tray daemon logs prints, auto-archives, runs Night Auto-Off & push alerts. | Android pulls full bundle when reopened. |
 | **PC OFF + Android OFF** | Printer runs solo from SD / Bambu Handy / Cloud. | **Cloud Catch-Up** reconciles missed `task_id` prints once on next launch! |
 
-## 10. Themes, Languages, Alerts, Stream Deck & Auto-Updater
+## 10. What's New in v8.4.7 — Precision Filament Accounting v2, Spool-Finisher Auto-Import & Clean Calm UI
+- **Spool-Finisher `.gcode.3mf` Auto-Import (PC + Android):** Automatically discovers sliced `.gcode.3mf` files from active FTPS print cache, 3D Library, Downloads, and Bambu/OrcaSlicer cache (skipping unsliced `.3mf` and already-built `*_SpoolFinisher.gcode.3mf`). Includes 1-click **⚡ Auto-Import & Analyze**, **📡 Pull from Printer (FTPS)**, multi-AMS slot syntax (`0:0`, `1:2`), recalculated `.md5`, and automatic saving of the output to the 3D Library.
+- **Precision Filament Accounting Engine v2 (Zero Double-Counting):**
+  1. **Dynamic G-code Startup Overhead + M983 Flow Cal Detection:** Replaces flat `1.5 g` with real pre-layer-1 extrusion (~`0.35 g` on Turbo Start / Poop Saver vs ~`2.3–2.5 g` on stock start with `M983` / `stg_cur == 8`). Flat fallback applies ONLY when `.gcode.3mf` is unavailable — never both.
+  2. **Idle Manual Load / Purge (`stg_cur == 24`):** Deducts configurable purge waste (default `1.0 g`) from the active AMS/External tray strictly outside active prints (12 s debounce, Dryer Feed aware).
+  3. **Spool-vs-Slicer Density Correction & Per-Material EMA Calibration:** Corrects density mismatch (e.g. PLA Matte `1.32` vs Generic PLA `1.24 g/cm³` = `+6.45%`) and calibrates waste `%` independently per material family (`PLA`, `PLA MATTE`, `PETG`, `TPU`, clamped `0–6%`, `>12–15%` outlier rejection).
+  4. **Dedicated AMS Color-Change Micro-Waste (`ams_change_waste_g`, default `0.10 g/swap`):** Separates print `%` multiplier from per-swap micro-waste (layer-exact on cancelled prints).
+  5. **Individual Spool Tare from Weighing a New Full Spool (1000 g):** 1-click exact tare calibration (`1258 g − 1000 g = 258 g`) on PC & Android for `±1 g` kitchen-scale accuracy.
+  6. **On-Demand Archived-Spools Calibration Preview (`≥500 g` used, `1–80 g` residual, `≤12%` drift):** Read-only preview + opt-in apply for future prints only (zero retroactive mutations).
+- **Modern Calm UI Overhaul (PC + Android):** Synced **✨ Clean Mode** vs **🛠️ Expert Mode**, 1-glance Live header, hidden 0% progress bar on idle, compact 1-row AI Guard, max 3 primary actions + collapsible `⋯ More`, segmented AMS Swap tool tabs, and Settings smart search that auto-expands & highlights matching accordions (100% of features preserved).
+
+## 11. Themes, Languages, Alerts, Stream Deck & Auto-Updater
 - **Themes & Density:** Dark Slate, OLED Pure Black, Workshop Light + Comfortable/Compact density + live `°C`/`°F` + 6 languages (`EN/PL/DE/ES/FR/CS`).
 - **Notifications:** Windows Toast, `ntfy.sh`, Discord webhooks, Quiet Hours (`HH:MM–HH:MM`).
 - **Ecosystem:** Android app with 4 Home-Screen Widgets + QR Pairing, Elgato Stream Deck SDK v2 plugin, automatic post-print SQLite backups, and 1-click GitHub Auto-Updater.

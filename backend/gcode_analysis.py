@@ -31,6 +31,7 @@ SETTINGS_KEYS = (
     "filament_settings_id",
     "filament_ids",
     "filament_type",
+    "filament_density",
     "filament_colour",
     "layer_height",
     "initial_layer_print_height",
@@ -93,6 +94,11 @@ class GcodeAnalysis:
     corexy_aux_only_cooldown: bool = False
     has_gcode_timed_cool: bool = False
     max_z_mm: float = 0.0
+    # Precision Filament Accounting v2 (v8.4.7)
+    pre_layer1_mm_by_tool: dict[int, float] = field(default_factory=dict)
+    has_m983_flow_cali: bool = False
+    has_turbo_start: bool = False
+    slicer_densities: list[float] = field(default_factory=list)
 
     # --- queries ------------------------------------------------------------------------------------------------
     def tool_total_mm(self, tool: int) -> float:
@@ -137,6 +143,84 @@ class GcodeAnalysis:
         return sum(
             row.get(tool, 0.0) for layer, row in self.waste_layer_tool.items() if stop_layer is None or layer <= stop_layer
         )
+
+    def slicer_density_for_tool(self, tool: int, fallback_material: str = "PLA") -> float:
+        """Return the slicer's assumed filament density (g/cm³) for `tool` (0-based), or material default."""
+        t = int(tool or 0)
+        if 0 <= t < len(self.slicer_densities):
+            d = float(self.slicer_densities[t])
+            if 0.6 <= d <= 3.0:
+                return d
+        if self.slicer_densities:
+            d0 = float(self.slicer_densities[0])
+            if 0.6 <= d0 <= 3.0:
+                return d0
+        return default_density_for_material(fallback_material)
+
+    def color_changes_up_to(self, stop_layer: int | None = None) -> list[dict[str, int]]:
+        if stop_layer is None:
+            return list(self.color_changes)
+        sl = int(stop_layer)
+        return [cc for cc in self.color_changes if int(cc.get("layer") or 0) <= sl]
+
+    def color_changes_count_by_tool(self, stop_layer: int | None = None) -> dict[int, int]:
+        """Count AMS color changes attributed to each target tool up to `stop_layer`."""
+        counts: dict[int, int] = {}
+        for cc in self.color_changes_up_to(stop_layer):
+            t = int(cc.get("tool", 0))
+            counts[t] = counts.get(t, 0) + 1
+        return counts
+
+    def compute_dynamic_startup_overhead_g(
+        self,
+        *,
+        fallback_overhead_g: float = 1.5,
+        m983_extra_g: float = 0.95,
+        density_g_cm3: float = 1.24,
+        diameter_mm: float = 1.75,
+        saw_flow_cali: bool | None = None,
+    ) -> tuple[float, dict[str, Any]]:
+        """Compute exact startup purge/prime overhead from pre-layer-1 G-code extrusion + M983 Flow Dynamics detection.
+
+        - When live MQTT observed PREPARE stages, `saw_flow_cali` (stg_cur == 8) overrides static M983 detection
+          so toggling Flow Dynamics Calibration in Bambu Studio's Send dialog is tracked accurately.
+        - Falls back cleanly to `fallback_overhead_g` if the G-code has no pre-layer-1 extrusion commands at all.
+        """
+        import math as _math
+
+        fb = max(0.0, min(50.0, float(fallback_overhead_g or 0.0)))
+        m983_g = max(0.0, min(5.0, float(m983_extra_g or 0.0)))
+        dens = float(density_g_cm3) if (0.6 <= float(density_g_cm3 or 0.0) <= 3.0) else 1.24
+        diam = float(diameter_mm) if (1.0 <= float(diameter_mm or 0.0) <= 3.5) else 1.75
+        pre_mm = sum(max(0.0, float(v or 0.0)) for v in self.pre_layer1_mm_by_tool.values())
+        area_mm2 = _math.pi * ((diam / 2.0) ** 2)
+        pre_g = round((pre_mm * area_mm2 / 1000.0) * dens, 3)
+
+        flow_cal_active = bool(saw_flow_cali) if saw_flow_cali is not None else bool(self.has_m983_flow_cali)
+        flow_g = m983_g if flow_cal_active else 0.0
+
+        if pre_mm > 0.5:
+            eff_g = round(max(0.15, min(8.0, pre_g + flow_g)), 2)
+            return eff_g, {
+                "source": "gcode_dynamic",
+                "pre_layer1_mm": round(pre_mm, 1),
+                "pre_layer1_g": round(pre_g, 2),
+                "flow_cali_active": flow_cal_active,
+                "flow_cali_g": round(flow_g, 2),
+                "has_turbo_start": bool(self.has_turbo_start),
+                "overhead_g": eff_g,
+            }
+        # No pre-layer-1 extrusion moves in G-code: fall back to static overhead (+ M983 if confirmed active)
+        eff_fb = round(max(0.0, min(50.0, fb + (flow_g if saw_flow_cali is True else 0.0))), 2)
+        return eff_fb, {
+            "source": "static_fallback",
+            "pre_layer1_mm": round(pre_mm, 1),
+            "pre_layer1_g": round(pre_g, 2),
+            "flow_cali_active": flow_cal_active,
+            "flow_cali_g": round(flow_g if saw_flow_cali is True else 0.0, 2),
+            "has_turbo_start": bool(self.has_turbo_start),
+            "overhead_g": eff_fb,
+        }
 
     def slicer_remaining_at_layer(self, layer: int) -> int | None:
         if not self.layer_remaining_min:
@@ -265,24 +349,218 @@ def compute_segmented_used_g(
     return (min(used, cap) if cap > 0.0 else 0.0), "segmented"
 
 
+_MATERIAL_DENSITY_TABLE: list[tuple[str, float]] = [
+    ("PLA MATTE", 1.32),
+    ("PLA-MATTE", 1.32),
+    ("PLA MARBLE", 1.31),
+    ("PLA-CF", 1.29),
+    ("PLA CF", 1.29),
+    ("PLA SPARKLE", 1.28),
+    ("PLA GALAXY", 1.28),
+    ("PLA METAL", 1.28),
+    ("PLA SILK", 1.25),
+    ("PLA WOOD", 1.20),
+    ("PLA AERO", 1.05),
+    ("LW-PLA", 1.05),
+    ("PLA", 1.24),
+    ("PETG-CF", 1.30),
+    ("PETG CF", 1.30),
+    ("PETG-GF", 1.32),
+    ("PETG", 1.27),
+    ("ABS-GF", 1.15),
+    ("ABS-CF", 1.14),
+    ("ABS", 1.05),
+    ("ASA-CF", 1.16),
+    ("ASA", 1.07),
+    ("TPU", 1.21),
+    ("TPE", 1.19),
+    ("PA6-CF", 1.18),
+    ("PAHT-CF", 1.18),
+    ("PA-CF", 1.18),
+    ("PA12-CF", 1.17),
+    ("PA", 1.14),
+    ("NYLON", 1.14),
+    ("PC-FR", 1.22),
+    ("PC", 1.20),
+    ("PVA", 1.23),
+    ("HIPS", 1.04),
+    ("SUPPORT", 1.24),
+]
+
+
+def default_density_for_material(material: str, subtype: str = "") -> float:
+    """Return realistic filament density (g/cm³) taking subtype (Matte, CF, Marble, Silk, etc.) into account."""
+    mat = str(material or "PLA").upper().strip()
+    sub = str(subtype or "").upper().strip()
+    combo = f"{mat} {sub}".strip()
+    for key, dens in _MATERIAL_DENSITY_TABLE:
+        if key in combo:
+            return dens
+    return 1.24
+
+
+def normalize_material_cal_key(material: str, subtype: str = "") -> str:
+    """Normalize material + subtype into a clean per-material self-calibration bucket (e.g. PLA, PLA MATTE, PLA-CF, PETG, TPU)."""
+    mat = str(material or "PLA").upper().strip()
+    sub = str(subtype or "").upper().strip()
+    combo = f"{mat} {sub}".strip()
+    if "PLA" in mat:
+        if "MATTE" in combo:
+            return "PLA MATTE"
+        if "CF" in combo or "CARBON" in combo:
+            return "PLA-CF"
+        if "MARBLE" in combo:
+            return "PLA MARBLE"
+        if "SILK" in combo:
+            return "PLA SILK"
+        if "WOOD" in combo:
+            return "PLA WOOD"
+        if "AERO" in combo or "LW-PLA" in combo:
+            return "LW-PLA"
+        return "PLA"
+    if "PETG" in mat:
+        if "CF" in combo or "CARBON" in combo:
+            return "PETG-CF"
+        return "PETG"
+    if "TPU" in mat or "TPE" in mat:
+        return "TPU"
+    if "ASA" in mat:
+        return "ASA"
+    if "ABS" in mat:
+        return "ABS"
+    if "PA" in mat or "NYLON" in mat:
+        return "PA-CF" if ("CF" in combo or "HT" in combo) else "PA"
+    if "PC" == mat or mat.startswith("PC ") or mat.startswith("PC-"):
+        return "PC"
+    if "PVA" in mat:
+        return "PVA"
+    return (mat.split()[0] if mat else "PLA")[:20]
+
+
+def compute_density_ratio(
+    spool_density: float | None,
+    spool_material: str,
+    spool_subtype: str = "",
+    slicer_density: float | None = None,
+    slicer_material: str = "",
+) -> float:
+    """Compute `spool_density / slicer_density` ratio (clamped 0.80..1.25) to correct mass when spool density differs from slicer profile."""
+    sp_d = (
+        float(spool_density)
+        if (spool_density is not None and 0.6 <= float(spool_density) <= 3.0)
+        else default_density_for_material(spool_material, spool_subtype)
+    )
+    sl_d = (
+        float(slicer_density)
+        if (slicer_density is not None and 0.6 <= float(slicer_density) <= 3.0)
+        else default_density_for_material(slicer_material or spool_material, "")
+    )
+    if sl_d <= 0.0:
+        return 1.0
+    ratio = sp_d / sl_d
+    if abs(ratio - 1.0) < 0.004:
+        return 1.0
+    return round(max(0.80, min(1.25, ratio)), 4)
+
+
+def resolve_effective_waste_pct(
+    global_waste_pct: float,
+    material_factors: dict[str, Any] | None,
+    material: str,
+    subtype: str = "",
+    *,
+    use_per_material: bool = True,
+) -> tuple[float, str]:
+    """Return `(waste_pct, source_key)` using per-material calibrated waste % when available, else global."""
+    g_pct = max(0.0, min(25.0, float(global_waste_pct or 0.0)))
+    if not use_per_material or not isinstance(material_factors, dict) or not material_factors:
+        return g_pct, "global"
+    mkey = normalize_material_cal_key(material, subtype)
+    entry = material_factors.get(mkey)
+    if isinstance(entry, dict) and int(entry.get("samples") or 0) >= 1 and entry.get("waste_pct") is not None:
+        try:
+            mp = max(0.0, min(25.0, float(entry["waste_pct"])))
+            return mp, mkey
+        except (TypeError, ValueError):
+            pass
+    # Fallback to base material family (e.g. PLA MATTE -> PLA) if exact subtype hasn't been calibrated yet
+    base_key = mkey.split()[0].split("-")[0]
+    if base_key != mkey:
+        b_ent = material_factors.get(base_key)
+        if isinstance(b_ent, dict) and int(b_ent.get("samples") or 0) >= 1 and b_ent.get("waste_pct") is not None:
+            try:
+                mp = max(0.0, min(25.0, float(b_ent["waste_pct"])))
+                return mp, base_key
+            except (TypeError, ValueError):
+                pass
+    return g_pct, "global"
+
+
+def update_material_waste_factors(
+    material_factors: dict[str, Any] | None,
+    material: str,
+    subtype: str,
+    global_waste_pct: float,
+    expected_remaining_g: float,
+    measured_remaining_g: float,
+    grams_used_since_last_weigh: float,
+    *,
+    timestamp_str: str = "",
+    min_sample_g: float = 150.0,
+    max_outlier_pct: float = 15.0,
+    ema_alpha: float = 0.30,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Run per-material EMA waste self-calibration without distorting other materials."""
+    factors = dict(material_factors) if isinstance(material_factors, dict) else {}
+    mkey = normalize_material_cal_key(material, subtype)
+    existing = factors.get(mkey) if isinstance(factors.get(mkey), dict) else None
+    cur_pct = float(existing["waste_pct"]) if (existing and existing.get("waste_pct") is not None) else float(global_waste_pct or 2.0)
+    cal = compute_self_calibrated_waste_pct(
+        cur_pct,
+        expected_remaining_g=expected_remaining_g,
+        measured_remaining_g=measured_remaining_g,
+        grams_used_since_last_weigh=grams_used_since_last_weigh,
+        min_sample_g=min_sample_g,
+        max_outlier_pct=max_outlier_pct,
+        ema_alpha=ema_alpha,
+    )
+    cal["material_key"] = mkey
+    if cal.get("updated"):
+        prev_samples = int(existing.get("samples") or 0) if existing else 0
+        factors[mkey] = {
+            "waste_pct": round(float(cal["new_waste_pct"]), 2),
+            "samples": prev_samples + 1,
+            "last_drift_g": round(float(cal["drift_g"]), 1),
+            "updated_at": timestamp_str,
+        }
+        cal["samples"] = prev_samples + 1
+    return factors, cal
+
+
 def apply_filament_loss_factor(
     raw_g: float,
     waste_multiplier_pct: float = 0.0,
     per_print_overhead_g: float = 0.0,
     *,
     add_overhead: bool = True,
+    density_ratio: float = 1.0,
+    ams_changes_count: int = 0,
+    ams_change_waste_g: float = 0.0,
 ) -> float:
-    """Apply configurable waste percentage multiplier and per-print overhead (prime line, nozzle wipe, initial purge).
+    """Apply density correction, configurable waste %, startup overhead, and AMS color-change micro-waste.
 
-    Formula: `effective_g = raw_g * (1 + waste_multiplier_pct / 100) + per_print_overhead_g`.
-    Overhead is only added when `add_overhead` is True (and skipped for 0 g no-op deductions unless explicitly requested).
+    Formula: `effective_g = raw_g * density_ratio * (1 + waste_multiplier_pct / 100) + overhead_g + (ams_changes_count * ams_change_waste_g)`.
+    Overhead is only added when `add_overhead` is True.
     """
     base = max(0.0, float(raw_g or 0.0))
+    d_ratio = max(0.80, min(1.25, float(density_ratio if density_ratio is not None else 1.0)))
     mult = max(0.0, min(25.0, float(waste_multiplier_pct or 0.0)))
     over = max(0.0, min(50.0, float(per_print_overhead_g or 0.0))) if add_overhead else 0.0
-    if base <= 0.0 and over <= 0.0:
+    swaps_n = max(0, int(ams_changes_count or 0))
+    swap_g = max(0.0, min(3.0, float(ams_change_waste_g or 0.0))) * swaps_n
+    if base <= 0.0 and over <= 0.0 and swap_g <= 0.0:
         return 0.0
-    return round(base * (1.0 + mult / 100.0) + over, 2)
+    return round(base * d_ratio * (1.0 + mult / 100.0) + over + swap_g, 2)
 
 
 def compute_drift_margin_g(grams_used_since_last_weigh: float) -> float:
@@ -476,6 +754,8 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                             in_tower = False
                         elif "Visual LED blink completion alert" in line:
                             out.wants_led_blink = True
+                        elif layer == 0 and ("Turbo Start" in line or "Poop Saver" in line or "SpoolPilot" in line):
+                            out.has_turbo_start = True
                         elif (
                             "Unified Post-Print Cooling" in line
                             or "Post-Print Turbo Fan" in line
@@ -566,6 +846,11 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                             rel_e = True
                         elif code == "M82":
                             rel_e = False
+                        elif layer == 0 and (
+                            code == "M983"
+                            or code.startswith(("M983 ", "M983\t", "M983.1", "M983.3"))
+                        ):
+                            out.has_m983_flow_cali = True
                         continue
                     if c0 == "T" and 1 < len(code) <= 5 and code[1:].isdigit():
                         t_idx = int(code[1:])
@@ -628,6 +913,8 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                                         if tool is None and layer >= 1:
                                             tool = 0
                                         t_use = tool if tool is not None else 0
+                                        if layer == 0:
+                                            out.pre_layer1_mm_by_tool[t_use] = out.pre_layer1_mm_by_tool.get(t_use, 0.0) + net_delta
                                         _add(out.mm_layer_tool, layer, t_use, net_delta)
                                         if in_flush or in_change or in_tower:
                                             _add(out.waste_layer_tool, layer, t_use, net_delta)
@@ -642,6 +929,20 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                         cc["remaining_min"] = max(0, int(total_r))
             ids = out.settings.get("filament_ids", "")
             out.filament_ids = [x.strip() for x in ids.split(";")] if ids else []
+            raw_dens = str(out.settings.get("filament_density", "")).strip()
+            if raw_dens:
+                parsed_dens: list[float] = []
+                for part in re.split(r"[,;]", raw_dens):
+                    ps = part.strip().strip('"')
+                    if not ps:
+                        continue
+                    try:
+                        dv = float(ps)
+                        if 0.6 <= dv <= 3.0:
+                            parsed_dens.append(dv)
+                    except ValueError:
+                        pass
+                out.slicer_densities = parsed_dens
     except Exception as exc:
         logger.debug("G-code analysis failed for %s: %s", file_path, exc)
         return None

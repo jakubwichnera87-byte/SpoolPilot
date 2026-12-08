@@ -4,6 +4,25 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.4.7] - 2026-12-08
+
+### Dodano
+- **Spool-Finisher `.gcode.3mf` Auto-Import (PC + Android + FTPS + Biblioteka 3D):**
+  - Automatyczne wykrywanie pociętych plików `.gcode.3mf` z aktywnego wydruku FTPS, cache drukarki, Biblioteki 3D, Pobranych i cache Bambu/OrcaSlicer (bezpieczne tokeny, pomijanie niepociętych `.3mf` oraz gotowych `*_SpoolFinisher.gcode.3mf`).
+  - Nowe endpointy `GET /api/ams/spool-finisher/candidates`, `POST /api/ams/spool-finisher/import-from-printer`, `POST /api/ams/spool-finisher/analyze-auto` i `POST /api/ams/spool-finisher/build-auto` (pełny interaktywny Spool-Finisher na Androidzie!) + automatyczny zapis gotowego pliku z nowym `.md5` do Biblioteki 3D.
+  - Naprawiono błąd wielo-AMS (`"0:0"` / `"0:1"` / `"1:2"`) w Spool-Finisher na PC (koniec z HTTP 422).
+- **Precyzyjne Liczenie Filamentu v2 (Zero podwójnego liczenia!):**
+  - **Dynamiczny narzut startowy z G-code + detekcja M983 Flow Dynamics:** zamiast stałego ryczałtu `1,5 g` liczy realną ekstruzję przed 1. warstwą (~`0,35 g` przy Turbo Start / Poop Saver vs ~`2,3–2,5 g` przy fabrycznym starcie z `M983` / `stg_cur == 8`). Stały ryczałt wchodzi wyłącznie przy braku `.gcode.3mf` — nigdy oba naraz.
+  - **Odejmowanie ręcznego Load / Purge poza wydrukiem (`stg_cur == 24`):** automatycznie odejmuje konfigurowalny odpad (domyślnie `1,0 g`, debounce 12 s) z aktywnego slotu AMS/zewnętrznego wyłącznie w stanie IDLE (zero dublowania w trakcie druku).
+  - **Korekta gęstości szpuli vs slicer + auto-kalibracja EMA per materiał:** dodano pole `density_g_cm3` na szpuli (z domyślnymi gęstościami podtypów, np. PLA Matte `1,32` vs Generic PLA `1,24 g/cm³`) oraz osobną samokalibrację EMA (`PLA`, `PLA MATTE`, `PETG`, `TPU`, twardy limit `0–6%`, odrzucanie anomalii `>12–15%`).
+  - **Osobny licznik strat na zmianę koloru AMS (`ams_change_waste_g`, domyślnie `0,10 g/zmiana`):** oddzielony od procentowego mnożnika wydruku (dokładny do warstwy przerwania przy anulowaniu).
+  - **Indywidualna tara pustej szpuli z ważenia „Nowa pełna (1000 g)”:** endpoint `POST /api/spools/{id}/calibrate-tare` + pole w oknie ważenia na PC i Androidzie (`1258 g − 1000 g = 258 g` → dokładność ±1 g wagi kuchennej).
+  - **Bezpieczny podgląd kalibracji z archiwalnych szpul na życzenie (`≥500 g`, resztka `1–80 g`, dryft `≤12%`):** podgląd bez zapisu + opcjonalne zastosowanie wyłącznie na przyszłe wydruki (zero grzebania wstecz w historii i wagach).
+- **Nowoczesne Uporządkowanie i Oczyszczenie UI (PC Windows + Android — 100% Funkcji Zachowane):**
+  - **Synchronizowany Tryb Czysty (Codzienny) vs Tryb Ekspert (`ui_experience_mode`):** spokojny widok na co dzień (ukrywa RPG / 6-silnikowe szukajki), 1 klik przywraca wszystkie narzędzia eksperckie.
+  - **Minimalistyczny Ekran LIVE (1 rzut oka):** uproszczony nagłówek drukarki (Nazwa + 1 główna pigułka statusu + 1 klikalna pigułka trybu MQTT; model/IP/FW w jednej dyskretnej linii), ukryty pasek 0% w IDLE, 1-wierszowy zwijany AI Guard (auto-rozwijanie przy alarmie), maks. 3 główne przyciski + rozwijane `⋯ Więcej akcji`.
+  - **Czyste Narzędzia i Ustawienia:** podział narzędzi AMS na czyste zakładki (PC i Android), sekcja podstawowych ustawień na górze oraz wyszukiwarka Ustawień automatycznie rozwijająca i podświetlająca pasujące akordeony.
+
 ## [8.4.6] - 2026-12-08
 
 ### Naprawiono i zweryfikowano (Głęboki Audyt QA obu aplikacji)

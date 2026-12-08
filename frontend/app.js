@@ -1264,6 +1264,8 @@ function renderPrinterLive(pr) {
       $("#live-layers").textContent = `${pr.total_layers || pr.current_layer || 0} / ${pr.total_layers || 0}`;
       $("#live-eta").textContent = `~${estMin} ${_t("unit.min_short", "min")} (PEI)`;
       $("#live-fan").textContent = `${pr.cooling_fan_pct || 0}%`;
+      $("#live-progress-body")?.classList.remove("is-idle-collapsed");
+      $("#live-progress-pct")?.classList.remove("is-idle-collapsed");
 
       if (finBanner) {
         const peiCnt = Number(state.dashboard?.settings?.prints_since_pei_wash || 0);
@@ -1352,6 +1354,8 @@ function renderPrinterLive(pr) {
       $("#live-layers").textContent = "—";
       $("#live-eta").textContent = "—";
       $("#live-fan").textContent = "—";
+      $("#live-progress-body")?.classList.add("is-idle-collapsed");
+      $("#live-progress-pct")?.classList.add("is-idle-collapsed");
     } else if (effectiveState === "IDLE") {
       $("#live-job-title").textContent = _t("live.ready_next", "Gotowa na kolejny wydruk");
       $("#live-job-stage").textContent = _t("live.waiting_job", "Oczekiwanie na zlecenie");
@@ -1361,7 +1365,11 @@ function renderPrinterLive(pr) {
       $("#live-layers").textContent = "0 / 0";
       $("#live-eta").textContent = "—";
       $("#live-fan").textContent = `${pr.cooling_fan_pct || 0}%`;
+      $("#live-progress-body")?.classList.add("is-idle-collapsed");
+      $("#live-progress-pct")?.classList.add("is-idle-collapsed");
     } else {
+      $("#live-progress-body")?.classList.remove("is-idle-collapsed");
+      $("#live-progress-pct")?.classList.remove("is-idle-collapsed");
       $("#live-job-title").textContent =
         pr.subtask_name || (effectiveState === "RUNNING" ? pr.gcode_file : "") || _t("live.ready_next", "Gotowa na kolejny wydruk");
       const baseStageTxt =
@@ -1835,9 +1843,13 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
       } else if (ai.status === "alert") {
         aiBadge.textContent = pl ? "🚨 ALARM SPAGHETTI" : "🚨 SPAGHETTI ALERT";
         aiBadge.className = "state-badge failed";
+        const aiExp = document.getElementById("ai-guard-expand-details");
+        if (aiExp) aiExp.open = true;
       } else if (ai.status === "warning") {
         aiBadge.textContent = pl ? "⚠️ Obserwacja" : "⚠️ Watching";
         aiBadge.className = "state-badge cooling";
+        const aiExp = document.getElementById("ai-guard-expand-details");
+        if (aiExp) aiExp.open = true;
       } else {
         aiBadge.textContent = pl ? "🟢 Czuwa w tle" : "🟢 Monitoring";
         aiBadge.className = "state-badge running";
@@ -2813,6 +2825,21 @@ function renderDashboard(data) {
     if ($("#inp-per-print-overhead")) $("#inp-per-print-overhead").value = s.per_print_overhead_g ?? 1.5;
     if ($("#inp-waste-mult-pct")) $("#inp-waste-mult-pct").value = s.waste_multiplier_pct ?? 2.0;
     if ($("#chk-auto-cal-waste")) $("#chk-auto-cal-waste").checked = s.auto_calibrate_waste_factor !== false;
+    if ($("#chk-dynamic-gcode-overhead")) $("#chk-dynamic-gcode-overhead").checked = s.dynamic_gcode_overhead !== false;
+    if ($("#inp-m983-overhead")) $("#inp-m983-overhead").value = s.m983_flow_cal_overhead_g ?? 0.95;
+    if ($("#chk-track-manual-purge")) $("#chk-track-manual-purge").checked = s.track_manual_load_purge !== false;
+    if ($("#inp-manual-purge-g")) $("#inp-manual-purge-g").value = s.manual_load_purge_g ?? 1.0;
+    if ($("#chk-use-density-corr")) $("#chk-use-density-corr").checked = s.use_density_correction !== false;
+    if ($("#chk-per-mat-cal")) $("#chk-per-mat-cal").checked = s.per_material_calibration !== false;
+    if ($("#inp-ams-change-waste-g")) $("#inp-ams-change-waste-g").value = s.ams_change_waste_g ?? 0.10;
+    const matBadgesEl = $("#lbl-per-mat-cal-badges");
+    if (matBadgesEl) {
+      const mwf = s.material_waste_factors && typeof s.material_waste_factors === "object" ? s.material_waste_factors : {};
+      const entries = Object.entries(mwf).filter(([, v]) => v && typeof v === "object" && v.waste_pct != null);
+      matBadgesEl.innerHTML = entries.length
+        ? entries.map(([k, v]) => `<span class="badge" title="${esc(k)}: ${Number(v.samples || 0)}×">${esc(k)}: ${Number(v.waste_pct).toFixed(2)}%</span>`).join("")
+        : `<span class="muted-line" style="font-size:0.75rem">${isPlLang() ? "Per materiał: czeka na próbki" : "Per-material: waiting for samples"}</span>`;
+    }
     if ($("#lbl-waste-cal-status")) {
       const calN = Number(s.waste_calibration_samples || 0);
       const lastD = Number(s.waste_last_drift_g || 0);
@@ -2845,7 +2872,10 @@ function renderDashboard(data) {
         : "Optional bearer token";
     }
     if ($("#sel-ui-theme")) $("#sel-ui-theme").value = (s.ui_theme || "dark").toLowerCase();
+    if ($("#sel-settings-theme-quick")) $("#sel-settings-theme-quick").value = (s.ui_theme || "dark").toLowerCase();
+    if ($("#sel-settings-lang-quick")) $("#sel-settings-lang-quick").value = (s.language || localStorage.getItem("bs_lang") || "en").toLowerCase();
     if ($("#sel-ui-density")) $("#sel-ui-density").value = (s.ui_density || "comfortable").toLowerCase();
+    if ($("#sel-ui-experience-mode")) $("#sel-ui-experience-mode").value = (s.ui_experience_mode || "clean").toLowerCase();
     if ($("#sel-temp-unit")) $("#sel-temp-unit").value = (s.temp_unit || "C").toUpperCase();
     if ($("#inp-pei-wash-interval")) $("#inp-pei-wash-interval").value = s.pei_wash_interval_prints ?? 15;
     if ($("#inp-auto-archive-empty")) $("#inp-auto-archive-empty").value = s.auto_archive_empty_g ?? 0;
@@ -5045,7 +5075,12 @@ window.setPcSettingsCat = (cat) => {
 
 window.filterPcSettingsCards = (rawQ) => {
   const q = String(rawQ || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  document.querySelectorAll("#tab-settings .settings-search-hit").forEach((el) => el.classList.remove("settings-search-hit"));
   if (!q) {
+    document.querySelectorAll("#tab-settings details[data-search-opened='1']").forEach((det) => {
+      det.open = false;
+      delete det.dataset.searchOpened;
+    });
     window.setPcSettingsCat(state._settingsCat || "printers");
     return;
   }
@@ -5055,9 +5090,40 @@ window.filterPcSettingsCards = (rawQ) => {
     const txt = (card.textContent || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
     const match = tokens.every((tk) => txt.includes(tk));
     card.classList.toggle("hidden", !match);
-    if (match) visibleCount++;
+    if (match) {
+      visibleCount++;
+      card.querySelectorAll("details").forEach((det) => {
+        const dTxt = (det.textContent || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        if (tokens.every((tk) => dTxt.includes(tk))) {
+          if (!det.open) det.dataset.searchOpened = "1";
+          det.open = true;
+        }
+      });
+      card.querySelectorAll("label, .kv-row").forEach((lbl) => {
+        const lTxt = (lbl.textContent || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        if (tokens.every((tk) => lTxt.includes(tk))) lbl.classList.add("settings-search-hit");
+      });
+    }
   });
   document.getElementById("settings-filter-empty")?.classList.toggle("hidden", visibleCount > 0);
+};
+
+window.setPcAmsSwapTool = (toolKey) => {
+  const target = String(toolKey || "finisher");
+  state._amsSwapTool = target;
+  document.querySelectorAll("#pc-ams-swap-subtabs [data-ams-tool]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.amsTool === target);
+  });
+  const mapIds = {
+    finisher: "card-ams-spool-finisher",
+    refill: "card-ams-mqtt-refill",
+    dryer: "card-ams-dryer-feed",
+    pause: "card-ams-pause-swap",
+    vrfid: "card-virtual-rfid-hub",
+  };
+  Object.entries(mapIds).forEach(([k, id]) => {
+    document.getElementById(id)?.classList.toggle("hidden", k !== target);
+  });
 };
 
 // --- AMS Multi-Color Continuation Suite (PC) ---
@@ -5121,6 +5187,11 @@ window.initPcAmsSwapPane = () => {
       el.innerHTML = amsHtml;
       if (prev && Array.from(el.options).some((o) => o.value === prev)) el.value = prev;
     });
+    const sfSrcSlotEl = document.getElementById("sel-sf-source-slot");
+    const sfTgtSlotEl = document.getElementById("sel-sf-target-slot");
+    if (sfSrcSlotEl && sfTgtSlotEl && sfSrcSlotEl.value === sfTgtSlotEl.value && sfTgtSlotEl.options.length > 1) {
+      sfTgtSlotEl.selectedIndex = 1;
+    }
     ["#sel-pswap-slot", "#sel-vrfid-slot"].forEach((sel) => {
       const el = document.querySelector(sel);
       if (!el) return;
@@ -5140,31 +5211,194 @@ window.initPcAmsSwapPane = () => {
       }
     });
   }
+  const fileInp = document.getElementById("inp-sf-3mf-file");
+  const autoSel = document.getElementById("sel-sf-auto-source");
+  if (fileInp && !fileInp.dataset.wiredSfAuto) {
+    fileInp.dataset.wiredSfAuto = "1";
+    fileInp.addEventListener("change", () => {
+      if (fileInp.files?.[0] && autoSel) {
+        const badge = document.getElementById("sf-auto-status");
+        if (badge) {
+          badge.className = "badge";
+          badge.textContent = (isPlLang() ? "📁 Plik ręczny: " : "📁 Manual file: ") + fileInp.files[0].name;
+        }
+      }
+    });
+  }
+  if (autoSel && !autoSel.dataset.wiredSfAuto) {
+    autoSel.dataset.wiredSfAuto = "1";
+    autoSel.addEventListener("change", () => {
+      if (autoSel.value && fileInp) fileInp.value = "";
+    });
+  }
   const livePct = Number(state.dashboard?.printer?.progress_pct ?? state.dashboard?.printer?.progress ?? 0);
   const pctInp = document.getElementById("inp-pswap-pct");
   if (pctInp && livePct > 0 && livePct < 100) pctInp.value = String(Math.round(livePct));
   window.refreshPcAmsSpoofStatus();
+  if (typeof window.setPcAmsSwapTool === "function") window.setPcAmsSwapTool(state._amsSwapTool || "finisher");
+  const plSwap = isPlLang();
+  const amsTabLbls = {
+    "btn-amst-finisher": plSwap ? "🥇 Spool-Finisher .3mf" : "🥇 Spool-Finisher .3mf",
+    "btn-amst-refill": plSwap ? "⚡ 0 g Auto-Refill" : "⚡ 0 g Auto-Refill",
+    "btn-amst-dryer": plSwap ? "🔥 Podajnik suszarki" : "🔥 Dryer Feed",
+    "btn-amst-pause": plSwap ? "🔄 Podmiana w pauzie" : "🔄 Pause Swap",
+    "btn-amst-vrfid": plSwap ? "📡 Wirtualny RFID" : "📡 Virtual RFID",
+  };
+  Object.entries(amsTabLbls).forEach(([id, txt]) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = txt;
+  });
+  if (typeof window.refreshPcSpoolFinisherCandidates === "function") window.refreshPcSpoolFinisherCandidates(false);
   if (typeof window.localizePcVirtualRfidHub === "function") window.localizePcVirtualRfidHub();
   if (typeof window.refreshPcAmsLiteStatus === "function") window.refreshPcAmsLiteStatus();
   if (typeof window.refreshPcDryerFeedStatus === "function") window.refreshPcDryerFeedStatus();
+};
+
+function _parsePcSfSlotIdx(val, fallback = 0) {
+  const s = String(val ?? "").trim();
+  if (!s) return fallback;
+  if (s.includes(":")) {
+    const [a, b] = s.split(":").map(Number);
+    if (Number.isFinite(a) && Number.isFinite(b) && a >= 0 && b >= 0) {
+      return Math.max(0, Math.min(15, a * 4 + b));
+    }
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? Math.max(0, Math.min(15, Math.trunc(n))) : fallback;
+}
+
+window.refreshPcSpoolFinisherCandidates = async (showToast = false) => {
+  const pl = isPlLang();
+  const sel = document.getElementById("sel-sf-auto-source");
+  const badge = document.getElementById("sf-auto-status");
+  if (!sel) return [];
+  try {
+    const res = await api("/api/ams/spool-finisher/candidates");
+    const cands = Array.isArray(res?.candidates) ? res.candidates : [];
+    const prev = sel.value;
+    if (!cands.length) {
+      sel.innerHTML = `<option value="">${pl ? "— Brak wykrytych pociętych .gcode.3mf (użyj FTPS lub wybierz plik poniżej) —" : "— No sliced .gcode.3mf detected yet (pull via FTPS or pick file below) —"}</option>`;
+      if (badge) {
+        badge.className = "badge warn";
+        badge.textContent = pl ? "0 wykrytych .gcode.3mf" : "0 .gcode.3mf detected";
+      }
+      if (showToast) toast(pl ? "ℹ️ Brak wykrytych pociętych .gcode.3mf w Bibliotece, Pobranych ani cache." : "ℹ️ No sliced .gcode.3mf found in Library, Downloads, or cache.");
+      return [];
+    }
+    sel.innerHTML = cands.map((c, idx) => {
+      const srcLbl = pl ? (c.source_label_pl || c.source) : (c.source_label_en || c.source);
+      const gTxt = Number(c.total_grams || 0) > 0 ? ` • ${Number(c.total_grams).toFixed(1)} g` : "";
+      const tag = c.is_active_job ? (pl ? " [AKTYWNY]" : " [ACTIVE]") : (idx === 0 ? (pl ? " [NAJNOWSZY]" : " [LATEST]") : "");
+      return `<option value="${esc(c.token)}">${esc(srcLbl)} — ${esc(c.filename)}${esc(gTxt)}${esc(tag)}</option>`;
+    }).join("");
+    if (prev && cands.some((c) => c.token === prev)) {
+      sel.value = prev;
+    } else {
+      sel.value = cands[0].token;
+    }
+    if (badge) {
+      badge.className = "badge ok";
+      badge.textContent = pl ? `✅ Wykryto ${cands.length} plik(ów) .gcode.3mf` : `✅ ${cands.length} .gcode.3mf ready`;
+    }
+    if (showToast) toast(pl ? `✅ Wykryto ${cands.length} pociętych plików .gcode.3mf!` : `✅ Found ${cands.length} sliced .gcode.3mf file(s)!`);
+    return cands;
+  } catch (err) {
+    if (badge) {
+      badge.className = "badge warn";
+      badge.textContent = pl ? "⚠️ Błąd skanowania" : "⚠️ Scan error";
+    }
+    if (showToast) toast("⚠️ " + (err.message || err), "error");
+    return [];
+  }
+};
+
+window.autoImportLatestPcSpoolFinisher = async () => {
+  const pl = isPlLang();
+  const fileInp = document.getElementById("inp-sf-3mf-file");
+  if (fileInp) fileInp.value = "";
+  const cands = await window.refreshPcSpoolFinisherCandidates(false);
+  if (!cands.length) {
+    toast(pl ? "⚠️ Brak pociętego .gcode.3mf — kliknij «Pobierz z drukarki (FTPS)» lub wybierz plik z dysku." : "⚠️ No sliced .gcode.3mf detected — click 'Pull from Printer (FTPS)' or pick a file from disk.", "error");
+    return;
+  }
+  const sel = document.getElementById("sel-sf-auto-source");
+  if (sel && !sel.value) sel.value = cands[0].token;
+  // Auto-fill remaining_g from the spool loaded in selected source AMS slot if user didn't enter grams yet
+  const remEl = document.getElementById("inp-sf-remaining-g");
+  const srcSpoolEl = document.getElementById("sel-sf-source-spool");
+  if (remEl && !remEl.value && (!srcSpoolEl || !srcSpoolEl.value)) {
+    const slotVal = String(document.getElementById("sel-sf-source-slot")?.value || "0:0");
+    const [sa, ss] = slotVal.includes(":") ? slotVal.split(":").map(Number) : [0, Number(slotVal) || 0];
+    const matchedSlot = (state.dashboard?.slots || []).find((sl) => Number(sl.ams_id) === sa && Number(sl.slot_id) === ss && sl.spool);
+    if (matchedSlot?.spool) {
+      if (srcSpoolEl && Array.from(srcSpoolEl.options).some((o) => String(o.value) === String(matchedSlot.spool.id))) {
+        srcSpoolEl.value = String(matchedSlot.spool.id);
+      }
+      const remCalc = Math.max(1, Math.round(Number(matchedSlot.spool.remaining_g ?? ((matchedSlot.spool.label_weight || 1000) - (matchedSlot.spool.weight_used || 0)))));
+      remEl.value = String(remCalc);
+    } else if (srcSpoolEl && srcSpoolEl.options.length > 1) {
+      srcSpoolEl.selectedIndex = 1;
+      const remAttr = srcSpoolEl.options[1]?.dataset?.rem;
+      if (remAttr) remEl.value = remAttr;
+    }
+  }
+  toast(pl ? `⚡ Zaimportowano automatycznie: ${cands[0].filename}` : `⚡ Auto-imported: ${cands[0].filename}`);
+  await window.analyzePcSpoolFinisher();
+};
+
+window.fetchPcSpoolFinisherFromPrinter = async () => {
+  const pl = isPlLang();
+  const btn = document.getElementById("btn-sf-fetch-printer");
+  const prevTxt = btn?.textContent || "";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = pl ? "⏳ Pobieranie FTPS…" : "⏳ Pulling FTPS…";
+  }
+  try {
+    const res = await api("/api/ams/spool-finisher/import-from-printer", { method: "POST", body: "{}" });
+    const cand = res?.candidate;
+    if (cand?.token) {
+      const fileInp = document.getElementById("inp-sf-3mf-file");
+      if (fileInp) fileInp.value = "";
+      await window.refreshPcSpoolFinisherCandidates(false);
+      const sel = document.getElementById("sel-sf-auto-source");
+      if (sel) sel.value = cand.token;
+      toast(pl ? `📡 Pobrano z drukarki: ${cand.filename}` : `📡 Pulled from printer: ${cand.filename}`);
+      const remVal = document.getElementById("inp-sf-remaining-g")?.value || "";
+      const srcSid = document.getElementById("sel-sf-source-spool")?.value || "";
+      if (remVal || srcSid) await window.analyzePcSpoolFinisher();
+    }
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prevTxt;
+    }
+  }
 };
 
 window.analyzePcSpoolFinisher = async () => {
   const pl = isPlLang();
   const fileInp = document.getElementById("inp-sf-3mf-file");
   const file = fileInp?.files?.[0];
+  const autoTok = document.getElementById("sel-sf-auto-source")?.value || "";
   const box = document.getElementById("sf-result-box");
-  if (!file) {
-    toast(pl ? "⚠️ Wybierz pocięty plik .gcode.3mf." : "⚠️ Choose a sliced .gcode.3mf file first.", "error");
+  if (!file && !autoTok) {
+    toast(pl ? "⚠️ Wybierz plik z listy Auto-Import, pobierz z drukarki (FTPS) lub wskaż .gcode.3mf z dysku." : "⚠️ Pick a file from Auto-Import, pull via FTPS, or choose a sliced .gcode.3mf from disk.", "error");
     return;
   }
   const fd = new FormData();
-  fd.append("file", file);
+  if (file) {
+    fd.append("file", file);
+  } else {
+    fd.append("source_token", autoTok);
+  }
   const srcSid = document.getElementById("sel-sf-source-spool")?.value || "";
   const remVal = document.getElementById("inp-sf-remaining-g")?.value || "";
   if (srcSid) fd.append("source_spool_id", srcSid);
   if (remVal !== "") fd.append("remaining_g", remVal);
-  fd.append("source_slot_idx", document.getElementById("sel-sf-source-slot")?.value || "0");
+  fd.append("source_slot_idx", String(_parsePcSfSlotIdx(document.getElementById("sel-sf-source-slot")?.value, 0)));
   fd.append("safety_margin_g", document.getElementById("inp-sf-margin-g")?.value || "6");
   try {
     const r = await fetch("/api/ams/spool-finisher/analyze", { method: "POST", body: fd });
@@ -5172,16 +5406,17 @@ window.analyzePcSpoolFinisher = async () => {
     if (!r.ok || !d.ok) throw new Error(d.detail || d.error || "Analysis failed");
     if (box) {
       box.classList.remove("hidden", "ok", "warn");
+      const srcNote = d.filename ? `<div class="muted-line" style="font-size:0.78rem;margin-bottom:4px">📄 ${esc(d.filename)}</div>` : "";
       if (!d.switch_needed) {
         box.classList.add("ok");
-        box.innerHTML = pl
+        box.innerHTML = srcNote + (pl
           ? `✅ <strong>Wystarczy filamentu na szpuli źródłowej!</strong> Projekt wymaga <strong>${d.total_source_g} g</strong>, a masz <strong>${d.remaining_g} g</strong> (zostanie ok. ${d.source_leftover_g} g). Przełączenie koloru nie jest konieczne.`
-          : `✅ <strong>Enough filament on source spool!</strong> Print needs <strong>${d.total_source_g} g</strong> and you have <strong>${d.remaining_g} g</strong> (~${d.source_leftover_g} g left). No color switch needed.`;
+          : `✅ <strong>Enough filament on source spool!</strong> Print needs <strong>${d.total_source_g} g</strong> and you have <strong>${d.remaining_g} g</strong> (~${d.source_leftover_g} g left). No color switch needed.`);
       } else {
         box.classList.add("warn");
-        box.innerHTML = pl
+        box.innerHTML = srcNote + (pl
           ? `🔀 <strong>Przełączenie zaplanowane na warstwie ${d.switch_layer} / ${d.total_layers} (${d.switch_pct}%)</strong><br>Ze szpuli źródłowej zejdzie <strong>${d.source_used_before_switch_g} g</strong> (bezpieczny zapas: ${d.source_leftover_g} g), a ze slotu docelowego <strong>${d.target_used_after_switch_g} g</strong>. Kliknij <em>Zbuduj i pobierz</em>, aby wygenerować gotowy .gcode.3mf!`
-          : `🔀 <strong>Cutover planned at layer ${d.switch_layer} / ${d.total_layers} (${d.switch_pct}%)</strong><br>Source spool uses <strong>${d.source_used_before_switch_g} g</strong> (safety leftover: ${d.source_leftover_g} g), target slot continues with <strong>${d.target_used_after_switch_g} g</strong>. Click <em>Build &amp; Download</em> to generate the ready .gcode.3mf!`;
+          : `🔀 <strong>Cutover planned at layer ${d.switch_layer} / ${d.total_layers} (${d.switch_pct}%)</strong><br>Source spool uses <strong>${d.source_used_before_switch_g} g</strong> (safety leftover: ${d.source_leftover_g} g), target slot continues with <strong>${d.target_used_after_switch_g} g</strong>. Click <em>Build &amp; Download</em> to generate the ready .gcode.3mf!`);
       }
     }
   } catch (err) {
@@ -5358,22 +5593,29 @@ window.openInBambuConnect = async (localFilePath, displayName, fallbackUrl) => {
 window.buildPcSpoolFinisher = async () => {
   const pl = isPlLang();
   const file = document.getElementById("inp-sf-3mf-file")?.files?.[0];
+  const autoTok = document.getElementById("sel-sf-auto-source")?.value || "";
   const box = document.getElementById("sf-result-box");
-  if (!file) {
-    toast(pl ? "⚠️ Wybierz pocięty plik .gcode.3mf." : "⚠️ Choose a sliced .gcode.3mf file first.", "error");
+  if (!file && !autoTok) {
+    toast(pl ? "⚠️ Wybierz plik z listy Auto-Import, pobierz z drukarki (FTPS) lub wskaż .gcode.3mf z dysku." : "⚠️ Pick a file from Auto-Import, pull via FTPS, or choose a sliced .gcode.3mf from disk.", "error");
     return;
   }
   const fd = new FormData();
-  fd.append("file", file);
+  if (file) {
+    fd.append("file", file);
+  } else {
+    fd.append("source_token", autoTok);
+  }
   const srcSid = document.getElementById("sel-sf-source-spool")?.value || "";
   const tgtSid = document.getElementById("sel-sf-target-spool")?.value || "";
   const remVal = document.getElementById("inp-sf-remaining-g")?.value || "";
   if (srcSid) fd.append("source_spool_id", srcSid);
   if (tgtSid) fd.append("target_spool_id", tgtSid);
   if (remVal !== "") fd.append("remaining_g", remVal);
-  fd.append("source_slot_idx", document.getElementById("sel-sf-source-slot")?.value || "0");
-  fd.append("target_slot_idx", document.getElementById("sel-sf-target-slot")?.value || "1");
+  fd.append("source_slot_idx", String(_parsePcSfSlotIdx(document.getElementById("sel-sf-source-slot")?.value, 0)));
+  fd.append("target_slot_idx", String(_parsePcSfSlotIdx(document.getElementById("sel-sf-target-slot")?.value, 1)));
   fd.append("safety_margin_g", document.getElementById("inp-sf-margin-g")?.value || "6");
+  const autoLib = document.getElementById("chk-sf-auto-library") ? Boolean(document.getElementById("chk-sf-auto-library").checked) : true;
+  fd.append("auto_import_library", autoLib ? "true" : "false");
   try {
     const r = await fetch("/api/ams/spool-finisher/build", { method: "POST", body: fd });
     const d = await r.json();
@@ -5384,9 +5626,12 @@ window.buildPcSpoolFinisher = async () => {
       const bcBtn = d.bambu_connect_url
         ? ` <button type="button" class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="openInBambuConnect(${esc(JSON.stringify(d.local_file_path || ""))}, ${esc(JSON.stringify(d.output_filename || ""))}, ${esc(JSON.stringify(d.bambu_connect_url || ""))})">🚀 ${pl ? "Otwórz w Bambu Connect" : "Open in Bambu Connect"}</button>`
         : "";
+      const libPill = d.library_imported
+        ? ` <span class="badge ok" style="margin-top:8px">📚 ${pl ? "Zapisano w Bibliotece 3D" : "Saved to 3D Library"}</span>`
+        : "";
       box.innerHTML = pl
-        ? `🎉 <strong>Gotowe! Wygenerowano ${esc(d.output_filename)}</strong><br>Automatyczna zmiana <strong>${esc(d.source_slot_label)} → ${esc(d.target_slot_label)}</strong> na warstwie <strong>${d.switch_layer}/${d.total_layers} (${d.switch_pct}%)</strong> (${d.source_used_before_switch_g} g + ${d.target_used_after_switch_g} g).<br><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><a href="${esc(d.download_url)}" class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex;text-decoration:none">⬇️ Pobierz ${esc(d.output_filename)}</a>${bcBtn}</div>`
-        : `🎉 <strong>Ready! Generated ${esc(d.output_filename)}</strong><br>Automatic switch <strong>${esc(d.source_slot_label)} → ${esc(d.target_slot_label)}</strong> at layer <strong>${d.switch_layer}/${d.total_layers} (${d.switch_pct}%)</strong> (${d.source_used_before_switch_g} g + ${d.target_used_after_switch_g} g).<br><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><a href="${esc(d.download_url)}" class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex;text-decoration:none">⬇️ Download ${esc(d.output_filename)}</a>${bcBtn}</div>`;
+        ? `🎉 <strong>Gotowe! Wygenerowano ${esc(d.output_filename)}</strong><br>Automatyczna zmiana <strong>${esc(d.source_slot_label)} → ${esc(d.target_slot_label)}</strong> na warstwie <strong>${d.switch_layer}/${d.total_layers} (${d.switch_pct}%)</strong> (${d.source_used_before_switch_g} g + ${d.target_used_after_switch_g} g).<br><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><a href="${esc(d.download_url)}" class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex;text-decoration:none">⬇️ Pobierz ${esc(d.output_filename)}</a>${bcBtn}${libPill}</div>`
+        : `🎉 <strong>Ready! Generated ${esc(d.output_filename)}</strong><br>Automatic switch <strong>${esc(d.source_slot_label)} → ${esc(d.target_slot_label)}</strong> at layer <strong>${d.switch_layer}/${d.total_layers} (${d.switch_pct}%)</strong> (${d.source_used_before_switch_g} g + ${d.target_used_after_switch_g} g).<br><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><a href="${esc(d.download_url)}" class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-flex;text-decoration:none">⬇️ Download ${esc(d.output_filename)}</a>${bcBtn}${libPill}</div>`;
     }
     toast(pl ? "✅ Wygenerowano Spool-Finisher .gcode.3mf!" : "✅ Generated Spool-Finisher .gcode.3mf!");
   } catch (err) {
@@ -12019,8 +12264,112 @@ window.openWeighModal = (spoolId, focusNet = false) => {
   $("#weigh-gross").value = Math.round(sp.gross_estimate_g);
   $("#weigh-net-preview").textContent = `${Math.max(0, Math.round(sp.gross_estimate_g) - sp.core_weight).toFixed(1)} g`;
   if ($("#weigh-net-direct")) $("#weigh-net-direct").value = Math.round(sp.remaining_g);
+  if ($("#weigh-new-full-gross")) $("#weigh-new-full-gross").value = "";
+  if ($("#weigh-new-full-preview")) {
+    const lblW = Number(sp.label_weight || 1000);
+    $("#weigh-new-full-preview").textContent = isPlLang()
+      ? `Połóż NOWĄ pełną szpulę (${lblW} g netto) na wadze i wpisz odczyt (np. ${Math.round(lblW + Number(sp.core_weight || 250))} g).`
+      : `Place a NEW full spool (${lblW} g net) on your scale and enter the reading (e.g. ${Math.round(lblW + Number(sp.core_weight || 250))} g).`;
+  }
+  if ($("#weigh-new-full-details")) $("#weigh-new-full-details").open = false;
   openModal("modal-weigh");
   if (focusNet) setTimeout(() => $("#weigh-net-direct")?.select(), 50);
+};
+
+window.updatePcNewFullTarePreview = () => {
+  const spId = Number($("#weigh-spool-id")?.value || 0);
+  const sp = (state.dashboard?.spools || []).find((s) => Number(s.id) === spId);
+  const lblW = Number(sp?.label_weight || 1000);
+  const gross = Number($("#weigh-new-full-gross")?.value || 0);
+  const prevEl = $("#weigh-new-full-preview");
+  if (!prevEl) return;
+  if (!Number.isFinite(gross) || gross <= lblW) {
+    prevEl.textContent = isPlLang()
+      ? `Wpisz wagę brutto > ${lblW} g (np. ${lblW + 258} g).`
+      : `Enter gross weight > ${lblW} g (e.g. ${lblW + 258} g).`;
+    return;
+  }
+  const tare = Number((gross - lblW).toFixed(1));
+  prevEl.innerHTML = isPlLang()
+    ? `✅ Wyliczona dokładna tara tej szpuli: <strong>${tare} g</strong> (${gross} g − ${lblW} g netto)`
+    : `✅ Exact individual spool tare: <strong>${tare} g</strong> (${gross} g − ${lblW} g net)`;
+};
+
+window.calibratePcSpoolTareFromNewFull = async () => {
+  const pl = isPlLang();
+  const spId = Number($("#weigh-spool-id")?.value || 0);
+  const gross = Number($("#weigh-new-full-gross")?.value || 0);
+  if (!spId || !Number.isFinite(gross) || gross <= 50) {
+    toast(pl ? "⚠️ Wpisz odczyt wagi nowej pełnej szpuli (g)." : "⚠️ Enter the scale reading of the new full spool (g).", "error");
+    return;
+  }
+  try {
+    const res = await api(`/api/spools/${spId}/calibrate-tare`, {
+      method: "POST",
+      body: JSON.stringify({ new_full_gross_g: gross, reset_used_to_zero: true }),
+    });
+    if ($("#weigh-core")) $("#weigh-core").value = res.calibrated_tare_g;
+    if ($("#weigh-gross")) $("#weigh-gross").value = gross;
+    if ($("#weigh-net-direct")) $("#weigh-net-direct").value = Math.round(res.label_weight || 1000);
+    if ($("#weigh-net-preview")) $("#weigh-net-preview").textContent = `${Number(res.label_weight || 1000).toFixed(1)} g`;
+    toast(pl ? `⚖️ Zapisano dokładną tarę szpuli: ${res.calibrated_tare_g} g (±1 g precyzji)!` : `⚖️ Saved exact individual tare: ${res.calibrated_tare_g} g (±1 g precision)!`);
+    await loadDashboard();
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+window.previewArchivedSpoolsCalibration = async () => {
+  const pl = isPlLang();
+  const box = $("#archived-cal-preview-box");
+  if (!box) return;
+  try {
+    const res = await api("/api/spools/calibration-preview");
+    box.classList.remove("hidden");
+    if (!res.qualified_count) {
+      box.innerHTML = pl
+        ? `ℹ️ <strong>Brak bezpiecznych szpul archiwalnych do kalibracji</strong> (wymagane ≥ 500 g zużycia i realistyczna resztka 1–80 g; pominięto ${res.skipped_count} anomalii/niepełnych).`
+        : `ℹ️ <strong>No eligible archived spools found</strong> (requires ≥ 500 g tracked usage & realistic 1–80 g residual; skipped ${res.skipped_count} incomplete/outlier spools).`;
+      return;
+    }
+    const matLines = Object.entries(res.proposed_material_waste_factors || {})
+      .map(([k, v]) => `<span class="badge">${esc(k)}: ${Number(v.waste_pct).toFixed(2)}%</span>`)
+      .join(" ");
+    const spList = (res.qualified_spools || []).slice(0, 8).map((sp) =>
+      `• #${sp.id} ${esc(sp.brand)} ${esc(sp.material)} ${esc(sp.color_name)} (${sp.weight_used} g, ${pl ? "resztka" : "left"} ${sp.residual_g} g → +${sp.observed_extra_pct}%)`
+    ).join("<br>");
+    box.innerHTML = (pl
+      ? `<div><strong>🔬 Bezpieczny podgląd kalibracji (${res.qualified_count} szpul ≥500 g; pominięto ${res.skipped_count} anomalii):</strong></div>
+         <div class="muted-line" style="margin:4px 0">${spList}</div>
+         <div style="margin:6px 0">Globalnie: <strong>${res.current_global_waste_pct}% → ${res.proposed_global_waste_pct}%</strong> &nbsp; ${matLines}</div>
+         <div class="muted-line" style="font-size:0.75rem;margin-bottom:6px">🛡️ Zero zmian wstecz — korekta zadziała wyłącznie na przyszłe wydruki (EMA α=0.28, limit 0–6%).</div>
+         <button type="button" class="btn btn-primary btn-sm" onclick="applyArchivedSpoolsCalibration()">✅ Zastosuj kalibrację na przyszłe wydruki</button>`
+      : `<div><strong>🔬 Safe Calibration Preview (${res.qualified_count} spools ≥500 g; skipped ${res.skipped_count} outliers):</strong></div>
+         <div class="muted-line" style="margin:4px 0">${spList}</div>
+         <div style="margin:6px 0">Global: <strong>${res.current_global_waste_pct}% → ${res.proposed_global_waste_pct}%</strong> &nbsp; ${matLines}</div>
+         <div class="muted-line" style="font-size:0.75rem;margin-bottom:6px">🛡️ Zero retroactive edits — applies strictly to FUTURE prints (EMA α=0.28, 0–6% clamp).</div>
+         <button type="button" class="btn btn-primary btn-sm" onclick="applyArchivedSpoolsCalibration()">✅ Apply Calibration to Future Prints</button>`);
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+window.applyArchivedSpoolsCalibration = async () => {
+  const pl = isPlLang();
+  try {
+    const res = await api("/api/spools/calibration-apply", { method: "POST", body: "{}" });
+    if (res.applied) {
+      toast(pl
+        ? `✅ Zastosowano kalibrację (${res.current_global_waste_pct}% → ${res.proposed_global_waste_pct}%, tylko przyszłe wydruki)!`
+        : `✅ Applied calibration (${res.current_global_waste_pct}% → ${res.proposed_global_waste_pct}%, future prints only)!`);
+      $("#archived-cal-preview-box")?.classList.add("hidden");
+      await loadDashboard();
+    } else {
+      toast(pl ? "ℹ️ Brak szpul spełniających bezpieczne kryteria." : "ℹ️ No spools met safe criteria.");
+    }
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
 };
 
 // Keep "gross on the scale" and "filament left" in step, whichever one the user types
@@ -12352,6 +12701,7 @@ async function openNewSpoolModal() {
   const defTare = state.dashboard?.settings?.default_spool_tare_g ?? 250;
   const defDiam = state.dashboard?.settings?.default_filament_diameter_mm ?? 1.75;
   if ($("#spool-core-weight")) $("#spool-core-weight").value = String(defTare);
+  if ($("#spool-density")) $("#spool-density").value = "";
   if ($("#spool-diameter")) $("#spool-diameter").value = String(defDiam);
   if ($("#spool-cost")) $("#spool-cost").value = "";
   if ($("#spool-notes")) $("#spool-notes").value = "";
@@ -12388,6 +12738,10 @@ window.openEditSpoolModal = async (spoolId) => {
   // finished while the form was open would otherwise be undone by the old value).
   state._editSpoolOrig = { id: String(sp.id), remaining: String(sp.remaining_g), label: String(sp.label_weight) };
   $("#spool-core-weight").value = sp.core_weight;
+  if ($("#spool-density")) {
+    $("#spool-density").value = sp.density_g_cm3 != null ? String(sp.density_g_cm3) : "";
+    $("#spool-density").placeholder = sp.effective_density_g_cm3 ? `Auto (${sp.effective_density_g_cm3})` : "1.24 / 1.32";
+  }
   if ($("#spool-is-refill")) $("#spool-is-refill").checked = Boolean(sp.is_refill);
   $("#spool-cost").value = sp.cost_per_kg ?? "";
   $("#spool-flow-ratio").value = sp.flow_ratio ?? "";
@@ -13236,21 +13590,74 @@ function applyWorkshopAppearance(s) {
   if (!s) return;
   const theme = String(s.ui_theme || localStorage.getItem("sp_ui_theme") || "dark").toLowerCase();
   const density = String(s.ui_density || localStorage.getItem("sp_ui_density") || "comfortable").toLowerCase();
+  const expMode = String(s.ui_experience_mode || localStorage.getItem("sp_ui_exp_mode") || "clean").toLowerCase();
   const tUnit = String(s.temp_unit || localStorage.getItem("sp_temp_unit") || "C").toUpperCase();
   const cleanTheme = ["dark", "oled", "light"].includes(theme) ? theme : "dark";
   const cleanDensity = ["comfortable", "compact"].includes(density) ? density : "comfortable";
+  const cleanExp = expMode === "expert" ? "expert" : "clean";
   const cleanUnit = tUnit === "F" ? "F" : "C";
   document.documentElement.dataset.theme = cleanTheme;
   document.documentElement.dataset.density = cleanDensity;
+  document.documentElement.dataset.uiMode = cleanExp;
+  document.body.classList.toggle("ui-mode-clean", cleanExp === "clean");
+  const modeBtn = document.getElementById("btn-pc-ui-mode-toggle");
+  if (modeBtn) {
+    const pl = typeof isPlLang === "function" && isPlLang();
+    modeBtn.textContent = cleanExp === "clean"
+      ? (pl ? "✨ Tryb: Czysty" : "✨ Mode: Clean")
+      : (pl ? "🛠️ Tryb: Ekspert" : "🛠️ Mode: Expert");
+  }
+  const modeSel = document.getElementById("sel-ui-experience-mode");
+  if (modeSel && modeSel.value !== cleanExp) modeSel.value = cleanExp;
+  const thQuick = document.getElementById("sel-settings-theme-quick");
+  if (thQuick && thQuick.value !== cleanTheme) thQuick.value = cleanTheme;
   document.querySelectorAll(".temp-unit-lbl").forEach((el) => {
     el.textContent = cleanUnit === "F" ? "°F" : "°C";
   });
   try {
     localStorage.setItem("sp_ui_theme", cleanTheme);
     localStorage.setItem("sp_ui_density", cleanDensity);
+    localStorage.setItem("sp_ui_exp_mode", cleanExp);
     localStorage.setItem("sp_temp_unit", cleanUnit);
   } catch {}
 }
+
+window.setPcUiExperienceMode = async (mode) => {
+  const clean = String(mode || "clean").toLowerCase() === "expert" ? "expert" : "clean";
+  applyWorkshopAppearance({ ...(state.dashboard?.settings || {}), ui_experience_mode: clean });
+  try {
+    await api("/api/settings", { method: "PATCH", body: JSON.stringify({ ui_experience_mode: clean }) });
+    if (state.dashboard?.settings) state.dashboard.settings.ui_experience_mode = clean;
+    toast(isPlLang()
+      ? (clean === "clean" ? "✨ Włączono Tryb Czysty (Codzienny)" : "🛠️ Włączono Tryb Ekspert (Wszystkie narzędzia)")
+      : (clean === "clean" ? "✨ Clean Mode enabled (Everyday)" : "🛠️ Expert Mode enabled (All tools)"));
+  } catch (_) {}
+};
+
+window.togglePcUiExperienceMode = () => {
+  const cur = document.documentElement.dataset.uiMode || "clean";
+  window.setPcUiExperienceMode(cur === "clean" ? "expert" : "clean");
+};
+
+window.quickSetPcTheme = async (theme) => {
+  const clean = ["dark", "oled", "light"].includes(String(theme || "").toLowerCase()) ? String(theme).toLowerCase() : "dark";
+  if ($("#sel-ui-theme")) $("#sel-ui-theme").value = clean;
+  applyWorkshopAppearance({ ...(state.dashboard?.settings || {}), ui_theme: clean });
+  try {
+    await api("/api/settings", { method: "PATCH", body: JSON.stringify({ ui_theme: clean }) });
+    if (state.dashboard?.settings) state.dashboard.settings.ui_theme = clean;
+  } catch (_) {}
+};
+
+window.quickSetPcLang = (lang) => {
+  const sel = document.getElementById("sel-lang");
+  if (sel) {
+    sel.value = lang;
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  } else if (typeof window.applyLanguage === "function") {
+    window.applyLanguage(lang, true, true);
+  }
+};
 
 window.convTempNum = (tempC, digits = 0) => {
   const n = Number(tempC);
@@ -15316,6 +15723,7 @@ window.reopenPrintInStudio = async (printId) => {
         clear_custom_cost: !costRaw,
         flow_ratio: parsedFlow,
         pa_k: parseOptNum("#spool-pa-k", false),
+        density_g_cm3: parseOptNum("#spool-density", false),
         nozzle_temp: parseOptNum("#spool-nozzle-temp", true),
         bed_temp: parseOptNum("#spool-bed-temp", true),
         ean_barcode: eanRaw || null,
@@ -15831,6 +16239,13 @@ window.reopenPrintInStudio = async (printId) => {
           labor_rate_pln_h: Math.max(0, _numOr("#inp-labor-rate", 40)),
           low_spool_threshold_g: Math.max(0, $("#inp-low-spool-threshold")?.value !== "" ? Number($("#inp-low-spool-threshold").value) : 100),
           per_print_overhead_g: Math.max(0, Math.min(25, _numOr("#inp-per-print-overhead", 1.5))),
+          dynamic_gcode_overhead: Boolean($("#chk-dynamic-gcode-overhead")?.checked ?? true),
+          m983_flow_cal_overhead_g: Math.max(0, Math.min(5, _numOr("#inp-m983-overhead", 0.95))),
+          track_manual_load_purge: Boolean($("#chk-track-manual-purge")?.checked ?? true),
+          manual_load_purge_g: Math.max(0, Math.min(10, _numOr("#inp-manual-purge-g", 1.0))),
+          use_density_correction: Boolean($("#chk-use-density-corr")?.checked ?? true),
+          per_material_calibration: Boolean($("#chk-per-mat-cal")?.checked ?? true),
+          ams_change_waste_g: Math.max(0, Math.min(3, _numOr("#inp-ams-change-waste-g", 0.10))),
           waste_multiplier_pct: Math.max(0, Math.min(15, _numOr("#inp-waste-mult-pct", 2.0))),
           auto_calibrate_waste_factor: Boolean($("#chk-auto-cal-waste")?.checked ?? true),
           currency: $("#sel-currency")?.value || "PLN",
@@ -15852,6 +16267,7 @@ window.reopenPrintInStudio = async (printId) => {
           search_default_sort: $("#sel-search-default-sort")?.value || "smart",
           ui_theme: uiThemeVal,
           ui_density: uiDensityVal,
+          ui_experience_mode: ($("#sel-ui-experience-mode")?.value || "clean").toLowerCase(),
           temp_unit: ($("#sel-temp-unit")?.value || "C").toUpperCase(),
           pei_wash_interval_prints: Math.max(0, Math.min(1000, Math.round(_numOr("#inp-pei-wash-interval", 15)))),
           auto_archive_empty_g: Math.max(0, Math.min(100, _numOr("#inp-auto-archive-empty", 0))),
@@ -16019,7 +16435,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.4.6";
+    const curVer = info?.current_version || "8.4.7";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

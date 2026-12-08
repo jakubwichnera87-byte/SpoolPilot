@@ -489,6 +489,7 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("is_refill", "INTEGER DEFAULT 0"),
         ("grams_used_since_last_weigh", "REAL DEFAULT 0.0"),
         ("last_weighed_at", "TEXT"),
+        ("density_g_cm3", "REAL DEFAULT NULL"),
     ],
     "prints": [
         ("planned_grams", "REAL DEFAULT 0.0"),
@@ -546,6 +547,14 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "low_spool_threshold_g": "100",
     "notify_low_spool": "true",
     "per_print_overhead_g": "1.5",
+    "dynamic_gcode_overhead": "true",
+    "m983_flow_cal_overhead_g": "0.95",
+    "track_manual_load_purge": "true",
+    "manual_load_purge_g": "1.0",
+    "use_density_correction": "true",
+    "per_material_calibration": "true",
+    "material_waste_factors_json": "{}",
+    "ams_change_waste_g": "0.10",
     "waste_multiplier_pct": "2.0",
     "auto_calibrate_waste_factor": "true",
     "waste_calibration_samples": "0",
@@ -652,6 +661,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "temp_unit": "C",
     "ui_theme": "dark",
     "ui_density": "comfortable",
+    "ui_experience_mode": "clean",
 }
 
 

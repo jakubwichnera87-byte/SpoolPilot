@@ -27,6 +27,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
+from pathlib import Path
 from typing import Any
 
 # Default filament densities (g/cm^3) for 1.75 mm filament when G-code doesn't specify density
@@ -805,4 +806,98 @@ def default_nozzle_temps_for_material(
     lo = max(160, min(320, lo))
     hi = max(lo, min(340, hi))
     return lo, hi
+
+
+def parse_ams_tool_index(val: Any, default: int = 0) -> int:
+    """Parse either an integer tool index (`0`..`15`) or `ams_id:slot_id` (`0:1` -> `1`, `1:2` -> `6`)."""
+    if val is None:
+        return max(0, min(15, int(default)))
+    s = str(val).strip()
+    if not s:
+        return max(0, min(15, int(default)))
+    if ":" in s:
+        parts = s.split(":", 1)
+        try:
+            ams_id = int(parts[0].strip())
+            slot_id = int(parts[1].strip())
+            if ams_id >= 0 and slot_id >= 0:
+                return max(0, min(15, ams_id * 4 + slot_id))
+        except (ValueError, TypeError):
+            pass
+    try:
+        return max(0, min(15, int(float(s))))
+    except (ValueError, TypeError):
+        return max(0, min(15, int(default)))
+
+
+def inspect_sliced_3mf_quick(path: Path) -> dict[str, Any] | None:
+    """Fast header-only inspection verifying that `path` is a sliced `.gcode.3mf` with plate G-code.
+
+    Reads only the ZIP directory and small `Metadata/slice_info.config` XML (never decompresses G-code).
+    Returns `None` for unsliced geometry `.3mf` files, invalid ZIPs, or oversized (>250 MB) files.
+    """
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    if st.st_size < 64 or st.st_size > 250 * 1024 * 1024:
+        return None
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            names = zf.namelist()
+            gcode_members = sorted(n for n in names if n.lower().endswith(".gcode"))
+            if not gcode_members:
+                return None
+            plate_member = _pick_plate_gcode_member(zf)
+            if not plate_member:
+                return None
+            slots: list[dict[str, Any]] = []
+            total_g = 0.0
+            if "Metadata/slice_info.config" in names:
+                try:
+                    raw_xml = zf.read("Metadata/slice_info.config")
+                    if len(raw_xml) <= 2 * 1024 * 1024:
+                        root = ET.fromstring(raw_xml.decode("utf-8", errors="ignore"))
+                        plates = root.findall(".//plate")
+                        target_plate = plates[0] if plates else None
+                        m_pl = re.search(r"plate_(\d+)\.gcode$", plate_member, re.IGNORECASE)
+                        if m_pl and plates:
+                            want_idx = m_pl.group(1)
+                            for pl_el in plates:
+                                for md in pl_el.findall("metadata"):
+                                    if md.get("key") == "index" and str(md.get("value") or "").strip() == want_idx:
+                                        target_plate = pl_el
+                                        break
+                        if target_plate is not None:
+                            for fil in target_plate.findall("filament"):
+                                try:
+                                    fid = int(fil.get("id") or 0)
+                                except (ValueError, TypeError):
+                                    continue
+                                try:
+                                    ug = float(fil.get("used_g") or 0.0)
+                                except (ValueError, TypeError):
+                                    ug = 0.0
+                                if ug > 0:
+                                    total_g += ug
+                                slots.append({
+                                    "id": fid,
+                                    "tool_idx": max(0, fid - 1),
+                                    "type": str(fil.get("type") or "PLA"),
+                                    "color": str(fil.get("color") or "#888888"),
+                                    "used_g": round(ug, 2),
+                                })
+                except Exception:
+                    pass
+            return {
+                "plate_member": plate_member,
+                "plate_count": len(gcode_members),
+                "total_grams": round(total_g, 2),
+                "slots": slots,
+                "size_bytes": int(st.st_size),
+                "mtime": float(st.st_mtime),
+            }
+    except (zipfile.BadZipFile, zlib.error, RuntimeError, EOFError, OSError):
+        return None
+
 

@@ -6741,6 +6741,188 @@ body {
   border-color: var(--border);
 }
 
+/* ============================================================================
+   v8.4.7 MODERN CALM UI OVERHAUL (Bambu Handy / Apple Home Clarity)
+   Single primary accent (#00AE42), calm neutral surfaces, Dark / OLED / Light
+   ============================================================================ */
+body.ui-mode-clean .ui-expert-only {
+  display: none !important;
+}
+
+.live-identity-primary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.live-mqtt-pill {
+  cursor: pointer;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.live-strip-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+  margin: 4px 0 0;
+  color: var(--text-muted);
+}
+
+.live-strip-subtitle .live-sub-item {
+  background: none !important;
+  border: none !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  font-size: 0.76rem !important;
+  font-weight: 500 !important;
+  color: var(--text-muted) !important;
+  box-shadow: none !important;
+}
+
+.live-strip-subtitle .live-sub-sep {
+  opacity: 0.4;
+}
+
+.live-job-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.live-quick-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.live-more-actions-pop {
+  position: relative;
+}
+
+.live-more-actions-pop > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.live-more-actions-pop > summary::-webkit-details-marker {
+  display: none;
+}
+
+.live-more-actions-panel {
+  min-width: 240px;
+  right: 0;
+  left: auto;
+  padding: 6px;
+}
+
+.live-more-status-note {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 4px;
+}
+
+.live-more-status-note .cooldown-bar.compact {
+  padding: 5px 8px;
+  font-size: 0.73rem;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.live-progress-body.is-idle-collapsed,
+.job-pct.is-idle-collapsed {
+  display: none !important;
+}
+
+/* Compact 1-row AI Guard card */
+.ai-guard-compact-details {
+  width: 100%;
+}
+
+.ai-guard-compact-summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ai-guard-compact-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ai-guard-compact-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.ai-guard-compact-left::before {
+  content: "▸";
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+.ai-guard-compact-details[open] .ai-guard-compact-left::before {
+  transform: rotate(90deg);
+}
+
+.ai-compact-status-inline {
+  font-size: 0.78rem;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 340px;
+}
+
+.ai-guard-compact-body {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+/* Settings search highlight + unified Bambu Green focus */
+.settings-search-hit {
+  background: rgba(0, 174, 66, 0.12) !important;
+  border-radius: 8px;
+  outline: 1px solid rgba(0, 174, 66, 0.42);
+  padding: 4px 6px;
+}
+
+.input:focus, select.input:focus, textarea.input:focus {
+  border-color: rgba(0, 174, 66, 0.7);
+  box-shadow: 0 0 0 2px rgba(0, 174, 66, 0.15);
+}
+
+[data-theme="light"] .live-strip-subtitle,
+[data-theme="light"] .live-strip-subtitle .live-sub-item {
+  color: #475569 !important;
+}
+
+[data-theme="light"] .settings-search-hit {
+  background: rgba(0, 174, 66, 0.10) !important;
+}
+
+
 
 
 

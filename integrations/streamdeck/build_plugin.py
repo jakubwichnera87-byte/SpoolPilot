@@ -22,13 +22,13 @@ DIST_DIR = REPO_ROOT / "dist"
 
 def _resolve_manifest_semver() -> str:
     try:
-        raw = json.loads((PLUGIN_DIR / "manifest.json").read_text(encoding="utf-8")).get("Version", "8.4.6.0")
+        raw = json.loads((PLUGIN_DIR / "manifest.json").read_text(encoding="utf-8")).get("Version", "8.4.7.0")
         parts = [p for p in str(raw).split(".") if p.isdigit()]
         if len(parts) >= 3:
             return ".".join(parts[:3])
     except Exception:
         pass
-    return "8.4.6"
+    return "8.4.7"
 
 
 OUTPUT_ARCHIVE = DIST_DIR / f"SpoolPilot-StreamDeck-v{_resolve_manifest_semver()}.streamDeckPlugin"

@@ -4,6 +4,25 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.4.7] - 2026-12-08
+
+### Added
+- **Spool-Finisher `.gcode.3mf` Auto-Import (PC + Android + FTPS + 3D Library):**
+  - Automatically discovers sliced `.gcode.3mf` files from active print FTPS cache, printer FTPS cache, 3D Library, Downloads, and Bambu/OrcaSlicer cache (secure opaque tokens, skips unsliced `.3mf` and already-built `*_SpoolFinisher.gcode.3mf`).
+  - Added `GET /api/ams/spool-finisher/candidates`, `POST /api/ams/spool-finisher/import-from-printer`, `POST /api/ams/spool-finisher/analyze-auto`, and `POST /api/ams/spool-finisher/build-auto` (JSON endpoints for full interactive Android Spool-Finisher UI!), plus automatic saving of generated `*_SpoolFinisher.gcode.3mf` to the 3D Library with recalculated `.md5`.
+  - Fixed PC Spool-Finisher multi-AMS slot syntax bug (`"0:0"` / `"0:1"` / `"1:2"` parsed cleanly instead of HTTP 422).
+- **Precision Filament Accounting Engine v2 (Zero Double-Counting):**
+  - **Dynamic G-code Startup Overhead + M983 Flow Dynamics Detection:** Replaces flat `per_print_overhead_g` (`1.5 g`) with real pre-layer-1 extrusion (~`0.35 g` on Turbo Start / Poop Saver vs ~`2.3–2.5 g` on stock start with `M983` / live `stg_cur == 8`). Mutually exclusive with flat fallback (never double-counted).
+  - **Idle Manual Load / Purge Deduction (`stg_cur == 24`):** Automatically deducts configurable purge waste (default `1.0 g`, 12 s debounce) from the active AMS/External tray strictly outside active prints (`IDLE`), respecting Dryer Feed Bypass.
+  - **Spool-vs-Slicer Density Correction & Per-Material EMA Self-Calibration:** Added per-spool `density_g_cm3` (with smart subtype defaults like PLA Matte `1.32` vs Generic PLA `1.24 g/cm³`) and independent per-material EMA calibration (`PLA`, `PLA MATTE`, `PETG`, `TPU`, clamped `0–6%`, `>12–15%` outlier rejection).
+  - **Dedicated AMS Color-Change Micro-Waste (`ams_change_waste_g`, default `0.10 g/swap`):** Separates print `%` multiplier from per-swap micro-waste (layer-exact on cancelled prints).
+  - **Individual Empty-Spool Tare from Weighing a New Full Spool (1000 g):** `POST /api/spools/{id}/calibrate-tare` + `new_full_gross_g` on spool create + 1-click PC & Android Weigh Modal UI (`1258 g − 1000 g = 258 g` for `±1 g` kitchen-scale accuracy).
+  - **Safe On-Demand Archived-Spools Calibration Preview (`GET /api/spools/calibration-preview`, `POST /api/spools/calibration-apply`):** Non-destructive preview & opt-in apply for archived spools with `≥500 g` tracked usage, `1–80 g` realistic residual, and `≤12%` drift — applies strictly to future prints (zero retroactive changes).
+- **Modern Calm UI Overhaul (PC Windows + Android Companion — 100% Features Preserved):**
+  - **Synced Clean Mode vs Expert Mode (`ui_experience_mode`):** Calm everyday view by default (hides RPG / 6-engine clutter), 1-click switch to Expert Mode restoring every tool instantly.
+  - **1-Glance Minimalist Live Screen:** Simplified printer header (Name + 1 primary status pill + 1 clickable MQTT mode pill; technical info on 1 subtle muted subtitle line), collapsed 0% progress bar on idle, compact 1-row AI Guard (auto-expands on alert), max 3 everyday actions + collapsible `⋯ More` menu.
+  - **Clean Navigation & Settings:** Segmented AMS Swap tool tabs on PC & Android, Everyday Essentials card at the top of Settings, and smart Settings Search that auto-expands matching accordions and highlights matching controls.
+
 ## [8.4.6] - 2026-12-08
 
 ### Fixed & Verified (Exhaustive Cross-App QA Audit)

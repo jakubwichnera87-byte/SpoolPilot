@@ -416,7 +416,7 @@
       display: none !important;
     }
     /* ==========================================================================
-       v8.4.6 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       v8.4.7 Android Clarity, Simplicity & Readability Overhaul (100% Features)
        ========================================================================== */
     :root {
       --bg: #090e15;
@@ -569,6 +569,54 @@
     .card, .mob-fold-card, .sec-hdr {
       scroll-margin-top: 66px;
     }
+    /* v8.4.7 Modern Calm UI Overhaul (Bambu Handy / Apple Home Clarity) */
+    body.ui-mode-clean .ui-expert-only {
+      display: none !important;
+    }
+    .mob-live-sub-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+    .mob-live-sub-row .badge {
+      background: none !important;
+      border: none !important;
+      padding: 0 !important;
+      font-size: 0.72rem !important;
+      font-weight: 500 !important;
+      color: var(--muted) !important;
+    }
+    .mob-idle-collapsed {
+      display: none !important;
+    }
+    .mob-more-actions-fold {
+      background: var(--elev);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px 10px;
+    }
+    .mob-more-actions-fold > summary {
+      list-style: none;
+      cursor: pointer;
+      text-align: center;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--text);
+      padding: 2px 0;
+    }
+    .mob-more-actions-fold > summary::-webkit-details-marker {
+      display: none;
+    }
+    .settings-search-hit {
+      background: rgba(0, 174, 66, 0.14) !important;
+      border-radius: 8px;
+      outline: 1px solid rgba(0, 174, 66, 0.42);
+      padding: 3px 5px;
+    }
   </style>
 </head>
 <body>
@@ -654,13 +702,17 @@
         <div style="min-width:0;flex:1">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <strong id="pr-name">3D Printer</strong>
-            <span class="badge off" id="pr-online-badge">🔴 Offline</span>
-            <span class="badge info" id="pr-spec-badge">A1 Mini • 180³</span>
-            <span class="badge" id="pr-driver-badge">✓ Verified</span>
-            <span class="badge" id="pr-mqtt-mode-badge" onclick="openSettingsModal('fleet')" style="cursor:pointer" title="MQTT Control Mode">📡 Auto LAN</span>
-            <span class="badge hidden" id="pr-wifi-badge">📶 —</span>
+            <span class="badge off" id="pr-online-badge">Offline</span>
+            <span class="badge" id="pr-mqtt-mode-badge" onclick="openSettingsModal('fleet')" style="cursor:pointer" title="MQTT Control Mode">Auto LAN</span>
           </div>
-          <div class="muted" id="pr-mode-lbl">Live telemetry monitor</div>
+          <div class="mob-live-sub-row">
+            <span class="badge" id="pr-spec-badge">A1 Mini • 180³</span>
+            <span>•</span>
+            <span class="badge" id="pr-driver-badge">Bambu Lab</span>
+            <span class="badge hidden" id="pr-wifi-badge">Wi-Fi —</span>
+            <span>•</span>
+            <span class="muted" id="pr-mode-lbl">Live telemetry</span>
+          </div>
         </div>
         <span id="pr-state" class="badge off">OFFLINE</span>
       </div>
@@ -748,19 +800,24 @@
         </div>
       </div>
 
-      <!-- 1-TAP BAMBU HANDY REMOTE & CAMERA LAUNCHER + COOL BED + AMS SWAP + COOLDOWN ALERT -->
+      <!-- MAX 3 PRIMARY EVERYDAY ACTIONS + COLLAPSIBLE MORE ACTIONS -->
       <div style="margin-top:10px;display:grid;gap:7px">
-        <button type="button" id="btn-bambu-handy-hero" class="handy-hero-btn" onclick="openBambuHandyMobile()">
-          <span id="lbl-bambu-handy-btn">↗ Control / Camera in Bambu Handy</span>
-        </button>
-        <div class="grid2">
-          <button type="button" class="btn btn-sm btn-c" onclick="mobCoolBedNow()" id="btn-mob-cool-now">❄️ Cool Bed Now</button>
-          <button type="button" class="btn btn-sm btn-w" onclick="openMobAmsSwapModal()" id="btn-mob-ams-swap-dash">🔀 AMS Color Swap</button>
+        <div class="grid2" style="gap:7px">
+          <button type="button" id="btn-bambu-handy-hero" class="handy-hero-btn" style="padding:9px 10px;font-size:0.78rem" onclick="openBambuHandyMobile()">
+            <span id="lbl-bambu-handy-btn">↗ Bambu Handy</span>
+          </button>
+          <button type="button" class="btn btn-sm btn-c" onclick="mobCoolBedNow()" id="btn-mob-cool-now">❄️ Cool Bed</button>
         </div>
-        <div class="grid2">
-          <button type="button" class="btn btn-sm" onclick="armBedCooldown()" id="btn-bed-watch">Bed Alert ≤35°C</button>
-          <button type="button" class="btn btn-sm" onclick="Bridge.previewLockScreenBar()" data-i18n="btn_lockbar">Lock-Screen Bar</button>
-        </div>
+        <details id="mob-live-more-actions" class="mob-more-actions-fold">
+          <summary id="lbl-mob-live-more-sum">⋯ More actions (AMS Swap, Bed Alert, Lock Bar)</summary>
+          <div style="display:grid;gap:6px;margin-top:8px">
+            <button type="button" class="btn btn-sm btn-w" onclick="openMobAmsSwapModal()" id="btn-mob-ams-swap-dash">🔀 AMS Color Swap &amp; Spool-Finisher</button>
+            <div class="grid2">
+              <button type="button" class="btn btn-sm" onclick="armBedCooldown()" id="btn-bed-watch">❄️ Bed Alert ≤35°C</button>
+              <button type="button" class="btn btn-sm" onclick="Bridge.previewLockScreenBar()" data-i18n="btn_lockbar">Lock-Screen Bar</button>
+            </div>
+          </div>
+        </details>
       </div>
     </div>
 
@@ -788,8 +845,8 @@
       <button class="pill-tab foryou act" id="mpill-foryou" onclick="setMobDiscoverSub('foryou')">For You (250+)</button>
       <button class="pill-tab" id="mpill-trend" onclick="setMobDiscoverSub('trend')" data-i18n="pill_trend">48 Categories</button>
       <button class="pill-tab" id="mpill-search" onclick="setMobDiscoverSub('search')" data-i18n="pill_search">6-Engines</button>
-      <button class="pill-tab gamif-ui" id="mpill-ch" onclick="setMobDiscoverSub('ch')">RPG MAX (156)</button>
-      <button class="pill-tab" id="mpill-ideas" onclick="setMobDiscoverSub('ideas')">Blueprints (260)</button>
+      <button class="pill-tab gamif-ui ui-expert-only" id="mpill-ch" onclick="setMobDiscoverSub('ch')">RPG MAX (156)</button>
+      <button class="pill-tab ui-expert-only" id="mpill-ideas" onclick="setMobDiscoverSub('ideas')">Blueprints (260)</button>
     </div>
 
     <!-- SUB-TAB: FOR YOU (200+ PERSONALIZED LIVE MODELS ON WI-FI & 4G/5G LTE STANDALONE!) -->
@@ -1487,6 +1544,14 @@
           <div class="muted"><span data-i18n="lbl_calc_net">Calculated net</span>: <strong id="sm-weigh-net-out" style="color:#4ade80;font-size:0.92rem">0 g</strong></div>
           <button class="btn btn-p" onclick="submitSpoolWeighForm()" data-i18n="btn_save_weight">Save Weight</button>
         </div>
+        <details id="sm-new-full-tare-details" style="margin-top:8px;padding:7px 9px;border-radius:8px;background:var(--card);border:1px solid var(--border)">
+          <summary style="cursor:pointer;font-size:0.76rem;font-weight:700" id="sm-new-full-tare-sum">⚖️ Weighing a NEW full spool (1000 g)? Save exact tare</summary>
+          <div class="row" style="gap:6px;margin-top:6px">
+            <input id="sm-new-full-gross" type="number" step="0.5" min="100" max="10000" class="inp" style="margin-bottom:0;flex:1" placeholder="e.g. 1258" oninput="updateMobNewFullTarePreview()" />
+            <button type="button" class="btn btn-sm btn-p" onclick="calibrateMobSpoolTare()" id="sm-new-full-tare-btn">💾 Tare</button>
+          </div>
+          <div id="sm-new-full-tare-prev" class="muted" style="font-size:0.7rem;margin-top:4px">—</div>
+        </details>
         <button id="sm-btn-finish" type="button" class="btn btn-w" style="width:100%;margin-top:8px" onclick="mobFinishSpool(activeSpoolModalId)" data-i18n="btn_finish_spool">🏁 Spool Empty (0 g → Archive &amp; Learn)</button>
         <div id="sm-waste-cal-pill" onclick="closeSpoolSheet();openSettingsModal('alerts')" role="button" tabindex="0" style="margin-top:8px;padding:7px 10px;border-radius:10px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.22);display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;font-size:0.74rem">
           <span id="sm-waste-cal-pill-txt" class="muted" style="color:#bae6fd">🎯 Loss: 2.0% • Waiting for weigh-in</span>
@@ -1709,6 +1774,23 @@
       <div style="margin-bottom:8px">
         <input type="search" id="st-settings-filter" class="inp" style="margin-bottom:0;font-size:0.8rem;padding:8px 11px" oninput="filterMobSettingsCards(this.value)" placeholder="🔍 Filter settings (calibration, cloud, backup, bed…)" />
       </div>
+      <div id="mob-settings-basics-card" class="card" style="background:var(--elev);margin-bottom:8px;padding:9px 10px">
+        <div class="grid2" style="gap:7px">
+          <label class="muted" style="font-size:0.72rem"><span id="lbl-mob-ui-exp-mode">✨ Interface Mode</span>
+            <select id="st-ui-exp-mode" class="inp" style="margin:3px 0 0;padding:6px 8px;font-size:0.76rem" onchange="setMobUiExperienceMode(this.value)">
+              <option value="clean" id="opt-mob-ui-clean">✨ Clean (Everyday)</option>
+              <option value="expert" id="opt-mob-ui-expert">🛠️ Expert (All tools)</option>
+            </select>
+          </label>
+          <label class="muted" style="font-size:0.72rem"><span id="lbl-mob-theme-quick">🎨 Theme</span>
+            <select id="st-ui-theme-quick" class="inp" style="margin:3px 0 0;padding:6px 8px;font-size:0.76rem" onchange="quickSetMobTheme(this.value)">
+              <option value="dark">🌙 Dark</option>
+              <option value="oled">🖤 OLED</option>
+              <option value="light">☀️ Light</option>
+            </select>
+          </label>
+        </div>
+      </div>
       <div class="mob-subtabs" id="mob-settings-tabs" style="margin-bottom:10px">
         <button type="button" class="mob-subtab act" id="mset-tab-fleet" data-mset-tab="fleet" onclick="setMobSettingsTab('fleet')">🖨️ Fleet</button>
         <button type="button" class="mob-subtab" id="mset-tab-alerts" data-mset-tab="alerts" onclick="setMobSettingsTab('alerts')">🔔 Alerts</button>
@@ -1900,10 +1982,27 @@
               <input id="st-per-print-overhead" type="number" min="0" max="25" step="0.1" value="1.5" class="inp" style="margin-bottom:4px" />
             </label>
           </div>
-          <label class="chk-row" style="background:var(--elev);margin-top:4px;margin-bottom:0">
+          <label class="chk-row" style="background:var(--elev);margin-top:4px;margin-bottom:6px">
             <span data-i18n="lbl_auto_cal_waste">🎯 Auto-calibrate waste factor on weigh-in / empty spool (≥150 g)</span>
             <input type="checkbox" id="st-auto-cal-waste" checked />
           </label>
+          <details class="adv-details" id="st-prec-acct-details" style="margin-top:6px">
+            <summary id="lbl-mob-prec-acct-sum">🧪 Precision Filament Accounting v2 (G-code, Density, AMS Swaps)</summary>
+            <div class="adv-details-body" style="padding-top:6px">
+              <div id="st-per-mat-badges" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px"></div>
+              <div class="grid2" style="margin-bottom:4px">
+                <label class="muted"><span id="lbl-mob-m983-ov">M983 Flow Cal (g)</span><input id="st-m983-overhead" type="number" min="0" max="5" step="0.05" value="0.95" class="inp" style="margin-bottom:4px" /></label>
+                <label class="muted"><span id="lbl-mob-man-purge">Idle Purge stg=24 (g)</span><input id="st-manual-purge-g" type="number" min="0" max="10" step="0.1" value="1.0" class="inp" style="margin-bottom:4px" /></label>
+              </div>
+              <label class="muted" style="display:block;margin-bottom:4px"><span id="lbl-mob-ams-sw-g">AMS color-change waste (g/swap)</span><input id="st-ams-change-waste" type="number" min="0" max="3" step="0.02" value="0.10" class="inp" style="margin-bottom:4px" /></label>
+              <label class="chk-row" style="background:var(--elev)"><span id="lbl-mob-dyn-ov">⚡ Dynamic startup overhead from G-code + M983</span><input type="checkbox" id="st-dyn-gcode-overhead" checked /></label>
+              <label class="chk-row" style="background:var(--elev)"><span id="lbl-mob-trk-purge">🔄 Deduct manual Load/Purge outside print (stg_cur=24)</span><input type="checkbox" id="st-track-manual-purge" checked /></label>
+              <label class="chk-row" style="background:var(--elev)"><span id="lbl-mob-dens-corr">🧪 Spool-vs-slicer density correction (PLA Matte 1.32 vs 1.24)</span><input type="checkbox" id="st-use-density-corr" checked /></label>
+              <label class="chk-row" style="background:var(--elev)"><span id="lbl-mob-pmat-cal">📊 Per-material EMA self-calibration (0–6% clamp)</span><input type="checkbox" id="st-per-mat-cal" checked /></label>
+              <button type="button" class="btn btn-sm" style="width:100%;margin-top:6px" id="btn-mob-arch-cal-prev" onclick="previewMobArchivedCalibration()">🔬 Preview Archived Spools Calibration (≥500 g)</button>
+              <div id="mob-arch-cal-box" class="hidden" style="margin-top:6px;padding:7px 9px;border-radius:8px;background:var(--elev);border:1px solid var(--border);font-size:0.73rem"></div>
+            </div>
+          </details>
         </div>
         <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_gamif_on">Enable gamification (RPG, ranks, challenges &amp; +XP badges)</span><input type="checkbox" id="st-gamif-on" checked /></label>
         <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_haptic">Haptic vibration on actions &amp; NFC scan</span><input type="checkbox" id="st-haptic" /></label>
@@ -1929,7 +2028,7 @@
           <div class="adv-details-body">
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-auto-clear-plate">🧹 Auto-clear finished banner after bed cools</span><input type="checkbox" id="st-auto-clear-plate" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-blink-led">💡 Flash printer LED 3× on print finish</span><input type="checkbox" id="st-blink-led" /></label>
-            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-active-fan-cool">❄️💨 Keep cooling fan ON via LAN MQTT until bed cools (PC LAN Developer Mode; smartly yields if G-code Studio already ran timed cooling)</span><input type="checkbox" id="st-active-fan-cool" /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-active-fan-cool">❄️ Keep cooling fan ON via LAN MQTT until bed cools (PC LAN Developer Mode; smartly yields if G-code Studio already ran timed cooling)</span><input type="checkbox" id="st-active-fan-cool" /></label>
             <label class="chk-row" style="background:var(--card)"><span>📸 Capture finish snapshot photo on PC</span><input type="checkbox" id="st-finish-photo" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span>🎨 Inject AMS spools when opening STL on PC</span><input type="checkbox" id="st-studio-inject" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-export-all-slicers">🔁 Sync spools to ALL slicers (Bambu + Orca + Prusa)</span><input type="checkbox" id="st-export-all-slicers" /></label>
@@ -2447,6 +2546,7 @@
           <option value="en">🇬🇧 English</option>
           <option value="pl">🇵🇱 Polski</option>
         </select>
+        <button class="btn btn-lg" id="btn-mob-ui-mode-toggle" onclick="toggleMobUiExperienceMode()">✨ Clean Mode</button>
         <button class="btn btn-lg" id="btn-mob-tts" onclick="toggleMobileTts()" title="TTS">🔇 Voice</button>
         <button class="btn btn-lg btn-c more-tile" style="grid-column:1/-1" data-more-kw="update aktualizacja wersja apk" onclick="closeMoreDrawer();checkMobileAppUpdates(true)" id="more-check-upd-btn">🚀 Check Updates</button>
       </div>
@@ -2460,9 +2560,15 @@
         <strong id="mob-ams-swap-title">🔀 AMS Color Swap &amp; Auto-Refill</strong>
         <button class="btn btn-sm" onclick="closeMobAmsSwapModal()">✖</button>
       </div>
+      <div class="mob-subtabs" id="mob-ams-swap-subtabs" style="margin-bottom:8px">
+        <button type="button" class="mob-subtab act" data-mams-tool="finisher" id="mams-tab-finisher" onclick="setMobAmsSwapTool('finisher')">🥇 .3mf</button>
+        <button type="button" class="mob-subtab" data-mams-tool="refill" id="mams-tab-refill" onclick="setMobAmsSwapTool('refill')">⚡ Refill</button>
+        <button type="button" class="mob-subtab" data-mams-tool="dryer" id="mams-tab-dryer" onclick="setMobAmsSwapTool('dryer')">🔥 Dryer</button>
+        <button type="button" class="mob-subtab" data-mams-tool="pause" id="mams-tab-pause" onclick="setMobAmsSwapTool('pause')">🔄 Pause</button>
+      </div>
 
       <!-- 1. 1-Click Smart 0g Auto-Refill Any Color (Auto RFID Solver) -->
-      <div class="card" style="background:var(--elev)">
+      <div class="card" style="background:var(--elev)" id="mob-refill-card" data-mams-pane="refill">
         <strong style="font-size:0.86rem" id="mob-refill-hdr">⚡ 1-Click Smart 0 g Auto-Refill Any Color</strong>
         <div class="muted" style="margin:4px 0 8px;font-size:0.74rem" id="mob-refill-sub">Solves Bambu RFID automatically, enables firmware AMS Filament Backup, and continues printing with any color without swapping spools!</div>
         <div id="mob-refill-active-box" class="hidden" style="padding:8px 10px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);margin-bottom:8px;font-size:0.76rem"></div>
@@ -2493,7 +2599,7 @@
       </div>
 
       <!-- 2. AMS Dryer Feed Bypass (External Dryer Spool straight into AMS Inlet) -->
-      <div class="card" style="background:var(--elev)" id="mob-dryer-feed-card">
+      <div class="card" style="background:var(--elev)" id="mob-dryer-feed-card" data-mams-pane="dryer">
         <strong style="font-size:0.86rem" id="mob-df-hdr">🔥 AMS Dryer Feed Bypass (External Dryer → AMS Inlet)</strong>
         <div class="muted" style="margin:4px 0 8px;font-size:0.74rem" id="mob-df-sub">Print from an external dryer routed into an AMS/AMS Lite inlet while a different spool stays parked on the holder! Tracks exact grams on the dryer spool and restores the hub spool in 1 tap.</div>
         <div id="mob-df-active-list" style="margin-bottom:8px;display:flex;flex-direction:column;gap:6px"></div>
@@ -2513,7 +2619,7 @@
       </div>
 
       <!-- 3. Mid-Print Pause Spool Swap -->
-      <div class="card" style="background:var(--elev)">
+      <div class="card" style="background:var(--elev)" id="mob-pswap-card" data-mams-pane="pause">
         <strong style="font-size:0.86rem" id="mob-pswap-hdr">🥉 Mid-Print Pause Spool Swap</strong>
         <div class="muted" style="margin:4px 0 8px;font-size:0.74rem" id="mob-pswap-sub">Swapped spools during a runout pause? Archive the empty spool (+ self-calibrate) and split print grams cleanly at current %.</div>
         <div class="grid2" style="gap:8px;margin-bottom:8px">
@@ -2532,8 +2638,57 @@
         <button type="button" class="btn btn-p btn-sm" style="width:100%" onclick="submitMobPauseSpoolSwap()" id="mob-pswap-btn-go">🔄 Swap Spool &amp; Split Grams</button>
       </div>
 
-      <div class="card" style="background:var(--elev);font-size:0.74rem" id="mob-sf-tip-box">
-        <strong>🥇 Spool-Finisher 3MF (RFID &amp; AMS Lite):</strong> <span class="muted" id="mob-sf-tip-txt">For original Bambu RFID spools on AMS Lite, open Library &amp; Slicers → AMS Color Swap on your PC to inject an automatic color switch directly into your .gcode.3mf before printing.</span>
+      <div class="card" style="background:var(--elev);font-size:0.75rem" id="mob-sf-tip-box" data-mams-pane="finisher">
+        <div class="row" style="margin-bottom:6px">
+          <strong style="font-size:0.86rem" id="mob-sf-hdr">🥇 Spool-Finisher .gcode.3mf (Auto-Import)</strong>
+          <span class="badge" id="mob-sf-status">⏳ …</span>
+        </div>
+        <div class="muted" style="margin:0 0 8px;font-size:0.73rem" id="mob-sf-tip-txt">Works 100% with Bambu RFID, AMS Lite &amp; Cloud-Safe! Auto-imports your latest sliced .gcode.3mf from PC Library, Downloads, Slicer or Printer FTPS and injects a clean AMS toolchange before runout.</div>
+        <label class="muted" style="display:block;margin-bottom:6px">
+          <span id="mob-sf-src-file-lbl">Auto-detected .gcode.3mf (PC / FTPS)</span>
+          <select id="mob-sf-auto-source" class="inp" style="margin-bottom:0">
+            <option value="">— Loading candidates… —</option>
+          </select>
+        </label>
+        <div class="row" style="gap:6px;margin-bottom:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-p btn-sm" style="flex:1" onclick="autoImportMobSpoolFinisher()" id="mob-sf-btn-auto">⚡ Auto-Import &amp; Analyze</button>
+          <button type="button" class="btn btn-sm" onclick="fetchMobSpoolFinisherFromPrinter()" id="mob-sf-btn-ftps">📡 FTPS</button>
+          <button type="button" class="btn btn-sm" onclick="refreshMobSpoolFinisherCandidates(true)" id="mob-sf-btn-refresh">🔄</button>
+        </div>
+        <div class="grid2" style="margin-bottom:6px">
+          <label class="muted"><span id="mob-sf-src-slot-lbl">Depleting slot</span>
+            <select id="mob-sf-src-slot" class="inp" style="margin-bottom:0">
+              <option value="0:0">Slot A1</option><option value="0:1">Slot A2</option><option value="0:2">Slot A3</option><option value="0:3">Slot A4</option>
+            </select>
+          </label>
+          <label class="muted"><span id="mob-sf-tgt-slot-lbl">Target slot</span>
+            <select id="mob-sf-tgt-slot" class="inp" style="margin-bottom:0">
+              <option value="0:1" selected>Slot A2</option><option value="0:0">Slot A1</option><option value="0:2">Slot A3</option><option value="0:3">Slot A4</option>
+            </select>
+          </label>
+        </div>
+        <div class="grid2" style="margin-bottom:6px">
+          <label class="muted"><span id="mob-sf-src-spool-lbl">Source spool</span>
+            <select id="mob-sf-src-spool" class="inp" style="margin-bottom:0"></select>
+          </label>
+          <label class="muted"><span id="mob-sf-tgt-spool-lbl">Continuation spool</span>
+            <select id="mob-sf-tgt-spool" class="inp" style="margin-bottom:0"></select>
+          </label>
+        </div>
+        <div class="grid2" style="margin-bottom:6px">
+          <label class="muted"><span id="mob-sf-rem-lbl">Remaining (g)</span>
+            <input type="number" id="mob-sf-rem-g" class="inp" style="margin-bottom:0" min="1" max="5000" step="0.5" placeholder="e.g. 42" />
+          </label>
+          <label class="muted"><span id="mob-sf-margin-lbl">Safety margin (g)</span>
+            <input type="number" id="mob-sf-margin-g" class="inp" style="margin-bottom:0" min="1" max="50" step="0.5" value="6" />
+          </label>
+        </div>
+        <label class="chk-row" style="margin-bottom:8px;font-size:0.74rem"><span id="mob-sf-autolib-lbl">📚 Auto-save output to 3D Library</span><input type="checkbox" id="mob-sf-auto-lib" checked /></label>
+        <div class="grid2">
+          <button type="button" class="btn btn-sm" onclick="analyzeMobSpoolFinisher()" id="mob-sf-btn-analyze">🔎 Analyze Layer</button>
+          <button type="button" class="btn btn-p btn-sm" onclick="buildMobSpoolFinisher()" id="mob-sf-btn-build">✨ Build .gcode.3mf</button>
+        </div>
+        <div id="mob-sf-result" class="hidden" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.35);font-size:0.74rem;line-height:1.4"></div>
       </div>
     </div>
   </div>
@@ -2643,7 +2798,7 @@
   <nav class="bnav">
     <button class="act" id="nav-live" onclick="mobTab('live', this)"><span class="ico">📡</span><span id="bnav-lbl-live">Dashboard</span></button>
     <button id="nav-spools" onclick="mobTab('spools', this)"><span class="ico">🧵</span><span id="bnav-lbl-spools">Spools</span></button>
-    <button id="nav-search" onclick="mobTab('search', this)"><span class="ico">🎯</span><span id="bnav-lbl-search">3D Picks</span></button>
+    <button id="nav-search" class="ui-expert-only" onclick="mobTab('search', this)"><span class="ico">🎯</span><span id="bnav-lbl-search">3D Picks</span></button>
     <button id="nav-ai" onclick="openAiCamTabMobile(this)"><span class="ico">🛡️</span><span id="bnav-lbl-ai">AI / Cam</span></button>
     <button id="nav-more" onclick="openMoreDrawer()"><span class="ico">☰</span><span id="bnav-lbl-more">More</span></button>
   </nav>
@@ -2651,7 +2806,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.4.6",
+      getAppVersion: () => "8.4.7",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -4015,7 +4170,16 @@
         temp_unit: "C",
         ui_theme: "dark",
         ui_density: "comfortable",
+        ui_experience_mode: "clean",
         per_print_overhead_g: 1.5,
+        dynamic_gcode_overhead: true,
+        m983_flow_cal_overhead_g: 0.95,
+        track_manual_load_purge: true,
+        manual_load_purge_g: 1.0,
+        use_density_correction: true,
+        per_material_calibration: true,
+        material_waste_factors: {},
+        ams_change_waste_g: 0.10,
         waste_multiplier_pct: 2.0,
         auto_calibrate_waste_factor: true,
         waste_calibration_samples: 0,
@@ -5207,6 +5371,14 @@
         low_spool_threshold_g: prevSt.low_spool_threshold_g ?? prevSt.low_spool_grams ?? 100,
         low_spool_grams: prevSt.low_spool_grams ?? prevSt.low_spool_threshold_g ?? 100,
         per_print_overhead_g: prevSt.per_print_overhead_g ?? 1.5,
+        dynamic_gcode_overhead: prevSt.dynamic_gcode_overhead ?? true,
+        m983_flow_cal_overhead_g: prevSt.m983_flow_cal_overhead_g ?? 0.95,
+        track_manual_load_purge: prevSt.track_manual_load_purge ?? true,
+        manual_load_purge_g: prevSt.manual_load_purge_g ?? 1.0,
+        use_density_correction: prevSt.use_density_correction ?? true,
+        per_material_calibration: prevSt.per_material_calibration ?? true,
+        material_waste_factors: prevSt.material_waste_factors || {},
+        ams_change_waste_g: prevSt.ams_change_waste_g ?? 0.10,
         waste_multiplier_pct: prevSt.waste_multiplier_pct ?? 2.0,
         auto_calibrate_waste_factor: prevSt.auto_calibrate_waste_factor ?? true,
         waste_calibration_samples: prevSt.waste_calibration_samples ?? 0,
@@ -5217,6 +5389,7 @@
         night_energy_cost_per_kwh: prevSt.night_energy_cost_per_kwh ?? prevSt.energy_night_rate_kwh ?? 0.75,
         ui_theme: prevSt.ui_theme || "dark",
         ui_density: prevSt.ui_density || "comfortable",
+        ui_experience_mode: prevSt.ui_experience_mode || "clean",
         temp_unit: prevSt.temp_unit || "C",
         pei_wash_interval_prints: prevSt.pei_wash_interval_prints ?? 15,
         maintenance_warn_before_hours: prevSt.maintenance_warn_before_hours ?? 5,
@@ -12281,6 +12454,101 @@
       document.getElementById("sm-weigh-net-out").textContent = `${net.toFixed(1)} g`;
     }
 
+    function updateMobNewFullTarePreview() {
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
+      const lblW = Number(sp?.label_weight || 1000);
+      const gross = Number(document.getElementById("sm-new-full-gross")?.value || 0);
+      const out = document.getElementById("sm-new-full-tare-prev");
+      if (!out) return;
+      if (!Number.isFinite(gross) || gross <= lblW) {
+        out.textContent = isMobPl() ? `Wpisz odczyt > ${lblW} g (np. ${lblW + 258} g).` : `Enter scale reading > ${lblW} g (e.g. ${lblW + 258} g).`;
+        return;
+      }
+      const tare = Number((gross - lblW).toFixed(1));
+      out.innerHTML = isMobPl()
+        ? `✅ Dokładna tara tej szpuli: <strong>${tare} g</strong> (${gross} − ${lblW} g)`
+        : `✅ Exact spool tare: <strong>${tare} g</strong> (${gross} − ${lblW} g)`;
+    }
+
+    async function calibrateMobSpoolTare() {
+      const pl = isMobPl();
+      const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
+      if (!sp) return;
+      const gross = Number(document.getElementById("sm-new-full-gross")?.value || 0);
+      const lblW = Number(sp.label_weight || 1000);
+      const tare = Number((gross - lblW).toFixed(1));
+      if (!Number.isFinite(gross) || tare < 10 || tare > 1000) {
+        showMobToast(pl ? `⚠️ Wyliczona tara (${tare} g) poza zakresem 10–1000 g.` : `⚠️ Computed tare (${tare} g) outside 10–1000 g.`, "err");
+        return;
+      }
+      sp.core_weight = tare;
+      sp.weight_used = 0;
+      sp.remaining_g = lblW;
+      sp.remaining_grams = lblW;
+      sp.grams_used_since_last_weigh = 0;
+      sp.last_weighed_at = new Date().toISOString();
+      persist(true);
+      const r = await callPcIfReachable("POST", `/api/spools/${sp.id}/calibrate-tare`, {
+        new_full_gross_g: gross,
+        label_weight_g: lblW,
+        reset_used_to_zero: true,
+      }, { force: true });
+      if (r && r.ok && r.body) {
+        try {
+          const updated = JSON.parse(r.body);
+          if (updated && updated.id) Object.assign(sp, updated);
+          persist(true);
+        } catch (_) {}
+      }
+      const tareEl = document.getElementById("sm-weigh-tare");
+      const grossEl = document.getElementById("sm-weigh-gross");
+      if (tareEl) tareEl.value = String(tare);
+      if (grossEl) grossEl.value = String(gross);
+      updateLiveWeighNet();
+      renderAll();
+      showMobToast(pl ? `⚖️ Zapisano dokładną tarę tej szpuli: ${tare} g!` : `⚖️ Saved exact individual tare: ${tare} g!`, "ok");
+    }
+
+    async function previewMobArchivedCalibration() {
+      const pl = isMobPl();
+      const box = document.getElementById("mob-arch-cal-box");
+      if (!box) return;
+      const r = await callPcIfReachable("GET", "/api/spools/calibration-preview", null, { force: true });
+      if (!r || !r.ok || !r.body) {
+        box.classList.remove("hidden");
+        box.textContent = pl ? "⚠️ Wymaga połączenia z PC SpoolPilot (LAN / Tailscale)." : "⚠️ Requires PC SpoolPilot connection (LAN / Tailscale).";
+        return;
+      }
+      const d = JSON.parse(r.body);
+      box.classList.remove("hidden");
+      if (!d.qualified_count) {
+        box.innerHTML = pl
+          ? `ℹ️ Brak bezpiecznych szpul archiwalnych (wymagane ≥500 g i resztka 1–80 g; pominięto ${d.skipped_count}).`
+          : `ℹ️ No eligible archived spools (requires ≥500 g used & 1–80 g residual; skipped ${d.skipped_count}).`;
+        return;
+      }
+      const mPills = Object.entries(d.proposed_material_waste_factors || {})
+        .map(([k, v]) => `<span class="badge">${escM(k)}: ${Number(v.waste_pct).toFixed(2)}%</span>`).join(" ");
+      box.innerHTML = (pl
+        ? `<strong>🔬 Podgląd (${d.qualified_count} szpul ≥500 g, pominięto ${d.skipped_count}):</strong><br>Globalnie: <strong>${d.current_global_waste_pct}% → ${d.proposed_global_waste_pct}%</strong> ${mPills}<br><div class="muted" style="font-size:0.69rem;margin:4px 0">🛡️ Zero zmian wstecz — działa tylko na przyszłe wydruki (EMA, limit 0–6%).</div><button type="button" class="btn btn-p btn-sm" style="width:100%;margin-top:4px" onclick="applyMobArchivedCalibration()">✅ Zastosuj na przyszłe wydruki</button>`
+        : `<strong>🔬 Preview (${d.qualified_count} spools ≥500 g, skipped ${d.skipped_count}):</strong><br>Global: <strong>${d.current_global_waste_pct}% → ${d.proposed_global_waste_pct}%</strong> ${mPills}<br><div class="muted" style="font-size:0.69rem;margin:4px 0">🛡️ Zero retroactive changes — applies to FUTURE prints only (EMA, 0–6% clamp).</div><button type="button" class="btn btn-p btn-sm" style="width:100%;margin-top:4px" onclick="applyMobArchivedCalibration()">✅ Apply to Future Prints</button>`);
+    }
+
+    async function applyMobArchivedCalibration() {
+      const pl = isMobPl();
+      const r = await callPcIfReachable("POST", "/api/spools/calibration-apply", {}, { force: true });
+      if (!r || !r.ok || !r.body) {
+        showMobToast(pl ? "⚠️ Brak połączenia z PC." : "⚠️ PC unreachable.", "err");
+        return;
+      }
+      const d = JSON.parse(r.body);
+      if (d.applied) {
+        showMobToast(pl ? `✅ Zastosowano kalibrację (${d.proposed_global_waste_pct}%) na przyszłe wydruki!` : `✅ Applied calibration (${d.proposed_global_waste_pct}%) to future prints!`, "ok");
+        document.getElementById("mob-arch-cal-box")?.classList.add("hidden");
+        pullSilentBundleFromPc(true);
+      }
+    }
+
     async function submitSpoolWeighForm() {
       const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
       if (!sp) return;
@@ -14512,6 +14780,21 @@
       const overheadEl = document.getElementById("st-per-print-overhead");
       if (overheadEl) overheadEl.value = Number.isFinite(Number(st.per_print_overhead_g)) ? Number(st.per_print_overhead_g) : 1.5;
       setChk("st-auto-cal-waste", asMobBool(st.auto_calibrate_waste_factor, true));
+      setChk("st-dyn-gcode-overhead", asMobBool(st.dynamic_gcode_overhead, true));
+      setVal("st-m983-overhead", Number.isFinite(Number(st.m983_flow_cal_overhead_g)) ? Number(st.m983_flow_cal_overhead_g) : 0.95);
+      setChk("st-track-manual-purge", asMobBool(st.track_manual_load_purge, true));
+      setVal("st-manual-purge-g", Number.isFinite(Number(st.manual_load_purge_g)) ? Number(st.manual_load_purge_g) : 1.0);
+      setChk("st-use-density-corr", asMobBool(st.use_density_correction, true));
+      setChk("st-per-mat-cal", asMobBool(st.per_material_calibration, true));
+      setVal("st-ams-change-waste", Number.isFinite(Number(st.ams_change_waste_g)) ? Number(st.ams_change_waste_g) : 0.10);
+      const mwfMobEl = document.getElementById("st-per-mat-badges");
+      if (mwfMobEl) {
+        const mwfObj = (st.material_waste_factors && typeof st.material_waste_factors === "object") ? st.material_waste_factors : {};
+        const ents = Object.entries(mwfObj).filter(([, v]) => v && typeof v === "object" && v.waste_pct != null);
+        mwfMobEl.innerHTML = ents.length
+          ? ents.map(([k, v]) => `<span class="badge">${escM(k)}: ${Number(v.waste_pct).toFixed(2)}%</span>`).join("")
+          : `<span class="muted" style="font-size:0.7rem">${isMobPl() ? "Per materiał: czeka na próbki" : "Per-material: waiting for samples"}</span>`;
+      }
       refreshMobWasteCalibrationUi();
       setChk("st-gamif-on", isMobGamifEnabled());
       setVal("st-dry-pa-tpu", st.dry_days_pa_tpu ?? 3);
@@ -14736,6 +15019,13 @@
       s.waste_multiplier_pct = Math.max(0, Math.min(15, getNum("st-waste-mult-pct", 2.0)));
       s.per_print_overhead_g = Math.max(0, Math.min(25, getNum("st-per-print-overhead", 1.5)));
       s.auto_calibrate_waste_factor = getChk("st-auto-cal-waste", true);
+      s.dynamic_gcode_overhead = getChk("st-dyn-gcode-overhead", true);
+      s.m983_flow_cal_overhead_g = Math.max(0, Math.min(5, getNum("st-m983-overhead", 0.95)));
+      s.track_manual_load_purge = getChk("st-track-manual-purge", true);
+      s.manual_load_purge_g = Math.max(0, Math.min(10, getNum("st-manual-purge-g", 1.0)));
+      s.use_density_correction = getChk("st-use-density-corr", true);
+      s.per_material_calibration = getChk("st-per-mat-cal", true);
+      s.ams_change_waste_g = Math.max(0, Math.min(3, getNum("st-ams-change-waste", 0.10)));
       s.gamification_enabled = getChk("st-gamif-on", true);
       s.dry_days_pa_tpu = Math.max(1, Math.min(3650, Math.round(getNum("st-dry-pa-tpu", 3))));
       s.dry_days_petg_abs = Math.max(1, Math.min(3650, Math.round(getNum("st-dry-petg", 7))));
@@ -14846,6 +15136,13 @@
         gamification_enabled: s.gamification_enabled,
         reorder_lead_days: s.reorder_lead_days,
         per_print_overhead_g: s.per_print_overhead_g,
+        dynamic_gcode_overhead: s.dynamic_gcode_overhead,
+        m983_flow_cal_overhead_g: s.m983_flow_cal_overhead_g,
+        track_manual_load_purge: s.track_manual_load_purge,
+        manual_load_purge_g: s.manual_load_purge_g,
+        use_density_correction: s.use_density_correction,
+        per_material_calibration: s.per_material_calibration,
+        ams_change_waste_g: s.ams_change_waste_g,
         waste_multiplier_pct: s.waste_multiplier_pct,
         auto_calibrate_waste_factor: s.auto_calibrate_waste_factor,
         energy_cost_per_kwh: s.energy_cost_per_kwh,
@@ -14907,6 +15204,7 @@
         ams_humidity_alert_pct: s.ams_humidity_alert_pct,
         ui_theme: s.ui_theme,
         ui_density: s.ui_density,
+        ui_experience_mode: s.ui_experience_mode || "clean",
         temp_unit: s.temp_unit,
         pei_wash_interval_prints: s.pei_wash_interval_prints,
         auto_archive_empty_g: s.auto_archive_empty_g,
@@ -14979,10 +15277,53 @@
       const s = st || store.settings || {};
       const th = String(s.ui_theme || "dark").toLowerCase();
       const dn = String(s.ui_density || "comfortable").toLowerCase();
+      const exp = String(s.ui_experience_mode || "clean").toLowerCase() === "expert" ? "expert" : "clean";
       const tu = String(s.temp_unit || "C").toUpperCase() === "F" ? "°F" : "°C";
       document.documentElement.dataset.theme = ["dark", "oled", "light"].includes(th) ? th : "dark";
       document.documentElement.dataset.density = ["comfortable", "compact"].includes(dn) ? dn : "comfortable";
+      document.documentElement.dataset.uiMode = exp;
+      document.body.classList.toggle("ui-mode-clean", exp === "clean");
+      const expSel = document.getElementById("st-ui-exp-mode");
+      if (expSel && expSel.value !== exp) expSel.value = exp;
+      const thQuick = document.getElementById("st-ui-theme-quick");
+      if (thQuick && thQuick.value !== document.documentElement.dataset.theme) thQuick.value = document.documentElement.dataset.theme;
+      const expBtn = document.getElementById("btn-mob-ui-mode-toggle");
+      if (expBtn) {
+        const pl = typeof isMobPl === "function" && isMobPl();
+        expBtn.textContent = exp === "clean"
+          ? (pl ? "✨ Tryb: Czysty" : "✨ Mode: Clean")
+          : (pl ? "🛠️ Tryb: Ekspert" : "🛠️ Mode: Expert");
+      }
       document.querySelectorAll(".mob-temp-unit").forEach(el => { el.textContent = tu; });
+    }
+
+    async function setMobUiExperienceMode(mode) {
+      const clean = String(mode || "clean").toLowerCase() === "expert" ? "expert" : "clean";
+      if (!store.settings) store.settings = {};
+      store.settings.ui_experience_mode = clean;
+      persist(true);
+      applyMobAppearance(store.settings);
+      await callPcIfReachable("PATCH", "/api/settings", { ui_experience_mode: clean }, { force: true }).catch(() => {});
+      const pl = isMobPl();
+      showMobToast(pl
+        ? (clean === "clean" ? "✨ Włączono Tryb Czysty (Codzienny)" : "🛠️ Włączono Tryb Ekspert (Wszystkie narzędzia)")
+        : (clean === "clean" ? "✨ Clean Mode enabled" : "🛠️ Expert Mode enabled"), "ok");
+    }
+
+    function toggleMobUiExperienceMode() {
+      const cur = String(store.settings?.ui_experience_mode || "clean").toLowerCase();
+      setMobUiExperienceMode(cur === "clean" ? "expert" : "clean");
+    }
+
+    async function quickSetMobTheme(theme) {
+      const clean = ["dark", "oled", "light"].includes(String(theme || "").toLowerCase()) ? String(theme).toLowerCase() : "dark";
+      if (!store.settings) store.settings = {};
+      store.settings.ui_theme = clean;
+      const fullSel = document.getElementById("st-ui-theme");
+      if (fullSel) fullSel.value = clean;
+      persist(true);
+      applyMobAppearance(store.settings);
+      await callPcIfReachable("PATCH", "/api/settings", { ui_theme: clean }, { force: true }).catch(() => {});
     }
 
     async function clearGeminiKeyFromMobile() {
@@ -15844,6 +16185,9 @@
           document.getElementById("pr-fan").textContent = "—";
           document.getElementById("pr-eta").textContent = "—";
           document.getElementById("pr-direct-controls")?.classList.add("hidden");
+          document.getElementById("pr-main-bar-wrap")?.classList.add("mob-idle-collapsed");
+          document.getElementById("pr-meta-row")?.classList.add("mob-idle-collapsed");
+          pctEl.classList.add("mob-idle-collapsed");
         } else {
           document.getElementById("pr-job").textContent = live.job || (hasConfiguredMobileWorkshop() ? tM("ready_job") : (pl ? "Brak aktywnego wydruku" : "No active print job"));
           const baseMobStage = live.stage || (hasConfiguredMobileWorkshop() ? (pl ? "Pasek statusu NA ŻYWO (tylko do odczytu)" : "Live telemetry bar (read-only)") : (pl ? "Połącz drukarkę, aby śledzić warstwy, ETA i zużycie szpuli" : "Connect a printer to track layers, ETA & spool usage"));
@@ -15857,6 +16201,9 @@
           pctEl.style.color = "#4ade80";
           document.getElementById("pr-bar").style.width = shownPct + "%";
           document.getElementById("pr-layer").textContent = isPrinting ? (live.layer + "/" + live.totLayers) : "0/0";
+          document.getElementById("pr-main-bar-wrap")?.classList.toggle("mob-idle-collapsed", !isPrinting);
+          document.getElementById("pr-meta-row")?.classList.toggle("mob-idle-collapsed", !isPrinting);
+          pctEl.classList.toggle("mob-idle-collapsed", !isPrinting);
           document.getElementById("pr-fan").textContent = live.fan + "%";
           const dirCtrl = document.getElementById("pr-direct-controls");
           if (dirCtrl) {
@@ -20866,7 +21213,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.4.6";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.4.7";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21625,7 +21972,12 @@
       const q = String(rawQ || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
       const modal = document.getElementById("settings-modal");
       if (!modal) return;
+      modal.querySelectorAll(".settings-search-hit").forEach(el => el.classList.remove("settings-search-hit"));
       if (!q) {
+        modal.querySelectorAll("details[data-search-opened='1']").forEach(det => {
+          det.open = false;
+          delete det.dataset.searchOpened;
+        });
         modal.querySelectorAll("[data-set-pane] .card, [data-set-pane] .sec-hdr").forEach(el => el.classList.remove("hidden"));
         setMobSettingsTab(window._mobActiveSettingsTab || "fleet");
         return;
@@ -21637,10 +21989,34 @@
           const hay = (card.textContent || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
           const ok = tokens.every(tk => hay.includes(tk));
           card.classList.toggle("hidden", !ok);
-          if (ok) paneMatched = true;
+          if (ok) {
+            paneMatched = true;
+            card.querySelectorAll("details").forEach(det => {
+              const dTxt = (det.textContent || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+              if (tokens.every(tk => dTxt.includes(tk))) {
+                if (!det.open) det.dataset.searchOpened = "1";
+                det.open = true;
+              }
+            });
+            card.querySelectorAll("label").forEach(lbl => {
+              const lTxt = (lbl.textContent || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+              if (tokens.every(tk => lTxt.includes(tk))) lbl.classList.add("settings-search-hit");
+            });
+          }
         });
         pane.querySelectorAll(".sec-hdr").forEach(h => h.classList.toggle("hidden", !paneMatched));
         pane.classList.toggle("hidden", !paneMatched);
+      });
+    }
+
+    function setMobAmsSwapTool(toolKey) {
+      const target = String(toolKey || "finisher");
+      window._mobAmsSwapTool = target;
+      document.querySelectorAll("#mob-ams-swap-subtabs [data-mams-tool]").forEach(btn => {
+        btn.classList.toggle("act", btn.dataset.mamsTool === target);
+      });
+      document.querySelectorAll("#mob-ams-swap-modal [data-mams-pane]").forEach(pane => {
+        pane.classList.toggle("hidden", pane.dataset.mamsPane !== target);
       });
     }
 
@@ -21700,7 +22076,40 @@
       setT("mob-pswap-new-lbl", pl ? "Nowa szpula" : "Replacement spool");
       setT("mob-pswap-fin-lbl", pl ? "Zakończ starą szpulę (0 g → Archiwum + Kalibracja)" : "Finish depleted spool (0 g → Archive + Calibration)");
       setT("mob-pswap-btn-go", pl ? "🔄 Podmień szpulę i podziel gramy" : "🔄 Swap Spool & Split Grams");
-      setT("mob-sf-tip-txt", pl ? "Dla oryginalnych szpul Bambu RFID na AMS Lite otwórz na PC Biblioteka i Slicery → Zmiana koloru AMS, aby wstrzyknąć zmianę koloru w .gcode.3mf." : "For original Bambu RFID spools on AMS Lite, open Library & Slicers → AMS Color Swap on your PC to inject an automatic color switch directly into your .gcode.3mf.");
+      setT("mob-sf-hdr", pl ? "🥇 Spool-Finisher .gcode.3mf (Auto-Import)" : "🥇 Spool-Finisher .gcode.3mf (Auto-Import)");
+      setT("mob-sf-tip-txt", pl ? "Działa w 100% z Bambu RFID, AMS Lite i trybem Cloud-Safe! Auto-importuje najnowszy pocięty .gcode.3mf z Biblioteki 3D, Pobranych, Slicera lub FTPS drukarki i wstrzykuje czystą zmianę slotu AMS przed końcem szpuli." : "Works 100% with Bambu RFID, AMS Lite & Cloud-Safe! Auto-imports your latest sliced .gcode.3mf from PC Library, Downloads, Slicer or Printer FTPS and injects a clean AMS toolchange before runout.");
+      setT("mob-sf-src-file-lbl", pl ? "Wykryty plik .gcode.3mf (PC / FTPS)" : "Auto-detected .gcode.3mf (PC / FTPS)");
+      setT("mob-sf-btn-auto", pl ? "⚡ Auto-Import i Analizuj" : "⚡ Auto-Import & Analyze");
+      setT("mob-sf-btn-ftps", pl ? "📡 Z drukarki" : "📡 FTPS");
+      setT("mob-sf-src-slot-lbl", pl ? "Kończący się slot" : "Depleting slot");
+      setT("mob-sf-tgt-slot-lbl", pl ? "Slot docelowy" : "Target slot");
+      setT("mob-sf-src-spool-lbl", pl ? "Szpula źródłowa" : "Source spool");
+      setT("mob-sf-tgt-spool-lbl", pl ? "Szpula kontynuacji" : "Continuation spool");
+      setT("mob-sf-rem-lbl", pl ? "Pozostało (g)" : "Remaining (g)");
+      setT("mob-sf-margin-lbl", pl ? "Zapas bezp. (g)" : "Safety margin (g)");
+      setT("mob-sf-autolib-lbl", pl ? "📚 Auto-zapisz wynik w Bibliotece 3D" : "📚 Auto-save output to 3D Library");
+      setT("mob-sf-btn-analyze", pl ? "🔎 Analizuj warstwę" : "🔎 Analyze Layer");
+      setT("mob-sf-btn-build", pl ? "✨ Zbuduj .gcode.3mf" : "✨ Build .gcode.3mf");
+      setT("lbl-mob-live-more-sum", pl ? "⋯ Więcej akcji (AMS Swap, Alert stołu, Pasek blokady)" : "⋯ More actions (AMS Swap, Bed Alert, Lock Bar)");
+      setT("lbl-mob-ui-exp-mode", pl ? "✨ Tryb interfejsu" : "✨ Interface Mode");
+      setT("opt-mob-ui-clean", pl ? "✨ Czysty (Codzienny)" : "✨ Clean (Everyday)");
+      setT("opt-mob-ui-expert", pl ? "🛠️ Ekspert (Wszystko)" : "🛠️ Expert (All tools)");
+      setT("lbl-mob-theme-quick", pl ? "🎨 Motyw" : "🎨 Theme");
+      setT("sm-new-full-tare-sum", pl ? "⚖️ Ważysz NOWĄ pełną szpulę (1000 g)? Zapisz tarę" : "⚖️ Weighing a NEW full spool (1000 g)? Save exact tare");
+      setT("sm-new-full-tare-btn", pl ? "💾 Tara" : "💾 Tare");
+      setT("lbl-mob-prec-acct-sum", pl ? "🧪 Precyzyjne liczenie v2 (G-code, Gęstość, AMS)" : "🧪 Precision Filament Accounting v2 (G-code, Density, AMS)");
+      setT("lbl-mob-m983-ov", pl ? "M983 Flow Cal (g)" : "M983 Flow Cal (g)");
+      setT("lbl-mob-man-purge", pl ? "Ręczne płukanie stg=24 (g)" : "Idle Purge stg=24 (g)");
+      setT("lbl-mob-ams-sw-g", pl ? "Odpad na zmianę koloru AMS (g/zmiana)" : "AMS color-change waste (g/swap)");
+      setT("lbl-mob-dyn-ov", pl ? "⚡ Dynamiczny narzut z G-code + M983 (zero dublowania)" : "⚡ Dynamic startup overhead from G-code + M983");
+      setT("lbl-mob-trk-purge", pl ? "🔄 Odejmuj ręczne Load/Purge poza drukiem (stg_cur=24)" : "🔄 Deduct manual Load/Purge outside print (stg_cur=24)");
+      setT("lbl-mob-dens-corr", pl ? "🧪 Korekta gęstości szpuli vs slicer (PLA Matte 1,32 vs 1,24)" : "🧪 Spool-vs-slicer density correction (PLA Matte 1.32 vs 1.24)");
+      setT("lbl-mob-pmat-cal", pl ? "📊 Auto-kalibracja EMA per materiał (limit 0–6%)" : "📊 Per-material EMA self-calibration (0–6% clamp)");
+      setT("btn-mob-arch-cal-prev", pl ? "🔬 Podgląd kalibracji z archiwum (≥500 g)" : "🔬 Preview Archived Spools Calibration (≥500 g)");
+      setT("mams-tab-finisher", pl ? "🥇 .3mf" : "🥇 .3mf");
+      setT("mams-tab-refill", pl ? "⚡ Refill" : "⚡ Refill");
+      setT("mams-tab-dryer", pl ? "🔥 Suszarka" : "🔥 Dryer");
+      setT("mams-tab-pause", pl ? "🔄 Pauza" : "🔄 Pause");
       setT("sm-auto-vrfid-lbl", pl ? "📡 Wirtualny RFID: zapisz kolor, temp. i K-factor do AMS przez MQTT" : "📡 Virtual RFID: also push color, temps & K-factor to AMS via MQTT");
       setT("mob-amslite-btn-unlock", pl ? "🔓 Odblokuj AMS Lite (0 g)" : "🔓 AMS Lite 0 g Unlock");
       setT("mob-amslite-btn-rst", pl ? "↩️ Przywróć RFID" : "↩️ Restore RFID");
@@ -21814,10 +22223,28 @@
           const rem = Math.round(Number(s.remaining_g ?? Math.max(0, Number(s.label_weight || 1000) - Number(s.weight_used || 0))));
           return `<option value="${Number(s.id)}">#${Number(s.id)} ${escM(formatMobSpoolFilamentLabel(s))} (${rem} g)</option>`;
         }).join("");
-      ["mob-pswap-old", "mob-pswap-new", "mob-df-spool"].forEach(id => {
+      const optsWithRem = `<option value="">${pl ? "— Wybierz szpulę —" : "— Select spool —"}</option>` +
+        (store.spools || []).map(s => {
+          const rem = Math.round(Number(s.remaining_g ?? Math.max(0, Number(s.label_weight || 1000) - Number(s.weight_used || 0))));
+          return `<option value="${Number(s.id)}" data-rem="${rem}">#${Number(s.id)} ${escM(formatMobSpoolFilamentLabel(s))} (${rem} g)</option>`;
+        }).join("");
+      ["mob-pswap-old", "mob-pswap-new", "mob-df-spool", "mob-sf-src-spool", "mob-sf-tgt-spool"].forEach(id => {
         const el = document.getElementById(id);
-        if (el) el.innerHTML = opts;
+        if (!el) return;
+        const prev = el.value;
+        el.innerHTML = optsWithRem;
+        if (prev && Array.from(el.options).some(o => o.value === prev)) el.value = prev;
       });
+      const mobSfSrcSpool = document.getElementById("mob-sf-src-spool");
+      if (mobSfSrcSpool && !mobSfSrcSpool.dataset.wiredSf) {
+        mobSfSrcSpool.dataset.wiredSf = "1";
+        mobSfSrcSpool.addEventListener("change", () => {
+          const opt = mobSfSrcSpool.options[mobSfSrcSpool.selectedIndex];
+          const rem = opt?.dataset?.rem;
+          const remInp = document.getElementById("mob-sf-rem-g");
+          if (rem !== undefined && rem !== "" && remInp) remInp.value = rem;
+        });
+      }
       // Dynamically populate all AMS slot selectors from store.slots (supports multi-AMS B1..D4 & AMS HT!)
       const allSlotsM = Array.isArray(store.slots) ? store.slots : [];
       const amsSlotsM = allSlotsM.filter(sl => !sl.is_external);
@@ -21825,13 +22252,16 @@
         const buildOptM = sl => `<option value="${Number(sl.ams_id)}:${Number(sl.slot_id)}">${escM(formatSlotDisplayTitle(sl))}</option>`;
         const amsOptsM = amsSlotsM.map(buildOptM).join("");
         const allOptsM = allSlotsM.map(buildOptM).join("");
-        ["mob-refill-src", "mob-refill-bak", "mob-df-slot"].forEach(id => {
+        ["mob-refill-src", "mob-refill-bak", "mob-df-slot", "mob-sf-src-slot", "mob-sf-tgt-slot"].forEach(id => {
           const el = document.getElementById(id);
           if (!el) return;
           const prev = el.value;
           el.innerHTML = amsOptsM;
           if (prev && Array.from(el.options).some(o => o.value === prev)) el.value = prev;
         });
+        const mSfS = document.getElementById("mob-sf-src-slot");
+        const mSfT = document.getElementById("mob-sf-tgt-slot");
+        if (mSfS && mSfT && mSfS.value === mSfT.value && mSfT.options.length > 1) mSfT.selectedIndex = 1;
         const psEl = document.getElementById("mob-pswap-slot");
         if (psEl) {
           const prev = psEl.value;
@@ -21845,7 +22275,9 @@
         pctEl.value = String(Math.round(livePctVal));
       }
       document.getElementById("mob-ams-swap-modal")?.classList.remove("hidden");
+      setMobAmsSwapTool(window._mobAmsSwapTool || "finisher");
       refreshMobDryerFeedList();
+      refreshMobSpoolFinisherCandidates(false);
       try {
         const r = await callPcIfReachable("GET", "/api/ams/auto-refill-status", null, { force: true });
         const box = document.getElementById("mob-refill-active-box");
@@ -21867,6 +22299,178 @@
 
     function closeMobAmsSwapModal() {
       document.getElementById("mob-ams-swap-modal")?.classList.add("hidden");
+    }
+
+    async function refreshMobSpoolFinisherCandidates(showToast = false) {
+      const pl = isMobPl();
+      const sel = document.getElementById("mob-sf-auto-source");
+      const st = document.getElementById("mob-sf-status");
+      if (!sel) return [];
+      try {
+        const r = await callPcIfReachable("GET", "/api/ams/spool-finisher/candidates", null, { force: true });
+        if (!r || !r.ok || !r.body) {
+          sel.innerHTML = `<option value="">${pl ? "— Wymaga połączenia z PC SpoolPilot (LAN / Tailscale) —" : "— Requires PC SpoolPilot connection (LAN / Tailscale) —"}</option>`;
+          if (st) { st.className = "badge warn"; st.textContent = pl ? "PC offline" : "PC offline"; }
+          return [];
+        }
+        const d = JSON.parse(r.body);
+        const cands = Array.isArray(d?.candidates) ? d.candidates : [];
+        const prev = sel.value;
+        if (!cands.length) {
+          sel.innerHTML = `<option value="">${pl ? "— Brak wykrytych .gcode.3mf (użyj 📡 Z drukarki) —" : "— No sliced .gcode.3mf detected (tap 📡 FTPS) —"}</option>`;
+          if (st) { st.className = "badge warn"; st.textContent = pl ? "0 plików" : "0 files"; }
+          if (showToast) showMobToast(pl ? "ℹ️ Brak wykrytych .gcode.3mf na PC." : "ℹ️ No sliced .gcode.3mf found on PC.", "warn");
+          return [];
+        }
+        sel.innerHTML = cands.map((c, idx) => {
+          const srcLbl = pl ? (c.source_label_pl || c.source) : (c.source_label_en || c.source);
+          const gTxt = Number(c.total_grams || 0) > 0 ? ` • ${Number(c.total_grams).toFixed(1)} g` : "";
+          const tag = c.is_active_job ? (pl ? " [AKTYWNY]" : " [ACTIVE]") : (idx === 0 ? (pl ? " [NOWY]" : " [NEW]") : "");
+          return `<option value="${escM(c.token)}">${escM(srcLbl)} — ${escM(c.filename)}${escM(gTxt)}${escM(tag)}</option>`;
+        }).join("");
+        if (prev && cands.some(c => c.token === prev)) sel.value = prev;
+        else sel.value = cands[0].token;
+        if (st) { st.className = "badge ok"; st.textContent = pl ? `✅ ${cands.length} gotowe` : `✅ ${cands.length} ready`; }
+        if (showToast) showMobToast(pl ? `✅ Wykryto ${cands.length} pociętych .gcode.3mf!` : `✅ Found ${cands.length} sliced .gcode.3mf!`, "ok");
+        return cands;
+      } catch (_) {
+        if (st) { st.className = "badge warn"; st.textContent = "⚠️"; }
+        return [];
+      }
+    }
+
+    async function fetchMobSpoolFinisherFromPrinter() {
+      const pl = isMobPl();
+      const btn = document.getElementById("mob-sf-btn-ftps");
+      const prev = btn?.textContent || "";
+      if (btn) { btn.disabled = true; btn.textContent = "⏳…"; }
+      try {
+        const r = await callPcIfReachable("POST", "/api/ams/spool-finisher/import-from-printer", {}, { force: true });
+        if (!r || !r.ok || !r.body) {
+          let errMsg = pl ? "⚠️ Nie udało się pobrać .gcode.3mf z drukarki (FTPS)." : "⚠️ Failed to pull .gcode.3mf from printer (FTPS).";
+          try { const j = JSON.parse(r?.body || "{}"); if (j.detail) errMsg = "⚠️ " + j.detail; } catch (_) {}
+          showMobToast(errMsg, "err");
+          return;
+        }
+        const d = JSON.parse(r.body);
+        if (d?.candidate?.token) {
+          await refreshMobSpoolFinisherCandidates(false);
+          const sel = document.getElementById("mob-sf-auto-source");
+          if (sel) sel.value = d.candidate.token;
+          showMobToast(pl ? `📡 Pobrano z drukarki: ${d.candidate.filename}` : `📡 Pulled from printer: ${d.candidate.filename}`, "ok");
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = prev; }
+      }
+    }
+
+    async function autoImportMobSpoolFinisher() {
+      const pl = isMobPl();
+      const cands = await refreshMobSpoolFinisherCandidates(false);
+      if (!cands.length) {
+        showMobToast(pl ? "⚠️ Brak .gcode.3mf na PC — spróbuj 📡 Z drukarki." : "⚠️ No .gcode.3mf on PC — try 📡 FTPS.", "err");
+        return;
+      }
+      const sel = document.getElementById("mob-sf-auto-source");
+      if (sel && !sel.value) sel.value = cands[0].token;
+      const remEl = document.getElementById("mob-sf-rem-g");
+      const spEl = document.getElementById("mob-sf-src-spool");
+      if (remEl && !remEl.value && (!spEl || !spEl.value)) {
+        const [sa, ss] = String(document.getElementById("mob-sf-src-slot")?.value || "0:0").split(":").map(Number);
+        const slObj = (store.slots || []).find(x => Number(x.ams_id) === sa && Number(x.slot_id) === ss && x.spool_id);
+        const spObj = slObj ? (store.spools || []).find(s => Number(s.id) === Number(slObj.spool_id)) : (store.spools || [])[0];
+        if (spObj) {
+          if (spEl && Array.from(spEl.options).some(o => String(o.value) === String(spObj.id))) spEl.value = String(spObj.id);
+          const remVal = Math.max(1, Math.round(Number(spObj.remaining_g ?? (Number(spObj.label_weight || 1000) - Number(spObj.weight_used || 0)))));
+          remEl.value = String(remVal);
+        }
+      }
+      await analyzeMobSpoolFinisher();
+    }
+
+    async function analyzeMobSpoolFinisher() {
+      const pl = isMobPl();
+      const tok = document.getElementById("mob-sf-auto-source")?.value || "";
+      const box = document.getElementById("mob-sf-result");
+      const srcSpool = document.getElementById("mob-sf-src-spool")?.value || "";
+      const remG = document.getElementById("mob-sf-rem-g")?.value || "";
+      if (!remG && !srcSpool) {
+        showMobToast(pl ? "⚠️ Wybierz szpulę źródłową lub wpisz pozostałe gramy." : "⚠️ Pick a source spool or enter remaining grams.", "err");
+        return;
+      }
+      const r = await callPcIfReachable("POST", "/api/ams/spool-finisher/analyze-auto", {
+        source_token: tok || null,
+        auto_latest: !tok,
+        source_spool_id: srcSpool ? Number(srcSpool) : null,
+        remaining_g: remG !== "" ? Number(remG) : null,
+        source_slot_idx: document.getElementById("mob-sf-src-slot")?.value || "0:0",
+        safety_margin_g: Number(document.getElementById("mob-sf-margin-g")?.value || 6),
+      }, { force: true });
+      if (!r || !r.ok || !r.body) {
+        let msg = pl ? "⚠️ Błąd analizy Spool-Finisher (sprawdź połączenie z PC)." : "⚠️ Spool-Finisher analysis failed (check PC connection).";
+        try { const j = JSON.parse(r?.body || "{}"); if (j.detail) msg = "⚠️ " + j.detail; } catch (_) {}
+        showMobToast(msg, "err");
+        return;
+      }
+      const d = JSON.parse(r.body);
+      if (!d.ok) {
+        showMobToast("⚠️ " + (d.error || "Analysis failed"), "err");
+        return;
+      }
+      if (box) {
+        box.classList.remove("hidden");
+        const fnLine = d.filename ? `<div class="muted" style="font-size:0.69rem;margin-bottom:3px">📄 ${escM(d.filename)}</div>` : "";
+        if (!d.switch_needed) {
+          box.innerHTML = fnLine + (pl
+            ? `✅ <strong>Wystarczy filamentu!</strong> Wymaga <strong>${d.total_source_g} g</strong>, masz <strong>${d.remaining_g} g</strong> (zostanie ~${d.source_leftover_g} g).`
+            : `✅ <strong>Enough filament!</strong> Needs <strong>${d.total_source_g} g</strong>, you have <strong>${d.remaining_g} g</strong> (~${d.source_leftover_g} g left).`);
+        } else {
+          box.innerHTML = fnLine + (pl
+            ? `🔀 <strong>Przełączenie na warstwie ${d.switch_layer}/${d.total_layers} (${d.switch_pct}%)</strong><br>Stara szpula: <strong>${d.source_used_before_switch_g} g</strong> (zapas ${d.source_leftover_g} g) → Nowa: <strong>${d.target_used_after_switch_g} g</strong>.`
+            : `🔀 <strong>Cutover at layer ${d.switch_layer}/${d.total_layers} (${d.switch_pct}%)</strong><br>Source: <strong>${d.source_used_before_switch_g} g</strong> (margin ${d.source_leftover_g} g) → Target: <strong>${d.target_used_after_switch_g} g</strong>.`);
+        }
+      }
+    }
+
+    async function buildMobSpoolFinisher() {
+      const pl = isMobPl();
+      const tok = document.getElementById("mob-sf-auto-source")?.value || "";
+      const box = document.getElementById("mob-sf-result");
+      const srcSpool = document.getElementById("mob-sf-src-spool")?.value || "";
+      const tgtSpool = document.getElementById("mob-sf-tgt-spool")?.value || "";
+      const remG = document.getElementById("mob-sf-rem-g")?.value || "";
+      if (!remG && !srcSpool) {
+        showMobToast(pl ? "⚠️ Wybierz szpulę źródłową lub wpisz pozostałe gramy." : "⚠️ Pick a source spool or enter remaining grams.", "err");
+        return;
+      }
+      const r = await callPcIfReachable("POST", "/api/ams/spool-finisher/build-auto", {
+        source_token: tok || null,
+        auto_latest: !tok,
+        source_spool_id: srcSpool ? Number(srcSpool) : null,
+        target_spool_id: tgtSpool ? Number(tgtSpool) : null,
+        remaining_g: remG !== "" ? Number(remG) : null,
+        source_slot_idx: document.getElementById("mob-sf-src-slot")?.value || "0:0",
+        target_slot_idx: document.getElementById("mob-sf-tgt-slot")?.value || "0:1",
+        safety_margin_g: Number(document.getElementById("mob-sf-margin-g")?.value || 6),
+        auto_import_library: document.getElementById("mob-sf-auto-lib") ? Boolean(document.getElementById("mob-sf-auto-lib").checked) : true,
+      }, { force: true });
+      if (!r || !r.ok || !r.body) {
+        let msg = pl ? "⚠️ Błąd budowania Spool-Finisher .gcode.3mf." : "⚠️ Spool-Finisher build failed.";
+        try { const j = JSON.parse(r?.body || "{}"); if (j.detail) msg = "⚠️ " + j.detail; } catch (_) {}
+        showMobToast(msg, "err");
+        return;
+      }
+      const d = JSON.parse(r.body);
+      const basePc = sanitizeConfiguredBaseUrl(lastActiveConnMode === "tailscale" ? (store.remote_base_url || store.lan_base_url || "") : (store.lan_base_url || store.remote_base_url || ""));
+      const dlHref = basePc ? (basePc + d.download_url) : d.download_url;
+      if (box) {
+        box.classList.remove("hidden");
+        const libNote = d.library_imported ? (pl ? " • 📚 Zapisano w Bibliotece 3D" : " • 📚 Saved to 3D Library") : "";
+        box.innerHTML = (pl
+          ? `🎉 <strong>Gotowe: ${escM(d.output_filename)}</strong>${escM(libNote)}<br>Zmiana <strong>${escM(d.source_slot_label)} → ${escM(d.target_slot_label)}</strong> (warstwa ${d.switch_layer}/${d.total_layers}, ${d.source_used_before_switch_g} g + ${d.target_used_after_switch_g} g).<br><a href="${escM(dlHref)}" target="_blank" rel="noopener" class="btn btn-p btn-sm" style="margin-top:6px;display:inline-flex;text-decoration:none">⬇️ Pobierz .gcode.3mf</a>`
+          : `🎉 <strong>Ready: ${escM(d.output_filename)}</strong>${escM(libNote)}<br>Switch <strong>${escM(d.source_slot_label)} → ${escM(d.target_slot_label)}</strong> (layer ${d.switch_layer}/${d.total_layers}, ${d.source_used_before_switch_g} g + ${d.target_used_after_switch_g} g).<br><a href="${escM(dlHref)}" target="_blank" rel="noopener" class="btn btn-p btn-sm" style="margin-top:6px;display:inline-flex;text-decoration:none">⬇️ Download .gcode.3mf</a>`);
+      }
+      showMobToast(pl ? "✅ Zbudowano Spool-Finisher .gcode.3mf!" : "✅ Built Spool-Finisher .gcode.3mf!", "ok");
     }
 
     async function activateMobSmartAutoRefill() {
