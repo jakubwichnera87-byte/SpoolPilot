@@ -1,4 +1,4 @@
-# SpoolPilot v8.4.2 — Complete Documentation (English)
+# SpoolPilot v8.4.3 — Complete Documentation (English)
 
 > **Offline Printable PDF Manuals:**
 > - English PDF: [`docs/SpoolPilot_Manual_PC_Windows_EN.pdf`](SpoolPilot_Manual_PC_Windows_EN.pdf) (also served inside SpoolPilot at `/docs/manual_en.pdf`)
@@ -40,13 +40,16 @@ SpoolPilot is a **100% local, privacy-first** 3D Printer & Filament Command Cent
 - **AI Spaghetti Guard:** Local CV Sobel anomaly detection + optional Gemini Vision confirmation, auto-pause, and instant alerts.
 - **Smart Plugs (Shelly, Tasmota, TP-Link Kasa/Tapo, Tuya):** Live Wattage/kWh metering + **Safe Night Auto-Off** (waits until nozzle & bed cool safely with `math.isfinite()` protection against corrupt/NaN telemetry).
 
-## 8. G-code Studio v8.4.2 Power Suite (98 Presets • 128 Nozzle Profiles • 27 Filaments)
+## 8. G-code Studio v8.4.3 Power Suite (98 Presets • 124 Nozzle Profiles • 27 Filaments)
 - **Keep Cooling Fan On Until Bed Cools (G-code Wizard) vs Live MQTT Bed Cooling:**
   - *G-code Wizard (`wait_bed_cool`):* Injects Cloud-Safe timed fan cooling (`M140 S0`, `M104 S0`, `M106 P1 S255`, `G4 S...`, `M106 P1 S0` — **zero `M190 R`!**) directly into `machine_end_gcode`. Runs **100% autonomously on the printer even when PC & phone are OFF**.
   - *Live LAN MQTT (`Cool Bed Now` / `cool_park_center`):* Closed-loop thermistor monitoring via LAN MQTT until `bed_temp <= bed_cooled_temp_c`, auto-stopping fans, parking, disabling motors (`M18`), and sending an alert.
-- **Tree Support Anti-Knock Solution:**
-  - **4 Dedicated Process Profiles** (`0.12mm [6/6]`, `0.16mm [6/6]`, `0.20mm [9/9]` for 0.4 mm nozzle + `0.08mm [7/7]` for 0.2 mm nozzle) with `Tree Strong`, **2 wall loops**, 2.8–3.0 mm branch diameter, 8 mm tree brim, non-crossing **Gyroid**, `reduce_crossing_wall=1`, 75–85 mm/s support speed, and clean `0.20–0.22 mm` top Z-distance.
-  - **1-Click `.3mf` Preset** (`🌲 Tree Support Anti-Knock`) + **Guide #53** + **Print Doctor #13** (PC & Android, EN + PL).
+- **Full-Speed Tree Support Anti-Knock (Built Into Every Profile, 0% Slowdown!):**
+  - **All 124 Nozzle Process Profiles (119/119 non-vase across 0.2 / 0.4 / 0.6 / 0.8 mm)** ship with built-in `Tree Strong`, **2 wall loops**, nozzle-matched branch diameter (2 / 2.8–3 / 3.5 / 4 mm), 6° flare, 6–8 mm tree brim, non-crossing infill (`gyroid`/`crosshatch`), `reduce_crossing_wall=1`, 2 interface layers & clean top Z-distance — with **zero print/travel speed slowdown**!
+  - **All 27 Filament Profiles** include built-in full-speed **Spiral Lift Z-Hop** (`0.5–0.6 mm`, `0.4 mm Slope Lift` on soft TPU).
+  - **1-Click `.3mf` Preset** (`🌲 Tree Support Anti-Knock — Full Speed`) + **Guide #53** + **Print Doctor #13** (PC & Android, EN + PL).
+- **Live MQTT Control Mode Badge & Zero-Conflict Bed Cooling:**
+  - Clickable mode badge on both PC & Android Live headers (`🛡️ Cloud-Safe`, `🔓 Full LAN Developer Mode`, `✅ Auto LAN`) + automatic cooperation between G-code Studio timed cooling and Settings `Keep cooling fan ON until bed cools`.
 - **Power Tools (PC + Android Parity):**
   - **Calibration Tower Suite** (PA K / Flow / Speed / Fan + Temp on `.3mf`, `.gcode.3mf`, `.gcode`) with Z-ruler table.
   - **Deep Layer X-Ray & 10-Rule Hardware Safety Inspector** with 4 inline SVG sparklines.

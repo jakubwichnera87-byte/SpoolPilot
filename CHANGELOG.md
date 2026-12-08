@@ -4,6 +4,21 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.4.3] - 2026-12-08
+
+### Added & Improved
+- **Full-Speed Tree Support Anti-Knock Built Into EVERY Single SpoolPilot Profile (0% Speed Slowdown!):**
+  - Instead of cluttering the list with separate slower profiles, removed the 4 standalone `*_tree_antiknock` profiles (`128 → 124`) and baked full-speed anti-tree-breakage engineering directly into **ALL 119 non-vase nozzle process profiles (0.2 / 0.4 / 0.6 / 0.8 mm)** without slowing down ANY print, support, or travel speed or acceleration: `support_type="tree(auto)"`, `support_style="tree_strong"`, `tree_support_wall_count="2"`, nozzle-matched branch diameter (`2 / 2.8–3 / 3.5 / 4 mm`), `6°` flare angle, `6–8 mm` tree brim, `reduce_crossing_wall="1"`, non-crossing infill (`gyroid`/`crosshatch`/`lightning`), 2 interface layers & clean top Z-distance.
+  - Upgraded **ALL 27 filament profiles** with built-in full-speed **Spiral Lift Z-Hop** (`0.5 mm` PLA, `0.6 mm` PETG/composites, `0.4 mm Slope Lift` soft TPU).
+  - Updated the 1-click `.3mf` preset `🌲 Tree Support Anti-Knock — Full Speed` (for MakerWorld `.3mf` files) to preserve 100% full print/travel speeds, and added `🌲 Anti-Knock` badges on upgraded profile cards on PC & Android.
+- **Visible Live MQTT Control Mode Badge (PC & Android):**
+  - Added clickable live MQTT mode pills right on the PC Dashboard header (`#live-mqtt-mode-pill`) and Android Live header (`#pr-mqtt-mode-badge`) + live badge in Android Settings (`#cfg-mqtt-cloud-safe-badge`) showing immediately whether the printer is in `🛡️ Cloud-Safe (LED + Read)`, `🔓 Full LAN (Developer Mode)`, or `✅ Auto LAN (Full MQTT)`.
+  - Localized the Android Advanced cooling & MQTT Settings labels in Polish and English.
+- **Zero-Conflict Bed Cooling Cooperation (G-code Studio vs Settings `Keep cooling fan ON until bed cools`):**
+  - `backend/gcode_analysis.py` now detects G-code Studio timed post-print cooling (`has_gcode_timed_cool`); when both are enabled on an open bedslinger (A1 / A1 mini), `backend/printer_hub.py` gracefully yields to silent passive cooldown watch once G-code cooling finishes (never screaming P1 over the purge wiper), while enclosed CoreXY gently uses Aux P2 + Chamber P3 only.
+- **Android G-code Studio Smart Catalog Merge:**
+  - `android/assets/www/gcode_studio_mobile.js` now preserves newer APK offline profile/preset upgrades when connected to an older PC backend, and replaces hardcoded `30` / `24` counts with dynamic counts.
+
 ## [8.4.2] - 2026-12-08
 
 ### Added

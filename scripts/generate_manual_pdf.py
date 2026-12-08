@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_PDF = ROOT / "docs" / "SpoolPilot_Instrukcja_PC_Windows.pdf"
-VERSION = "8.4.2"
+VERSION = "8.4.3"
 
 
 def build_manual_html() -> str:
@@ -1073,10 +1073,10 @@ def build_manual_html() -> str:
 
 <!-- ==================== ROZDZIAŁ 17 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Rozdział 17 • G-code Studio v8.4.2 Power Suite &amp; Chłodzenie</div>
-  <h2>G-code Studio v8.4.2: Wieże, X-Ray, Zdarzenia, RTTTL, Makra i Chłodzenie Stołu</h2>
+  <div class="ch-kicker">Rozdział 17 • G-code Studio v8.4.3 Power Suite &amp; Chłodzenie</div>
+  <h2>G-code Studio v8.4.3: Wieże, X-Ray, Zdarzenia, RTTTL, Makra i Chłodzenie Stołu</h2>
 
-  <h3>17.1 Jak dokładnie działa „Keep Cooling Fan On Until Bed Cools” w Edytorze/Kreatorze G-code?</h3>
+  <h3>17.1 Jak działa „Keep Cooling Fan ON Until Bed Cools” (Ustawienia LAN MQTT) vs Chłodzenie w G-code Studio — i dlaczego się nie gryzą?</h3>
   <p>
     W SpoolPilot istnieją <strong>dwa uzupełniające się, w 100% bezpieczne tryby aktywnego chłodzenia stołu po wydruku</strong> — żaden z nich nigdy nie używa niebezpiecznej komendy <code>M190 R</code> (która w firmware Bambu Lab wywołuje błąd HMS zatrzymujący drukarkę):
   </p>
@@ -1091,7 +1091,7 @@ def build_manual_html() -> str:
     </div>
   </div>
 
-  <h3>17.2 Kompletny Pakiet Narzędzi G-code Studio v8.4.2 (98 Presetów • 128 Profili Dyszy • 27 Filamentów)</h3>
+  <h3>17.2 Kompletny Pakiet Narzędzi G-code Studio v8.4.3 (98 Presetów • 128 Profili Dyszy • 27 Filamentów)</h3>
   <ul>
     <li><strong>Pakiet Wież Kalibracyjnych (PA K / Flow / Prędkość / Wentylator + Temp):</strong> generuje gotowe wieże kalibracyjne z tabelą linijki Z (mm → wartość komendy) bezpośrednio dla projektów <code>.3mf</code>, pociętych <code>.gcode.3mf</code> oraz surowych <code>.gcode</code> (<code>M900 K</code>, <code>M221 S</code>, <code>M220 S</code>, <code>M106 P1</code>, <code>M104 S</code>).</li>
     <li><strong>Inspektor Warstw X-Ray &amp; Audyt 10 Reguł Bezpieczeństwa:</strong> analizuje pocięty plik warstwa po warstwie, rysuje 4 wykresy SVG (temperatura dyszy, stołu, wentylator %, prędkość %), wypisuje listę pauz/zmian narzędzi i weryfikuje 10 reguł sprzętowych (brak <code>M190 R</code>, parzystość bloków <code>M622</code>/<code>M623</code> i <code>M620</code>/<code>M621</code>, włączenie siatki stołu, brak nierozwiniętych zmiennych slicera, granice pola roboczego, zimna ekstruzja, ekstremalna retrakcja, limity temperatur i prędkości).</li>
@@ -1119,11 +1119,12 @@ def build_manual_html() -> str:
 
   <h3>18.2 Profile „🌲 Tree Support Anti-Knock” i Poradnik Naprawy Łamania Podpór Drzewiastych</h3>
   <p>
-    Łamanie i przewracanie podpór drzewiastych (szczególnie na drukarkach z ruchomym stołem Y, jak Bambu Lab A1 / A1 mini) w 95% przypadków wynika z kombinacji: kolizyjnego wypełnienia (<em>Grid/Cubic</em>), 1 cienkiej ścianki podpory, braku szerokiego kołnierza Brim oraz zbyt szybkich ruchów jałowych bez Z-Hop. SpoolPilot v8.4.2 rozwiązuje ten problem na trzech poziomach:
+    Łamanie i przewracanie podpór drzewiastych (szczególnie na drukarkach z ruchomym stołem Y, jak Bambu Lab A1 / A1 mini) w 95% przypadków wynika z kombinacji: kolizyjnego wypełnienia (<em>Grid/Cubic</em>), 1 cienkiej ścianki podpory, braku szerokiego kołnierza Brim oraz zbyt szybkich ruchów jałowych bez Z-Hop. SpoolPilot v8.4.3 rozwiązuje ten problem na trzech poziomach:
   </p>
   <ul>
-    <li><strong>4 Dedykowane Profile Procesowe (128 profili dyszy):</strong> <code>0.12mm [6/6]</code>, <code>0.16mm [6/6]</code>, <code>0.20mm [9/9]</code> (dysza 0.4 mm) oraz <code>0.08mm [7/7]</code> (dysza 0.2 mm) — <strong>Tree Support Anti-Knock</strong>: styl <code>Tree Strong</code>, <strong>2 ścianki gałęzi</strong> (<code>tree_support_wall_count=2</code>), średnica gałęzi 2.8–3.0 mm (2.0 mm dla 0.2), kąt 6°, szeroki <strong>Tree Brim 8 mm</strong>, bezkolizyjny <strong>Gyroid</strong>, omijanie ścian (<code>reduce_crossing_wall=1</code>), spokojne podpory 75–85 mm/s, łagodny travel 320–350 mm/s i czyste odrywanie <code>Top Z-dist 0.20–0.22 mm</code>. Ponadto istniejące profile miniatur <code>Tree Slim</code> zostały wzmocnione do 2 ścianek i 6 mm Brima!</li>
-    <li><strong>Preset 1-Klik <code>🌲 Podpory Drzewiaste Anty-Łamanie</code>:</strong> dostępny w zakładce <em>G-code Studio → Presety</em> — jednym kliknięciem nakłada cały pakiet Anti-Knock + <code>Spiral Lift Z-Hop 0.6 mm</code> bezpośrednio na dowolny pobrany plik <code>.3mf</code> (np. z MakerWorld).</li>
+    <li><strong>Pełnopredkościowa ochrona „🌲 Anti-Knock” wbudowana we WSZYSTKIE 124 profile dysz (0% zwalniania!) + 27 profili filamentów:</strong> Zamiast tworzyć osobne wolne profile, absolutnie każdy z 119 niewazowych profili procesowych (dysze 0.2 / 0.4 / 0.6 / 0.8 mm) ma teraz fabrycznie wbudowany pakiet <strong>Tree Strong</strong>, <strong>2 ścianki gałęzi</strong> (<code>tree_support_wall_count=2</code>), średnicę gałęzi dopasowaną do dyszy (2 / 2.8–3 / 3.5 / 4 mm), kąt rozszerzania 6°, szeroki <strong>Tree Brim 6–8 mm</strong>, bezkolizyjne wypełnienie (<strong>Gyroid / Cross Hatch</strong>), omijanie ścian (<code>reduce_crossing_wall=1</code>) oraz czyste odrywanie (2 warstwy interfejsu + <code>Top Z-dist</code>) — przy zachowaniu <strong>100% pełnej prędkości i przyspieszeń</strong>! Dodatkowo wszystkie 27 profili filamentów mają wbudowany <code>Spiral Lift Z-Hop 0.5–0.6 mm</code> (lub <code>Slope Lift 0.4 mm</code> dla miękkiego TPU).</li>
+    <li><strong>Preset 1-Klik <code>🌲 Podpory Drzewiaste Anty-Łamanie (Pełna Prędkość)</code>:</strong> dostępny w zakładce <em>G-code Studio → Presety</em> — jednym kliknięciem nakłada pełnopredkościowy pakiet Anti-Knock + <code>Spiral Lift Z-Hop 0.6 mm</code> na dowolny pobrany plik <code>.3mf</code> (np. z MakerWorld), bez spowalniania druku.</li>
+    <li><strong>Widoczny na żywo Tryb Połączenia MQTT (PC &amp; Android):</strong> na głównym pasku Live obu aplikacji widnieje klikalna odznaka aktualnego trybu (<code>🛡️ Cloud-Safe (LED + Odczyt)</code> / <code>🔓 Pełny LAN (Developer Mode)</code> / <code>✅ Auto LAN</code>). Ponadto gdy włączysz jednocześnie chłodzenie czasowe w G-code Studio i opcję <code>Keep cooling fan ON until bed cools</code> w Ustawieniach, SpoolPilot automatycznie wykrywa zakończone chłodzenie z G-code i nie uruchamia zbędnie wentylatora P1 nad czyścikiem.</li>
     <li><strong>Poradnik #53 + Print Doctor #13 (PC &amp; Android, PL + EN):</strong> w zakładce <em>Strefa 3D → Poradniki (53 kategorie)</em> oraz w interaktywnym <em>Print Doctorze</em> znajdziesz kompletną 9-punktową listę kontrolną dla PLA, PETG, ABS/ASA, TPU i CF/GF (mycie PEI płynem, orientacja wzdłuż osi Y, wyłączenie AUX, suszenie szpuli).</li>
   </ul>
 </section>
@@ -1144,7 +1145,7 @@ def build_manual_html() -> str:
     </tbody>
   </table>
 
-  <h3>19.2 Komplet Ustawień Warsztatowych v8.4.2 (Windows PC + Android)</h3>
+  <h3>19.2 Komplet Ustawień Warsztatowych v8.4.3 (Windows PC + Android)</h3>
   <ul>
     <li><strong>Motywy i Gęstość Interfejsu:</strong> <em>Ciemny Grafit (Dark Slate)</em>, <em>OLED Czysta Czerń (Pure Black)</em> oraz wysokokontrastowy <em>Jasny Warsztat (Workshop Light)</em> + tryb gęstości <em>Komfortowy / Kompaktowy</em> i przełącznik jednostek <strong>°C / °F</strong> działający na żywo na temperaturach dyszy, stołu, komory, AMS i chłodzenia PEI.</li>
     <li><strong>Inteligentne Alerty i Automatyka:</strong> alert wysokiej wilgotności AMS (<code>notify_ams_humidity</code> + próg <code>ams_humidity_alert_pct</code> z 6h cooldownem i 5% histerezy, z pominięciem otwartego AMS Lite), przypomnienie o myciu płyty PEI co N wydruków (<code>pei_wash_interval_prints</code>), przypomnienia konserwacyjne z wyprzedzeniem godzinowym (<code>maintenance_warn_before_hours</code> + dzienne powiadomienie), auto-archiwizacja pustych szpul (<code>auto_archive_empty_g</code>), zapisane domyślne stawki Kalkulatora Wycen i nowej szpuli (tara/średnica).</li>

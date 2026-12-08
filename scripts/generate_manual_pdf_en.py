@@ -164,7 +164,7 @@ def build_manual_html_en() -> str:
     </div>
     <div class="cover-stats">
       <div class="cover-stat"><strong>4 Vendors</strong><span>Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint</span></div>
-      <div class="cover-stat"><strong>128 Profiles</strong><span>Nozzle 0.2/0.4/0.6/0.8 mm + Tree Support Anti-Knock</span></div>
+      <div class="cover-stat"><strong>124 Profiles</strong><span>Nozzle 0.2/0.4/0.6/0.8 mm • Full-Speed Anti-Knock</span></div>
       <div class="cover-stat"><strong>98 Presets</strong><span>G-code Studio, X-Ray, Towers, Events, RTTTL &amp; Macros</span></div>
       <div class="cover-stat"><strong>53 Guides</strong><span>Interactive Slicer Guides + 13-Defect Print Doctor</span></div>
     </div>
@@ -174,7 +174,7 @@ def build_manual_html_en() -> str:
         <li><strong>Chapters 1–5:</strong> Installation, Multi-Vendor Fleet Setup, Live Telemetry, Live Color-Change Timeline, AMS / Virtual RFID / Dryer Feed Bypass &amp; Smart 0 g Auto-Refill.</li>
         <li><strong>Chapters 6–10:</strong> Spool Inventory, Kitchen Scale Calibration, QR/NFC, AI Label Scanner, Drying &amp; AMS Humidity Alerts, Burn-Rate &amp; Shopping List, Print History &amp; Zero-Double-Deduction Sync.</li>
         <li><strong>Chapters 11–14:</strong> AI Spaghetti Guard (CV + Gemini), Wi-Fi Smart Plugs (Shelly/Tasmota/Tapo/Tuya) &amp; Night Auto-Off, 3D Model Library, .3mf Pre-Flight Check, Quote Calculator, Orders, Queue, Maintenance &amp; RPG.</li>
-        <li><strong>Chapters 15–19:</strong> Full G-code Studio v8.4.2 Power Suite, exact explanation of <em>Keep Cooling Fan On Until Bed Cools</em> vs Live MQTT Cooling, Tree Support Anti-Knock Profiles &amp; Fix Guide, All 4 PC/Android ON/OFF Topologies, Themes (Dark/OLED/Light), °C/°F &amp; Auto-Updater.</li>
+        <li><strong>Chapters 15–19:</strong> Full G-code Studio v8.4.3 Power Suite, exact explanation of <em>Keep Cooling Fan On Until Bed Cools</em> vs Live MQTT Cooling, Tree Support Anti-Knock Profiles &amp; Fix Guide, All 4 PC/Android ON/OFF Topologies, Themes (Dark/OLED/Light), °C/°F &amp; Auto-Updater.</li>
       </ul>
     </div>
   </div>
@@ -357,10 +357,10 @@ def build_manual_html_en() -> str:
 <!-- ==================== CHAPTER 13 ==================== -->
 <section class="chapter">
   <div class="ch-kicker">Chapter 13 • G-code Studio (Core &amp; Profiles)</div>
-  <h2>G-code Studio: 98 Presets, 128 Nozzle Profiles &amp; 27 Tuned Filaments</h2>
+  <h2>G-code Studio: 98 Presets, 124 Nozzle Profiles &amp; 27 Tuned Filaments</h2>
   <ul>
     <li><strong>98 Curated Presets (<code>.3mf</code> / <code>.gcode</code> Modifier):</strong> Start speedups, quiet night modes, Z-hop presets (<code>0.2</code>/<code>0.4</code>/<code>0.6</code>/<code>0.8 mm</code>), <strong><code>🌲 Tree Support Anti-Knock</code></strong>, AMS poop savers, melodies, showcase poses, and custom multi-preset Combos.</li>
-    <li><strong>128 Nozzle Process Profiles (0.2 / 0.4 / 0.6 / 0.8 mm):</strong> CLI-verified Bambu Studio profiles spanning ultra-detail miniatures, silk mirror finish, daily gold, functional PETG/TPU, heavy armor, vase mode, turbo drafts, and <strong>4 dedicated Tree Support Anti-Knock profiles</strong> — with live side-by-side comparison against Official Factory Bambu profiles and 1-click install directly into Bambu Studio!</li>
+    <li><strong>124 Nozzle Process Profiles (0.2 / 0.4 / 0.6 / 0.8 mm) + 27 Filament Profiles — Built-in Full-Speed Anti-Knock:</strong> CLI-verified Bambu Studio profiles spanning ultra-detail miniatures, silk mirror finish, daily gold, functional PETG/TPU, heavy armor, vase mode, and turbo drafts. Every single non-vase process profile (119/119) includes built-in <strong>0%-slowdown Tree Support Anti-Knock</strong> (<code>Tree Strong</code>, 2 wall loops, 6–8 mm tree brim, 6° flare, non-crossing infill, <code>reduce_crossing_wall=1</code>) and all 27 filament profiles include <strong>Spiral Lift Z-Hop</strong> — with live comparison against Official Factory Bambu profiles and 1-click install!</li>
     <li><strong>27 Tuned Filament Profiles:</strong> Calibrated profiles for Bambu PLA Basic/Matte/Silk/Tough/CF/Wood, PETG Basic/HF, TPU, ABS/ASA, and Generic HS spools with safe flow caps and cooling curves.</li>
     <li><strong>Bambu Studio Profile Manager:</strong> Browse, search, quick-edit parameters or Raw JSON in-place (preserving Bambu Cloud IDs!), rename, duplicate, delete, batch ZIP import/export, toggle Cloud Sync, clean up duplicate profiles, and compare any 2 profiles side-by-side with <strong><code>⚖️ Compare 2</code></strong> (JSON Diff panel).</li>
   </ul>
@@ -373,7 +373,7 @@ def build_manual_html_en() -> str:
   <p>
     The <strong>Permanent G-code Wizard</strong> builds safe, Cloud-Safe custom printer profiles (Start, End, Before Layer Change, Timelapse) with Live Factory Diff (<code>🔍 Diff vs Factory</code>), estimated time-saved badge (<code>saved_sec</code>), Bambu Studio CLI syntax test, and 100% offline draft support on Android.
   </p>
-  <h3>How „Keep Cooling Fan On Until Bed Cools” Works Inside the G-code Editor</h3>
+  <h3>How „Keep Cooling Fan ON Until Bed Cools” (LAN MQTT) Cooperates Zero-Conflict With G-code Studio Cooling + Live Mode Badge</h3>
   <p>
     SpoolPilot intentionally offers <strong>two complementary, zero-HMS-error bed cooling systems</strong>. Neither EVER emits <code>M190 R</code> (which causes Bambu Lab firmware HMS limit errors):
   </p>
@@ -391,7 +391,7 @@ def build_manual_html_en() -> str:
 
 <!-- ==================== CHAPTER 15 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 15 • G-code Studio v8.4.2 Power Suite</div>
+  <div class="ch-kicker">Chapter 15 • G-code Studio v8.4.3 Power Suite</div>
   <h2>Calibration Towers, Layer X-Ray, Multi-Layer Events, RTTTL, Macros &amp; Cheat Sheet</h2>
   <ul>
     <li><strong>🧪 Calibration Tower Suite (PA K / Flow / Speed / Fan + Temp):</strong> Generates Z-stepped calibration towers with an exact Z-height ruler table on unsliced <code>.3mf</code> projects (updating <code>different_settings_to_system</code> so Bambu Studio honors it), sliced <code>.gcode.3mf</code> (updating plate <code>.md5</code> automatically!), and raw <code>.gcode</code>.</li>
@@ -408,11 +408,12 @@ def build_manual_html_en() -> str:
   <div class="ch-kicker">Chapter 16 • Tree Support Anti-Knock &amp; 53 Guides</div>
   <h2>Stopping Broken Tree Supports + 53 Interactive Guides &amp; Print Doctor</h2>
   <p>
-    Snapped or knocked-over tree supports (especially on Y-axis bedslingers like Bambu Lab A1 / A1 mini) are almost always caused by crossing infill (<em>Grid/Cubic</em>), fragile 1-wall slim branches, tiny auto brims, and fast travel without Z-Hop. SpoolPilot v8.4.2 includes a complete built-in solution:
+    Snapped or knocked-over tree supports (especially on Y-axis bedslingers like Bambu Lab A1 / A1 mini) are almost always caused by crossing infill (<em>Grid/Cubic</em>), fragile 1-wall slim branches, tiny auto brims, and fast travel without Z-Hop. SpoolPilot v8.4.3 includes a complete built-in solution:
   </p>
   <ol>
-    <li><strong>Install a Ready-Made Anti-Knock Profile:</strong> Open <em>G-code Studio → Nozzle Profiles</em> and install <code>0.12mm [6/6]</code>, <code>0.16mm [6/6]</code>, <code>0.20mm [9/9] Tree Support Anti-Knock</code> (0.4 mm) or <code>0.08mm [7/7]</code> (0.2 mm). Uses <code>Tree Strong</code>, <strong>2 branch wall loops</strong>, 2.8–3.0 mm branch diameter, 6° flare, <strong>8 mm tree brim</strong>, non-crossing <strong>Gyroid</strong> infill, <code>Avoid Crossing Walls</code>, calm 75–85 mm/s support speed, and clean <code>0.20–0.22 mm</code> top Z-distance.</li>
-    <li><strong>Or Patch Any MakerWorld <code>.3mf</code> in 1 Click:</strong> Select preset <strong><code>🌲 Tree Support Anti-Knock</code></strong> in <em>G-code Studio → Presets</em> to inject all anti-knock settings + <code>0.6 mm Spiral Lift Z-Hop</code> directly into your <code>.3mf</code>.</li>
+    <li><strong>Built Into ALL 124 Nozzle Profiles &amp; 27 Filaments (0% Speed Loss!):</strong> Every non-vase SpoolPilot process profile (119/119 across 0.2 / 0.4 / 0.6 / 0.8 mm nozzles) automatically ships with <code>Tree Strong</code>, <strong>2 branch wall loops</strong>, nozzle-matched branch diameter (2 / 2.8–3 / 3.5 / 4 mm), 6° flare, <strong>6–8 mm tree brim</strong>, non-crossing infill, <code>Avoid Crossing Walls</code>, 2 interface layers &amp; clean top Z-distance — at <strong>100% full print &amp; travel speed</strong>! All 27 filament profiles add full-speed <code>0.5–0.6 mm Spiral Lift Z-Hop</code> (<code>0.4 mm Slope Lift</code> on soft TPU).</li>
+    <li><strong>Patch Any MakerWorld <code>.3mf</code> in 1 Click (Full Speed):</strong> Select preset <strong><code>🌲 Tree Support Anti-Knock — Full Speed</code></strong> in <em>G-code Studio → Presets</em> to inject all anti-knock settings + <code>0.6 mm Spiral Lift Z-Hop</code> directly into your <code>.3mf</code> without slowing down your print.</li>
+    <li><strong>Live MQTT Control Mode Badge (PC &amp; Android):</strong> Both Live Dashboard headers show a clickable mode badge (<code>🛡️ Cloud-Safe (LED + Read)</code>, <code>🔓 Full LAN (Developer Mode)</code>, or <code>✅ Auto LAN</code>). If both G-code timed cooling and Settings <code>Keep cooling fan ON until bed cools</code> are enabled, SpoolPilot detects finished G-code cooling automatically and avoids redundant fan restart over the purge wiper.</li>
     <li><strong>Follow Guide #53 &amp; Print Doctor #13 (PC + Android):</strong> Dish-soap wash your PEI plate (never IPA alone!), orient tall narrow prints along the Y-axis on A1/A1 mini, turn Aux Fan to 0% for PLA/PETG, and dry moist PETG/PLA so hardened nozzle blobs never clip branches.</li>
   </ol>
   <p>
@@ -426,7 +427,7 @@ def build_manual_html_en() -> str:
   <h2>Android App (120Hz WebView), 4 Home-Screen Widgets, QR Pairing &amp; Stream Deck</h2>
   <ul>
     <li><strong>1-Scan QR Pairing:</strong> Open <em>Settings → Slicers &amp; Phone</em> on PC → click <strong>📱 Pair Phone (QR)</strong> and scan with the Android app to pair LAN URL + sync token automatically.</li>
-    <li><strong>Full Offline &amp; Standalone Support:</strong> Works seamlessly via PC LAN, Tailscale VPN, Direct Printer LAN MQTT, or Bambu Cloud. Includes full Offline G-code Studio (98 presets, 128 profiles, RTTTL composer, Service Utility Macros, Cheat Sheet, Wizard drafts), 53 Guides, Print Doctor, Spool CRUD, Dryer timers, and AI Label Scanner.</li>
+    <li><strong>Full Offline &amp; Standalone Support:</strong> Works seamlessly via PC LAN, Tailscale VPN, Direct Printer LAN MQTT, or Bambu Cloud. Includes full Offline G-code Studio (98 presets, 124 profiles, RTTTL composer, Service Utility Macros, Cheat Sheet, Wizard drafts), 53 Guides, Print Doctor, Spool CRUD, Dryer timers, and AI Label Scanner.</li>
     <li><strong>4 Native Android Home-Screen Widgets:</strong> Compact Print Status, Detailed Telemetry + ETA, AMS 4-Slot Rack, and Spool Inventory Quick Glance.</li>
     <li><strong>Elgato Stream Deck SDK v2 Plugin:</strong> Live SVG hardware keys for print progress %, nozzle/bed temps, AI Spaghetti Guard status, active spool remaining grams, chamber light, pause/resume, and quick bed cooldown.</li>
   </ul>

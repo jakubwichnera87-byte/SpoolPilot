@@ -1083,6 +1083,7 @@
     return items
       .map((p) => {
         const ov = p.process_ov || {};
+        const hasAntiKnock = ov.support_style === "tree_strong" && String(ov.tree_support_wall_count || "") === "2" && String(ov.reduce_crossing_wall || "") === "1";
         const picks = [
           ["layer_height", tr("Warstwa", "Layer")],
           ["wall_loops", tr("Ściany", "Walls")],
@@ -1104,7 +1105,10 @@
         return `<div class="gs-card" ${cmpOpen ? 'style="grid-column:1 / -1"' : ""}>
           <div class="gs-card-head">
             <strong>${esc(p.bambu_name.replace(/@BBL.*$/, "").trim())}</strong>
-            <span class="gs-badge gs-badge-info">${esc(p.height)}</span>
+            <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap">
+              ${hasAntiKnock ? `<span class="gs-badge gs-badge-ok" title="${esc(tr("Pełnopredkościowa ochrona podpór drzewiastych (Tree Strong, 2 ściany, Brim 6–8 mm, Gyroid, omijanie ścian — 0% zwalniania!)", "Full-speed Tree Support Anti-Knock built in (Tree Strong, 2 walls, 6–8 mm Brim, non-crossing infill, avoid crossing walls — 0% slowdown!)"))}">🌲 Anti-Knock</span>` : ""}
+              <span class="gs-badge gs-badge-info">${esc(p.height)}</span>
+            </div>
           </div>
           <div class="gs-card-desc">${esc(pDesc)}</div>
           ${pWatch ? `<div class="gs-watchout">⚠️ ${esc(pWatch)}</div>` : ""}

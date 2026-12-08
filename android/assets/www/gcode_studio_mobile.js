@@ -766,6 +766,31 @@
     if (base && (!ms.online || forceRefresh)) {
       try {
         const liveCat = await apiPc("/api/gcode-studio/catalog");
+        // If APK offline bundle is newer than PC server, merge any missing/upgraded entries so new profiles never vanish!
+        const offCat = window.GCODE_STUDIO_OFFLINE;
+        if (offCat && liveCat) {
+          const mergeById = (liveArr, offArr) => {
+            const out = Array.isArray(liveArr) ? liveArr.slice() : [];
+            const idx = new Map(out.map((x, i) => [x.id, i]));
+            for (const o of (Array.isArray(offArr) ? offArr : [])) {
+              if (!idx.has(o.id)) {
+                out.push(o);
+              } else {
+                const i = idx.get(o.id);
+                const cur = out[i];
+                const curOv = cur.process_ov || cur.filament_ov || {};
+                const offOv = o.process_ov || o.filament_ov || {};
+                if (Object.keys(offOv).length > Object.keys(curOv).length) {
+                  out[i] = Object.assign({}, cur, o);
+                }
+              }
+            }
+            return out;
+          };
+          liveCat.presets = mergeById(liveCat.presets, offCat.presets);
+          liveCat.process_profiles = mergeById(liveCat.process_profiles, offCat.process_profiles);
+          liveCat.filament_profiles = mergeById(liveCat.filament_profiles, offCat.filament_profiles);
+        }
         ms.catalog = liveCat;
         ms.online = true;
         if (!ms.wizCfg && liveCat.wizard_default) ms.wizCfg = loadMobWizDraft(liveCat.wizard_default);
@@ -1193,6 +1218,7 @@
     const items = allN.filter((p) => (ms.height === "Wszystkie" || p.height === ms.height) && (!q || `${p.bambu_name} ${p.parent_name || ""} ${p.desc} ${p.desc_en || ""} ${p.watch_out} ${p.watch_out_en || ""}`.toLowerCase().includes(q)));
     return items.map((p) => {
       const ov = p.process_ov || {};
+      const hasAntiKnock = ov.support_style === "tree_strong" && String(ov.tree_support_wall_count || "") === "2" && String(ov.reduce_crossing_wall || "") === "1";
       const meta = [ov.layer_height ? `H:${ov.layer_height}` : "", ov.wall_loops ? `${tr("Ściany", "Walls")}:${ov.wall_loops}` : "", ov.sparse_infill_density ? `Infill:${ov.sparse_infill_density}` : ""].filter(Boolean).join(" · ");
       const pDesc = pickText(p, "desc");
       const pWatch = pickText(p, "watch_out");
@@ -1200,8 +1226,9 @@
       const cmpOpen = ms.expandedCompareId === p.id;
       const diffs = cmp ? cmp.changed_count : 0;
       return `<div class="card" style="margin-bottom:8px">
-        <div class="row" style="gap:8px;align-items:flex-start">
-          <strong style="font-size:0.82rem;flex:1">${esc(p.bambu_name.replace(/@BBL.*$/, "").trim())}</strong>
+        <div class="row" style="gap:6px;align-items:flex-start;flex-wrap:wrap">
+          <strong style="font-size:0.82rem;flex:1;min-width:140px">${esc(p.bambu_name.replace(/@BBL.*$/, "").trim())}</strong>
+          ${hasAntiKnock ? `<span class="badge ok" title="${esc(tr("Wbudowana pełnopredkościowa ochrona podpór drzewiastych (Tree Strong, 2 ściany, Brim, bezkolizyjne wypełnienie)", "Built-in full-speed Tree Support Anti-Knock (Tree Strong, 2 walls, Brim, non-crossing infill)"))}">🌲 Anti-Knock</span>` : ""}
           <span class="badge info">${esc(p.height)}</span>
         </div>
         <div class="muted" style="font-size:0.74rem;margin-top:3px">${esc(pDesc)}</div>
@@ -1219,13 +1246,16 @@
   function renderMobNozzles(body) {
     const c = ms.catalog;
     const isFil = ms.nozzle === "filaments";
+    const filCnt = (c.filament_profiles || []).length || 27;
     const nTabs = [
       { id: "0.2", l: "0.2 mm" }, { id: "0.4", l: "0.4 mm" }, { id: "0.6", l: "0.6 mm" }, { id: "0.8", l: "0.8 mm" },
-      { id: "filaments", l: tr("Filamenty (24)", "Filaments (24)") },
+      { id: "filaments", l: tr(`Filamenty (${filCnt})`, `Filaments (${filCnt})`) },
     ];
     let heights = [];
+    let nozCnt = 0;
     if (!isFil) {
       const allN = (c.process_profiles || []).filter((p) => p.nozzle === ms.nozzle);
+      nozCnt = allN.length;
       heights = ["Wszystkie", ...Array.from(new Set(allN.map((p) => p.height)))];
       if (!heights.includes(ms.height)) ms.height = "Wszystkie";
     }
@@ -1237,8 +1267,8 @@
         </div>
         <input type="search" id="mob-gs-psearch" class="inp" value="${esc(ms.profSearch)}" placeholder="${esc(tr("Szukaj profilu dyszy…", "Search nozzle profile…"))}" oninput="mobGsSetProfSearch(this.value)" />
         ${heights.length ? `<div class="mob-gs-chips" style="margin-top:8px">${heights.map((h) => `<button type="button" class="mob-gs-chip ${ms.height === h ? "act" : ""}" onclick="mobGsSetHeight(${esc(JSON.stringify(h))})">${esc(trLabel(h))}</button>`).join("")}</div>` : ""}
-        ${isFil ? `<button type="button" class="btn ${ms.showAllFilCompare ? "btn-p" : ""} btn-sm" style="margin-top:8px;width:100%" onclick="mobGsToggleAllFilCmp()">📊 ${esc(tr(ms.showAllFilCompare ? "Ukryj tabelę 24 filamentów vs Bambu" : "Porównaj wszystkie 24 z oficjalnym Bambu Studio", ms.showAllFilCompare ? "Hide 24-Filament Bambu Table" : "Compare All 24 vs Official Bambu Studio"))}</button>` : ""}
-        ${ms.online && !isFil ? `<button type="button" class="btn btn-p btn-sm" style="margin-top:8px;width:100%" onclick="mobGsInstallNozzleAll('${esc(ms.nozzle)}')">📥 ${esc(tr(`Zainstaluj wszystkie 30 profili (${ms.nozzle} mm) na PC`, `Install all 30 (${ms.nozzle} mm) on PC`))}</button>` : ""}
+        ${isFil ? `<button type="button" class="btn ${ms.showAllFilCompare ? "btn-p" : ""} btn-sm" style="margin-top:8px;width:100%" onclick="mobGsToggleAllFilCmp()">📊 ${esc(tr(ms.showAllFilCompare ? `Ukryj tabelę ${filCnt} filamentów vs Bambu` : `Porównaj wszystkie ${filCnt} z oficjalnym Bambu Studio`, ms.showAllFilCompare ? `Hide ${filCnt}-Filament Bambu Table` : `Compare All ${filCnt} vs Official Bambu Studio`))}</button>` : ""}
+        ${ms.online && !isFil ? `<button type="button" class="btn btn-p btn-sm" style="margin-top:8px;width:100%" onclick="mobGsInstallNozzleAll('${esc(ms.nozzle)}')">📥 ${esc(tr(`Zainstaluj wszystkie ${nozCnt} profili (${ms.nozzle} mm) na PC`, `Install all ${nozCnt} (${ms.nozzle} mm) on PC`))}</button>` : ""}
       </div>
       <div id="mob-gs-profs-wrap">${buildMobNozzleListHtml()}</div>
     `;

@@ -4,6 +4,21 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.4.3] - 2026-12-08
+
+### Dodano i ulepszono
+- **Pełnopredkościowa Ochrona Podpór Drzewiastych („🌲 Anti-Knock”) Wbudowana we WSZYSTKIE 124 Profile Dysz i 27 Profili Filamentów (0% zwalniania!):**
+  - Zamiast osobnych wolniejszych profili usunięto 4 osobne profile `*_tree_antiknock` (`128 → 124`) i wbudowano pełnopredkościowe poprawki przeciw łamaniu podpór drzewiastych do **absolutnie każdego ze 119 profili niewazowych (dysze 0.2 / 0.4 / 0.6 / 0.8 mm)** — **bez żadnego zwalniania prędkości druku, podpór ani ruchów jałowych**: `support_type="tree(auto)"`, `support_style="tree_strong"`, `tree_support_wall_count="2"`, średnica gałęzi dobrana do dyszy (`2 / 2.8–3 / 3.5 / 4 mm`), kąt rozszerzania `6°`, `Tree Brim 6–8 mm`, `reduce_crossing_wall="1"`, bezkolizyjne wypełnienie, 2 warstwy interfejsu i czyste odrywanie `Top Z-dist`.
+  - Do **wszystkich 27 profili filamentów** dodano pełnopredkościowy **Spiral Lift Z-Hop** (`0.5 mm` PLA, `0.6 mm` PETG/kompozyty, `0.4 mm Slope Lift` miękkie TPU).
+  - Zaktualizowano preset 1-klik `.3mf` `🌲 Podpory Drzewiaste Anty-Łamanie — Pełna Prędkość` (do plików z MakerWorld), aby również nie zwalniał prędkości, i dodano plakietki `🌲 Anti-Knock` na kartach profili (PC i Android).
+- **Widoczny na Żywo Tryb Sterowania MQTT (PC i Android):**
+  - Dodano klikalne plakietki trybu MQTT bezpośrednio na pasku Live na PC (`#live-mqtt-mode-pill`), pasku Live na Androidzie (`#pr-mqtt-mode-badge`) oraz w Ustawieniach Androida (`#cfg-mqtt-cloud-safe-badge`) — od razu widać, czy drukarka pracuje w `🛡️ Cloud-Safe (LED + Odczyt)`, `🔓 Pełny LAN (Developer Mode)` czy `✅ Auto LAN (Pełny MQTT)`.
+  - Dodano polskie tłumaczenia dla sekcji Zaawansowane / MQTT w Ustawieniach Androida.
+- **Zero Konfliktów Chłodzenia Stołu (Ustawienia `Keep cooling fan ON until bed cools` vs G-code Studio):**
+  - `backend/gcode_analysis.py` wykrywa zakończone chłodzenie czasowe z G-code Studio (`has_gcode_timed_cool`), dzięki czemu przy włączeniu obu opcji naraz SpoolPilot na A1 / A1 mini przechodzi płynnie na cichy nadzór pasywny (nigdy nie dmucha bez sensu P1 nad czyścikiem), a na zamkniętych CoreXY używa wyłącznie Aux P2 + Komory P3.
+- **Android G-code Studio — Inteligentne Łączenie Katalogu i Dynamiczne Liczniki:**
+  - `android/assets/www/gcode_studio_mobile.js` nie nadpisuje już nowszych profili z APK starszym katalogiem z PC oraz dynamicznie wyświetla realne liczby profili dysz i 27 filamentów.
+
 ## [8.4.2] - 2026-12-08
 
 ### Dodano

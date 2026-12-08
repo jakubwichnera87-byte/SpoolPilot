@@ -206,22 +206,34 @@ async def test_live_bed_cooldown_watch_respects_cloud_safe_and_heaters_off(tmp_p
 
 
 # ---------------------------------------------------------------------------
-# 3. Tree Support Anti-Knock Profiles & Preset + Audit Fixes
+# 3. Full-Speed Tree Support Anti-Knock Built Into ALL 124 Profiles + 27 Filaments
 # ---------------------------------------------------------------------------
 def test_tree_support_antiknock_profiles_and_preset_injection(tmp_path):
-    for pid in (
-        "proc_012_6_tree_antiknock",
-        "proc_016_6_tree_antiknock",
-        "proc_020_9_tree_antiknock",
-        "proc_n02_008_7_tree_antiknock",
-    ):
-        assert pid in gs_eng.PROCESS_PRESET_SPECS
-        ov = gs_eng.PROCESS_PRESET_SPECS[pid]["process_ov"]
-        assert ov["support_style"] == "tree_strong"
-        assert ov["tree_support_wall_count"] == "2"
-        assert ov["sparse_infill_pattern"] == "gyroid"
-        assert ov["reduce_crossing_wall"] == "1"
+    assert len(gs_eng.PROCESS_PRESET_SPECS) == 124
+    non_vase = [
+        (pid, spec)
+        for pid, spec in gs_eng.PROCESS_PRESET_SPECS.items()
+        if str(spec["process_ov"].get("spiral_mode") or "0") != "1"
+    ]
+    assert len(non_vase) == 119
+    for pid, spec in non_vase:
+        ov = spec["process_ov"]
+        assert ov["support_type"] == "tree(auto)", pid
+        assert ov["support_style"] == "tree_strong", pid
+        assert ov["tree_support_wall_count"] == "2", pid
+        assert ov["tree_support_branch_diameter_angle"] == "6", pid
+        assert ov["tree_support_brim_width"] in ("6", "8"), pid
+        assert ov["reduce_crossing_wall"] == "1", pid
+        assert str(ov.get("sparse_infill_pattern") or "").lower() not in ("grid", "triangles", "cubic"), pid
 
+    # All 27 filament profiles must have full-speed Z-hop configured
+    assert len(gs_eng.FILAMENT_PRESET_SPECS) == 27
+    for fid, fspec in gs_eng.FILAMENT_PRESET_SPECS.items():
+        fov = fspec["filament_ov"]
+        assert fov.get("filament_z_hop"), fid
+        assert fov.get("filament_z_hop_types") in (["Spiral Lift"], ["Slope Lift"]), fid
+
+    # 1-click .3mf preset must NOT slow down support/travel speeds!
     assert "tree_support_antiknock" in gs_eng.PRESET_BY_ID
     in_3mf = tmp_path / "in.3mf"
     out_3mf = tmp_path / "out.3mf"
@@ -235,6 +247,36 @@ def test_tree_support_antiknock_profiles_and_preset_injection(tmp_path):
     assert cfg["sparse_infill_pattern"] == "gyroid"
     assert cfg["reduce_crossing_wall"] == "1"
     assert cfg["z_hop"] == ["0.6"]
+    assert "support_speed" not in cfg
+    assert "travel_speed" not in cfg
+
+
+def test_gcode_timed_cool_detection_and_live_mqtt_mode_badges(tmp_path):
+    from backend.gcode_analysis import analyze_gcode_in_3mf
+
+    p_3mf = tmp_path / "cool_test.gcode.3mf"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "Metadata/plate_1.gcode",
+            "; layer_height = 0.2\n"
+            "; total layer number: 5\n"
+            ";CHANGE_LAYER\n;Z_HEIGHT: 0.2\n;LAYER_HEIGHT: 0.2\nG1 X10 Y10 E1.0\n"
+            "; (Preset) Unified Post-Print Cooling (collision-guarded, Bambu-safe, NO M190 R!)\n"
+            "M140 S0\nM106 P1 S255\nG4 S220\nM106 P1 S0\n",
+        )
+    p_3mf.write_bytes(buf.getvalue())
+    meta = analyze_gcode_in_3mf(p_3mf)
+    assert meta is not None
+    assert meta.has_gcode_timed_cool is True
+
+    from pathlib import Path
+    repo_root = Path(__file__).resolve().parent.parent
+    pc_html = (repo_root / "frontend" / "index.html").read_text(encoding="utf-8")
+    mob_html = (repo_root / "android" / "assets" / "www" / "index.html").read_text(encoding="utf-8")
+    assert 'id="live-mqtt-mode-pill"' in pc_html
+    assert 'id="pr-mqtt-mode-badge"' in mob_html
+    assert 'id="cfg-mqtt-cloud-safe-badge"' in mob_html
 
 
 def test_layer_events_zero_based_and_md5_and_present_print_dedup(tmp_path):

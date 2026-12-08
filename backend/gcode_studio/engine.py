@@ -672,23 +672,23 @@ PRESETS: List[Preset] = [
     ),
     Preset(
         id="tree_support_antiknock",
-        name="🌲 Podpory Drzewiaste Anty-Łamanie (Tree Strong + 2 ściany + Gyroid + Z-Hop)",
+        name="🌲 Podpory Drzewiaste Anty-Łamanie — Pełna Prędkość (Tree Strong + 2 ściany + Gyroid + Z-Hop)",
         category="Jakość & Cisza",
         icon="🌲",
-        short_desc="Koniec ze strącaniem podpór drzewiastych na A1 / A1 mini: Tree Strong, 2 ścianki gałęzi, Brim 8 mm, Gyroid, omijanie ścian, Spiral Lift 0.6 mm i bezpieczne 80 mm/s!",
+        short_desc="Koniec ze strącaniem podpór drzewiastych BEZ zwalniania druku: Tree Strong, 2 ścianki gałęzi, Brim 8 mm, Gyroid, omijanie ścian i Spiral Lift 0.6 mm!",
         details=(
-            "CO ROBI:\n"
+            "CO ROBI (0% utraty prędkości!):\n"
             "• Przełącza podpory na Tree Strong z 2 ściankami gałęzi (tree_support_wall_count=2), grubszą średnicą gałęzi 3 mm, kątem rozszerzania 6° oraz szerokim kołnierzem Brim 8 mm przy płycie.\n"
             "• Zamienia kolizyjne wypełnienie (Grid/Cubic) na bezkolizyjny Gyroid oraz włącza omijanie ścian (reduce_crossing_wall=1) i Spiral Lift Z-Hop 0.6 mm.\n"
-            "• Zwalnia druk podpór do 80 mm/s (interfejs 60 mm/s) i ruchy jałowe do 350 mm/s (accel 4000), eliminując bujanie wysokich gałęzi na ruchomym stole (A1 / A1 mini).\n\n"
+            "• ZACHOWUJE 100% pełnej prędkości i przyspieszeń — eliminuje łamanie gałęzi geometrią i torem jazdy dyszy zamiast spowalniania wydruku!\n\n"
             "📌 KIEDY UŻYWAĆ:\n"
-            "• Zawsze gdy drukujesz wysokie figurki, rzeźby, części z głębokimi nawisami lub cienkie gałęzie, które wcześniej łamała lub odrywała dysza.\n\n"
+            "• Na gotowych plikach .3mf z MakerWorlda (wszystkie 124 profile SpoolPilot mają tę ochronę już wbudowaną domyślnie!).\n\n"
             "⚠️ NA CO UWAŻAĆ:\n"
             "• Działa na plikach projektowych .3mf (wymaga ponownego pocięcia w Bambu Studio). Umyj płytę PEI ciepłą wodą z płynem do naczyń i ustaw wysoki model wzdłuż osi Y!"
         ),
         badge="Anti-Knock",
         supports_gcode=False,
-        watch_out="Działa na .3mf (po pocięciu w Bambu Studio); 2 ściany gałęzi + 8 mm Brim zużywają ~5–8% więcej filamentu na podpory, ale dają pancerną stabilność.",
+        watch_out="Działa na .3mf z MakerWorlda (0% zwalniania prędkości); wszystkie 124 profile SpoolPilot mają tę ochronę już wbudowaną fabrycznie!",
     ),
     Preset(
         id="zhop_miniatures_02",
@@ -2041,7 +2041,7 @@ PROCESS_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "bambu_name": "0.08mm [1/3] Resin-Like Miniatures (Scarf) @BBL A1M",
         "parent_name": "0.08mm High Quality @BBL A1M",
         "fallback_bid": "GP101",
-        "desc": "Ekstremalny detal jak z żywicy na dyszy 0.4 mm: 0.08 mm, 3 ściany, Gyroid 12%, 55 mm/s, Scarf Joint z tyłu, gotowe podpory Tree Slim.",
+        "desc": "Ekstremalny detal jak z żywicy na dyszy 0.4 mm: 0.08 mm, 3 ściany, Gyroid 12%, 55 mm/s, Scarf Joint z tyłu, gotowe podpory Tree Strong Anti-Knock (2 ściany).",
         "watch_out": "Bardzo długi czas druku — wyłącznie do małych figurek, popiersi i miniatur (najlepiej PLA Matte [1/4] lub PLA Basic [1/4]).",
         "process_ov": {
             "layer_height": "0.08", "initial_layer_print_height": "0.16",
@@ -2102,7 +2102,7 @@ PROCESS_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
         "bambu_name": "0.12mm [1/5] Ultra Detail Figurines (Scarf) @BBL A1M",
         "parent_name": "0.12mm High Quality @BBL A1M",
         "fallback_bid": "GP105",
-        "desc": "Miniatury i figurki: 0.12 mm, 3 ściany, 6 górnych warstw, wolne 65 mm/s, Scarf Joint z tyłu, gotowe podpory Tree Slim.",
+        "desc": "Miniatury i figurki: 0.12 mm, 3 ściany, 6 górnych warstw, wolne 65 mm/s, Scarf Joint z tyłu, gotowe podpory Tree Strong Anti-Knock (2 ściany).",
         "watch_out": "Długi czas druku, ale rewelacyjna jakość detalu — łącz z PLA Matte [1/4] lub PLA Basic [1/4].",
         "process_ov": {
             "layer_height": "0.12", "initial_layer_print_height": "0.16",
@@ -2641,79 +2641,9 @@ PROCESS_PRESET_SPECS: Dict[str, Dict[str, Any]] = {
             "travel_short_distance_acceleration": ["4000"],
         },
     },
-    "proc_012_6_tree_antiknock": {
-        "height": "0.12 mm",
-        "bambu_name": "0.12mm [6/6] Tree Support Anti-Knock (Figurines) @BBL A1M",
-        "parent_name": "0.12mm High Quality @BBL A1M",
-        "fallback_bid": "GP105",
-        "desc": "Pancerny profil pod figurki z wysokimi podporami drzewiastymi: Tree Strong, 2 ścianki gałęzi, Brim 8 mm, Gyroid, omijanie ścian, podpory 75 mm/s, łagodny travel 320 mm/s.",
-        "watch_out": "Umyj płytę PEI ciepłą wodą z płynem do naczyń i w Kreatorze G-code ustaw Z-Hop Spiral Lift 0.6 mm — podpory przestaną pękać!",
-        "process_ov": {
-            "layer_height": "0.12", "initial_layer_print_height": "0.16",
-            "wall_loops": "3", "top_shell_layers": "6", "top_shell_thickness": "0.72", "bottom_shell_layers": "4",
-            "sparse_infill_density": "15%", "sparse_infill_pattern": "gyroid",
-            "wall_generator": "arachne", "reduce_crossing_wall": "1", "elefant_foot_compensation": "0.08",
-            "seam_slope_type": "contour", "seam_position": "back",
-            "outer_wall_speed": ["65"], "inner_wall_speed": ["130"], "sparse_infill_speed": ["160"],
-            "top_surface_speed": ["95"], "initial_layer_speed": ["35"],
-            "support_speed": ["75"], "support_interface_speed": ["55"], "travel_speed": ["320"],
-            "default_acceleration": ["3500"], "outer_wall_acceleration": ["2000"],
-            "travel_short_distance_acceleration": ["3800"],
-            "enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_strong",
-            "tree_support_wall_count": "2", "tree_support_branch_diameter": "2.8",
-            "tree_support_branch_diameter_angle": "6", "tree_support_brim_width": "8",
-            "support_top_z_distance": "0.20", "support_on_build_plate_only": "1",
-        },
-    },
-    "proc_016_6_tree_antiknock": {
-        "height": "0.16 mm",
-        "bambu_name": "0.16mm [6/6] Tree Support Anti-Knock (Strong Branches) @BBL A1M",
-        "parent_name": "0.16mm Optimal @BBL A1M",
-        "fallback_bid": "GP046",
-        "desc": "Złoty środek pod wysokie modele i rzeźby ze skomplikowanymi nawisami: Tree Strong, 2 ścianki gałęzi (3 mm), Brim 8 mm, Gyroid 15%, omijanie ścian, podpory 80 mm/s.",
-        "watch_out": "Dla bardzo wysokich modeli na A1 / A1 mini obróć model dłuższą osią wzdłuż osi Y i połącz z Z-Hop Spiral Lift 0.6 mm.",
-        "process_ov": {
-            "layer_height": "0.16", "initial_layer_print_height": "0.20",
-            "wall_loops": "3", "top_shell_layers": "5", "top_shell_thickness": "0.80", "bottom_shell_layers": "4",
-            "sparse_infill_density": "15%", "sparse_infill_pattern": "gyroid",
-            "wall_generator": "arachne", "reduce_crossing_wall": "1", "elefant_foot_compensation": "0.1",
-            "outer_wall_speed": ["100"], "inner_wall_speed": ["160"], "sparse_infill_speed": ["190"],
-            "top_surface_speed": ["120"], "initial_layer_speed": ["40"],
-            "support_speed": ["80"], "support_interface_speed": ["60"], "travel_speed": ["350"],
-            "default_acceleration": ["4500"], "outer_wall_acceleration": ["2800"],
-            "travel_short_distance_acceleration": ["4000"],
-            "enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_strong",
-            "tree_support_wall_count": "2", "tree_support_branch_diameter": "3",
-            "tree_support_branch_diameter_angle": "6", "tree_support_brim_width": "8",
-            "support_top_z_distance": "0.22", "support_on_build_plate_only": "1",
-        },
-    },
-    "proc_020_9_tree_antiknock": {
-        "height": "0.20 mm",
-        "bambu_name": "0.20mm [9/9] Tree Support Anti-Knock (Tall / Bedslinger) @BBL A1M",
-        "parent_name": "0.20mm Standard @BBL A1M",
-        "fallback_bid": "GP047",
-        "desc": "Codzienny profil anty-kolizyjny pod podpory drzewiaste na A1 / A1 mini: Tree Strong (2 ścianki, 3 mm gałęzie, Brim 8 mm), bezkolizyjny Gyroid, omijanie ścian, podpory 85 mm/s, łatwe odrywanie Z-dist 0.22 mm.",
-        "watch_out": "Rozwiązuje 95% przypadków przewracania/łamania podpór drzewiastych; wyłącz wentylator AUX w PLA/PETG i osusz wilgotny filament!",
-        "process_ov": {
-            "layer_height": "0.20", "initial_layer_print_height": "0.20",
-            "wall_loops": "3", "top_shell_layers": "4", "top_shell_thickness": "0.80", "bottom_shell_layers": "4",
-            "sparse_infill_density": "15%", "sparse_infill_pattern": "gyroid",
-            "wall_generator": "arachne", "reduce_crossing_wall": "1", "elefant_foot_compensation": "0.1",
-            "outer_wall_speed": ["125"], "inner_wall_speed": ["190"], "sparse_infill_speed": ["210"],
-            "top_surface_speed": ["135"], "initial_layer_speed": ["45"],
-            "support_speed": ["85"], "support_interface_speed": ["60"], "travel_speed": ["350"],
-            "default_acceleration": ["5000"], "outer_wall_acceleration": ["3200"],
-            "travel_short_distance_acceleration": ["4200"],
-            "enable_support": "1", "support_type": "tree(auto)", "support_style": "tree_strong",
-            "tree_support_wall_count": "2", "tree_support_branch_diameter": "3",
-            "tree_support_branch_diameter_angle": "6", "tree_support_brim_width": "8",
-            "support_top_z_distance": "0.22", "support_on_build_plate_only": "1",
-        },
-    },
 }
 
-# Tag default 0.4 mm profiles and merge 0.2 mm, 0.6 mm, 0.8 mm nozzle suites (30 each -> 120 total)
+# Tag default 0.4 mm profiles and merge 0.2 mm, 0.6 mm, 0.8 mm nozzle suites (124 total)
 for _spec_item in PROCESS_PRESET_SPECS.values():
     _spec_item.setdefault("nozzle", "0.4")
 
@@ -2722,6 +2652,87 @@ try:
     PROCESS_PRESET_SPECS.update(_EXTRA_NOZZLE_SPECS)
 except Exception:
     pass
+
+
+def _apply_fullspeed_tree_antiknock_to_all_profiles(
+    process_specs: Dict[str, Dict[str, Any]],
+    filament_specs: Dict[str, Dict[str, Any]],
+) -> None:
+    """
+    Bake ZERO-SLOWDOWN anti-tree-support-breakage engineering into EVERY SpoolPilot
+    process profile (119/119 non-vase) and EVERY filament profile (27/27) without
+    reducing ANY print, support, or travel speed or acceleration:
+      - Process profiles: non-crossing infill (never grid/triangles/cubic),
+        reduce_crossing_wall="1", support_type="tree(auto)", support_style="tree_strong",
+        tree_support_wall_count="2", nozzle-matched branch diameter (2 / 2.8-3 / 3.5 / 4 mm),
+        6 deg flared trunk angle, 6-8 mm tree brim, 2 interface top layers & clean top Z-distance.
+      - Filament profiles: full-speed Spiral Lift Z-Hop (0.5 mm PLA / 0.6 mm PETG+composites)
+        and 0.4 mm Slope Lift on soft TPU so the nozzle clears curled tree tips with 0% speed loss.
+    """
+    _CROSSING_INFILLS = {"grid", "triangles", "cubic", "tri-hexagon"}
+    for spec in process_specs.values():
+        ov = spec.setdefault("process_ov", {})
+        if str(ov.get("spiral_mode") or "0") == "1":
+            continue  # Vase mode cannot use infill or supports
+        if str(ov.get("sparse_infill_pattern") or "").lower() in _CROSSING_INFILLS:
+            ov["sparse_infill_pattern"] = "gyroid"
+        noz = str(spec.get("nozzle") or "0.4")
+        try:
+            lh = float(str(ov.get("layer_height") or "0.20"))
+        except ValueError:
+            lh = 0.20
+
+        if noz == "0.2":
+            branch_diam = "2"
+            brim_w = "6"
+        elif noz == "0.6":
+            branch_diam = "3.5"
+            brim_w = "8"
+        elif noz == "0.8":
+            branch_diam = "4"
+            brim_w = "8"
+        else:
+            branch_diam = "2.8" if lh <= 0.12 else "3"
+            brim_w = "8"
+
+        if lh <= 0.08:
+            z_dist = "0.12"
+        elif lh <= 0.12:
+            z_dist = "0.16"
+        elif lh <= 0.16:
+            z_dist = "0.20"
+        elif lh <= 0.24:
+            z_dist = "0.22"
+        elif lh <= 0.36:
+            z_dist = "0.26"
+        else:
+            z_dist = "0.30"
+
+        ov["reduce_crossing_wall"] = "1"
+        ov["support_type"] = "tree(auto)"
+        ov["support_style"] = "tree_strong"
+        ov["tree_support_wall_count"] = "2"
+        ov["tree_support_branch_diameter"] = branch_diam
+        ov["tree_support_branch_diameter_angle"] = "6"
+        ov["tree_support_brim_width"] = brim_w
+        ov.setdefault("support_interface_top_layers", "2")
+        ov.setdefault("support_top_z_distance", z_dist)
+
+    for fid, fspec in filament_specs.items():
+        fov = fspec.setdefault("filament_ov", {})
+        fk = fid.lower()
+        if "tpu" in fk and "ams" not in fk:
+            fov.setdefault("filament_z_hop", ["0.4"])
+            fov.setdefault("filament_z_hop_types", ["Slope Lift"])
+        elif any(tag in fk for tag in ("petg", "_cf", "wood", "glow", "tpu_for_ams")):
+            fov.setdefault("filament_z_hop", ["0.6"])
+            fov.setdefault("filament_z_hop_types", ["Spiral Lift"])
+        else:
+            fov.setdefault("filament_z_hop", ["0.5"])
+            fov.setdefault("filament_z_hop_types", ["Spiral Lift"])
+
+
+_apply_fullspeed_tree_antiknock_to_all_profiles(PROCESS_PRESET_SPECS, FILAMENT_PRESET_SPECS)
 
 
 # Filaments that MUST NOT be exposed to 0.2 mm nozzles (fibers/wood/glow/abrasives/flexible TPU)
@@ -5678,14 +5689,10 @@ def _resolve_zhop_preset(
                 "tree_support_branch_diameter": "3",
                 "tree_support_branch_diameter_angle": "6",
                 "tree_support_brim_width": "8",
-                "support_on_build_plate_only": "1",
+                "support_interface_top_layers": "2",
                 "support_top_z_distance": "0.22",
-                "support_speed": ["80"],
-                "support_interface_speed": ["60"],
-                "travel_speed": ["350"],
-                "travel_short_distance_acceleration": ["4000"],
             },
-            "[Podpory Drzewiaste Anty-Łamanie] Tree Strong (2 ściany, Ø3 mm, Brim 8 mm) + Gyroid + omijanie ścian + Spiral Lift 0.6 mm + 80 mm/s",
+            "[Podpory Drzewiaste Anty-Łamanie — Pełna Prędkość] Tree Strong (2 ściany, Ø3 mm, Brim 8 mm) + Gyroid + omijanie ścian + Spiral Lift 0.6 mm (0% zwalniania!)",
         )
     if pid == "zhop_miniatures_02":
         return (

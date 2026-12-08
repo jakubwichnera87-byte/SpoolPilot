@@ -22,7 +22,7 @@ def test_i18n_en_100_percent_catalog_coverage():
     from backend.gcode_studio import melodies as mel
 
     assert len(eng.PRESETS) == 98
-    assert len(eng.PROCESS_PRESET_SPECS) == 128
+    assert len(eng.PROCESS_PRESET_SPECS) == 124
     assert len(eng.FILAMENT_PRESET_SPECS) == 27
     assert len(mel.MELODY_SPECS) == 12
 
@@ -87,7 +87,7 @@ def test_offline_bundle_and_frontend_clear_options_static():
     data = json.loads(raw_json)
 
     assert len(data["presets"]) == 98
-    assert len(data["process_profiles"]) == 128
+    assert len(data["process_profiles"]) == 124
     assert len(data["melodies"]) == 12
     assert all(p.get("name_en") and p.get("short_desc_en") for p in data["presets"])
     assert all(p.get("desc_en") for p in data["process_profiles"])

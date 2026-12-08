@@ -735,7 +735,7 @@
               ["#4 Średnica i kąt gałęzi", "Branch Diameter 2.5–3.5 mm • Angle 6°", "Grubszy rdzeń gałęzi + lekko rozszerzający się stożek nie uginają się podczas przyspieszania stołu Y (A1/A1 mini)."],
               ["#5 Kołnierz podpór (Tree Brim Width)", "8–10 mm (zamiast Auto/0!) • Expansion 6 mm", "Większość „złamanych” podpór tak naprawdę odkleja się od płyty PEI — 8 mm Brim spawa podstawę drzewa jak beton."],
               ["#6 Z-Hop & Omijanie Ścian", "Z-Hop Spiral Lift 0.6 mm + Avoid Crossing Walls ON", "Dysza podnosi się spiralnie przy przeskokach i omija pnie podpór — gotowe w 1 klik w SpoolPilot G-code Studio (Kreator + preset Anti-Knock)!"],
-              ["#7 Prędkość podpór i ruchów (A1/A1 mini)", "Support ≤80 mm/s • Travel ≤350 mm/s • Accel ≤4000", "Na ruchomym stole (bedslinger) gwałtowne hamowanie osi Y buja wysoką gałęzią jak batem. Ustaw wysoki model wzdłuż osi Y!"],
+              ["#7 Orientacja modelu na A1 / A1 mini (BEZ zwalniania!)", "Ustaw wysoki model wzdłuż osi Y (0% utraty prędkości)", "Na ruchomym stole (bedslinger) ustawienie długiego boku wzdłuż osi Y zmniejsza bezwładność bez spowalniania druku!"],
               ["#8 Płyta PEI, Nawiew AUX i Wilgoć", "Umyj PEI płynem • AUX 0% • Wysusz szpulę", "Tłusty palec odkleja gałąź; wiatr z AUX podwija gałązkę w górę (dysza ją ścina!), a mokry PETG/PLA tworzy kluski zahaczające dyszę."],
               ["#9 Łatwe odrywanie (Top Z Distance)", "0.20–0.22 mm (warstwa 0.20 mm) • 2 warstwy interfejsu", "Daje idealny balans: podpora trzyma nawis jak skała, a po druku odchodzi czysto bez wyrywania detali modelu."],
             ]
@@ -746,13 +746,13 @@
               ["#4 Branch Diameter & Flare Angle", "Branch Diameter 2.5–3.5 mm • Angle 6°", "Thicker branch cores + gently flared cones resist whipping during rapid Y-axis bed acceleration on A1 / A1 mini bedslingers."],
               ["#5 Tree Support Brim Width", "8–10 mm (instead of Auto/0!) • Expansion 6 mm", "Most 'broken' supports actually pop off the build plate first — an 8 mm tree brim anchors every trunk solidly to PEI."],
               ["#6 Z-Hop & Avoid Crossing Walls", "0.6 mm Spiral Lift + Avoid Crossing Walls ON", "Lifts the nozzle cleanly above curled tips and routes travels around trunks — 1-click ready in SpoolPilot G-code Studio (Wizard + Anti-Knock preset)!"],
-              ["#7 Support & Travel Speeds (Bedslingers)", "Support ≤80 mm/s • Travel ≤350 mm/s • Accel ≤4000", "Sudden Y-axis bed reversals whip tall thin branches into the nozzle. Orient tall narrow prints along the Y-axis on A1 / A1 mini!"],
+              ["#7 Model Orientation on A1 / A1 mini (ZERO Slowdown!)", "Align tall/narrow parts along the Y-axis (0% speed loss)", "On bedslingers, aligning the long axis with Y cuts whipping inertia without sacrificing print speed!"],
               ["#8 PEI Wash, Aux Fan & Dry Filament", "Dish-soap wash PEI • Aux Fan 0% • Dry spool", "Finger oils detach bases; Aux fan curls branch tips upward into the nozzle path; wet PETG/PLA forms hard blobs that catch branches."],
               ["#9 Clean Release (Top Z-Distance)", "0.20–0.22 mm (at 0.20 mm layer) • 2 Interface Layers", "Holds overhangs firmly without fusing so reinforced Tree Strong supports still snap off cleanly after printing."],
             ],
         tip: pl
-          ? "⚡ GOTOWE ROZWIĄZANIE W 1 KLIK: Otwórz zakładkę G-code Studio → Profile Dyszy (0.12 / 0.16 / 0.20 mm lub 0.2 mm) i zainstaluj gotowy profil 'Tree Support Anti-Knock', albo nałóż preset '🌲 Podpory Drzewiaste Anty-Łamanie' bezpośrednio na swój plik .3mf!"
-          : "⚡ 1-CLICK FIX INSIDE SPOOLPILOT: Open G-code Studio → Nozzle Profiles (0.12 / 0.16 / 0.20 mm or 0.2 mm) and install the ready-made 'Tree Support Anti-Knock' profile, or apply the '🌲 Tree Support Anti-Knock' preset directly to your .3mf!",
+          ? "⚡ WBUDOWANE W KAŻDY PROFIL (0% ZWALNIANIA!): Wszystkie 124 profile dysz SpoolPilot (0.2 / 0.4 / 0.6 / 0.8 mm) oraz wszystkie 27 profili filamentów mają teraz FABRYCZNIE wbudowaną pełnopredkościową ochronę Anti-Knock (Tree Strong + 2 ściany + Brim 6–8 mm + kąt 6° + omijanie ścian + Spiral Lift Z-Hop)! Dla gotowych plików .3mf z MakerWorld użyj 1-klikowego presetu '🌲 Podpory Drzewiaste Anty-Łamanie'!"
+          : "⚡ BUILT INTO EVERY SINGLE PROFILE (0% SLOWDOWN!): All 124 SpoolPilot nozzle profiles (0.2 / 0.4 / 0.6 / 0.8 mm) and all 27 filament profiles now include full-speed Anti-Knock protection built in (Tree Strong + 2 walls + 6–8 mm brim + 6° flare + avoid crossing walls + Spiral Lift Z-Hop)! For downloaded MakerWorld .3mf files, apply the 1-click '🌲 Tree Support Anti-Knock' preset!",
         warn: pl
           ? "Na Bambu A1 / A1 mini (ruchomy stół Y) ZAWSZE sprawdzaj, czy w projekcie .3mf z MakerWorld ktoś nie zostawił wypełnienia Grid + 1 ścianki na podporach — to przyczyna 8 na 10 połamanych drzew!"
           : "On Bambu A1 / A1 mini bedslingers, ALWAYS check MakerWorld .3mf files — 8 out of 10 broken tree supports come from leftover Grid infill + 1-wall slim trees!",
@@ -782,12 +782,12 @@
           ? [
               "ZMIEŃ wypełnienie z Grid/Cubic na Gyroid lub Cross Hatch + włącz 'Avoid crossing walls' (omijanie ścian).",
               "Wzmocnij podpory: Styl 'Tree Strong', Tree Support Wall Loops = 2, Branch Diameter = 3.0 mm, Tree Brim Width = 8 mm!",
-              "Włącz Z-Hop 'Spiral Lift 0.6 mm' (lub 'Normal Lift 0.8 mm' dla bardzo wysokich figur) i zwolnij podpory do ≤80 mm/s (użyj gotowego profilu 'Tree Support Anti-Knock' w G-code Studio!).",
+              "Włącz Z-Hop 'Spiral Lift 0.5–0.6 mm' (wbudowany w każdy z 27 profili filamentów SpoolPilot + wszystkie 124 profile dysz mają już Anti-Knock BEZ zwalniania prędkości!).",
             ]
           : [
               "SWITCH infill from Grid/Cubic to Gyroid or Cross Hatch + enable 'Avoid crossing walls'.",
               "Reinforce trees: Style = 'Tree Strong', Tree Support Wall Loops = 2, Branch Diameter = 3.0 mm, Tree Brim Width = 8 mm!",
-              "Enable Z-Hop 'Spiral Lift 0.6 mm' (or 'Normal Lift 0.8 mm' for tall towers) and slow supports to ≤80 mm/s (or install SpoolPilot's 'Tree Support Anti-Knock' profile in G-code Studio!).",
+              "Enable Z-Hop 'Spiral Lift 0.5–0.6 mm' (built into all 27 SpoolPilot filament profiles + all 124 nozzle profiles already include Anti-Knock with ZERO slowdown!).",
             ],
         byMat: {
           PLA: pl ? "PLA: Umyj PEI płynem do naczyń • Stół 62–65°C • Aux Fan 0% • Support Speed 80 mm/s." : "PLA: Dish-soap wash PEI • Bed 62–65C • Aux Fan 0% • Support Speed 80 mm/s.",

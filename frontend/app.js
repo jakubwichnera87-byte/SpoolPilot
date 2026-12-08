@@ -5207,20 +5207,31 @@ function renderMqttAuthLockBanner(pr) {
       : "Chamber LED (ledctrl), Telemetry, Camera, FTPS, Gram Tracking, Spool-Finisher 3MF & software Dryer Feed Bypass always work — even on locked Cloud firmware.";
   }
   if (retryBtn) retryBtn.textContent = pl ? "🔄 Ponów zapis MQTT" : "🔄 Retry Writes";
+  const livePill = document.getElementById("live-mqtt-mode-pill");
+  const isBambu = String(pr?.driver_type || "bambu").toLowerCase() === "bambu";
+  const badgeText = restricted
+    ? (pl ? "🛡️ Cloud-Safe (LED + Odczyt)" : "🛡️ Cloud-Safe (LED + Read)")
+    : mode === "off"
+      ? (pl ? "🔓 Pełny LAN (Developer Mode)" : "🔓 Full LAN (Developer Mode)")
+      : (pl ? "✅ Auto LAN (Pełny MQTT)" : "✅ Auto LAN (Full MQTT)");
+  const badgeCls = restricted ? "badge warn" : "badge";
   if (badge) {
-    if (restricted) {
-      badge.className = "badge warn";
-      badge.textContent = pl ? "🛡️ Cloud-Safe (LED + Odczyt)" : "🛡️ Cloud-Safe (LED + Read)";
-    } else if (mode === "off") {
-      badge.className = "badge";
-      badge.textContent = pl ? "🔓 Pełny LAN (Developer Mode)" : "🔓 Full LAN (Developer Mode)";
+    badge.className = badgeCls;
+    badge.textContent = badgeText;
+  }
+  if (livePill) {
+    if (!isBambu) {
+      livePill.classList.add("hidden");
     } else {
-      badge.className = "badge";
-      badge.textContent = pl ? "✅ Auto (Pełny MQTT)" : "✅ Auto (Full MQTT)";
+      livePill.classList.remove("hidden");
+      livePill.className = badgeCls;
+      livePill.textContent = badgeText;
+      livePill.title = pl
+        ? "Aktualny tryb połączenia Bambu MQTT (kliknij, aby zmienić w Ustawieniach)"
+        : "Current Bambu MQTT control mode (click to change in Settings)";
     }
   }
   if (!banner) return;
-  const isBambu = String(pr?.driver_type || "bambu").toLowerCase() === "bambu";
   if (!isBambu || !restricted) {
     banner.classList.add("hidden");
     banner.innerHTML = "";
@@ -15958,7 +15969,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.4.2";
+    const curVer = info?.current_version || "8.4.3";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

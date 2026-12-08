@@ -6405,6 +6405,11 @@ class PrinterHub:
             self.state["bed_cooldown_waiting"] = True
             self.state["bed_cooldown_target"] = target_c
             self.state["finish_ready_to_clear"] = False
+            gcode_timed_cool_done = (
+                bool(getattr(gcode_obj, "has_gcode_timed_cool", False))
+                and not bool(sweep_cfg)
+                and not bool(getattr(gcode_obj, "wants_mqtt_bed_cool", False))
+            )
             wants_active_cool = (
                 outcome == "completed"
                 and (
@@ -6417,6 +6422,7 @@ class PrinterHub:
             used_aux_only = False
             passive_tall = False
             passive_cloud_safe = False
+            passive_after_gcode_cool = False
             if wants_active_cool:
                 if self.is_mqtt_write_restricted():
                     # Cloud-Safe firmware blocks gcode_line (M106/G1) -> passive watch + 35°C alert + allowed LED blink!
@@ -6428,6 +6434,23 @@ class PrinterHub:
                         if is_pl
                         else f"❄️ Passive cooldown watch (Cloud-Safe): {bed_c:.0f}°C → {target_c:.0f}°C"
                     )
+                elif gcode_timed_cool_done:
+                    # G-code Studio already finished its timed overhead fan blow and parked the toolhead off-bed.
+                    # Never scream P1 over the purge wiper; on CoreXY finish gently with Aux+Chamber only, on A1 watch passively!
+                    if self._is_enclosed_bambu():
+                        used_aux_only = True
+                        engaged_fan = await self._engage_active_bed_cooling(
+                            target_c, bed_c, reconfirm=True, sweep=None, aux_chamber_only=True
+                        )
+                    else:
+                        passive_after_gcode_cool = True
+                        self.state["active_bed_cooling"] = False
+                        self.state["active_bed_sweep"] = False
+                        self.state["stage_pl"] = (
+                            f"❄️ Chłodzenie G-code zakończone — dogasanie pasywne: {bed_c:.0f}°C → {target_c:.0f}°C"
+                            if is_pl
+                            else f"❄️ G-code cooling finished — passive watch: {bed_c:.0f}°C → {target_c:.0f}°C"
+                        )
                 elif is_tall_no_overhead:
                     if self._is_enclosed_bambu():
                         # CoreXY: run ONLY Aux (P2) + Chamber (P3); keep P1 OFF over purge chute!
@@ -6466,6 +6489,12 @@ class PrinterHub:
                     f" Tryb Cloud-Safe: pasywne chłodzenie stołu ({bed_c:.0f}°C → {target_c:.0f}°C) + powiadomienie i mrugnięcie LED po ostygnięciu."
                     if is_pl
                     else f" Cloud-Safe mode: passive bed cooldown watch ({bed_c:.0f}°C → {target_c:.0f}°C) + alert and LED blink once cool."
+                )
+            elif passive_after_gcode_cool:
+                bed_note = (
+                    f" Chłodzenie z G-code Studio zakończone (głowica zaparkowana): ciche dogasanie z {bed_c:.0f}°C do {target_c:.0f}°C + alert."
+                    if is_pl
+                    else f" G-code Studio timed cooling finished (head parked): silent passive cooldown from {bed_c:.0f}°C to {target_c:.0f}°C + alert."
                 )
             elif passive_tall:
                 bed_note = (

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v8.4.2 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v8.4.3 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v8.4.2</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v8.4.3</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -199,6 +199,7 @@
                 <span id="live-driver-badge" class="driver-badge-pill verified">✓ Bambu Lab • Verified</span>
                 <span id="live-online-pill" class="printer-online-pill is-offline">🔴 Offline</span>
                 <span id="live-state-badge" class="state-badge offline">Offline</span>
+                <button type="button" id="live-mqtt-mode-pill" class="badge" style="cursor:pointer;border:1px solid rgba(148,163,184,0.28)" onclick="switchTab('settings');setPcSettingsCat('printers')" title="MQTT Control Mode">📡 Auto (MQTT)</button>
                 <span class="muted-line" style="margin:0"><span id="live-printer-ip">—</span> • <span id="live-printer-fw">FW: —</span><span id="live-wifi-wrap" class="hidden"> • Wi-Fi <span id="live-printer-wifi"></span></span></span>
               </div>
             </div>
@@ -1811,7 +1812,7 @@
                   <label class="checkbox-row"><input type="checkbox" id="chk-energy-night-enabled" /><span id="lbl-energy-night-enabled">🌙 Enable Night Tariff electricity rate</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span data-i18n="set.chk_clear_plate">🧹 Auto-clear finished print banner once bed cools</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-blink-led-finish" /><span data-i18n="set.chk_blink_led_finish">💡 Flash printer LED 3× via LAN MQTT when print finishes (A1 / A1 mini / P1S / X1C)</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-active-fan-bed-cool" /><span><span data-i18n="set.chk_active_fan_bed_cool">❄️💨 Keep cooling fan ON (100%) via LAN MQTT until bed cools to target °C (auto-OFF + 25 min safety cap)</span>: ≤ <input type="number" min="20" max="80" step="1" id="inp-workshop-bed-cool-temp" style="width:58px;padding:2px 5px" class="input" value="35" /> °C</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-active-fan-bed-cool" /><span><span data-i18n="set.chk_active_fan_bed_cool">❄️💨 Keep cooling fan ON (100%) via LAN MQTT until bed cools to target °C (auto-OFF + 25 min safety cap; smartly yields if G-code Studio already ran timed cooling)</span>: ≤ <input type="number" min="20" max="80" step="1" id="inp-workshop-bed-cool-temp" style="width:58px;padding:2px 5px" class="input" value="35" /> °C</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-finish-photo" /><span data-i18n="set.chk_finish_photo">📸 Capture camera snapshot after print finishes</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-watch-downloads" /><span data-i18n="set.chk_watch_dl">📥 Auto-capture 3D models (.stl/.3mf/.zip) downloaded to Downloads folder</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-open-studio" /><span data-i18n="set.chk_auto_studio">🚀 Auto-open captured model directly in Bambu Studio</span></label>
@@ -2244,7 +2245,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v8.4.2 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v8.4.3 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

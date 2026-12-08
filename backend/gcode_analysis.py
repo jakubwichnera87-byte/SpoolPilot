@@ -91,6 +91,7 @@ class GcodeAnalysis:
     mqtt_cool_sweep: dict[str, float] | None = None
     passive_tall_cooldown: bool = False
     corexy_aux_only_cooldown: bool = False
+    has_gcode_timed_cool: bool = False
     max_z_mm: float = 0.0
 
     # --- queries ------------------------------------------------------------------------------------------------
@@ -475,6 +476,12 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                             in_tower = False
                         elif "Visual LED blink completion alert" in line:
                             out.wants_led_blink = True
+                        elif (
+                            "Unified Post-Print Cooling" in line
+                            or "Post-Print Turbo Fan" in line
+                            or "Wait for bed to cool" in line
+                        ):
+                            out.has_gcode_timed_cool = True
                         elif "Park Center Over Bed for Live MQTT Bed Cooling" in line:
                             out.wants_mqtt_bed_cool = True
                             mt = re.search(r"\bTARGET=(\d+(?:\.\d+)?)", line)

@@ -313,19 +313,19 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
         "watch_out": "Maximum collision clearance for tall narrow parts & tree supports; keep filament dry to avoid wisps.",
     },
     "tree_support_antiknock": {
-        "name": "🌲 Tree Support Anti-Knock (Tree Strong + 2 Walls + Gyroid + Z-Hop)",
-        "short_desc": "Stops tree support snapping/knock-over on A1 / A1 mini: Tree Strong, 2 branch wall loops, 8 mm tree brim, Gyroid infill, avoid crossing walls, 0.6 mm Spiral Lift & calm 80 mm/s support speed.",
+        "name": "🌲 Tree Support Anti-Knock — Full Speed (Tree Strong + 2 Walls + Gyroid + Z-Hop)",
+        "short_desc": "Stops tree support snapping/knock-over WITHOUT slowing down your print: Tree Strong, 2 branch wall loops, 8 mm tree brim, Gyroid infill, avoid crossing walls & 0.6 mm Spiral Lift!",
         "details": (
-            "WHAT IT DOES:\n"
+            "WHAT IT DOES (0% speed loss!):\n"
             "• Switches supports to Tree Strong with 2 wall loops (tree_support_wall_count=2), 3 mm branch diameter, 6° flare angle, and a wide 8 mm tree brim welded to the build plate.\n"
             "• Replaces collision-prone crossing infill (Grid/Cubic) with non-crossing Gyroid, enables Avoid Crossing Walls (reduce_crossing_wall=1), and adds 0.6 mm Spiral Lift Z-Hop.\n"
-            "• Calms support speed to 80 mm/s (interface 60 mm/s) and travel to 350 mm/s (4000 mm/s² accel) so tall branches never wobble or snap on bedslingers.\n\n"
+            "• Keeps 100% full print, support & travel speeds — prevents breakage through branch geometry and collision-free pathing instead of slowing prints down!\n\n"
             "WHEN TO USE:\n"
-            "• Tall figurines, sculptures, deep overhangs, or slender tree branches that get knocked over mid-print.\n\n"
+            "• On downloaded MakerWorld .3mf files (all 124 SpoolPilot process profiles already have this full-speed anti-knock protection built in!).\n\n"
             "WATCH OUT:\n"
             "• Works on .3mf projects (re-slice in Bambu Studio). Wash your PEI plate with warm dish soap and orient tall narrow models along the Y-axis!"
         ),
-        "watch_out": "Works on .3mf projects (re-slice in Bambu Studio); 2 wall loops + 8 mm brim use ~5–8% more support plastic for rock-solid reliability.",
+        "watch_out": "Fixes MakerWorld .3mf files at 100% full speed; all 124 SpoolPilot profiles already include this protection built in!",
     },
     "zhop_miniatures_02": {
         "name": "Z-Hop Miniatures / 0.2 mm Nozzle (0.2 mm Spiral)",
@@ -591,10 +591,10 @@ PRESET_EN: Dict[str, Dict[str, str]] = {
 
 PROCESS_EN: Dict[str, Dict[str, str]] = {
     # --- 0.4 mm (31) ---
-    "proc_008_1_miniatures": {"desc": "Resin-like ultra detail on 0.4 mm nozzle: 0.08 mm, 3 walls, Gyroid 12%, 55 mm/s, back Scarf Joint, Tree Slim supports ready.", "watch_out": "Very long print time — best for small figurines, busts & miniatures (pair with PLA Matte [1/4] or PLA Basic [1/4])."},
+    "proc_008_1_miniatures": {"desc": "Resin-like ultra detail on 0.4 mm nozzle: 0.08 mm, 3 walls, Gyroid 12%, 55 mm/s, back Scarf Joint, Tree Strong Anti-Knock (2 walls) ready.", "watch_out": "Very long print time — best for small figurines, busts & miniatures (pair with PLA Matte [1/4] or PLA Basic [1/4])."},
     "proc_008_2_display": {"desc": "Smooth display models, jewelry & lithophanes: 3 walls, Gyroid 15%, Arachne, 90 mm/s, monotonic top.", "watch_out": "Noticeably faster than [1/3] while keeping nearly invisible layers on gentle curves."},
     "proc_008_3_fast": {"desc": "Fastest 0.08 mm: 2 walls, non-crossing Crosshatch 12%, 130 mm/s, 5000 mm/s² accel.", "watch_out": "Works best with dry PLA Basic / Matte; for PLA Silk choose [1/3] or 0.12mm [2/5]."},
-    "proc_012_1_figurines": {"desc": "Miniatures & figurines: 0.12 mm, 3 walls, 6 top layers, slow 65 mm/s, back Scarf Joint, Tree Slim supports.", "watch_out": "Long print time, outstanding surface quality — pair with PLA Matte [1/4] or PLA Basic [1/4]."},
+    "proc_012_1_figurines": {"desc": "Miniatures & figurines: 0.12 mm, 3 walls, 6 top layers, slow 65 mm/s, back Scarf Joint, Tree Strong Anti-Knock (2 walls).", "watch_out": "Long print time, outstanding surface quality — pair with PLA Matte [1/4] or PLA Basic [1/4]."},
     "proc_012_2_silk_mirror": {"desc": "Mirror-like uniform gloss for PLA Silk / Silk+: constant 50 mm/s outer wall, 1800 accel, Scarf Joint, Gyroid 15%.", "watch_out": "Do not turn on Sport mode (124%) — steady low speed is the secret to mirror gloss!"},
     "proc_012_3_balanced": {"desc": "0.12 mm sweet spot: 3 walls, Gyroid 15%, Arachne, 110 mm/s — ~30% faster than Ultra Detail.", "watch_out": "Great for decor, small enclosures, keychains, and crisp fine text."},
     "proc_012_4_gears": {"desc": "Small gears, threads & tight tolerances: 4 walls, Gyroid 25%, +0.05 mm hole compensation, 95 mm/s.", "watch_out": "xy_hole_compensation = +0.05 mm ensures screws and bearings fit cleanly without drilling!"},
@@ -629,7 +629,7 @@ PROCESS_EN: Dict[str, Dict[str, str]] = {
     "proc_n02_006_4_silk_jewelry": {"desc": "Mirror-gloss jewelry & coins in PLA Silk: steady slow 35 mm/s outer walls + aligned back seam.", "watch_out": "Use fresh dry PLA Silk — steady speed produces uniform metallic shine without matte bands."},
     "proc_n02_006_5_daily_fine": {"desc": "Everyday ultra-fine 0.06 mm: 3 walls 0.22 mm, 9 top layers, Gyroid 15%, 70 mm/s — crisp & reasonable time.", "watch_out": "Good balance of speed and invisible layer lines for tiny parts."},
     "proc_n02_006_6_fast_fine": {"desc": "Fastest 0.06 mm: Crosshatch 12%, 3 walls 0.22 mm, 8 top layers, 95 mm/s — saves ~25% time!", "watch_out": "Dry PLA Basic/HS only — for intricate micro overhangs pick [1/6]."},
-    "proc_n02_008_1_figurines": {"desc": "Gold standard for D&D / Warhammer miniatures: 0.08 mm, Scarf Seam, 4 walls 0.21 mm, 8 top layers, 50 mm/s, Tree Slim.", "watch_out": "Delivers 95% of 0.06 mm quality in ~30% less print time!"},
+    "proc_n02_008_1_figurines": {"desc": "Gold standard for D&D / Warhammer miniatures: 0.08 mm, Scarf Seam, 4 walls 0.21 mm, 8 top layers, 50 mm/s, Tree Strong Anti-Knock (2 walls).", "watch_out": "Delivers 95% of 0.06 mm quality in ~30% less print time!"},
     "proc_n02_008_2_gears": {"desc": "Micro gears, M2/M3 threads & watch/RC parts: +0.03 mm hole comp, 4 walls, Gyroid 25%, 55 mm/s.", "watch_out": "Holes stay dimensionally accurate without reaming — great for tiny mechanisms."},
     "proc_n02_008_3_silk_matte": {"desc": "Silky walls with zero gloss bands: steady 45 mm/s outer wall, aligned seam, 3 walls, 7 top layers.", "watch_out": "Great for PLA Silk & Matte — consistent texture from bottom to top."},
     "proc_n02_008_4_daily_opt": {"desc": "Best daily profile for 0.2 mm nozzle: 3 walls 0.22 mm, Gyroid 15%, 7 top layers, 80 mm/s — ideal balance.", "watch_out": "Universal go-to profile for most fine PLA Basic & Matte prints."},
@@ -718,11 +718,6 @@ PROCESS_EN: Dict[str, Dict[str, str]] = {
     "proc_n08_056_4_turbo_draft": {"desc": "Absolute speed record for A1 mini: 0.56 mm, 2 walls 0.86 mm, Lightning 10%, 3 top layers (1.68 mm), ~65 mm/s flow-balanced.", "watch_out": "Rapid fit-check prototypes in PLA Basic/HS @ 230–235°C only."},
     "proc_n08_056_5_planters": {"desc": "Stylish thick ceramic-textured planters & lampshades: 2 walls 0.88 mm (1.76 mm), 3 bottoms, 55 mm/s, aligned seam.", "watch_out": "Bold 0.56 mm ribbing looks genuinely designer on PLA Matte pots and lamps!"},
     "proc_n08_056_6_vase_mode": {"desc": "Armored Vase Mode (spiral_mode=1): one MASSIVE 1.10 mm watertight seamless wall, 3 bottom layers, 35 mm/s!", "watch_out": "Single-perimeter pots, vases & shades ONLY — 100% watertight and prints in minutes!"},
-    # --- Tree Support Anti-Knock (4 dedicated profiles) ---
-    "proc_012_6_tree_antiknock": {"desc": "Anti-knock figurine profile with reinforced tree supports: Tree Strong, 2 branch walls, 8 mm tree brim, Gyroid infill, avoid crossing walls, 75 mm/s support speed & calm 320 mm/s travel.", "watch_out": "Wash PEI with warm dish soap and pair with 0.6 mm Spiral Lift Z-Hop in the Wizard to eliminate snapped branches!"},
-    "proc_016_6_tree_antiknock": {"desc": "Balanced high-detail anti-knock profile for tall overhangs & sculptures: Tree Strong (2 walls, 3 mm branches, 8 mm brim), Gyroid 15%, avoid crossing walls, 80 mm/s supports.", "watch_out": "On A1 / A1 mini bedslingers, align tall narrow models along the Y-axis and pair with 0.6 mm Spiral Lift Z-Hop."},
-    "proc_020_9_tree_antiknock": {"desc": "Daily anti-knock profile for bedslinger tree supports: Tree Strong (2 walls, 3 mm diameter, 8 mm brim), non-crossing Gyroid, avoid crossing walls, 85 mm/s supports, clean 0.22 mm top Z-distance.", "watch_out": "Fixes 95% of broken/knocked-over tree supports; disable Aux fan for PLA/PETG and dry moist filament!"},
-    "proc_n02_008_7_tree_antiknock": {"desc": "28–32 mm tabletop miniatures with reinforced tree supports: Tree Strong (2 walls, 2.0 mm branches, 6 mm brim), Gyroid, avoid crossing walls, gentle 55 mm/s support speed.", "watch_out": "Clean dry PLA Basic/Matte only on 0.2 mm nozzle + 0.3–0.4 mm Spiral Lift Z-Hop."},
 }
 
 
