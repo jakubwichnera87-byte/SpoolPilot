@@ -416,7 +416,7 @@
       display: none !important;
     }
     /* ==========================================================================
-       v8.4.3 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       v8.4.4 Android Clarity, Simplicity & Readability Overhaul (100% Features)
        ========================================================================== */
     :root {
       --bg: #090e15;
@@ -1761,6 +1761,33 @@
               <button type="button" class="btn btn-p" onclick="runPcZipBackupFromMobile()">📦 Create Full PC Backup (.zip)</button>
             </div>
           </details>
+
+          <details class="adv-details" style="margin-top:2px">
+            <summary id="sum-mob-pc-backup-cfg">☁️ PC Auto-Backup, Local Cloud Mirrors &amp; WebDAV / Dropbox</summary>
+            <div class="adv-details-body" style="display:grid;gap:6px">
+              <label class="chk-row" style="background:var(--card)"><span id="lbl-st-bak-auto">🔄 Enable automatic PC backups (.zip)</span><input type="checkbox" id="st-bak-auto" checked /></label>
+              <label class="chk-row" style="background:var(--card)"><span id="lbl-st-bak-after">🖨️ Auto-backup on PC after every finished print</span><input type="checkbox" id="st-bak-after" checked /></label>
+              <label class="chk-row" style="background:var(--card)"><span id="lbl-st-bak-thumbs">🖼️ Include 3D thumbnails in PC backups</span><input type="checkbox" id="st-bak-thumbs" /></label>
+              <div class="grid2">
+                <label class="muted"><span id="lbl-st-bak-int">Interval (hours)</span><input id="st-bak-int" type="number" min="1" max="720" value="24" class="inp" /></label>
+                <label class="muted"><span id="lbl-st-bak-keep">Keep last N backups</span><input id="st-bak-keep" type="number" min="1" max="100" value="10" class="inp" /></label>
+              </div>
+              <label class="muted"><span id="lbl-st-bak-dir">Custom PC Backup Folder (optional)</span><input id="st-bak-dir" type="text" class="inp" placeholder="e.g. D:\Backups\SpoolPilot" /></label>
+              <div class="muted" id="lbl-st-bak-mirrors" style="font-weight:700;margin-top:2px">📂 Local PC Folder Mirrors</div>
+              <label class="chk-row" style="background:var(--card)"><span>📁 Windows Documents</span><input type="checkbox" id="st-bak-sync-docs" /></label>
+              <label class="chk-row" style="background:var(--card)"><span>🟢 Google Drive (local PC folder)</span><input type="checkbox" id="st-bak-sync-gdrive" /></label>
+              <label class="chk-row" style="background:var(--card)"><span>☁️ OneDrive (local PC folder)</span><input type="checkbox" id="st-bak-sync-onedrive" /></label>
+              <label class="chk-row" style="background:var(--card)"><span>📦 Dropbox (local PC folder)</span><input type="checkbox" id="st-bak-sync-dropbox" /></label>
+              <label class="chk-row" style="background:var(--card)"><span>🔴 MEGA (local PC folder)</span><input type="checkbox" id="st-bak-sync-mega" /></label>
+              <div class="muted" id="lbl-st-bak-cloud" style="font-weight:700;margin-top:2px">🌐 Cloud API Sync (WebDAV / Dropbox)</div>
+              <label class="muted"><span>WebDAV URL (Nextcloud / ownCloud)</span><input id="st-webdav-url" type="url" class="inp" placeholder="https://cloud.example.com/remote.php/dav/files/user/SpoolPilot" /></label>
+              <div class="grid2">
+                <label class="muted"><span>WebDAV User</span><input id="st-webdav-user" type="text" class="inp" placeholder="username" /></label>
+                <label class="muted"><span>WebDAV Password</span><input id="st-webdav-pass" type="password" class="inp" placeholder="Leave blank to keep" /></label>
+              </div>
+              <label class="muted"><span>Dropbox Access Token (optional)</span><input id="st-dropbox-token" type="password" class="inp" placeholder="Leave blank to keep" /></label>
+            </div>
+          </details>
         </div>
 
         <label class="chk-row" style="margin-top:9px;margin-bottom:0;background:var(--card)">
@@ -1905,9 +1932,27 @@
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-active-fan-cool">❄️💨 Keep cooling fan ON via LAN MQTT until bed cools (PC LAN Developer Mode; smartly yields if G-code Studio already ran timed cooling)</span><input type="checkbox" id="st-active-fan-cool" /></label>
             <label class="chk-row" style="background:var(--card)"><span>📸 Capture finish snapshot photo on PC</span><input type="checkbox" id="st-finish-photo" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span>🎨 Inject AMS spools when opening STL on PC</span><input type="checkbox" id="st-studio-inject" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-export-all-slicers">🔁 Sync spools to ALL slicers (Bambu + Orca + Prusa)</span><input type="checkbox" id="st-export-all-slicers" /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-studio-weight-name">⚖️ Show remaining grams [g] in Bambu Studio preset names</span><input type="checkbox" id="st-studio-weight-name" /></label>
             <label class="chk-row" style="background:var(--card)"><span>📥 Watch Windows Downloads folder for 3D files</span><input type="checkbox" id="st-watch-dl" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span>🚀 Auto-open captured 3D models in Studio</span><input type="checkbox" id="st-auto-open-studio" /></label>
             <label class="muted"><span>Slicer auto-sync interval (min)</span><input id="st-studio-interval" type="number" min="1" max="1440" value="15" class="inp" /></label>
+
+            <div class="muted" id="lbl-st-search-hdr" style="font-weight:700;margin:6px 0 4px">🔍 3D Search &amp; PC Desktop Options</div>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-search-bilingual">🌐 Bilingual PL + EN 3D model search</span><input type="checkbox" id="st-search-bilingual" checked /></label>
+            <label class="muted"><span id="lbl-st-search-sort">Default 3D search sort</span>
+              <select id="st-search-sort" class="inp">
+                <option value="smart">✨ Smart Relevance</option>
+                <option value="downloads">⬇️ Most Downloaded</option>
+                <option value="likes">❤️ Most Liked</option>
+                <option value="newest">🆕 Newest</option>
+              </select>
+            </label>
+            <label class="muted"><span id="lbl-st-thingiverse-tok">Thingiverse API Token (optional)</span><input id="st-thingiverse-token" type="password" class="inp" placeholder="Leave blank to keep" /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-win-toast">🪟 Windows Toast desktop notifications (PC)</span><input type="checkbox" id="st-notif-win" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-browser-notif">🌐 Browser push notifications (PC)</span><input type="checkbox" id="st-notif-browser" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-win-autostart">🚀 Start SpoolPilot with Windows (PC)</span><input type="checkbox" id="st-start-windows" /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-close-tray">📌 Minimize PC app to system tray on close</span><input type="checkbox" id="st-close-tray" checked /></label>
 
             <div class="muted" style="font-weight:700;margin:6px 0 4px">🔔 Notification Events &amp; Quiet Hours</div>
             <label class="chk-row" style="background:var(--card)"><span>✅ Print finished alerts</span><input type="checkbox" id="st-notif-finish" checked /></label>
@@ -1973,6 +2018,7 @@
               </label>
               <label class="muted"><span data-i18n="lbl_plug_ip">Smart Plug IP / URL</span><input id="st-plug-ip" class="inp" placeholder="e.g. 192.168.1.60" /></label>
             </div>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-mob-plug-night-off">🌙 Auto-Off Smart Plug after night prints (once nozzle cools)</span><input type="checkbox" id="st-plug-auto-off-night" /></label>
             <label class="muted"><span id="lbl-mob-plug-noz">Safe nozzle cutoff temp for Night Auto-Off (°C)</span><input id="st-plug-off-noz" type="number" min="20" max="120" value="50" class="inp" /></label>
             <div class="grid2">
               <label class="muted"><span id="lbl-mob-plug-user">Tapo Email / User (optional)</span><input id="st-plug-user" type="text" class="inp" placeholder="user@example.com" /></label>
@@ -2165,6 +2211,7 @@
               <span class="muted" id="lbl-cfg-mqtt-mode" style="font-weight:700">🛡️ Bambu MQTT Control Mode</span>
               <span class="badge" id="cfg-mqtt-cloud-safe-badge">✅ Auto LAN</span>
             </div>
+            <div class="muted" id="cfg-mqtt-mode-explain" style="font-size:0.7rem;margin-bottom:5px;line-height:1.35"></div>
             <label class="muted" style="display:block;margin-bottom:4px">
               <select id="cfg-mqtt-cloud-safe" class="inp" onchange="setMobMqttCloudSafeMode(this.value)">
                 <option value="auto" id="opt-mob-mqtt-auto">Auto (detect HMS 0500_0500_0001_0007)</option>
@@ -2172,8 +2219,9 @@
                 <option value="off" id="opt-mob-mqtt-off">Full LAN Writes (Developer Mode)</option>
               </select>
             </label>
-            <label class="chk-row" style="background:var(--card)"><span>☁️ Auto-sync Bambu Cloud on PC</span><input type="checkbox" id="st-cloud-sync-on" checked /></label>
-            <label class="chk-row" style="background:var(--card);margin-bottom:0"><span>🏷️ Auto-add Bambu RFID spools</span><input type="checkbox" id="st-auto-rfid" checked /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-cloud-sync-on">☁️ Auto-sync Bambu Cloud on PC</span><input type="checkbox" id="st-cloud-sync-on" checked /></label>
+            <label class="muted"><span id="lbl-st-cloud-sync-int">☁️ Cloud sync interval on PC (sec)</span><input id="st-cloud-sync-int" type="number" min="15" max="3600" value="60" class="inp" /></label>
+            <label class="chk-row" style="background:var(--card);margin-bottom:0"><span id="lbl-st-auto-rfid">🏷️ Auto-add Bambu RFID spools</span><input type="checkbox" id="st-auto-rfid" checked /></label>
           </div>
           <div id="cfg-cloud-msg" class="muted" style="font-size:0.7rem;margin-top:5px"></div>
           <details style="margin-top:6px">
@@ -2600,7 +2648,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.4.3",
+      getAppVersion: () => "8.4.4",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -5112,6 +5160,11 @@
       if (bundle.mqtt_write_blocked !== undefined) store.mqtt_write_blocked = Boolean(bundle.mqtt_write_blocked);
       if (bundle.mqtt_write_restricted !== undefined) store.mqtt_write_restricted = Boolean(bundle.mqtt_write_restricted);
       if (bundle.mqtt_cloud_safe_mode) store.mqtt_cloud_safe_mode = String(bundle.mqtt_cloud_safe_mode);
+      if (bundle.auth_locked_fw_suspected !== undefined) store.auth_locked_fw_suspected = Boolean(bundle.auth_locked_fw_suspected);
+      if (bundle.mqtt_capabilities && typeof bundle.mqtt_capabilities === "object") {
+        if (bundle.mqtt_capabilities.auth_locked_fw_suspected !== undefined) store.auth_locked_fw_suspected = Boolean(bundle.mqtt_capabilities.auth_locked_fw_suspected);
+        if (bundle.mqtt_capabilities.firmware_version) store.printer_fw_version = String(bundle.mqtt_capabilities.firmware_version);
+      }
       const prevLan = store.lan_base_url;
       const prevRem = store.remote_base_url;
       const prevTts = store.tts_on;
@@ -5914,12 +5967,16 @@
       const isBambu = drv === "bambu";
       const mode = String(store.mqtt_cloud_safe_mode || "auto").toLowerCase();
       const restricted = isMobMqttWriteRestricted();
+      const authFwSuspected = Boolean(store.auth_locked_fw_suspected);
+      const fwVer = String(store.printer_fw_version || store.printer_info?.firmware_version || "").trim();
       const modeBadgeTxt = restricted
         ? (pl ? "🛡️ Cloud-Safe (LED + Odczyt)" : "🛡️ Cloud-Safe (LED + Read)")
         : mode === "off"
           ? (pl ? "🔓 Pełny LAN (Developer Mode)" : "🔓 Full LAN (Developer Mode)")
-          : (pl ? "✅ Auto LAN (Pełny MQTT)" : "✅ Auto LAN (Full MQTT)");
-      const modeBadgeCls = restricted ? "badge warn" : "badge";
+          : authFwSuspected
+            ? (pl ? "⚠️ Auto (Nowy FW • Cloud-Safe zalecany)" : "⚠️ Auto (Auth FW • Cloud-Safe advised)")
+            : (pl ? "✅ Auto LAN (Pełny MQTT)" : "✅ Auto LAN (Full MQTT)");
+      const modeBadgeCls = (restricted || (mode === "auto" && authFwSuspected)) ? "badge warn" : "badge";
 
       const liveBadge = document.getElementById("pr-mqtt-mode-badge");
       if (liveBadge) {
@@ -5930,14 +5987,25 @@
           liveBadge.className = modeBadgeCls;
           liveBadge.textContent = modeBadgeTxt;
           liveBadge.title = pl
-            ? "Aktualny tryb połączenia Bambu MQTT (dotknij, aby zmienić w Ustawieniach)"
-            : "Current Bambu MQTT control mode (tap to change in Settings)";
+            ? `Aktualny tryb połączenia Bambu MQTT${fwVer ? ` (FW ${fwVer})` : ""} — dotknij, aby zmienić w Ustawieniach`
+            : `Current Bambu MQTT control mode${fwVer ? ` (FW ${fwVer})` : ""} — tap to change in Settings`;
         }
       }
       const cfgBadge = document.getElementById("cfg-mqtt-cloud-safe-badge");
       if (cfgBadge) {
         cfgBadge.className = modeBadgeCls;
         cfgBadge.textContent = modeBadgeTxt;
+      }
+      const explainEl = document.getElementById("cfg-mqtt-mode-explain");
+      if (explainEl) {
+        const trMode = String((typeof live === "object" && live && live.mode) ? live.mode : (pl ? "Brak połączenia" : "Disconnected"));
+        const fwTxt = fwVer ? ` • FW: ${fwVer}` : "";
+        const detTxt = restricted
+          ? (pl ? "Zablokowane komendy zapisu są bezpiecznie wyciszone (zero błędów na ekranie drukarki)." : "Restricted MQTT write commands are safely muted (zero printer popups).")
+          : authFwSuspected
+            ? (pl ? "Wykryto nowszy firmware z Bambu Authorization Control — bez trybu LAN Developer Mode wybierz Cloud-Safe." : "Newer firmware with Bambu Authorization Control detected — unless LAN Developer Mode is active, pick Cloud-Safe.")
+            : (pl ? "Pełne sterowanie LAN MQTT odblokowane." : "Full LAN MQTT write control unlocked.");
+        explainEl.textContent = `${pl ? "Połączenie" : "Link"}: ${trMode}${fwTxt} — ${detTxt}`;
       }
       const lblMqtt = document.getElementById("lbl-cfg-mqtt-mode");
       if (lblMqtt) lblMqtt.textContent = pl ? "🛡️ Tryb sterowania Bambu MQTT" : "🛡️ Bambu MQTT Control Mode";
@@ -5947,14 +6015,33 @@
       if (optOn) optOn.textContent = pl ? "Cloud-Safe Tylko Odczyt + LED (zero błędów)" : "Cloud-Safe Read-Only + LED (zero popups)";
       const optOff = document.getElementById("opt-mob-mqtt-off");
       if (optOff) optOff.textContent = pl ? "Pełny zapis LAN (Developer Mode)" : "Full LAN Writes (Developer Mode)";
-      const lblAutoClr = document.getElementById("lbl-st-auto-clear-plate");
-      if (lblAutoClr) lblAutoClr.textContent = pl ? "🧹 Auto-ukryj baner po ostygnięciu stołu" : "🧹 Auto-clear finished banner after bed cools";
-      const lblBlink = document.getElementById("lbl-st-blink-led");
-      if (lblBlink) lblBlink.textContent = pl ? "💡 Mrugnij LED drukarki 3× po zakończeniu wydruku" : "💡 Flash printer LED 3× on print finish";
-      const lblFan = document.getElementById("lbl-st-active-fan-cool");
-      if (lblFan) lblFan.textContent = pl
-        ? "❄️💨 Chłodź wentylatorem przez LAN MQTT aż stół ostygnie (PC + LAN Developer Mode; nie koliduje z czasówką G-code Studio)"
-        : "❄️💨 Keep cooling fan ON via LAN MQTT until bed cools (PC LAN Developer Mode; yields if G-code Studio already ran timed cooling)";
+      const setLbl = (id, plTxt, enTxt) => { const e = document.getElementById(id); if (e) e.textContent = pl ? plTxt : enTxt; };
+      setLbl("lbl-st-auto-clear-plate", "🧹 Auto-ukryj baner po ostygnięciu stołu", "🧹 Auto-clear finished banner after bed cools");
+      setLbl("lbl-st-blink-led", "💡 Mrugnij LED drukarki 3× po zakończeniu wydruku", "💡 Flash printer LED 3× on print finish");
+      setLbl("lbl-st-active-fan-cool", "❄️💨 Chłodź wentylatorem przez LAN MQTT aż stół ostygnie (PC + LAN Developer Mode; nie koliduje z czasówką G-code Studio)", "❄️💨 Keep cooling fan ON via LAN MQTT until bed cools (PC LAN Developer Mode; yields if G-code Studio already ran timed cooling)");
+      setLbl("lbl-st-export-all-slicers", "🔁 Synchronizuj szpule do WSZYSTKICH slicerów (Bambu + Orca + Prusa)", "🔁 Sync spools to ALL slicers (Bambu + Orca + Prusa)");
+      setLbl("lbl-st-studio-weight-name", "⚖️ Pokazuj pozostałe gramy [g] w nazwach presetów Bambu Studio", "⚖️ Show remaining grams [g] in Bambu Studio preset names");
+      setLbl("lbl-st-search-hdr", "🔍 Wyszukiwarka 3D i Ustawienia PC", "🔍 3D Search & PC Desktop Options");
+      setLbl("lbl-st-search-bilingual", "🌐 Dwujęzyczne wyszukiwanie modeli 3D (PL + EN)", "🌐 Bilingual PL + EN 3D model search");
+      setLbl("lbl-st-search-sort", "Domyślne sortowanie wyszukiwarki 3D", "Default 3D search sort");
+      setLbl("lbl-st-thingiverse-tok", "Klucz API Thingiverse (opcjonalnie)", "Thingiverse API Token (optional)");
+      setLbl("lbl-st-win-toast", "🪟 Powiadomienia systemowe Windows (PC)", "🪟 Windows Toast desktop notifications (PC)");
+      setLbl("lbl-st-browser-notif", "🌐 Powiadomienia przeglądarki (PC)", "🌐 Browser push notifications (PC)");
+      setLbl("lbl-st-win-autostart", "🚀 Uruchamiaj SpoolPilot razem z Windows (PC)", "🚀 Start SpoolPilot with Windows (PC)");
+      setLbl("lbl-st-close-tray", "📌 Minimalizuj aplikację PC do zasobnika (tray)", "📌 Minimize PC app to system tray on close");
+      setLbl("lbl-mob-plug-night-off", "🌙 Auto-Wyłącz gniazdko po wydrukach nocnych (po ostygnięciu dyszy)", "🌙 Auto-Off Smart Plug after night prints (once nozzle cools)");
+      setLbl("lbl-st-cloud-sync-on", "☁️ Auto-synchronizacja Bambu Cloud na PC", "☁️ Auto-sync Bambu Cloud on PC");
+      setLbl("lbl-st-cloud-sync-int", "☁️ Interwał synchronizacji Cloud na PC (sek.)", "☁️ Cloud sync interval on PC (sec)");
+      setLbl("lbl-st-auto-rfid", "🏷️ Auto-dodawanie szpul Bambu RFID", "🏷️ Auto-add Bambu RFID spools");
+      setLbl("sum-mob-pc-backup-cfg", "☁️ Auto-Kopia PC, Lokalne Lustra Chmury i WebDAV / Dropbox", "☁️ PC Auto-Backup, Local Cloud Mirrors & WebDAV / Dropbox");
+      setLbl("lbl-st-bak-auto", "🔄 Włącz automatyczne kopie zapasowe na PC (.zip)", "🔄 Enable automatic PC backups (.zip)");
+      setLbl("lbl-st-bak-after", "🖨️ Kopia na PC po każdym zakończonym wydruku", "🖨️ Auto-backup on PC after every finished print");
+      setLbl("lbl-st-bak-thumbs", "🖼️ Dołączaj miniaturki 3D do kopii PC", "🖼️ Include 3D thumbnails in PC backups");
+      setLbl("lbl-st-bak-int", "Interwał kopii (godz.)", "Interval (hours)");
+      setLbl("lbl-st-bak-keep", "Zachowaj ostatnich kopii", "Keep last N backups");
+      setLbl("lbl-st-bak-dir", "Własny folder kopii na PC (opcjonalnie)", "Custom PC Backup Folder (optional)");
+      setLbl("lbl-st-bak-mirrors", "📂 Lokalne kopie w folderach chmury na PC", "📂 Local PC Folder Mirrors");
+      setLbl("lbl-st-bak-cloud", "🌐 Synchronizacja chmury API (WebDAV / Dropbox)", "🌐 Cloud API Sync (WebDAV / Dropbox)");
 
       const el = document.getElementById("mob-mqtt-auth-lock-banner");
       if (!el) return;
@@ -14407,9 +14494,43 @@
       setVal("st-quiet-end", st.quiet_hours_end || "07:00");
       setChk("st-studio-sync", asMobBool(st.studio_auto_sync_spools, true));
       setChk("st-studio-inject", asMobBool(st.studio_inject_ams_spools, true));
+      setChk("st-export-all-slicers", asMobBool(st.export_all_slicers, false));
+      setChk("st-studio-weight-name", asMobBool(st.studio_weight_in_preset_name, false));
       setVal("st-studio-interval", st.studio_sync_interval_min ?? 15);
       setChk("st-watch-dl", asMobBool(st.watch_windows_downloads, true));
       setChk("st-auto-open-studio", asMobBool(st.auto_open_caught_in_studio, false));
+      setChk("st-search-bilingual", asMobBool(st.search_bilingual_enabled, true));
+      setVal("st-search-sort", st.search_default_sort || "smart");
+      setVal("st-thingiverse-token", "");
+      const thEl = document.getElementById("st-thingiverse-token");
+      if (thEl) thEl.placeholder = st.thingiverse_configured
+        ? (isMobPl() ? "✓ Zapisany (zostaw puste aby zachować)" : "✓ Saved (leave blank to keep)")
+        : (isMobPl() ? "Opcjonalny token Thingiverse" : "Optional Thingiverse token");
+      setChk("st-notif-win", asMobBool(st.notify_windows_toast, true));
+      setChk("st-notif-browser", asMobBool(st.notify_browser, true));
+      setChk("st-start-windows", asMobBool(st.start_with_windows, false));
+      setChk("st-close-tray", asMobBool(st.close_to_tray, true));
+      setChk("st-bak-auto", asMobBool(st.backup_auto_enabled, true));
+      setChk("st-bak-after", asMobBool(st.backup_after_print, true));
+      setChk("st-bak-thumbs", asMobBool(st.backup_include_thumbnails, false));
+      setVal("st-bak-int", st.backup_interval_hours ?? 24);
+      setVal("st-bak-keep", st.backup_keep_count ?? 10);
+      setVal("st-bak-dir", st.backup_local_dir || "");
+      setChk("st-bak-sync-docs", asMobBool(st.backup_sync_documents_local, false));
+      setChk("st-bak-sync-gdrive", asMobBool(st.backup_sync_gdrive_local, false));
+      setChk("st-bak-sync-onedrive", asMobBool(st.backup_sync_onedrive_local, false));
+      setChk("st-bak-sync-dropbox", asMobBool(st.backup_sync_dropbox_local, false));
+      setChk("st-bak-sync-mega", asMobBool(st.backup_sync_mega_local, false));
+      setVal("st-webdav-url", st.webdav_url || "");
+      setVal("st-webdav-user", st.webdav_user || "");
+      setVal("st-webdav-pass", "");
+      setVal("st-dropbox-token", "");
+      const dbxEl = document.getElementById("st-dropbox-token");
+      if (dbxEl) dbxEl.placeholder = st.dropbox_configured
+        ? (isMobPl() ? "✓ Zapisany (zostaw puste aby zachować)" : "✓ Saved (leave blank to keep)")
+        : (isMobPl() ? "Zostaw puste aby zachować" : "Leave blank to keep");
+      setChk("st-plug-auto-off-night", asMobBool(st.smart_plug_auto_off_night, false));
+      setVal("st-cloud-sync-int", st.cloud_sync_interval_sec ?? 60);
       setChk("st-auto-clear-plate", asMobBool(st.auto_clear_finished_after_cooldown, true));
       setChk("st-blink-led", asMobBool(st.blink_led_on_finish, false));
       setChk("st-active-fan-cool", asMobBool(st.active_fan_until_bed_cooled, false));
@@ -14597,9 +14718,43 @@
       s.quiet_hours_end = document.getElementById("st-quiet-end")?.value || "07:00";
       s.studio_auto_sync_spools = getChk("st-studio-sync", true);
       s.studio_inject_ams_spools = getChk("st-studio-inject", true);
+      s.export_all_slicers = getChk("st-export-all-slicers", false);
+      s.studio_weight_in_preset_name = getChk("st-studio-weight-name", false);
       s.studio_sync_interval_min = Math.max(1, Math.min(1440, Math.round(getNum("st-studio-interval", 15))));
       s.watch_windows_downloads = getChk("st-watch-dl", true);
       s.auto_open_caught_in_studio = getChk("st-auto-open-studio", false);
+      s.search_bilingual_enabled = getChk("st-search-bilingual", true);
+      s.search_default_sort = document.getElementById("st-search-sort")?.value || "smart";
+      const nextThingi = (document.getElementById("st-thingiverse-token")?.value || "").trim();
+      s.notify_windows_toast = getChk("st-notif-win", true);
+      s.notify_browser = getChk("st-notif-browser", true);
+      const prevStartWin = asMobBool(s.start_with_windows, false);
+      const prevCloseTray = asMobBool(s.close_to_tray, true);
+      s.start_with_windows = getChk("st-start-windows", false);
+      s.close_to_tray = getChk("st-close-tray", true);
+      s.backup_auto_enabled = getChk("st-bak-auto", true);
+      s.backup_after_print = getChk("st-bak-after", true);
+      s.backup_include_thumbnails = getChk("st-bak-thumbs", false);
+      s.backup_interval_hours = Math.max(1, Math.min(720, Math.round(getNum("st-bak-int", 24))));
+      s.backup_keep_count = Math.max(1, Math.min(100, Math.round(getNum("st-bak-keep", 10))));
+      const prevBakDir = String(s.backup_local_dir || "").trim();
+      const nextBakDir = (document.getElementById("st-bak-dir")?.value || "").trim();
+      s.backup_local_dir = nextBakDir;
+      s.backup_sync_documents_local = getChk("st-bak-sync-docs", false);
+      s.backup_sync_gdrive_local = getChk("st-bak-sync-gdrive", false);
+      s.backup_sync_onedrive_local = getChk("st-bak-sync-onedrive", false);
+      s.backup_sync_dropbox_local = getChk("st-bak-sync-dropbox", false);
+      s.backup_sync_mega_local = getChk("st-bak-sync-mega", false);
+      const prevWebdavUrl = String(s.webdav_url || "").trim();
+      const prevWebdavUser = String(s.webdav_user || "").trim();
+      const nextWebdavUrl = (document.getElementById("st-webdav-url")?.value || "").trim();
+      const nextWebdavUser = (document.getElementById("st-webdav-user")?.value || "").trim();
+      const nextWebdavPass = (document.getElementById("st-webdav-pass")?.value || "").trim();
+      const nextDropboxTok = (document.getElementById("st-dropbox-token")?.value || "").trim();
+      s.webdav_url = nextWebdavUrl;
+      s.webdav_user = nextWebdavUser;
+      s.smart_plug_auto_off_night = getChk("st-plug-auto-off-night", false);
+      s.cloud_sync_interval_sec = Math.max(15, Math.min(3600, Math.round(getNum("st-cloud-sync-int", 60))));
       s.auto_clear_finished_after_cooldown = getChk("st-auto-clear-plate", true);
       s.blink_led_on_finish = getChk("st-blink-led", false);
       s.active_fan_until_bed_cooled = getChk("st-active-fan-cool", false);
@@ -14683,9 +14838,27 @@
         dry_days_pla: s.dry_days_pla,
         studio_auto_sync_spools: s.studio_auto_sync_spools,
         studio_inject_ams_spools: s.studio_inject_ams_spools,
+        export_all_slicers: s.export_all_slicers,
+        studio_weight_in_preset_name: s.studio_weight_in_preset_name,
         studio_sync_interval_min: s.studio_sync_interval_min,
         watch_windows_downloads: s.watch_windows_downloads,
         auto_open_caught_in_studio: s.auto_open_caught_in_studio,
+        search_bilingual_enabled: s.search_bilingual_enabled,
+        search_default_sort: s.search_default_sort,
+        notify_windows_toast: s.notify_windows_toast,
+        notify_browser: s.notify_browser,
+        backup_auto_enabled: s.backup_auto_enabled,
+        backup_after_print: s.backup_after_print,
+        backup_include_thumbnails: s.backup_include_thumbnails,
+        backup_interval_hours: s.backup_interval_hours,
+        backup_keep_count: s.backup_keep_count,
+        backup_sync_documents_local: s.backup_sync_documents_local,
+        backup_sync_gdrive_local: s.backup_sync_gdrive_local,
+        backup_sync_onedrive_local: s.backup_sync_onedrive_local,
+        backup_sync_dropbox_local: s.backup_sync_dropbox_local,
+        backup_sync_mega_local: s.backup_sync_mega_local,
+        smart_plug_auto_off_night: s.smart_plug_auto_off_night,
+        cloud_sync_interval_sec: s.cloud_sync_interval_sec,
         auto_clear_finished_after_cooldown: s.auto_clear_finished_after_cooldown,
         blink_led_on_finish: s.blink_led_on_finish,
         active_fan_until_bed_cooled: s.active_fan_until_bed_cooled,
@@ -14743,6 +14916,14 @@
         if (nextNtfy !== prevNtfy) privPatch.ntfy_topic = nextNtfy;
         if (nextDiscord !== prevDiscord) privPatch.discord_webhook_url = nextDiscord;
         if (nextGemini) privPatch.gemini_api_key = nextGemini;
+        if (nextThingi) privPatch.thingiverse_api_token = nextThingi;
+        if (nextBakDir !== prevBakDir) privPatch.backup_local_dir = nextBakDir;
+        if (nextWebdavUrl !== prevWebdavUrl) privPatch.webdav_url = nextWebdavUrl;
+        if (nextWebdavUser !== prevWebdavUser) privPatch.webdav_user = nextWebdavUser;
+        if (nextWebdavPass) privPatch.webdav_password = nextWebdavPass;
+        if (nextDropboxTok) privPatch.dropbox_access_token = nextDropboxTok;
+        if (s.start_with_windows !== prevStartWin) privPatch.start_with_windows = s.start_with_windows;
+        if (s.close_to_tray !== prevCloseTray) privPatch.close_to_tray = s.close_to_tray;
         if (Object.keys(privPatch).length > 0) {
           callPcIfReachable("PATCH", "/api/settings", privPatch, { force: true }).catch(() => {});
         }
@@ -18583,6 +18764,13 @@
       }
       if (d.printer && typeof d.printer === "object") {
         const dp = d.printer;
+        if (dp.mqtt_write_blocked !== undefined) store.mqtt_write_blocked = Boolean(dp.mqtt_write_blocked);
+        if (dp.mqtt_write_restricted !== undefined) store.mqtt_write_restricted = Boolean(dp.mqtt_write_restricted);
+        if (dp.mqtt_cloud_safe_mode) store.mqtt_cloud_safe_mode = String(dp.mqtt_cloud_safe_mode);
+        if (dp.auth_locked_fw_suspected !== undefined) store.auth_locked_fw_suspected = Boolean(dp.auth_locked_fw_suspected);
+        else if (dp.mqtt_capabilities && dp.mqtt_capabilities.auth_locked_fw_suspected !== undefined) store.auth_locked_fw_suspected = Boolean(dp.mqtt_capabilities.auth_locked_fw_suspected);
+        if (dp.firmware_version) store.printer_fw_version = String(dp.firmware_version);
+        renderMobMqttAuthLockBanner();
         if (dp.printer_info && typeof dp.printer_info === "object") store.printer_info = { ...(store.printer_info || {}), ...dp.printer_info };
         if (dp.job_settings && dp.job_settings.settings) {
           const jsKey = JSON.stringify(dp.job_settings);
@@ -20650,7 +20838,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.4.3";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.4.4";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

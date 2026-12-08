@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.4.4] - 2026-12-08
+
+### Dodano i naprawiono
+- **100% Parytetu Ustawień na Androidzie (`111 / 111` ustawień backendu):**
+  - Dodano wszystkie 26 brakujących wcześniej ustawień PC do aplikacji Android (w zakładkach `Backup`, `Alerty/Zaawansowane` i `Flota/Chmura`, w pełni synchronizowane z PC i przetłumaczone PL + EN): pełna konfiguracja Auto-Kopii PC (interwał, liczba kopii, miniaturki, własny folder), 5 lokalnych luster chmury (Dokumenty / Google Drive / OneDrive / Dropbox / MEGA), WebDAV i Dropbox API, `export_all_slicers`, gramy `[g]` w nazwach presetów Bambu Studio, dwujęzyczne wyszukiwanie 3D + domyślne sortowanie + token Thingiverse, nocne Auto-Off gniazdka Smart Plug, interwał synchronizacji Bambu Cloud oraz zdalne przełączniki Windows PC (`start_with_windows`, `close_to_tray`, powiadomienia Windows/przeglądarki).
+- **Realny Status Trybu MQTT i Wykrywanie Nowego Firmware Bambu (PC i Android):**
+  - Android aktualizuje teraz `mqtt_write_restricted`, `mqtt_write_blocked`, `mqtt_cloud_safe_mode`, `auth_locked_fw_suspected` i wersję firmware przy **każdym** odświeżeniu Live `/api/dashboard` (nie tylko przy pełnym bundle).
+  - Na PC i Androidzie tryb `Auto` odróżnia teraz nowszy firmware z Bambu Authorization Control (`⚠️ Auto (Nowy FW • Cloud-Safe zalecany)`) od potwierdzonego `🛡️ Cloud-Safe`, `🔓 Pełny LAN (Developer Mode)` oraz odblokowanego `✅ Auto LAN`, i wyświetla dokładny opis połączenia i wersji FW w Ustawieniach.
+
 ## [8.4.3] - 2026-12-08
 
 ### Dodano i ulepszono

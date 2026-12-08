@@ -277,6 +277,18 @@ def test_gcode_timed_cool_detection_and_live_mqtt_mode_badges(tmp_path):
     assert 'id="live-mqtt-mode-pill"' in pc_html
     assert 'id="pr-mqtt-mode-badge"' in mob_html
     assert 'id="cfg-mqtt-cloud-safe-badge"' in mob_html
+    assert 'id="cfg-mqtt-mode-explain"' in mob_html
+    assert "auth_locked_fw_suspected" in mob_html
+
+    # 100% user settings parity: every non-internal backend setting must exist in Android UI!
+    import re
+    main_py = (repo_root / "backend" / "main.py").read_text(encoding="utf-8")
+    m_set = re.search(r"async def patch_settings.*?allowed\s*=\s*\{(.*?)\n\s*\}", main_py, re.S)
+    assert m_set is not None
+    allowed_keys = sorted(set(re.findall(r'"([a-z0-9_]+)"', m_set.group(1))))
+    internal_only = {"cloud_baseline_task_id", "rec_preferred_themes"}
+    missing_mob = [k for k in allowed_keys if k not in internal_only and k not in mob_html]
+    assert missing_mob == [], f"Android missing settings: {missing_mob}"
 
 
 def test_layer_events_zero_based_and_md5_and_present_print_dedup(tmp_path):

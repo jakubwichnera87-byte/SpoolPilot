@@ -1,4 +1,4 @@
-# SpoolPilot v8.4.3 — Complete Documentation (English)
+# SpoolPilot v8.4.4 — Complete Documentation (English)
 
 > **Offline Printable PDF Manuals:**
 > - English PDF: [`docs/SpoolPilot_Manual_PC_Windows_EN.pdf`](SpoolPilot_Manual_PC_Windows_EN.pdf) (also served inside SpoolPilot at `/docs/manual_en.pdf`)
@@ -40,7 +40,7 @@ SpoolPilot is a **100% local, privacy-first** 3D Printer & Filament Command Cent
 - **AI Spaghetti Guard:** Local CV Sobel anomaly detection + optional Gemini Vision confirmation, auto-pause, and instant alerts.
 - **Smart Plugs (Shelly, Tasmota, TP-Link Kasa/Tapo, Tuya):** Live Wattage/kWh metering + **Safe Night Auto-Off** (waits until nozzle & bed cool safely with `math.isfinite()` protection against corrupt/NaN telemetry).
 
-## 8. G-code Studio v8.4.3 Power Suite (98 Presets • 124 Nozzle Profiles • 27 Filaments)
+## 8. G-code Studio v8.4.4 Power Suite (98 Presets • 124 Nozzle Profiles • 27 Filaments)
 - **Keep Cooling Fan On Until Bed Cools (G-code Wizard) vs Live MQTT Bed Cooling:**
   - *G-code Wizard (`wait_bed_cool`):* Injects Cloud-Safe timed fan cooling (`M140 S0`, `M104 S0`, `M106 P1 S255`, `G4 S...`, `M106 P1 S0` — **zero `M190 R`!**) directly into `machine_end_gcode`. Runs **100% autonomously on the printer even when PC & phone are OFF**.
   - *Live LAN MQTT (`Cool Bed Now` / `cool_park_center`):* Closed-loop thermistor monitoring via LAN MQTT until `bed_temp <= bed_cooled_temp_c`, auto-stopping fans, parking, disabling motors (`M18`), and sending an alert.

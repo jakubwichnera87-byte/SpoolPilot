@@ -174,7 +174,7 @@ def build_manual_html_en() -> str:
         <li><strong>Chapters 1–5:</strong> Installation, Multi-Vendor Fleet Setup, Live Telemetry, Live Color-Change Timeline, AMS / Virtual RFID / Dryer Feed Bypass &amp; Smart 0 g Auto-Refill.</li>
         <li><strong>Chapters 6–10:</strong> Spool Inventory, Kitchen Scale Calibration, QR/NFC, AI Label Scanner, Drying &amp; AMS Humidity Alerts, Burn-Rate &amp; Shopping List, Print History &amp; Zero-Double-Deduction Sync.</li>
         <li><strong>Chapters 11–14:</strong> AI Spaghetti Guard (CV + Gemini), Wi-Fi Smart Plugs (Shelly/Tasmota/Tapo/Tuya) &amp; Night Auto-Off, 3D Model Library, .3mf Pre-Flight Check, Quote Calculator, Orders, Queue, Maintenance &amp; RPG.</li>
-        <li><strong>Chapters 15–19:</strong> Full G-code Studio v8.4.3 Power Suite, exact explanation of <em>Keep Cooling Fan On Until Bed Cools</em> vs Live MQTT Cooling, Tree Support Anti-Knock Profiles &amp; Fix Guide, All 4 PC/Android ON/OFF Topologies, Themes (Dark/OLED/Light), °C/°F &amp; Auto-Updater.</li>
+        <li><strong>Chapters 15–19:</strong> Full G-code Studio v8.4.4 Power Suite, exact explanation of <em>Keep Cooling Fan On Until Bed Cools</em> vs Live MQTT Cooling, Tree Support Anti-Knock Profiles &amp; Fix Guide, All 4 PC/Android ON/OFF Topologies, Themes (Dark/OLED/Light), °C/°F &amp; Auto-Updater.</li>
       </ul>
     </div>
   </div>
@@ -391,7 +391,7 @@ def build_manual_html_en() -> str:
 
 <!-- ==================== CHAPTER 15 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Chapter 15 • G-code Studio v8.4.3 Power Suite</div>
+  <div class="ch-kicker">Chapter 15 • G-code Studio v8.4.4 Power Suite</div>
   <h2>Calibration Towers, Layer X-Ray, Multi-Layer Events, RTTTL, Macros &amp; Cheat Sheet</h2>
   <ul>
     <li><strong>🧪 Calibration Tower Suite (PA K / Flow / Speed / Fan + Temp):</strong> Generates Z-stepped calibration towers with an exact Z-height ruler table on unsliced <code>.3mf</code> projects (updating <code>different_settings_to_system</code> so Bambu Studio honors it), sliced <code>.gcode.3mf</code> (updating plate <code>.md5</code> automatically!), and raw <code>.gcode</code>.</li>
@@ -408,7 +408,7 @@ def build_manual_html_en() -> str:
   <div class="ch-kicker">Chapter 16 • Tree Support Anti-Knock &amp; 53 Guides</div>
   <h2>Stopping Broken Tree Supports + 53 Interactive Guides &amp; Print Doctor</h2>
   <p>
-    Snapped or knocked-over tree supports (especially on Y-axis bedslingers like Bambu Lab A1 / A1 mini) are almost always caused by crossing infill (<em>Grid/Cubic</em>), fragile 1-wall slim branches, tiny auto brims, and fast travel without Z-Hop. SpoolPilot v8.4.3 includes a complete built-in solution:
+    Snapped or knocked-over tree supports (especially on Y-axis bedslingers like Bambu Lab A1 / A1 mini) are almost always caused by crossing infill (<em>Grid/Cubic</em>), fragile 1-wall slim branches, tiny auto brims, and fast travel without Z-Hop. SpoolPilot v8.4.4 includes a complete built-in solution:
   </p>
   <ol>
     <li><strong>Built Into ALL 124 Nozzle Profiles &amp; 27 Filaments (0% Speed Loss!):</strong> Every non-vase SpoolPilot process profile (119/119 across 0.2 / 0.4 / 0.6 / 0.8 mm nozzles) automatically ships with <code>Tree Strong</code>, <strong>2 branch wall loops</strong>, nozzle-matched branch diameter (2 / 2.8–3 / 3.5 / 4 mm), 6° flare, <strong>6–8 mm tree brim</strong>, non-crossing infill, <code>Avoid Crossing Walls</code>, 2 interface layers &amp; clean top Z-distance — at <strong>100% full print &amp; travel speed</strong>! All 27 filament profiles add full-speed <code>0.5–0.6 mm Spiral Lift Z-Hop</code> (<code>0.4 mm Slope Lift</code> on soft TPU).</li>

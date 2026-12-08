@@ -5199,12 +5199,19 @@ function renderMqttAuthLockBanner(pr) {
   const retryBtn = document.getElementById("btn-mqtt-retry-writes");
   const mode = String(pr?.mqtt_cloud_safe_mode || "auto").toLowerCase();
   const restricted = Boolean(pr?.mqtt_write_restricted || pr?.mqtt_write_blocked || mode === "on");
+  const authFwSuspected = Boolean(pr?.auth_locked_fw_suspected || pr?.mqtt_capabilities?.auth_locked_fw_suspected);
+  const fwStr = String(pr?.firmware_version || pr?.mqtt_capabilities?.firmware_version || "").trim();
   if (modeSel && modeSel.value !== mode) modeSel.value = mode;
   if (lblTitle) lblTitle.textContent = pl ? "🛡️ Tryb sterowania Bambu MQTT" : "🛡️ Bambu MQTT Control Mode";
   if (lblSub) {
-    lblSub.textContent = pl
+    const fwNote = fwStr
+      ? (authFwSuspected
+          ? (pl ? ` Wykryto firmware ${fwStr} z Bambu Authorization Control — bez LAN Developer Mode drukarka wymaga trybu Cloud-Safe.` : ` Detected firmware ${fwStr} with Bambu Authorization Control — without LAN Developer Mode, use Cloud-Safe.`)
+          : (pl ? ` Wykryto firmware ${fwStr}.` : ` Detected firmware ${fwStr}.`))
+      : "";
+    lblSub.textContent = (pl
       ? "Światło LED (ledctrl), Telemetria, Kamera, FTPS, Licznik gramów, Spool-Finisher 3MF i Podajnik z suszarki (programowy) działają zawsze — nawet na zablokowanym firmware w chmurze."
-      : "Chamber LED (ledctrl), Telemetry, Camera, FTPS, Gram Tracking, Spool-Finisher 3MF & software Dryer Feed Bypass always work — even on locked Cloud firmware.";
+      : "Chamber LED (ledctrl), Telemetry, Camera, FTPS, Gram Tracking, Spool-Finisher 3MF & software Dryer Feed Bypass always work — even on locked Cloud firmware.") + fwNote;
   }
   if (retryBtn) retryBtn.textContent = pl ? "🔄 Ponów zapis MQTT" : "🔄 Retry Writes";
   const livePill = document.getElementById("live-mqtt-mode-pill");
@@ -5213,8 +5220,10 @@ function renderMqttAuthLockBanner(pr) {
     ? (pl ? "🛡️ Cloud-Safe (LED + Odczyt)" : "🛡️ Cloud-Safe (LED + Read)")
     : mode === "off"
       ? (pl ? "🔓 Pełny LAN (Developer Mode)" : "🔓 Full LAN (Developer Mode)")
-      : (pl ? "✅ Auto LAN (Pełny MQTT)" : "✅ Auto LAN (Full MQTT)");
-  const badgeCls = restricted ? "badge warn" : "badge";
+      : authFwSuspected
+        ? (pl ? "⚠️ Auto (Nowy FW • Cloud-Safe zalecany)" : "⚠️ Auto (Auth FW • Cloud-Safe advised)")
+        : (pl ? "✅ Auto LAN (Pełny MQTT)" : "✅ Auto LAN (Full MQTT)");
+  const badgeCls = (restricted || (mode === "auto" && authFwSuspected)) ? "badge warn" : "badge";
   if (badge) {
     badge.className = badgeCls;
     badge.textContent = badgeText;
@@ -15969,7 +15978,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.4.3";
+    const curVer = info?.current_version || "8.4.4";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

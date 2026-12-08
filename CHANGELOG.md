@@ -4,6 +4,15 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.4.4] - 2026-12-08
+
+### Added & Fixed
+- **100% User Settings Parity on Android (`111 / 111` Backend Settings):**
+  - Added all 26 previously PC-only settings to Android Settings (neatly organized in `Backup`, `Alerts/Advanced`, and `Fleet/Cloud`, synced with PC via `PATCH /api/settings`, localized PL + EN): full PC Auto-Backup schedule/count/thumbnails/folder, all 5 local cloud-folder mirrors (Documents / Google Drive / OneDrive / Dropbox / MEGA), WebDAV & Dropbox API sync, `export_all_slicers`, `studio_weight_in_preset_name`, `search_bilingual_enabled`, `search_default_sort`, `thingiverse_api_token`, `smart_plug_auto_off_night`, `cloud_sync_interval_sec`, and remote PC desktop toggles (`start_with_windows`, `close_to_tray`, `notify_windows_toast`, `notify_browser`).
+- **Real-Time MQTT Control Mode & Firmware Auth Detection (PC & Android):**
+  - Android now syncs `mqtt_write_restricted`, `mqtt_write_blocked`, `mqtt_cloud_safe_mode`, `auth_locked_fw_suspected`, and `firmware_version` on **every** live `/api/dashboard` poll (not only on full bundle refresh).
+  - Both PC and Android now distinguish locked/auth Bambu firmware in `Auto` mode (`⚠️ Auto (Auth FW • Cloud-Safe advised)`) from confirmed `🛡️ Cloud-Safe`, `🔓 Full LAN (Developer Mode)`, and unlocked `✅ Auto LAN`, plus display live transport + firmware explanation right in Settings (`#cfg-mqtt-mode-explain`).
+
 ## [8.4.3] - 2026-12-08
 
 ### Added & Improved
