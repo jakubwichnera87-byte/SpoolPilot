@@ -391,13 +391,14 @@ def _apply_exact_pei_offset(start_gcode: str, offset_str: str, build_plate: str 
     val = float(offset_str)
     if not math.isfinite(val) or not (-0.15 <= val <= 0.15):
         raise ValueError(f"pei_z_offset out of safe range [-0.15, +0.15] mm: {offset_str!r}")
-    is_textured = "textured pei" in (build_plate or "").lower()
+    safe_plate = re.sub(r"[\r\n{}[\]]+", " ", str(build_plate or "")).strip()[:80]
+    is_textured = "textured pei" in safe_plate.lower()
     g29_line_pat = r"^\s*G29\.1\s+Z\{?\s*[+-]?0\.\d+\s*\}?.*$"
     g29_inline_pat = r"G29\.1\s+Z\{?\s*[+-]?0\.\d+\s*\}?"
     if abs(val) < 1e-6:
         g, _ = re.subn(
             g29_line_pat,
-            f"; (Wizard) Build plate ({build_plate}) Z-offset set to 0.00",
+            lambda _m: f"; (Wizard) Build plate ({safe_plate}) Z-offset set to 0.00",
             start_gcode,
             flags=re.M,
         )
@@ -415,7 +416,7 @@ def _apply_exact_pei_offset(start_gcode: str, offset_str: str, build_plate: str 
             start_gcode,
             flags=re.M,
         )
-        return g.rstrip() + f"\n; (Wizard) Custom Z-offset for {build_plate}\nG29.1 Z{{{formatted}}}\n"
+        return g.rstrip() + f"\n; (Wizard) Custom Z-offset for {safe_plate}\nG29.1 Z{{{formatted}}}\n"
     return start_gcode + f"\n; (Wizard) Custom Z-offset\nG29.1 Z{{{formatted}}}\n"
 
 
@@ -490,7 +491,8 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
             saved_sec += 75
             changes.append("ABL G29 OFF (pewne G28 T145 + siatka G29.2 S1)")
         elif cfg.abl_mode == "force":
-            start_g, _ = re.subn(r";\s*M1002 set_flag g29_before_print_flag=1", "M1002 set_flag g29_before_print_flag=1", start_g)
+            from .engine import _force_m1002_flag
+            start_g, _ = _force_m1002_flag(start_g, "g29_before_print_flag")
             changes.append("ABL G29 WYMUSZONY")
 
         if cfg.flow_cal_mode == "skip":
@@ -498,7 +500,8 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
             saved_sec += 45
             changes.append("Kalibracja przepływu M983 OFF")
         elif cfg.flow_cal_mode == "force":
-            start_g, _ = re.subn(r";\s*M1002 set_flag extrude_cali_flag=1", "M1002 set_flag extrude_cali_flag=1", start_g)
+            from .engine import _force_m1002_flag
+            start_g, _ = _force_m1002_flag(start_g, "extrude_cali_flag")
             changes.append("Kalibracja przepływu M983 WYMUSZONA")
 
         if cfg.prime_line == "short":
@@ -1156,6 +1159,8 @@ def _wizard_plate_to_bambu(build_plate: str) -> Tuple[str, str, str, str, str]:
         return ("Supertack Plate", "supertack_plate", "supertack_plate_temp", "supertack_plate_temp_initial_layer", "45")
     if "cool plate" in pl:
         return ("Cool Plate", "cool_plate", "cool_plate_temp", "cool_plate_temp_initial_layer", "35")
+    if "engineering" in pl:
+        return ("Engineering Plate", "eng_plate", "eng_plate_temp", "eng_plate_temp_initial_layer", "60")
     if "smooth pei" in pl or "high temp" in pl or "zamiennik" in pl:
         return ("High Temp Plate", "hot_plate", "hot_plate_temp", "hot_plate_temp_initial_layer", "60")
     return ("Textured PEI Plate", "textured_plate", "textured_plate_temp", "textured_plate_temp_initial_layer", "65")

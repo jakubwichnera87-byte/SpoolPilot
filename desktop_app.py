@@ -41,7 +41,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "8.3.93"
+APP_VERSION = "8.3.94"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 

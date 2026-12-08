@@ -499,7 +499,8 @@ async function justDried() {{
 async function weighNow() {{
   const gRaw = prompt({json.dumps(txt_weigh_prompt)}, '{gross_est}');
   if (!gRaw) return;
-  const parsed = Number(String(gRaw).trim().replace(',', '.').replace(/[^0-9.-]/g, ''));
+  const cleaned = String(gRaw).trim().replace(',', '.').replace(/[^0-9.-]/g, '');
+  const parsed = cleaned !== '' ? Number(cleaned) : NaN;
   const msgEl = document.getElementById('msg');
   if (!Number.isFinite(parsed) || parsed < 0) {{
     msgEl.style.color = '#f87171';

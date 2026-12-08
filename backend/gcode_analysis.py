@@ -445,8 +445,9 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
             rel_xyz = False
             cur_obj: int | None = None
 
+            from backend.threemf import ZipDecompressionLimitError, iter_zip_lines_bounded
             with zf.open(entry) as fh:
-                for raw in fh:
+                for raw in iter_zip_lines_bounded(fh):
                     line = raw.decode("utf-8", errors="ignore").strip()
                     if not line:
                         continue
@@ -459,6 +460,7 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                             if m and m.group(1) in SETTINGS_KEYS:
                                 out.settings[m.group(1)] = m.group(2).strip()[:400]
                             continue
+                        comment = line[1:].lstrip()
                         if "CONFIG_BLOCK_START" in line:
                             in_config = True
                             continue
@@ -467,21 +469,21 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                         m = _LAYER_NUM_RE.search(line)
                         if m:
                             layer = int(m.group(1))
-                        elif line.startswith(("; CHANGE_LAYER", "; LAYER_CHANGE")):
+                        elif comment.startswith(("CHANGE_LAYER", "LAYER_CHANGE")):
                             layer += 1
-                        elif line.startswith("; FLUSH_START"):
+                        elif comment.startswith("FLUSH_START"):
                             in_flush = True
                             retract_debt = 0.0
-                        elif line.startswith("; FLUSH_END"):
+                        elif comment.startswith("FLUSH_END"):
                             in_flush = False
-                        elif line.startswith("; FilamentChangeGCodeStart"):
+                        elif comment.startswith("FilamentChangeGCodeStart"):
                             in_change = True
                             retract_debt = 0.0
-                        elif line.startswith("; FilamentChangeGCodeEnd"):
+                        elif comment.startswith("FilamentChangeGCodeEnd"):
                             in_change = False
-                        elif line.startswith("; WIPE_TOWER_START"):
+                        elif comment.startswith("WIPE_TOWER_START"):
                             in_tower = True
-                        elif line.startswith("; WIPE_TOWER_END"):
+                        elif comment.startswith("WIPE_TOWER_END"):
                             in_tower = False
                         elif "Visual LED blink completion alert" in line:
                             out.wants_led_blink = True
@@ -529,8 +531,8 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                                 out.mqtt_cool_sweep = kv
                             if "target" in kv and 20.0 <= kv["target"] <= 65.0:
                                 out.mqtt_bed_cool_target_c = kv["target"]
-                        elif line.startswith("; FEATURE:"):
-                            in_tower = "prime tower" in line.lower() or "wipe tower" in line.lower()
+                        elif comment.startswith("FEATURE:"):
+                            in_tower = "prime tower" in comment.lower() or "wipe tower" in comment.lower()
                         elif "start printing object" in line:
                             mo = _OBJ_START_RE.search(line)
                             cur_obj = int(mo.group(1)) if mo else None

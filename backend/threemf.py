@@ -414,7 +414,7 @@ def compute_partial_slot_grams(
                     total_mm_by_tool: dict[int, float] = {}
                     layer_re = re.compile(r"^;\s*LAYER_CHANGE|;\s*layer\s+num/total_layer_(?:num|count):\s*(\d+)")
                     with zf.open(entry) as fh:
-                        for raw_line in fh:
+                        for raw_line in iter_zip_lines_bounded(fh):
                             line = raw_line.decode("ascii", errors="ignore").strip()
                             if not line:
                                 continue
@@ -513,6 +513,48 @@ def compute_partial_slot_grams(
     return {s.slot_id: round(s.used_g * scale, 2) for s in parsed.slots}
 
 
+class ZipDecompressionLimitError(ValueError):
+    """Raised when a ZIP entry exceeds safe decompressed byte or line limits."""
+
+
+def iter_zip_lines_bounded(
+    fh: Any,
+    *,
+    max_bytes: int = 256 * 1024 * 1024,
+    max_line_bytes: int = 1 * 1024 * 1024,
+    chunk_size: int = 65536,
+):
+    """Yield raw lines from a ZIP stream while enforcing total-byte and line-length caps."""
+    total = 0
+    buf = b""
+    while True:
+        chunk = fh.read(chunk_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise ZipDecompressionLimitError(f"ZIP entry exceeded {max_bytes} decompressed bytes")
+        data = buf + chunk if buf else chunk
+        start = 0
+        while True:
+            nl = data.find(b"\n", start)
+            if nl < 0:
+                rem = data[start:]
+                if len(rem) > max_line_bytes:
+                    raise ZipDecompressionLimitError(f"ZIP entry line exceeded {max_line_bytes} bytes")
+                buf = rem
+                break
+            end = nl + 1
+            if end - start > max_line_bytes:
+                raise ZipDecompressionLimitError(f"ZIP entry line exceeded {max_line_bytes} bytes")
+            yield data[start:end]
+            start = end
+    if buf:
+        if len(buf) > max_line_bytes:
+            raise ZipDecompressionLimitError(f"ZIP entry line exceeded {max_line_bytes} bytes")
+        yield buf
+
+
 def extract_color_changes(file_path: Path, plate_index: int | None = None) -> list[dict[str, int]]:
     """Filament (colour) changes planned in the sliced G-code, in print order.
 
@@ -536,7 +578,7 @@ def extract_color_changes(file_path: Path, plate_index: int | None = None) -> li
             m73_l_re = re.compile(r"^M73\s+(?:.*\s)?L(\d+)")
             layer_re = re.compile(r";\s*layer\s+num/total_layer_(?:num|count):\s*(\d+)")
             with zf.open(entry) as fh:
-                for raw_line in fh:
+                for raw_line in iter_zip_lines_bounded(fh):
                     line = raw_line.decode("ascii", errors="ignore").strip()
                     if not line:
                         continue

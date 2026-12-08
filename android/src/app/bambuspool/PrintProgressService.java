@@ -581,7 +581,11 @@ public class PrintProgressService extends Service {
         if (ACTION_PUSHALL.equals(act)) {
             PrinterAppWidget.updateAllWidgets(this);
             if (running && !serial.isEmpty()) {
-                publishRequestAsync(serial, PUSHALL_PAYLOAD);
+                if (!printerOnline || mqttSocket == null || mqttSocket.isClosed()) {
+                    wakeOrRetryIfOffline();
+                } else {
+                    publishRequestAsync(serial, PUSHALL_PAYLOAD);
+                }
             } else {
                 startMqttBackground();
             }
@@ -1075,6 +1079,9 @@ public class PrintProgressService extends Service {
 
             int h1 = in.readUnsignedByte();
             int rem1 = MqttHelper.readVarLen(in);
+            if (rem1 < 0 || rem1 > 256) {
+                throw new java.io.IOException("Invalid CONNACK length: " + rem1);
+            }
             byte[] connack = new byte[rem1];
             in.readFully(connack);
             if ((h1 & 0xF0) != 0x20 || rem1 < 2 || connack[1] != 0) {
@@ -1202,6 +1209,9 @@ public class PrintProgressService extends Service {
             while (isCurrentWorker() && myGen == workerGen && !sock.isClosed()) {
                 int hdr = in.readUnsignedByte();
                 int rlen = MqttHelper.readVarLen(in);
+                if (rlen < 0 || rlen > 4 * 1024 * 1024) {
+                    throw new java.io.IOException("MQTT packet too large: " + rlen);
+                }
                 byte[] payload = new byte[rlen];
                 in.readFully(payload);
 

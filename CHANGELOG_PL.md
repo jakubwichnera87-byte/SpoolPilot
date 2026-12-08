@@ -4,6 +4,25 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.94] - 2026-12-08
+
+### Naprawiono
+- **3. runda głębokiego audytu całego projektu — 32 potwierdzone poprawki bezpieczeństwa G-code, Androida, synchronizacji offline, bezpieczeństwa LAN, multi-drukarek i parserów:**
+  - **Bezpieczeństwo G-code Studio i Kreatora (`backend/gcode_studio/engine.py`, `wizard_engine.py`, `android/assets/www/gcode_studio_offline.js`):**
+    - Zastąpiono zachłanne/niezachłanne wyrażenia `M623` w `disable_clump_detect` i `disable_timelapse` zbalansowanym usuwaniem zagnieżdżonych bloków `M622/M623` (zero osieroconych `M623`/`SKIPPABLE_END` w Bambu Studio 2025/2026 przy zachowaniu pełnej zgodności ze starszym G-code).
+    - Naprawiono `_apply_short_prime_line` na pełnowymiarowym Bambu Lab A1 (256×256): bezpieczne `Y-0.5` zamiast `Y-2.5` oraz podniesienie `G0 Z5` przed `M109` i szybkim przejazdem `F30000`.
+    - Zachowano `G4 S120` Heat Soak przy wyłączonym ABL na pełnowymiarowym A1, naprawiono wymuszanie ABL/Flow (`force_full_calibration` / `abl_mode="force"`) na A1, dodano sanityzację `build_plate` (ochrona przed wstrzyknięciem G-code i `re.PatternError`) oraz mapowanie `"Engineering Plate"` w `_wizard_plate_to_bambu`.
+  - **Android Java i WebView Offline Sync (`MainActivity.java`, `PrintProgressService.java`, `android/assets/www/index.html`):**
+    - Naprawiono crash `ReferenceError: save is not defined` w trybie offline funkcji `enableMobDryerFeed()`/`disableMobDryerFeed()`.
+    - Naprawiono utratę operacji offline na szpulach z tymczasowym ujemnym ID w `queueOrPushOp()`, przekierowano `saveSpoolFromEditor()` przez `queueOrPushOp()`, zabezpieczono przywracanie szpul offline oraz usuwanie tymczasowych pozycji zakupów/kolejki/zleceń w trakcie trwającego flusha.
+    - Zapobieżono nadpisywaniu zapisanych `access_code` i `api_key` pustymi polami z redagowanych odpowiedzi PC w `pollPcExtras()` i `mergeBundleIntoStore()` oraz dodano natychmiastowe rozłączanie MQTT Cloud przy wylogowaniu (`mobBambuCloudLogout()`).
+    - Zabezpieczono `MainActivity.java` przed `IllegalStateException` po anulowaniu uprawnienia kamery (`onPermissionRequestCanceled`) i dodano odłączanie nasłuchu UI w `onBackPressed()` dla stabilnego działania Background Watch na Androidzie 12–15.
+    - Naprawiono przycisk 🔄 Odśwież na widgetach (`ACTION_PUSHALL`) podczas offline/reconnectu (`wakeOrRetryIfOffline()`) oraz wprowadzono limity rozmiaru buforów pakietów MQTT chroniące przed OOM.
+  - **Bezpieczeństwo LAN, Multi-Drukarki, Parsery i Bambu Studio (`backend/main.py`, `gcode_analysis.py`, `threemf.py`, `bambu_studio.py`, `qr_nfc_pricing.py`, `frontend/app.js`):**
+    - Ukryto `dev_access_code` dla niesparowanych klientów LAN w `GET /api/cloud/devices`, dodano autoryzację `_request_has_pair_auth` w `/api/cloud/login|verify|token|logout` i ograniczono otwieranie Eksploratora Windows (`reveal-path`) oraz lokalne `bambu-connect://` do localhost.
+    - Dodano strażniki `printer_id` i `hub.reload_active_printer_meta()` w `assign_slot`, swapie na pauzie, Virtual RFID i Dryer Feed; dodano remapowanie zagnieżdżonego ujemnego `spool_id` w `queue_add`/`queue_patch`/`print_manual`; ujednolicono `avg_watts` kalkulatora wycen z aktywną drukarką; zmieniono status otwartych zleceń kolejki na `'launched'` (przycisk `✅ Wydrukowano` nie zwraca już HTTP 409).
+    - Naprawiono parsowanie bezspacjowych komentarzy `;LAYER_CHANGE`/`;FLUSH_START`/`;FEATURE:` w `gcode_analysis.py`, dodano limitowane strumieniowanie ZIP (`iter_zip_lines_bounded`), naprawiono czyszczenie nazw z kropkami, dopasowanie uchwytu zewnętrznego (`EXT`) i pomijanie tombstone'ów `sync_info = delete` w `bambu_studio.py`, oraz zablokowano zerowanie wagi szpuli przy nieliczbowym wejściu w szybkim ważeniu NFC.
+
 ## [8.3.93] - 2026-12-08
 
 ### Naprawiono

@@ -397,7 +397,7 @@
       display: none !important;
     }
     /* ==========================================================================
-       v8.3.93 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       v8.3.94 Android Clarity, Simplicity & Readability Overhaul (100% Features)
        ========================================================================== */
     :root {
       --bg: #090e15;
@@ -2429,7 +2429,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.3.93",
+      getAppVersion: () => "8.3.94",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -4492,15 +4492,25 @@
         flushPendingOpsToPc(true).catch(() => {});
         return { ok: false, queued: true };
       }
-      // Preserve strict FIFO ordering: if older queued ops exist, flush them first so newer direct REST mutations
-      // are never overwritten later by a stale queued op!
-      if (Array.isArray(store.pending_ops) && store.pending_ops.length > 0) {
+      const hasNegRef =
+        Number(opWithId.spool_id || 0) < 0 ||
+        Number(opWithId.shop_id || 0) < 0 ||
+        Number(opWithId.queue_id || 0) < 0 ||
+        Number(opWithId.order_id || 0) < 0 ||
+        /\/-\d+(?:\/|$|\?)/.test(String(path || ""));
+      // Preserve strict FIFO ordering AND atomic temp-ID remapping: if older queued ops exist,
+      // flush is in-flight, or this op references a negative offline temp ID, enqueue it BEFORE
+      // flushing so flushPendingOpsToPc() remaps temp IDs in the same batch (zero 404 data loss).
+      if ((Array.isArray(store.pending_ops) && store.pending_ops.length > 0) || hasNegRef || _flushPendingOpsPromise) {
+        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+        store.pending_ops.push({ ...opWithId, _method: method, _path: path, _payload: payload, _ts: Date.now() });
+        persist(true);
         try { await flushPendingOpsToPc(true); } catch (_) {}
-        if (Array.isArray(store.pending_ops) && store.pending_ops.length > 0) {
-          store.pending_ops.push({ ...opWithId, _method: method, _path: path, _payload: payload, _ts: Date.now() });
-          persist(true);
-          return { ok: false, queued: true };
+        if (!_flushPendingOpsPromise && Array.isArray(store.pending_ops) && store.pending_ops.some(o => o && o.op_id === opWithId.op_id)) {
+          try { await flushPendingOpsToPc(true); } catch (_) {}
         }
+        const stillQueued = Array.isArray(store.pending_ops) && store.pending_ops.some(o => o && o.op_id === opWithId.op_id);
+        return stillQueued ? { ok: false, queued: true } : { ok: true, flushed: true };
       }
       if (isSpoolOp) _inFlightSpoolOpsCount++;
       if (isSpoolDel) _inFlightSpoolDelCount++;
@@ -4984,6 +4994,7 @@
       if (!mergedPrinter.ip_address && prevPrinter.ip_address) mergedPrinter.ip_address = prevPrinter.ip_address;
       if (!mergedPrinter.serial_number && prevPrinter.serial_number) mergedPrinter.serial_number = prevPrinter.serial_number;
       if (!mergedPrinter.access_code && prevPrinter.access_code) mergedPrinter.access_code = prevPrinter.access_code;
+      if (!mergedPrinter.api_key && prevPrinter.api_key) mergedPrinter.api_key = prevPrinter.api_key;
 
       const prevDeletedCloudIds = Array.isArray(store.deleted_cloud_spool_ids) ? store.deleted_cloud_spool_ids : [];
       const prevPairedGemini = String(store.paired_gemini_api_key || "").trim();
@@ -5030,9 +5041,13 @@
         }
       }
       const prevSlotsByPrinterId = new Map();
+      const prevPrinterById = new Map();
       (store.printers_list || []).forEach(pr => {
-        if (pr && pr.id != null && Array.isArray(pr.slots) && pr.slots.length) {
-          prevSlotsByPrinterId.set(String(pr.id), pr.slots);
+        if (pr && pr.id != null) {
+          prevPrinterById.set(String(pr.id), pr);
+          if (Array.isArray(pr.slots) && pr.slots.length) {
+            prevSlotsByPrinterId.set(String(pr.id), pr.slots);
+          }
         }
       });
       const normalizePrinterSlots = (rawSlots) => rawSlots.map(sl => {
@@ -5043,9 +5058,13 @@
       const mergedPrintersList = Array.isArray(incomingList)
         ? incomingList.map(pr => {
             if (!pr || typeof pr !== "object") return pr;
-            if (Array.isArray(pr.slots) && pr.slots.length) return { ...pr, slots: normalizePrinterSlots(pr.slots) };
+            const prevPr = prevPrinterById.get(String(pr.id));
+            const outPr = { ...pr };
+            if (!outPr.access_code && prevPr?.access_code) outPr.access_code = prevPr.access_code;
+            if (!outPr.api_key && prevPr?.api_key) outPr.api_key = prevPr.api_key;
+            if (Array.isArray(outPr.slots) && outPr.slots.length) return { ...outPr, slots: normalizePrinterSlots(outPr.slots) };
             const cached = prevSlotsByPrinterId.get(String(pr.id));
-            return cached ? { ...pr, slots: normalizePrinterSlots(cached) } : pr;
+            return cached ? { ...outPr, slots: normalizePrinterSlots(cached) } : outPr;
           })
         : store.printers_list;
       const spoolOpKinds = _SPOOL_OP_KINDS;
@@ -7916,7 +7935,21 @@
       const qid = Number(q.id);
       store.queue.splice(idx, 1);
       if (qid < 0) {
-        store.pending_ops = (store.pending_ops || []).filter(op => !(op && op.kind === "queue_add" && Number(op._temp_queue_id) === qid));
+        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+        if (_flushPendingOpsPromise) {
+          store.pending_ops.push({
+            op_id: makeMobOpId(),
+            ts: new Date().toISOString(),
+            kind: "queue_del",
+            queue_id: qid,
+            _method: "DELETE",
+            _path: `/api/queue/${encodeURIComponent(qid)}`,
+            _payload: null,
+            _ts: Date.now()
+          });
+        } else {
+          store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "queue_add" && Number(op._temp_queue_id) === qid));
+        }
         persist();
       } else {
         persist();
@@ -8941,6 +8974,31 @@
           `/api/spools/${encodeURIComponent(idNum)}`,
           { archived: false }
         );
+      } else if (idNum < 0) {
+        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+        const hasCreate = store.pending_ops.some(op => op && op.kind === "spool_create" && Number(op.spool_id ?? op.client_temp_id) === idNum);
+        if (!hasCreate) {
+          const cUuid = sp.client_uuid || makeMobOpId();
+          sp.client_uuid = cUuid;
+          const cPayload = { ...sp, archived: false, client_uuid: cUuid };
+          delete cPayload.id;
+          store.pending_ops.push({
+            op_id: makeMobOpId(),
+            ts: new Date().toISOString(),
+            kind: "spool_create",
+            spool_id: idNum,
+            client_temp_id: idNum,
+            client_uuid: cUuid,
+            cloud_spool_id: sp.cloud_spool_id ? Number(sp.cloud_spool_id) : null,
+            spool_data: cPayload,
+            _method: "POST",
+            _path: "/api/spools",
+            _payload: cPayload,
+            _ts: Date.now()
+          });
+          persist(true);
+          flushPendingOpsToPc(true).catch(() => {});
+        }
       }
       const pl = isMobPl();
       Bridge.notifyUser && Bridge.notifyUser(
@@ -9070,8 +9128,21 @@
       store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== numId);
       if (Array.isArray(store.pending_ops)) {
         if (numId < 0) {
-          // Cancel unsynced offline add & any follow-up patches so the deleted item does not resurrect on reconnect!
-          store.pending_ops = store.pending_ops.filter(op => !(op && ((op.kind === "shop_add" && Number(op._temp_shop_id) === numId) || (op.kind === "shop_patch" && Number(op.shop_id) === numId))));
+          if (_flushPendingOpsPromise) {
+            store.pending_ops.push({
+              op_id: makeMobOpId(),
+              ts: new Date().toISOString(),
+              kind: "shop_del",
+              shop_id: numId,
+              _method: "DELETE",
+              _path: `/api/shopping-list/${numId}`,
+              _payload: null,
+              _ts: Date.now()
+            });
+          } else {
+            // Cancel unsynced offline add & any follow-up patches so the deleted item does not resurrect on reconnect!
+            store.pending_ops = store.pending_ops.filter(op => !(op && ((op.kind === "shop_add" && Number(op._temp_shop_id) === numId) || (op.kind === "shop_patch" && Number(op.shop_id) === numId))));
+          }
         } else {
           // Drop any superseded queued patches AND pending shop_add ops matching this deleted filament
           store.pending_ops = store.pending_ops.filter(op => {
@@ -11002,8 +11073,10 @@
         if (editId) {
           const editNum = Number(editId);
           const idx = store.spools.findIndex(s => String(s.id) === String(editId));
+          let updatedSpoolObj = null;
           if (idx >= 0) {
             store.spools[idx] = { ...store.spools[idx], ...data };
+            updatedSpoolObj = store.spools[idx];
           }
           if (Number.isFinite(editNum) && editNum < 0) {
             // Unsynced offline temp spool: fold edits into queued spool_create ONLY when flush is not in-flight
@@ -11066,21 +11139,14 @@
                 delete patchData.remaining_grams;
               }
             }
-            const pcUpd = await callPcIfReachable("PATCH", `/api/spools/${encodeURIComponent(editId)}`, patchData, { force: true });
-            if (!pcUpd.ok) {
-              if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
-              store.pending_ops.push({
-                op_id: makeMobOpId(),
-                ts: new Date().toISOString(),
-                kind: "spool_update",
-                spool_id: editNum,
-                spool_data: patchData,
-                _method: "PATCH",
-                _path: `/api/spools/${encodeURIComponent(editId)}`,
-                _payload: patchData,
-                _ts: Date.now()
-              });
-              if (idx >= 0) pushSpoolWeightToBambuCloud(store.spools[idx], { force: true });
+            const pcUpd = await queueOrPushOp(
+              { kind: "spool_update", spool_id: editNum, spool_data: patchData },
+              "PATCH",
+              `/api/spools/${encodeURIComponent(editId)}`,
+              patchData
+            );
+            if ((!pcUpd || !pcUpd.ok) && updatedSpoolObj) {
+              pushSpoolWeightToBambuCloud(updatedSpoolObj, { force: true });
             }
           }
           persist(true);
@@ -13627,7 +13693,21 @@
       const oid = Number(ord.id);
       store.orders.splice(idx, 1);
       if (oid < 0) {
-        store.pending_ops = (store.pending_ops || []).filter(op => !(op && op.kind === "order_create" && Number(op._temp_order_id) === oid));
+        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+        if (_flushPendingOpsPromise) {
+          store.pending_ops.push({
+            op_id: makeMobOpId(),
+            ts: new Date().toISOString(),
+            kind: "order_delete",
+            order_id: oid,
+            _method: "DELETE",
+            _path: `/api/orders/${encodeURIComponent(oid)}`,
+            _payload: null,
+            _ts: Date.now()
+          });
+        } else {
+          store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "order_create" && Number(op._temp_order_id) === oid));
+        }
         persist();
       } else {
         persist();
@@ -17831,7 +17911,13 @@
       if (d.active_print_filament !== undefined) store.active_print_filament = d.active_print_filament;
       if (d.ai_guard && typeof d.ai_guard === "object") store.ai_guard = d.ai_guard;
       if (d.printer_config && typeof d.printer_config === "object") {
-        store.printer = { ...store.printer, ...d.printer_config };
+        const prevPr = store.printer || {};
+        const nextPr = { ...prevPr, ...d.printer_config };
+        if (!nextPr.ip_address && prevPr.ip_address) nextPr.ip_address = prevPr.ip_address;
+        if (!nextPr.serial_number && prevPr.serial_number) nextPr.serial_number = prevPr.serial_number;
+        if (!nextPr.access_code && prevPr.access_code) nextPr.access_code = prevPr.access_code;
+        if (!nextPr.api_key && prevPr.api_key) nextPr.api_key = prevPr.api_key;
+        store.printer = nextPr;
       }
       if (d.printer && typeof d.printer === "object") {
         const dp = d.printer;
@@ -19161,6 +19247,7 @@
       const tokEl = document.getElementById("cfg-token");
       if (tokEl) tokEl.value = "";
       persist(true);
+      try { Bridge.stopMqtt && Bridge.stopMqtt(); } catch (_) {}
       try { connectMqttAuto(); } catch (_) {}
       updateMobCloudLoginUi();
       const msgEl = document.getElementById("cfg-cloud-msg");
@@ -19802,7 +19889,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.93";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.3.94";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -20826,7 +20913,7 @@
         const parkedId = slObj.spool_id && Number(slObj.spool_id) !== Number(spIdRaw) ? Number(slObj.spool_id) : (slObj.dryer_feed?.parked_spool_id || null);
         slObj.dryer_feed = { mode: "dryer_feed", dryer_spool_id: Number(spIdRaw), parked_spool_id: parkedId, dryer_label: note || "External Dryer", cloud_safe: isMobMqttWriteRestricted() };
         slObj.spool_id = Number(spIdRaw);
-        save();
+        persist(true);
         renderAll();
       }
       if (!isMobMqttWriteRestricted()) {
@@ -20862,7 +20949,7 @@
         const parkedId = slObj.dryer_feed?.parked_spool_id || null;
         slObj.dryer_feed = null;
         slObj.spool_id = parkedId;
-        save();
+        persist(true);
         renderAll();
       }
       if (!isMobMqttWriteRestricted()) {

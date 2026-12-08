@@ -4,6 +4,25 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.3.94] - 2026-12-08
+
+### Fixed
+- **Pass-3 Full-Codebase Deep Audit — 32 Verified G-code Safety, Android Offline/Java, Security, Multi-Printer & Parser Fixes:**
+  - **G-code Studio Hardware Safety & Wizard (`backend/gcode_studio/engine.py`, `wizard_engine.py`, `android/assets/www/gcode_studio_offline.js`):**
+    - Replaced non-greedy `M623` regexes in `disable_clump_detect` and `disable_timelapse` with balanced `M622/M623` block removal so Bambu Studio 2025/2026 nested blocks leave zero orphan `M623`/`SKIPPABLE_END` lines while remaining compatible with pre-2025 G-code.
+    - Fixed `_apply_short_prime_line` on full-size Bambu Lab A1 (256×256) to clamp `prime_y` to `-0.5` (not `-2.5`) and lift `G0 Z5` before `M109` and `F30000` rapid travel.
+    - Preserved `G4 S120` Heat Soak when `disable_bed_leveling` / `abl_mode="skip"` runs on full-size A1, made `force_full_calibration` / `abl_mode="force"` inject `M1002 set_flag` before `judge_flag` on A1, sanitized `build_plate` against G-code injection / `re.PatternError`, and added `"Engineering Plate"` to `_wizard_plate_to_bambu`.
+  - **Android Java & WebView Offline Sync (`MainActivity.java`, `PrintProgressService.java`, `android/assets/www/index.html`):**
+    - Fixed `ReferenceError: save is not defined` crash in offline `enableMobDryerFeed()`/`disableMobDryerFeed()`.
+    - Fixed offline sync queue data loss on negative temp IDs in `queueOrPushOp()`, routed `saveSpoolFromEditor()` through `queueOrPushOp()`, preserved offline-restored temp spools, and fixed in-flight delete races for temp shopping/queue/order items.
+    - Preserved saved `access_code` and `api_key` across redacted PC responses in `pollPcExtras()` and `mergeBundleIntoStore()`, and stopped active Cloud MQTT sessions immediately on `mobBambuCloudLogout()`.
+    - Added `onPermissionRequestCanceled` + `try/catch (IllegalStateException)` for camera permission requests and detached UI listener in `onBackPressed()` for Android 12–15 Background Watch FGS promotion.
+    - Fixed widget 🔄 Refresh (`ACTION_PUSHALL`) during offline/reconnect backoff via `wakeOrRetryIfOffline()` and bounded MQTT packet buffer allocations against OOM.
+  - **Security, Multi-Printer, Parsers & Bambu Studio (`backend/main.py`, `gcode_analysis.py`, `threemf.py`, `bambu_studio.py`, `qr_nfc_pricing.py`, `frontend/app.js`):**
+    - Redacted `dev_access_code` for unpaired LAN callers in `GET /api/cloud/devices`, enforced `_request_has_pair_auth` on Cloud login/verify/token/logout, and restricted `reveal-path` & local `bambu-connect://` launches to loopback.
+    - Added multi-printer `printer_id` session guards and `hub.reload_active_printer_meta()` across `assign_slot`, pause swap, Virtual RFID, and Dryer Feed; remapped nested negative `spool_id` in `queue_add`/`queue_patch`/`print_manual` sync-ops; aligned `POST /api/pricing/calculate` with active printer `avg_watts`; and changed launched queue status to `'launched'` so `✅ Done` completes without HTTP 409.
+    - Fixed spaceless `;LAYER_CHANGE`/`;FLUSH_START`/`;FEATURE:` parsing in `gcode_analysis.py`, added bounded ZIP line streaming (`iter_zip_lines_bounded`), fixed dotted spool stem cleanup, External Spool (`EXT`) calibration matching, and tombstoned preset skipping in `bambu_studio.py`, and rejected empty/non-numeric NFC weigh input before `Number(...)`.
+
 ## [8.3.93] - 2026-12-08
 
 ### Fixed

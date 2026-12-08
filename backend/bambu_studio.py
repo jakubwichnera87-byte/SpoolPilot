@@ -871,8 +871,8 @@ def cleanup_duplicate_bambu_studio_presets(
     scanned_folders: list[str] = []
 
     def _remove_or_tombstone(stem_base: Path, uid_clean: str, allow_tombstone: bool) -> int:
-        jp = stem_base.with_suffix(".json")
-        ip = stem_base.with_suffix(".info")
+        jp = stem_base.parent / f"{stem_base.name}.json"
+        ip = stem_base.parent / f"{stem_base.name}.info"
         if allow_tombstone and cloud_sync_on and uid_clean and ip.is_file():
             info_kv: dict[str, str] = {}
             try:
@@ -1368,6 +1368,8 @@ def match_bambu_studio_calibrations_to_spools(
                 s_id = sl_entry.get("slot_id")
                 if isinstance(a_id, int) and isinstance(s_id, int) and 0 <= a_id < 4 and 0 <= s_id < 4:
                     slot_to_spool[f"{chr(ord('A') + a_id)}{s_id + 1}"] = sid
+                elif isinstance(a_id, int) and a_id in (254, 255):
+                    slot_to_spool["EXT"] = sid
                 raw_lbl = str(sl_entry.get("label") or "").strip().upper().replace("AMS ", "")
                 if raw_lbl:
                     slot_to_spool[raw_lbl] = sid
@@ -1473,13 +1475,28 @@ def match_bambu_studio_calibrations_to_spools(
         if not f_dir.is_dir():
             continue
         for pattern in ("BambuSpool #*.json", "SpoolPilot #*.json"):
-            for jf in f_dir.glob(pattern):
+            def _jf_mtime(fp: Path) -> float:
+                try:
+                    return fp.stat().st_mtime
+                except OSError:
+                    return 0.0
+
+            for jf in sorted(f_dir.glob(pattern), key=_jf_mtime, reverse=True):
                 m_sid = _SPOOL_ID_STEM_RE.match(jf.stem)
                 if not m_sid:
                     continue
                 sid = int(m_sid.group(1))
                 if sid not in by_id:
                     continue
+                # Skip Bambu Cloud deletion tombstones (old renamed presets left on disk with sync_info = delete)
+                info_p = jf.parent / f"{jf.stem}.info"
+                if info_p.is_file():
+                    try:
+                        info_txt = info_p.read_text(encoding="utf-8", errors="ignore")
+                        if re.search(r"^\s*sync_info\s*=\s*delete\s*$", info_txt, re.M):
+                            continue
+                    except OSError:
+                        pass
                 existing_rec = matched_updates.get(sid)
                 if existing_rec and "flow_ratio" in existing_rec and "pa_k" in existing_rec:
                     continue

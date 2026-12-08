@@ -10033,9 +10033,9 @@ async function loadBambuStudioTab() {
             <div class="btn-row wrap">
               <button type="button" class="btn btn-ghost btn-sm" title="${pl ? "Przesuń wyżej" : "Move up"}" ${qIdx === 0 ? "disabled" : ""} onclick="movePcQueueItem(${q.id}, 'up')">⬆️</button>
               <button type="button" class="btn btn-ghost btn-sm" title="${pl ? "Przesuń niżej" : "Move down"}" ${qIdx === qRes.items.length - 1 ? "disabled" : ""} onclick="movePcQueueItem(${q.id}, 'down')">⬇️</button>
-              <button type="button" class="btn btn-secondary btn-sm" title="${pl ? "Oznacz jako wydrukowane i odejmij gramy ze szpuli" : "Mark completed & deduct filament"}" onclick="completePcQueueItem(${q.id})">✅ ${pl ? "Wydrukowano" : "Done"}</button>
+              ${q.status !== "done" ? `<button type="button" class="btn btn-secondary btn-sm" title="${pl ? "Oznacz jako wydrukowane i odejmij gramy ze szpuli" : "Mark completed & deduct filament"}" onclick="completePcQueueItem(${q.id})">✅ ${pl ? "Wydrukowano" : "Done"}</button>` : ""}
               <button type="button" class="btn btn-secondary btn-sm" title="${pl ? "Edytuj pozycję kolejki" : "Edit queue item"}" onclick="editPcQueueItem(${q.id})">✏️</button>
-              ${q.status !== "done" ? `<button class="btn btn-primary btn-sm" onclick="launchQueueJob(${q.id})">${pl ? "🚀 Studio" : "🚀 Slicer"}</button>` : `<span class="muted-line">${pl ? "Otwarto ✓" : "Opened ✓"}</span>`}
+              ${q.status !== "done" && q.status !== "launched" ? `<button class="btn btn-primary btn-sm" onclick="launchQueueJob(${q.id})">${pl ? "🚀 Studio" : "🚀 Slicer"}</button>` : `<span class="muted-line">${pl ? "Otwarto ✓" : "Opened ✓"}</span>`}
               <button class="btn btn-danger-ghost btn-sm" title="${pl ? "Usuń z kolejki" : "Remove from queue"}" onclick="removeQueueItem(${q.id})">🗑️</button>
             </div>
           </div>`;
@@ -15618,7 +15618,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.3.93";
+    const curVer = info?.current_version || "8.3.94";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

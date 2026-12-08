@@ -301,10 +301,22 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     return;
                 }
                 if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                    request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                    try {
+                        request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                    } catch (IllegalStateException ignored) {}
                 } else {
+                    if (pendingWebCameraReq != null && pendingWebCameraReq != request) {
+                        try { pendingWebCameraReq.deny(); } catch (IllegalStateException ignored) {}
+                    }
                     pendingWebCameraReq = request;
                     requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERM);
+                }
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (pendingWebCameraReq == request) {
+                    pendingWebCameraReq = null;
                 }
             }
 
@@ -554,11 +566,13 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     if (webView != null && webView.canGoBack()) {
                         webView.goBack();
                     } else {
+                        PrintProgressService.clearUiListener(MainActivity.this, true);
                         finish();
                     }
                 }
             });
         } else {
+            PrintProgressService.clearUiListener(MainActivity.this, true);
             super.onBackPressed();
         }
     }
@@ -1524,11 +1538,13 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             final PermissionRequest req = pendingWebCameraReq;
             pendingWebCameraReq = null;
             if (req != null) {
-                if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                    req.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
-                } else {
-                    req.deny();
-                }
+                try {
+                    if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                        req.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                    } else {
+                        req.deny();
+                    }
+                } catch (IllegalStateException ignored) {}
             }
         } else if (requestCode == REQ_LABEL_CAMERA_PERM) {
             if (grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
@@ -1717,7 +1733,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.3.93";
+            return "8.3.94";
         }
 
         @JavascriptInterface

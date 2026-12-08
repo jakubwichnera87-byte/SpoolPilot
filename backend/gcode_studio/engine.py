@@ -3015,11 +3015,12 @@ def _apply_short_prime_line(start_gcode: str, is_raw_gcode: bool = False, base_p
         # ALWAYS reaches print temperature before priming; on A1 mini (already at temp) M109 returns in 0 s.
         temp_line = "M109 S{nozzle_temperature_initial_layer[initial_extruder]}\n"
     env = _detect_printer_envelope(start_gcode, base_printer)
-    prime_y = 2.0 if env.get("is_corexy") else -2.5
+    prime_y = 2.0 if env.get("is_corexy") else (-0.5 if env["max_z"] >= 250.0 else -2.5)
     short_prime = (
         "; (Preset) Short 35mm prime line\n"
-        f"{temp_line}"
         "G90\nM83\n"
+        "G0 Z5 F18000\n"
+        f"{temp_line}"
         f"G0 X68 Y{prime_y:g} F30000\n"
         "G0 Z0.3 F18000\n"
         "G1 X103 E5 F1800\n"
@@ -3076,9 +3077,22 @@ def _apply_disable_abl(start_gcode: str) -> Tuple[str, List[str]]:
         m_m190 = re.search(r"^\s*(M190\s+S[^\r\n]+)", abl_blk, flags=re.M)
         if m_m190 and not re.search(r"^\s*M190\s+S", start_gcode[: m_abl.start()], flags=re.M):
             bed_wait_prefix += m_m190.group(1).strip() + "\n"
+            m_soak = re.search(
+                r";\s*\(Preset\)\s*Bed Heat Soak[^\r\n]*\r?\nM400\r?\nG4\s+S\d+[^\r\n]*",
+                abl_blk,
+            )
+            if m_soak:
+                bed_wait_prefix += m_soak.group(0).strip() + "\n"
             m_m109_140 = re.search(r"^\s*(M109\s+S140[^\r\n]*)", abl_blk, flags=re.M)
             if m_m109_140:
                 bed_wait_prefix += m_m109_140.group(1).strip() + "\n"
+        else:
+            m_soak = re.search(
+                r";\s*\(Preset\)\s*Bed Heat Soak[^\r\n]*\r?\nM400\r?\nG4\s+S\d+[^\r\n]*",
+                abl_blk,
+            )
+            if m_soak:
+                bed_wait_prefix += m_soak.group(0).strip() + "\n"
 
     # Replace BOTH the conditional ABL block AND the conditional post-wipe G28 block
     # with an UNCONDITIONAL high-precision G28 T145 + G29.2 S1 so Z-homing is ALWAYS accurate
@@ -3126,16 +3140,84 @@ def _apply_parallel_preheat(start_gcode: str) -> Tuple[str, List[str]]:
     return g, notes
 
 
+def _force_m1002_flag(start_gcode: str, flag_name: str) -> Tuple[str, int]:
+    """Uncomment `;M1002 set_flag <flag>=1` or inject it before `M1002 judge_flag <flag>` (full-size A1)."""
+    g, n = re.subn(rf";\s*M1002 set_flag {flag_name}=1", f"M1002 set_flag {flag_name}=1", start_gcode)
+    if n:
+        return g, n
+    if re.search(rf"^\s*M1002\s+set_flag\s+{flag_name}=1\b", g, flags=re.M):
+        return g, 1
+    g2, n2 = re.subn(
+        rf"^(\s*M1002\s+judge_flag\s+{flag_name}\b)",
+        rf"M1002 set_flag {flag_name}=1\n\1",
+        g,
+        count=1,
+        flags=re.M,
+    )
+    return g2, n2
+
+
+def _remove_balanced_m622_blocks(text: str, start_re: re.Pattern, replacement: str) -> Tuple[str, int]:
+    """Remove blocks starting at `start_re` through the matching outer `M623`, supporting nested M622/M623."""
+    out_parts: List[str] = []
+    pos = 0
+    count = 0
+    line_re = re.compile(r"[^\n]*(?:\n|$)")
+    while True:
+        m = start_re.search(text, pos)
+        if not m:
+            break
+        scan = m.start()
+        depth = 0
+        seen_open = False
+        end_idx: Optional[int] = None
+        while scan < len(text):
+            lm = line_re.match(text, scan)
+            if not lm or lm.end() == scan:
+                break
+            raw_ln = lm.group(0)
+            scan = lm.end()
+            stripped = raw_ln.strip()
+            if scan > m.end() and stripped.startswith(";"):
+                c_up = stripped[1:].lstrip().upper()
+                if c_up.startswith(("CHANGE_LAYER", "LAYER_CHANGE")):
+                    break
+            code = stripped.split(";", 1)[0].strip()
+            if re.match(r"^M622\s+[JS]\d+", code):
+                depth += 1
+                seen_open = True
+            elif re.match(r"^M623\b", code):
+                if seen_open:
+                    depth -= 1
+                    if depth <= 0:
+                        end_idx = scan
+                        break
+                else:
+                    # Legacy pre-2025 flat block (e.g. M622.1 S1 ... M623 without inner M622 J1)
+                    end_idx = scan
+                    break
+        if end_idx is None:
+            out_parts.append(text[pos : m.end()])
+            pos = m.end()
+            continue
+        out_parts.append(text[pos : m.start()])
+        out_parts.append(replacement)
+        pos = end_idx
+        count += 1
+    out_parts.append(text[pos:])
+    return "".join(out_parts), count
+
+
 def _apply_force_full_calibration(start_gcode: str) -> Tuple[str, List[str]]:
     notes: List[str] = []
-    g, n1 = re.subn(r";\s*M1002 set_flag g29_before_print_flag=1", "M1002 set_flag g29_before_print_flag=1", start_gcode)
+    g, n1 = _force_m1002_flag(start_gcode, "g29_before_print_flag")
     if n1:
         notes.append("Wymuszono pełny ABL (g29_before_print_flag=1)")
-    g, n2 = re.subn(r";\s*M1002 set_flag extrude_cali_flag=1", "M1002 set_flag extrude_cali_flag=1", g)
+    g, n2 = _force_m1002_flag(g, "extrude_cali_flag")
     if n2:
         notes.append("Wymuszono kalibrację przepływu (extrude_cali_flag=1)")
     if not notes:
-        notes.append("Nie znaleziono zakomentowanych flag kalibracyjnych w start G-code")
+        notes.append("Nie znaleziono flag kalibracyjnych w start G-code")
     return g, notes
 
 
@@ -4977,11 +5059,13 @@ def apply_presets_to_gcode(
 
         elif pid == "disable_clump_detect":
             exec_part, cfg_part = _split_config_block(text)
-            exec_new, n = re.subn(
-                r"(?:;\s*SKIPTYPE:\s*head_wrap_detect\s*\n)?(?:M622\.1\s+S1\s*\n)?M1002\s+judge_flag\s+g39_(?:3rd_layer_detect|detection)_flag.*?M623[^\n]*(?:\n;\s*SKIPPABLE_END[^\n]*)?",
-                "; (Preset) Clump detect skipped",
+            clump_start_re = re.compile(
+                r"(?:;\s*SKIPTYPE:\s*head_wrap_detect\s*\r?\n)?(?:M622\.1\s+S1\s*\r?\n)?M1002\s+judge_flag\s+g39_(?:3rd_layer_detect|detection)_flag[^\n]*(?:\n|$)"
+            )
+            exec_new, n = _remove_balanced_m622_blocks(
                 exec_part,
-                flags=re.S,
+                clump_start_re,
+                "; (Preset) Clump detect skipped\n",
             )
             text = exec_new + cfg_part
             log.append(f"[Clump Check OFF] Wyłączono {n} bloków sprawdzania zatorów G39")
@@ -5031,15 +5115,33 @@ def apply_presets_to_gcode(
             log.extend([f"[No Prime Line] {n}" for n in notes])
 
         elif pid == "disable_timelapse":
-            # Strictly cut ONLY from ';===== date:' through the closing 'M623' (+ optional '; SKIPPABLE_END')
-            # inside the executable block so layer G1 Z<height> moves right after M623 are NEVER deleted!
+            # Bambu Studio 2025/2026 wraps BOTH timelapse and head_wrap_detect inside a single
+            # `; SKIPPABLE_START` .. `; SKIPPABLE_END` pair under `;===== date: ...`.
+            # Remove through `; SKIPPABLE_END` when present (preserving following layer `G1 Z`),
+            # and fall back to a balanced `M622..M623` removal for pre-2025 G-code without SKIPPABLE_END.
             exec_part, cfg_part = _split_config_block(text)
-            new_exec, n = re.subn(
-                r";={10,}\s*date:[^\n]*\n.*?M623[^\n]*\n(?:;\s*SKIPPABLE_END[^\n]*\n)?",
-                "; (Preset) Timelapse removed\n",
+            n_skip = 0
+            def _strip_tl_skippable_counted(m: re.Match) -> str:
+                nonlocal n_skip
+                if "SKIPPABLE_START" in m.group(0):
+                    n_skip += 1
+                    return "; (Preset) Timelapse removed\n"
+                return m.group(0)
+
+            new_exec = re.sub(
+                r";={10,}\s*date:[^\n]*\n(?:(?!;={10,}\s*date:|;\s*(?:CHANGE_LAYER|LAYER_CHANGE)\b).)*?;\s*SKIPPABLE_END[^\n]*\r?\n",
+                _strip_tl_skippable_counted,
                 exec_part,
                 flags=re.S,
             )
+            n = n_skip
+            if n == 0:
+                tl_start_re = re.compile(r";={10,}\s*date:[^\n]*\n")
+                new_exec, n = _remove_balanced_m622_blocks(
+                    exec_part,
+                    tl_start_re,
+                    "; (Preset) Timelapse removed\n",
+                )
             if n:
                 text = new_exec + cfg_part
                 log.append(f"[Timelapse OFF] Usunięto {n} bloków timelapse (zachowano ruchy warstw G1 Z)")
