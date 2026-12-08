@@ -40,6 +40,7 @@ from .preflight_and_spoolman import (
     run_preflight_check_3mf_bytes,
 )
 from .updater import (
+    _is_temp_data_dir,
     check_for_updates,
     download_streamdeck_update,
     get_installed_build_info,
@@ -496,9 +497,9 @@ def _downloaded_by_browser(path: Path) -> bool:
 
 async def _poll_windows_downloads_watcher() -> None:
     global _win_downloads_primed
-    if _is_isolated_temp_runtime():
-        return
     dl_dir = Path.home() / "Downloads"
+    if _is_isolated_temp_runtime() and not _is_temp_data_dir(dl_dir):
+        return
     if not dl_dir.is_dir():
         return
 
