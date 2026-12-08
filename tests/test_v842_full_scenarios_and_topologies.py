@@ -119,7 +119,19 @@ def test_color_change_timeline_marathon_380_swaps_and_prepare_fallback():
 # ---------------------------------------------------------------------------
 # 2. Keep Cooling Fan On Until Bed Cools (Wizard G-code vs Live MQTT Guard)
 # ---------------------------------------------------------------------------
-def test_wizard_keep_cooling_fan_on_until_bed_cools_and_slow_anneal_reload(tmp_path):
+def test_wizard_keep_cooling_fan_on_until_bed_cools_and_slow_anneal_reload(tmp_path, monkeypatch):
+    fake_tpl = {
+        "setting_id": "GM011",
+        "machine_start_gcode": "; START\nG28\nM109 S220\n",
+        "machine_end_gcode": (
+            "; END\nM400\nG92 E0\nG1 E-0.8 F1800\n"
+            "M104 S0\nM140 S0\n"
+            "M1006 S1\nM1006 A52 B10 L100 C52 D10 M100 E52 F10 N100\nM1006 W\n"
+            "M18 X Y Z\n"
+        ),
+        "time_lapse_gcode": "; TIMELAPSE\n",
+    }
+    monkeypatch.setattr(wiz_eng, "load_printer_templates", lambda _bp: dict(fake_tpl))
     cfg = wiz_eng.WizardConfig(
         profile_name="Test Cool Fan",
         base_printer="Bambu Lab A1 mini 0.4 nozzle",
