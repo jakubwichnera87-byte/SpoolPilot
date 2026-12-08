@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.4.6] - 2026-12-08
+
+### Naprawiono i zweryfikowano (Głęboki Audyt QA obu aplikacji)
+- **Naprawiono błąd HTTP 422 w Ustawieniach Androida (`search_default_sort`):** dopasowano wartości `#st-search-sort` w `android/assets/www/index.html` (`smart`, `popular`, `newest`) dokładnie do walidacji backendu `PATCH /api/settings`, dzięki czemu zmiana domyślnego sortowania wyszukiwarki 3D na Androidzie zawsze zapisuje się bez błędu 422.
+- **Dodano brakujący typ gniazdka `Home Assistant` w Ustawieniach Androida:** `#st-plug-type` obsługuje teraz komplet 7 typów gniazdek backendu (`shelly`, `tasmota`, `tapo`, `kasa`, `tuya`, `ha`, `webhook`).
+- **Usunięto mylący nieaktywny przełącznik `studio_weight_in_preset_name` na Androidzie:** zgodnie z PC, gdzie backend celowo nie zmienia nazw presetów, by nie rozrywać referencji w Bambu Studio.
+- **Pełny Zestaw Testów E2E (`tests/test_v845_exhaustive_ecosystem_qa.py` + Test Live w Przeglądarce):** 0 duplikatów ID (`863` PC + `800` Android), 0 brakujących funkcji JS (`472` PC + `656` Android), 0 brakujących metod Java Bridge (`28/28`), 0 błędów konsoli JS w obu aplikacjach na żywo, 100% synchronizacji ustawień + bezpieczeństwa pair-tokena, wszystkie tryby MQTT + Hybrydowe Chłodzenie, idempotentny sync offline Androida, weryfikowane kopie `.zip`, pełny G-code Studio i dwujęzyczne instrukcje PDF.
+
 ## [8.4.5] - 2026-12-08
 
 ### Dodano

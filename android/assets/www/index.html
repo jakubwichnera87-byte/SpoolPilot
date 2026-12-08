@@ -416,7 +416,7 @@
       display: none !important;
     }
     /* ==========================================================================
-       v8.4.5 Android Clarity, Simplicity & Readability Overhaul (100% Features)
+       v8.4.6 Android Clarity, Simplicity & Readability Overhaul (100% Features)
        ========================================================================== */
     :root {
       --bg: #090e15;
@@ -1933,7 +1933,6 @@
             <label class="chk-row" style="background:var(--card)"><span>📸 Capture finish snapshot photo on PC</span><input type="checkbox" id="st-finish-photo" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span>🎨 Inject AMS spools when opening STL on PC</span><input type="checkbox" id="st-studio-inject" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-export-all-slicers">🔁 Sync spools to ALL slicers (Bambu + Orca + Prusa)</span><input type="checkbox" id="st-export-all-slicers" /></label>
-            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-studio-weight-name">⚖️ Show remaining grams [g] in Bambu Studio preset names</span><input type="checkbox" id="st-studio-weight-name" /></label>
             <label class="chk-row" style="background:var(--card)"><span>📥 Watch Windows Downloads folder for 3D files</span><input type="checkbox" id="st-watch-dl" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span>🚀 Auto-open captured 3D models in Studio</span><input type="checkbox" id="st-auto-open-studio" /></label>
             <label class="muted"><span>Slicer auto-sync interval (min)</span><input id="st-studio-interval" type="number" min="1" max="1440" value="15" class="inp" /></label>
@@ -1942,9 +1941,8 @@
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-search-bilingual">🌐 Bilingual PL + EN 3D model search</span><input type="checkbox" id="st-search-bilingual" checked /></label>
             <label class="muted"><span id="lbl-st-search-sort">Default 3D search sort</span>
               <select id="st-search-sort" class="inp">
-                <option value="smart">✨ Smart Relevance</option>
-                <option value="downloads">⬇️ Most Downloaded</option>
-                <option value="likes">❤️ Most Liked</option>
+                <option value="smart">✨ Smart Match</option>
+                <option value="popular">🔥 Popular</option>
                 <option value="newest">🆕 Newest</option>
               </select>
             </label>
@@ -2013,6 +2011,7 @@
                   <option value="tapo">TP-Link Tapo</option>
                   <option value="kasa">TP-Link Kasa</option>
                   <option value="tuya">Tuya Local</option>
+                  <option value="ha">Home Assistant</option>
                   <option value="webhook">Custom Webhook URL</option>
                 </select>
               </label>
@@ -2652,7 +2651,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.4.5",
+      getAppVersion: () => "8.4.6",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -6024,7 +6023,6 @@
       setLbl("lbl-st-blink-led", "💡 Mrugnij LED drukarki 3× po zakończeniu wydruku", "💡 Flash printer LED 3× on print finish");
       setLbl("lbl-st-active-fan-cool", "❄️💨 Chłodź wentylatorem przez LAN MQTT aż stół ostygnie (PC + LAN Developer Mode; nie koliduje z czasówką G-code Studio)", "❄️💨 Keep cooling fan ON via LAN MQTT until bed cools (PC LAN Developer Mode; yields if G-code Studio already ran timed cooling)");
       setLbl("lbl-st-export-all-slicers", "🔁 Synchronizuj szpule do WSZYSTKICH slicerów (Bambu + Orca + Prusa)", "🔁 Sync spools to ALL slicers (Bambu + Orca + Prusa)");
-      setLbl("lbl-st-studio-weight-name", "⚖️ Pokazuj pozostałe gramy [g] w nazwach presetów Bambu Studio", "⚖️ Show remaining grams [g] in Bambu Studio preset names");
       setLbl("lbl-st-search-hdr", "🔍 Wyszukiwarka 3D i Ustawienia PC", "🔍 3D Search & PC Desktop Options");
       setLbl("lbl-st-search-bilingual", "🌐 Dwujęzyczne wyszukiwanie modeli 3D (PL + EN)", "🌐 Bilingual PL + EN 3D model search");
       setLbl("lbl-st-search-sort", "Domyślne sortowanie wyszukiwarki 3D", "Default 3D search sort");
@@ -14527,12 +14525,11 @@
       setChk("st-studio-sync", asMobBool(st.studio_auto_sync_spools, true));
       setChk("st-studio-inject", asMobBool(st.studio_inject_ams_spools, true));
       setChk("st-export-all-slicers", asMobBool(st.export_all_slicers, false));
-      setChk("st-studio-weight-name", asMobBool(st.studio_weight_in_preset_name, false));
       setVal("st-studio-interval", st.studio_sync_interval_min ?? 15);
       setChk("st-watch-dl", asMobBool(st.watch_windows_downloads, true));
       setChk("st-auto-open-studio", asMobBool(st.auto_open_caught_in_studio, false));
       setChk("st-search-bilingual", asMobBool(st.search_bilingual_enabled, true));
-      setVal("st-search-sort", st.search_default_sort || "smart");
+      setVal("st-search-sort", ["smart", "popular", "newest"].includes(String(st.search_default_sort || "").toLowerCase()) ? String(st.search_default_sort).toLowerCase() : "smart");
       setVal("st-thingiverse-token", "");
       const thEl = document.getElementById("st-thingiverse-token");
       if (thEl) thEl.placeholder = st.thingiverse_configured
@@ -14751,12 +14748,12 @@
       s.studio_auto_sync_spools = getChk("st-studio-sync", true);
       s.studio_inject_ams_spools = getChk("st-studio-inject", true);
       s.export_all_slicers = getChk("st-export-all-slicers", false);
-      s.studio_weight_in_preset_name = getChk("st-studio-weight-name", false);
       s.studio_sync_interval_min = Math.max(1, Math.min(1440, Math.round(getNum("st-studio-interval", 15))));
       s.watch_windows_downloads = getChk("st-watch-dl", true);
       s.auto_open_caught_in_studio = getChk("st-auto-open-studio", false);
       s.search_bilingual_enabled = getChk("st-search-bilingual", true);
-      s.search_default_sort = document.getElementById("st-search-sort")?.value || "smart";
+      const rawSortVal = String(document.getElementById("st-search-sort")?.value || "smart").toLowerCase();
+      s.search_default_sort = ["smart", "popular", "newest"].includes(rawSortVal) ? rawSortVal : "smart";
       const nextThingi = (document.getElementById("st-thingiverse-token")?.value || "").trim();
       s.notify_windows_toast = getChk("st-notif-win", true);
       s.notify_browser = getChk("st-notif-browser", true);
@@ -14871,7 +14868,6 @@
         studio_auto_sync_spools: s.studio_auto_sync_spools,
         studio_inject_ams_spools: s.studio_inject_ams_spools,
         export_all_slicers: s.export_all_slicers,
-        studio_weight_in_preset_name: s.studio_weight_in_preset_name,
         studio_sync_interval_min: s.studio_sync_interval_min,
         watch_windows_downloads: s.watch_windows_downloads,
         auto_open_caught_in_studio: s.auto_open_caught_in_studio,
@@ -20870,7 +20866,7 @@
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.4.5";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.4.6";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

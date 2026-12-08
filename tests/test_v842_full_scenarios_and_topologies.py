@@ -356,7 +356,7 @@ def test_gcode_timed_cool_detection_and_live_mqtt_mode_badges(tmp_path):
     m_set = re.search(r"async def patch_settings.*?allowed\s*=\s*\{(.*?)\n\s*\}", main_py, re.S)
     assert m_set is not None
     allowed_keys = sorted(set(re.findall(r'"([a-z0-9_]+)"', m_set.group(1))))
-    internal_only = {"cloud_baseline_task_id", "rec_preferred_themes"}
+    internal_only = {"cloud_baseline_task_id", "rec_preferred_themes", "studio_weight_in_preset_name"}
     missing_mob = [k for k in allowed_keys if k not in internal_only and k not in mob_html]
     assert missing_mob == [], f"Android missing settings: {missing_mob}"
 
