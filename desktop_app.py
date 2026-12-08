@@ -13,11 +13,13 @@ Features:
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import logging
 import os
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -39,7 +41,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "8.3.91"
+APP_VERSION = "8.3.92"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 
@@ -110,6 +112,36 @@ else:
     BUNDLE_DIR = Path(__file__).resolve().parent
     APP_HOME = BUNDLE_DIR
     _portable_candidates = [BUNDLE_DIR / "data"]
+
+def _is_temp_dir_path(raw: str | Path | None) -> bool:
+    s = str(raw or "").strip()
+    if not s:
+        return False
+    try:
+        tmp_root = Path(tempfile.gettempdir()).resolve()
+        p = Path(s).resolve()
+        return p == tmp_root or p.is_relative_to(tmp_root)
+    except Exception:
+        return False
+
+
+def _data_dir_fingerprint(path: Path) -> str:
+    return hashlib.sha256(os.path.normcase(str(path.resolve())).encode("utf-8")).hexdigest()[:16]
+
+
+def _sanitize_frozen_temp_data_dir_env(argv: list[str] | None = None, is_frozen: bool | None = None) -> None:
+    """Prevent an installed frozen SpoolPilot.exe from ever inheriting a temporary test/fuzz
+    SPOOLPILOT_DATA_DIR / BAMBUSPOOL_DATA_DIR (e.g. from an installer launched out of a temp sandbox)."""
+    frozen_flag = getattr(sys, "frozen", False) if is_frozen is None else bool(is_frozen)
+    args = sys.argv if argv is None else argv
+    if not frozen_flag or "--smoke-test" in args or os.environ.get("SPOOLPILOT_ALLOW_TEMP_DATA_DIR") == "1":
+        return
+    for key in ("SPOOLPILOT_DATA_DIR", "BAMBUSPOOL_DATA_DIR"):
+        if _is_temp_dir_path(os.environ.get(key)):
+            os.environ.pop(key, None)
+
+
+_sanitize_frozen_temp_data_dir_env()
 
 if "BAMBUSPOOL_DATA_DIR" not in os.environ and "SPOOLPILOT_DATA_DIR" not in os.environ:
     _existing_portable = next(
@@ -461,9 +493,15 @@ class DesktopController:
                         st_j = r_st.json() or {}
                         run_ch = str(st_j.get("installed_channel") or "").strip().lower()
                         run_sha = str(st_j.get("installed_sha") or "").strip().lower()[:7]
+                        run_data_hash = str(st_j.get("data_dir_hash") or "").strip().lower()
                         own_ch = str(own_bi.get("channel") or "").strip().lower()
                         own_sha = str(own_bi.get("commit_sha") or "").strip().lower()[:7]
-                        if (run_ch and own_ch and run_ch != own_ch) or (run_sha and own_sha and run_sha != own_sha):
+                        own_data_hash = _data_dir_fingerprint(get_data_dir())
+                        if (
+                            (run_ch and own_ch and run_ch != own_ch)
+                            or (run_sha and own_sha and run_sha != own_sha)
+                            or (run_data_hash and run_data_hash != own_data_hash)
+                        ):
                             same_build = False
                 except Exception:
                     pass

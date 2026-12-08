@@ -22,6 +22,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -710,22 +711,45 @@ async def _stream_verified_download(
             await http_client.aclose()
 
 
+def _is_temp_data_dir(path: Path | None = None) -> bool:
+    """Return True when `path` (default: active data_dir) lives inside the OS temporary directory."""
+    try:
+        tmp_root = Path(tempfile.gettempdir()).resolve()
+        target = (path if path is not None else get_data_dir()).resolve()
+        return target == tmp_root or target.is_relative_to(tmp_root)
+    except Exception:
+        return False
+
+
+def _sanitized_installer_env() -> dict[str, str]:
+    """Strip temporary/sandbox data-dir env overrides before spawning Inno Setup so the upgraded
+    SpoolPilot.exe never inherits a temp DB path instead of the user's real SpoolPilotData folder."""
+    env = os.environ.copy()
+    for key in ("BAMBUSPOOL_DATA_DIR", "SPOOLPILOT_DATA_DIR", "BAMBUSPOOL_BACKUP_DIR", "BAMBUSPOOL_EXPORT_DIR"):
+        raw = (env.get(key) or "").strip()
+        if raw and _is_temp_data_dir(Path(raw)):
+            env.pop(key, None)
+    return env
+
+
 def _launch_detached_installer(launch_cmd: list[str]) -> None:
     """Start the installer in its own process group, detached from SpoolPilot's console, so it keeps running when
     it closes SpoolPilot.exe to replace the files. (The installer itself no longer kills the whole process tree —
     `taskkill /T` used to kill the installer too, because it is our child process.)"""
+    clean_env = _sanitized_installer_env()
     if os.name == "nt":
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
         subprocess.Popen(
             launch_cmd,
             close_fds=True,
             creationflags=flags,
+            env=clean_env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
     else:
-        subprocess.Popen(launch_cmd, close_fds=True, start_new_session=True)
+        subprocess.Popen(launch_cmd, close_fds=True, start_new_session=True, env=clean_env)
 
 
 _install_locks: dict[int, asyncio.Lock] = {}
@@ -854,12 +878,12 @@ async def _install_windows_update_locked(
         await _stream_verified_download(dl_url, dest_exe, current_version, **dl_kwargs)
 
         launch_cmd = [str(dest_exe), "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"]
-        if dry_run or os.environ.get("PYTEST_CURRENT_TEST"):
+        if dry_run or os.environ.get("PYTEST_CURRENT_TEST") or _is_temp_data_dir():
             _set_status(
                 status="ready",
                 progress_pct=100.0,
                 file_path=str(dest_exe),
-                message=f"Verified & staged {asset_name} (dry-run / test mode — installer not launched).",
+                message=f"Verified & staged {asset_name} (dry-run / test / temp sandbox mode — installer not launched).",
             )
             return {
                 "ok": True,

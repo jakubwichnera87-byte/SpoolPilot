@@ -18,6 +18,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import zipfile
 import zlib
 from datetime import datetime, timezone
@@ -53,10 +54,27 @@ def _user_profile_dir() -> Path:
     return Path(up) if up else Path.home()
 
 
+def _is_isolated_temp_runtime() -> bool:
+    """True when running under pytest or with get_data_dir() inside the OS temp directory.
+    Prevents automated tests or temporary sandboxes from writing to or rotating/deleting
+    the user's real Documents / Google Drive / OneDrive / Dropbox / MEGA backup folders.
+    """
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return True
+    try:
+        tmp_root = Path(tempfile.gettempdir()).resolve()
+        dd = get_data_dir().resolve()
+        return dd == tmp_root or dd.is_relative_to(tmp_root)
+    except Exception:
+        return False
+
+
 def get_default_backups_dir() -> Path:
     env_b = os.environ.get("BAMBUSPOOL_BACKUP_DIR")
     if env_b:
         return Path(env_b)
+    if _is_isolated_temp_runtime():
+        return get_data_dir() / "backups"
     return _user_profile_dir() / "Documents" / "BambuSpool_Backups"
 
 
@@ -64,6 +82,8 @@ def get_default_exports_dir() -> Path:
     env_e = os.environ.get("BAMBUSPOOL_EXPORT_DIR")
     if env_e:
         return Path(env_e)
+    if _is_isolated_temp_runtime():
+        return get_data_dir() / "exports"
     return _user_profile_dir() / "Documents" / "BambuSpool_Eksporty"
 
 
@@ -773,9 +793,11 @@ async def _run_backup_now_locked(
     clean_custom = _clean_custom_dir_str(custom_dir)
     cfg_local = _clean_custom_dir_str(settings.get("backup_local_dir"))
 
-    if os.environ.get("BAMBUSPOOL_BACKUP_DIR"):
+    if os.environ.get("BAMBUSPOOL_BACKUP_DIR") or _is_isolated_temp_runtime():
         if clean_custom:
             _add_dest("custom", Path(clean_custom))
+        elif cfg_local:
+            _add_dest("user_custom", Path(cfg_local))
         else:
             _add_dest("local_documents", get_default_backups_dir())
     else:
@@ -865,7 +887,7 @@ def list_existing_backups(settings: dict[str, Any] | None = None) -> list[dict[s
     scan_dirs.append(("Dokumenty", get_default_backups_dir()))
     scan_dirs.append(("Wewnętrzne", get_data_dir() / "backups"))
 
-    if not os.environ.get("BAMBUSPOOL_BACKUP_DIR"):
+    if not os.environ.get("BAMBUSPOOL_BACKUP_DIR") and not _is_isolated_temp_runtime():
         cloud_by_id = detect_cloud_and_local_targets()["by_id"]
         for cid, label in (
             ("gdrive_local", "Google Drive"),
@@ -1911,7 +1933,7 @@ def reveal_path_in_windows_explorer(raw_path: str, settings: dict[str, Any] | No
             "error": "Access denied: only SpoolPilot data, backup and export folders can be opened.",
         }
 
-    if os.environ.get("BAMBUSPOOL_TEST_NO_EXPLORER") == "1" or sys.platform != "win32":
+    if os.environ.get("BAMBUSPOOL_TEST_NO_EXPLORER") == "1" or _is_isolated_temp_runtime() or sys.platform != "win32":
         return {"ok": True, "path": str(rp), "mode": "select" if rp.is_file() else "folder", "dry_run": True}
 
     if rp.is_file():

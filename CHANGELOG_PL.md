@@ -4,6 +4,15 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.3.92] - 2026-12-08
+
+### Naprawiono
+- **Pełna izolacja katalogu danych użytkownika i blokady bezpieczeństwa aktualizacji / sandboxa (`desktop_app.py`, `backend/updater.py`, `backend/backup_sync.py`, `backend/main.py`):**
+  - Dodano `_sanitize_frozen_temp_data_dir_env()` w `desktop_app.py`, dzięki czemu zainstalowany `SpoolPilot.exe` nigdy nie odziedziczy tymczasowej zmiennej `SPOOLPILOT_DATA_DIR` / `BAMBUSPOOL_DATA_DIR` z `%TEMP%` i nie uruchomi się z pustą bazą zamiast prawdziwego katalogu `SpoolPilotData`.
+  - Dodano pole `data_dir_hash` w `GET /api/updater/status` oraz weryfikację w `DesktopController.ensure_backend_running()` — interfejs nigdy nie podepnie się do backendu na porcie 8090 działającego na innym katalogu danych.
+  - Zabezpieczono `backend/updater.py` przez `_is_temp_data_dir()` i `_sanitized_installer_env()`, blokując uruchamianie instalatora Windows z tymczasowych sandboxów oraz czyszcząc zmienne środowiskowe przed uruchomieniem Inno Setup.
+  - Dodano `_is_isolated_temp_runtime()` w `backend/backup_sync.py` i `backend/main.py`, dzięki czemu tymczasowe środowiska testowe nigdy nie dotykają prawdziwych folderów `Dokumenty/BambuSpool_Backups`, `BambuSpool_Eksporty`, chmur, `Pobrane`, profili Bambu Studio ani Explorera.
+
 ## [8.3.91] - 2026-12-08
 
 ### Naprawiono
