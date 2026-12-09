@@ -1,6 +1,6 @@
-# SpoolPilot v8.4.7 — Complete User Manual (EN)
+# SpoolPilot v8.4.8 — Complete User Manual (EN)
 
-> **Stable Release:** `v8.4.7` • **Windows PC (x64)** + **Android Companion (`versionCode 187`)** + **Elgato Stream Deck SDK v2**
+> **Stable Release:** `v8.4.8` • **Windows PC (x64)** + **Android Companion (`versionCode 188`)** + **Elgato Stream Deck SDK v2**
 >
 > 100% code-verified documentation — covering every single feature, tab, power topology, MQTT mode, and **all 131 settings** with 100% 1:1 parity between the English ([DOCUMENTATION_EN.md](DOCUMENTATION_EN.md)) and Polish ([DOKUMENTACJA_PL.md](DOKUMENTACJA_PL.md)) editions.
 >
@@ -10,9 +10,9 @@
 
 ---
 
-## Key Release v8.4.7 Numbers
+## Key Release v8.4.8 Numbers
 
-| Component | Verified Count in v8.4.7 |
+| Component | Verified Count in v8.4.8 |
 | --- | --- |
 | **Printer Presets (Multi-Vendor)** | **45** (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint) |
 | **G-code Studio — Nozzle Profiles** | **124** (`0.2 mm`: 30, `0.4 mm`: 31, `0.6 mm`: 33, `0.8 mm`: 30; **119** non-vase with full-speed Anti-Knock) |
@@ -49,13 +49,13 @@
 
 SpoolPilot uses a **Local-First** architecture: its backend server (FastAPI + Python + SQLite) runs locally on your Windows PC on port `8090`, while the native desktop window (`desktop_app.py`), Android Companion app, and Stream Deck plugin communicate directly with it or with your printer over LAN — with zero subscription cloud servers.
 
-### 1.1 Release v8.4.7 Installer Packages
+### 1.1 Release v8.4.8 Installer Packages
 
 | Package | Platform | Description & Installation |
 | --- | --- | --- |
-| `SpoolPilot_Setup_v8.4.7.exe` | Windows 10 / 11 (x64) | Complete Inno Setup installer with bundled backend, web UI, both PDF manuals (EN + PL), and Windows system tray integration. Upgrading overwrites only program binaries — **never touches your database**. |
-| `SpoolPilot-v8.4.7.apk` | Android 8.0+ (`versionCode 187`) | Signed with a permanent release keystore (updates install cleanly in place without data loss). Includes foreground service, lock-screen status bar, 4 widgets, and full offline G-code Studio. |
-| `SpoolPilot-StreamDeck-v8.4.7.streamDeckPlugin` | Elgato Stream Deck (Win/macOS) | SDK v2 plugin — double-click to install; provides 6 live keys talking directly to the PC server over LAN. |
+| `SpoolPilot_Setup_v8.4.8.exe` | Windows 10 / 11 (x64) | Complete Inno Setup installer with bundled backend, web UI, both PDF manuals (EN + PL), and Windows system tray integration. Upgrading overwrites only program binaries — **never touches your database**. |
+| `SpoolPilot-v8.4.8.apk` | Android 8.0+ (`versionCode 188`) | Signed with a permanent release keystore (updates install cleanly in place without data loss). Includes foreground service, lock-screen status bar, 4 widgets, and full offline G-code Studio. |
+| `SpoolPilot-StreamDeck-v8.4.8.streamDeckPlugin` | Elgato Stream Deck (Win/macOS) | SDK v2 plugin — double-click to install; provides 6 live keys talking directly to the PC server over LAN. |
 
 ### 1.2 Data Directory & SQLite Database Safety
 
@@ -174,7 +174,7 @@ On the PC dashboard, **AI Spaghetti Guard** collapses by default to a single cle
 
 ## 6. Precision Filament Accounting Engine v2, Weighing & 4 Hard Safeguards
 
-Version v8.4.7 upgrades gram tracking to kitchen-scale accuracy through 5 cooperating engines protected by **4 ironclad safeguards guaranteeing ZERO double-counting of the same waste**:
+Version v8.4.8 upgrades gram tracking to kitchen-scale accuracy through 5 cooperating engines protected by **4 ironclad safeguards guaranteeing ZERO double-counting of the same waste**:
 
 | Engine v2 Mechanism | How It Works in Practice | Settings / Endpoint |
 | --- | --- | --- |
@@ -318,7 +318,7 @@ Every advanced Power Tool works both on PC and 100% offline on Android (exportin
 
 ## 14. Elgato Stream Deck SDK v2 Plugin (6 Live Hardware Keys)
 
-Download `SpoolPilot-StreamDeck-v8.4.7.streamDeckPlugin` from GitHub Releases and double-click to install into the Elgato Stream Deck app. In the Property Inspector, enter your PC server URL (default `http://127.0.0.1:8090` or LAN IPv4 / bracketed IPv6) and optional pairing token.
+Download `SpoolPilot-StreamDeck-v8.4.8.streamDeckPlugin` from GitHub Releases and double-click to install into the Elgato Stream Deck app. In the Property Inspector, enter your PC server URL (default `http://127.0.0.1:8090` or LAN IPv4 / bracketed IPv6) and optional pairing token.
 
 | Key Action (UUID) | Live Display (SVG) | Button Press Action |
 | --- | --- | --- |
@@ -356,7 +356,7 @@ The top of Settings (both PC and Android) surfaces your **Everyday Essentials** 
 
 ## 16. FAQ, Troubleshooting & Keyboard Shortcuts
 
-| Issue / Question | Verified Solution in SpoolPilot v8.4.7 |
+| Issue / Question | Verified Solution in SpoolPilot v8.4.8 |
 | --- | --- |
 | **Ending a genuine Bambu RFID spool on A1 mini + AMS Lite — how to continue with another color?** | Use **🥇 Spool-Finisher `.gcode.3mf`** (PC or Android → *AMS Color Swap*). Click **⚡ Auto-Import & Analyze** (pulls your latest sliced file from Printer FTPS / 3D Library / Downloads) and click **✨ Build**. Works 100% with RFID, AMS Lite, and Cloud-Safe — zero pauses and zero spool swapping! |
 | **Error `HMS 0500_0500_0001_0007` on the Bambu Lab screen** | Caused by active *Bambu Authorization Control* on recent firmware while cloud-connected. Click the MQTT mode pill in the LIVE header and pick **🛡️ Cloud-Safe** (or **Auto**). Popups vanish immediately while LED, telemetry, camera, FTPS, gram accounting, Spool-Finisher, and Dryer Feed all keep working 100%! Full MQTT writes require enabling *LAN Only + Developer Mode* on the printer. |

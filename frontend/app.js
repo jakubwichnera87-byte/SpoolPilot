@@ -11035,8 +11035,8 @@ function _renderPairModalView() {
   if (isApk) {
     $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
     $("#pair-modal-desc").innerHTML = pl
-      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v8.4.7.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-      : "Scan with your phone camera to download <strong>SpoolPilot-v8.4.7.apk</strong> directly from this PC over Wi-Fi:";
+      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v8.4.8.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+      : "Scan with your phone camera to download <strong>SpoolPilot-v8.4.8.apk</strong> directly from this PC over Wi-Fi:";
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
@@ -16600,7 +16600,7 @@ window.reopenPrintInStudio = async (printId) => {
       }
     }
 
-    const curVer = info?.current_version || "8.4.7";
+    const curVer = info?.current_version || "8.4.8";
     if (metaEl) {
       const parts = [];
       parts.push(`${isPlLang() ? "Kanał" : "Channel"}: ${activeChannel === "alpha" ? "Alpha" : "Stable"}`);

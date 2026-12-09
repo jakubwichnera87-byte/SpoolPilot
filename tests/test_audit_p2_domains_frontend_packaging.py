@@ -283,8 +283,8 @@ def test_programmatic_java_manifest_widgets_and_javac_check(tmp_path: Path) -> N
     manifest = (REPO_ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
     assert 'android:minSdkVersion="26"' in manifest
     assert 'android:targetSdkVersion="34"' in manifest
-    assert 'android:versionCode="187"' in manifest
-    assert 'android:versionName="8.4.7"' in manifest
+    assert 'android:versionCode="188"' in manifest
+    assert 'android:versionName="8.4.8"' in manifest
     for widget in ("PrinterAppWidget", "SpoolRackWidget", "MiniPrinterWidget", "SlimStatusWidget"):
         assert widget in manifest, f"AndroidManifest missing widget {widget}"
     for xml_name in ("shortcuts.xml", "widget_info.xml", "widget_info_mini.xml", "widget_info_slim.xml", "widget_info_spool_rack.xml"):
@@ -307,7 +307,7 @@ def test_programmatic_version_and_workflow_security_gate_parity() -> None:
     """Verify 8.4.7 version parity across backend, desktop_app, AndroidManifest, Stream Deck, installer.iss,
     plus CI/Release Security-Gate parity."""
     ver = main_mod.app.version
-    assert ver == "8.4.7"
+    assert ver == "8.4.8"
 
     desk_m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', (REPO_ROOT / "desktop_app.py").read_text(encoding="utf-8"))
     assert desk_m and desk_m.group(1) == ver
@@ -321,7 +321,7 @@ def test_programmatic_version_and_workflow_security_gate_parity() -> None:
     sd_man = json.loads(
         (REPO_ROOT / "integrations" / "streamdeck" / "com.spoolpilot.sdPlugin" / "manifest.json").read_text(encoding="utf-8")
     )
-    assert sd_man["Version"] == "8.4.7.0"
+    assert sd_man["Version"] == "8.4.8.0"
 
     iss_m = re.search(r'#define\s+AppVersion\s+"([^"]+)"', (REPO_ROOT / "installer.iss").read_text(encoding="utf-8"))
     assert iss_m and iss_m.group(1) == ver
@@ -488,7 +488,7 @@ def test_d12_h3_17_fahrenheit_temperature_formatting_parity() -> None:
 
 def test_d13_streamdeck_build_package_into_tmp(tmp_path: Path) -> None:
     """Happy-path Stream Deck packaging & SDK v2 manifest check strictly inside tmp_path."""
-    out_pkg = tmp_path / "SpoolPilot-StreamDeck-v8.4.7.streamDeckPlugin"
+    out_pkg = tmp_path / "SpoolPilot-StreamDeck-v8.4.8.streamDeckPlugin"
     built = build_streamdeck_plugin(out_pkg)
     assert built.is_file() and built.stat().st_size > 10_000
     man = validate_manifest()
@@ -589,8 +589,8 @@ def _extract_pdf_text_pure_python(pdf_path: Path) -> str:
 def test_d14_h3_20_spec_and_release_workflows_bundle_v847_artifacts() -> None:
     """FAIL-First [H3-20]: SpoolPilot.spec must look for v8.4.7 APK/StreamDeck & release workflows must download them."""
     spec_text = (REPO_ROOT / "build" / "SpoolPilot.spec").read_text(encoding="utf-8")
-    assert "v8.4.7" in spec_text or "8.4.7" in spec_text, (
-        "H3-20: build/SpoolPilot.spec only searches for v8.0.0..v8.2.0 and misses v8.4.7 artifacts!"
+    assert "v8.4.8" in spec_text or "8.4.8" in spec_text, (
+        "H3-20: build/SpoolPilot.spec only searches for v8.0.0..v8.2.0 and misses v8.4.8 artifacts!"
     )
     for wf_name in ("alpha-release.yml", "stable-release.yml"):
         wf_text = (REPO_ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8")

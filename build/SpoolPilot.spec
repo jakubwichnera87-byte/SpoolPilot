@@ -20,6 +20,7 @@ _dist_dir = os.path.join(ROOT_DIR, 'dist')
 _apk_candidates = [
     os.path.join(_dist_dir, _n)
     for _n in (
+        'SpoolPilot-v8.4.8.apk',
         'SpoolPilot-v8.4.7.apk',
         'SpoolPilot-alpha.apk',
         'SpoolPilot-v8.2.0.apk',
@@ -36,6 +37,7 @@ for _apk_path in _apk_candidates:
 _sd_candidates = [
     os.path.join(_dist_dir, _n)
     for _n in (
+        'SpoolPilot-StreamDeck-v8.4.8.streamDeckPlugin',
         'SpoolPilot-StreamDeck-v8.4.7.streamDeckPlugin',
         'SpoolPilot-StreamDeck-alpha.streamDeckPlugin',
         'SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin',

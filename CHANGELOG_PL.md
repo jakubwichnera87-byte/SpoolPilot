@@ -4,6 +4,22 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [8.4.8] - 2026-12-09
+
+### Dodano
+- **Opcja wyłączenia automatycznego unloadingu filamentu AMS (`disable_ams_auto_unload`, PC + Android + G-code Studio):**
+  - Dodano przełącznik w ustawieniach (domyślnie wyłączony, pełny parytet 6 języków), który blokuje automatyczne wycofywanie filamentu z AMS w backendzie i powiązano go z generatorem End G-code.
+- **Dwukierunkowa synchronizacja suszenia filamentu PC ↔ Android (`GET /api/dryers/active`, WS `dryer_updated`):**
+  - Uruchomienie, aktualizacja lub zatrzymanie timera suszenia (np. TPU) na telefonie (Android) lub komputerze (PC) natychmiast synchronizuje stan między urządzeniami bez dublowania sesji.
+
+### Naprawiono i ulepszono
+- **Auto-podział gramów przy podmianie szpuli RFID w pauzie w tym samym slocie AMS:** Włożenie nowej szpuli RFID (lub ręczna zmiana slotu) podczas pauzy automatycznie dopisuje zmianę warstwy do `sess.assign_log` i dzieli gramy z G-code między szpulę startową (`slot_snapshot`) a nową.
+- **Koniec fałszywych alarmów niezgodności dyszy na A1 / A1 mini:** Śledzenie stabilnej średnicy dyszy (`stable_nozzle_diameter`) w `IDLE`/`RUNNING` i ignorowanie chwilowych skoków firmware w fazie `PREPARE` / Filament Swap (`stg_cur in (4, 24)`).
+- **Podgląd kalibracji dla szpul archiwalnych `0 g` (`empty_spool`) + ochrona przed podwójnym liczeniem gęstości:** Odczyt ostatniego wpisu `empty_spool` dla szpul `0 g` oraz korekta dryfu dla materiałów o innej gęstości (np. PLA Matte `1,32` vs `1,24 g/cm³`).
+- **Poprawki generatora End G-code (A1 / A1 mini):** Usunięcie zbędnego fabrycznego bloku parkowania `M17 Z0.4` przed Unified Post-Print Cooling (z zachowaniem resetów `M220`/`M201.2`/`M73.2`/`M1002`), pomijanie cięcia/cofania AMS (`M620 S255`/`T255`/`G1 X181`) przy wyłączonym unloadingu AMS, złagodzenie uderzeń o wiper (`F30000 → F18000`), clamp pierwszego ruchu Z (`min(max_layer_z + 0.4, 180.0)` / `256.0`) i usunięcie zduplikowanych `M104 S0`/`M140 S0`.
+- **Koniec dublowania się szpul w Filament Managerze Bambu:** Pełna idempotentność i jednoznaczna deduplikacja przy wielokrotnej synchronizacji z Bambu Studio, Bambu Cloud i AMS/RFID bez utraty historii zużycia.
+- **AI Spaghetti Guard, stabilność API w tle i i18n:** Usunięto wycofany `gemini-2.5-flash-lite`, dodano czarną listę `*-image`/`*-omni`/`*-live`, per-model cooldown (404/429 z `Retry-After`/503), czytelne logi timeoutów oraz bramkowanie przez CV v2 + heartbeat; dodano Circuit Breaker (60 min po 2× 403/429) dla zewnętrznych wyszukiwarek, blokadę pre-fetchu Odkrywaj w Trybie Czystym, backoff 429 w Bambu Cloud oraz zlokalizowano powiadomienie `model_caught` (PL/EN).
+
 ## [8.4.7] - 2026-12-08
 
 ### Dodano

@@ -247,7 +247,7 @@ def test_v840_settings_validation_parity_and_version_consistency(tmp_path: Path,
 
     # 3. Cross-file v8.4.0 version parity & offline G-code Studio bundle parity
     ver = main_mod.app.version
-    assert ver == "8.4.7"
+    assert ver == "8.4.8"
     assert f'APP_VERSION = "{ver}"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
     assert f'android:versionName="{ver}"' in (ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
     assert f'#define AppVersion "{ver}"' in (ROOT / "installer.iss").read_text(encoding="utf-8")

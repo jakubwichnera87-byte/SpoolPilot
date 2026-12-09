@@ -4,6 +4,22 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [8.4.8] - 2026-12-09
+
+### Added
+- **Disable Automatic AMS Filament Unload Toggle (`disable_ams_auto_unload`, PC + Android + G-code Studio):**
+  - Added an opt-in setting (default `false`, 100% PL/EN/DE/ES/FR/CS i18n parity) that blocks automatic AMS unload actions in the backend and integrates directly with End G-code generation.
+- **Bidirectional PC ↔ Android Filament Drying Sync (`GET /api/dryers/active`, WS `dryer_updated`):**
+  - Starting, updating, or stopping a filament dryer timer (e.g., TPU) on Android or PC immediately propagates to the other client idempotently without duplicate drying sessions.
+
+### Fixed & Improved
+- **Mid-Print RFID Same-Slot Auto-Split:** Swapping a Bambu RFID spool (or manually reassigning a slot) during pause automatically records the layer transition in `sess.assign_log` and splits G-code grams between the initial `slot_snapshot` spool and replacement spool.
+- **No More False A1 / A1 mini Nozzle Mismatch Alarms:** Tracks `stable_nozzle_diameter` in `IDLE`/`RUNNING` and ignores transient `0.8 mm` firmware spikes during `PREPARE` / Filament Swap (`stg_cur in (4, 24)`).
+- **Archived `0 g` (`empty_spool`) Calibration Preview & Density Guard:** Uses the latest `empty_spool` usage log entry for archived `0 g` spools and prevents double-counting density correction (e.g., PLA Matte `1.32` vs `1.24 g/cm³`).
+- **A1 / A1 mini End G-code Generator Polish:** Removed redundant factory `M17 Z0.4` yo-yo parking before Unified Post-Print Cooling (retaining `M220`/`M201.2`/`M73.2`/`M1002`), skipped AMS cut/retract (`M620 S255`/`T255`/`G1 X181`) when `disable_ams_auto_unload` is enabled, reduced wiper speed from `F30000` to `F18000`, clamped initial Z lift (`min(max_layer_z + 0.4, 180.0)` / `256.0`), and deduplicated consecutive `M104 S0`/`M140 S0`.
+- **Bambu Filament Manager Spool Deduplication:** Full idempotent deduplication across Bambu Studio, Bambu Cloud, and AMS RFID imports without losing usage history.
+- **AI Spaghetti Guard & Background API Hardening:** Removed retired `gemini-2.5-flash-lite`, blacklisted `*-image`/`*-omni`/`*-live`, added per-model 404/429/503 cooldowns with `Retry-After` and explicit exception logging, gated Gemini Vision behind CV v2 anomalies + heartbeat, added 60-minute Circuit Breaker for external search engines on 403/429, blocked Clean Mode background Discover pre-fetches, added exponential backoff on Bambu Cloud 429, and localized `model_caught` notifications in PL & EN.
+
 ## [8.4.7] - 2026-12-08
 
 ### Added
