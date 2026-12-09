@@ -15,7 +15,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -26,13 +26,34 @@ from . import melodies as mel
 from . import official_bambu_specs as official_specs
 from . import wizard_engine as wiz
 
-router = APIRouter(prefix="/api/gcode-studio", tags=["gcode-studio"])
+async def _require_pair_auth_on_mutating(request: Request) -> None:
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        from .. import main as main_mod
+        if not await main_mod._request_has_pair_auth(request):
+            raise HTTPException(
+                status_code=403,
+                detail="Remote G-code Studio mutation requires paired Bearer authorization.",
+            )
+
+
+router = APIRouter(
+    prefix="/api/gcode-studio",
+    tags=["gcode-studio"],
+    dependencies=[Depends(_require_pair_auth_on_mutating)],
+)
 
 # Ephemeral download registry: token -> (Path, download_filename, created_monotonic)
 _DOWNLOAD_STORE: dict[str, tuple[Path, str, float]] = {}
 _DOWNLOAD_TTL_SEC = 1800.0
 _MAX_DOWNLOAD_ENTRIES = 50
 _MAX_UPLOAD_BYTES = 120 * 1024 * 1024  # 120 MB safety cap
+
+
+def _read_file_capped(p: Path, max_bytes: int = _MAX_UPLOAD_BYTES) -> bytes:
+    sz = p.stat().st_size
+    if sz > max_bytes:
+        raise ValueError(f"File '{p.name}' exceeds size limit ({sz} > {max_bytes} bytes).")
+    return p.read_bytes()
 
 
 def _out_dir() -> Path:
@@ -154,6 +175,20 @@ async def _save_upload_temp(upload: UploadFile, allowed_exts: tuple[str, ...]) -
     tmp_path = _out_dir() / f"in_{secrets.token_hex(8)}{ext}"
     tmp_path.write_bytes(data)
     return tmp_path, orig_name
+
+
+async def _is_global_ams_auto_unload_disabled() -> bool:
+    """Read global SpoolPilot `disable_ams_auto_unload` setting (Item 8) so generated End G-code respects it."""
+    try:
+        conn = await get_db()
+        try:
+            cur = await conn.execute("SELECT value FROM settings WHERE key = 'disable_ams_auto_unload' LIMIT 1")
+            row = await cur.fetchone()
+            return bool(row and str(row["value"] or "").strip().lower() in ("true", "1", "yes", "on"))
+        finally:
+            await conn.close()
+    except Exception:
+        return False
 
 
 def _serialize_wizard_config(cfg: wiz.WizardConfig) -> dict[str, Any]:
@@ -441,14 +476,18 @@ async def apply_presets_endpoint(
     out_filename = _safe_filename(f"{stem}_modded{ext}", f"modded{ext}")
     out_path = _out_dir() / f"out_{secrets.token_hex(8)}_{out_filename}"
 
+    eff_preset_ids = [str(x) for x in preset_ids]
+    if await _is_global_ams_auto_unload_disabled() and "disable_ams_unload_end" not in eff_preset_ids:
+        eff_preset_ids.insert(0, "disable_ams_unload_end")
+
     try:
         if ext == ".3mf":
             changes = await asyncio.to_thread(
-                eng.apply_presets_to_3mf, str(in_path), str(out_path), [str(x) for x in preset_ids], str_params
+                eng.apply_presets_to_3mf, str(in_path), str(out_path), eff_preset_ids, str_params
             )
         else:
             changes = await asyncio.to_thread(
-                eng.apply_presets_to_gcode, str(in_path), str(out_path), [str(x) for x in preset_ids], str_params
+                eng.apply_presets_to_gcode, str(in_path), str(out_path), eff_preset_ids, str_params
             )
     except Exception as exc:
         out_path.unlink(missing_ok=True)
@@ -629,6 +668,8 @@ class WizardPayload(BaseModel):
 @router.post("/wizard/preview")
 async def wizard_preview(payload: WizardPayload) -> dict[str, Any]:
     cfg = _dict_to_wizard_config(payload.config)
+    if await _is_global_ams_auto_unload_disabled():
+        cfg.ams_unload_end = False
     try:
         res = await asyncio.to_thread(wiz.build_wizard_gcodes, cfg)
     except Exception as exc:
@@ -639,6 +680,8 @@ async def wizard_preview(payload: WizardPayload) -> dict[str, Any]:
 @router.post("/wizard/save")
 async def wizard_save(payload: WizardPayload) -> dict[str, Any]:
     cfg = _dict_to_wizard_config(payload.config)
+    if await _is_global_ams_auto_unload_disabled():
+        cfg.ams_unload_end = False
     validated_edit: str | None = None
     if payload.editing_path and str(payload.editing_path).strip():
         validated_edit = str(_validate_user_profile_path(payload.editing_path, allowed_kinds=("machine",)))
@@ -686,6 +729,8 @@ async def wizard_test_cli(
         raise HTTPException(status_code=400, detail="Bambu Studio executable not found on this PC.")
     try:
         cfg = _dict_to_wizard_config(json.loads(config_json))
+        if await _is_global_ams_auto_unload_disabled():
+            cfg.ams_unload_end = False
         override_g = json.loads(override_gcodes_json) if override_gcodes_json.strip() else None
     except HTTPException:
         raise
@@ -1179,7 +1224,7 @@ async def create_calibration_tower(
         raise HTTPException(status_code=400, detail="Provide a .3mf/.gcode upload or library_model_id.")
 
     try:
-        raw_bytes = await asyncio.to_thread(in_path.read_bytes)
+        raw_bytes = await asyncio.to_thread(_read_file_capped, in_path)
         out_bytes, meta = await asyncio.to_thread(
             inject_calibration_tower,
             raw_bytes,
@@ -1238,7 +1283,7 @@ async def inspect_layers_xray(
         raise HTTPException(status_code=400, detail="Provide a .gcode or sliced .gcode.3mf upload.")
 
     try:
-        raw_bytes = await asyncio.to_thread(in_path.read_bytes)
+        raw_bytes = await asyncio.to_thread(_read_file_capped, in_path)
         return await asyncio.to_thread(inspect_gcode_layers, raw_bytes, orig_name, printer_profile)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1253,6 +1298,7 @@ async def inspect_layers_xray(
 @router.post("/tools/inject-layer-events")
 async def inject_multi_layer_events(
     events_json: str = Form(...),
+    printer_profile: str = Form(""),
     library_model_id: int | None = Form(None),
     file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
@@ -1274,8 +1320,8 @@ async def inject_multi_layer_events(
         raise HTTPException(status_code=400, detail="Provide a .3mf/.gcode upload or library_model_id.")
 
     try:
-        raw_bytes = await asyncio.to_thread(in_path.read_bytes)
-        out_bytes, meta = await asyncio.to_thread(inject_layer_events, raw_bytes, orig_name, events)
+        raw_bytes = await asyncio.to_thread(_read_file_capped, in_path)
+        out_bytes, meta = await asyncio.to_thread(inject_layer_events, raw_bytes, orig_name, events, printer_profile)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:

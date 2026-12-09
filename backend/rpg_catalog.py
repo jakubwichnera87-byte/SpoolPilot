@@ -14,7 +14,10 @@ Modular catalog powering:
 from __future__ import annotations
 
 import json
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -588,8 +591,8 @@ def evaluate_rpg_max(
             try:
                 if len(json.loads(p["slot_breakdown_json"])) >= 2:
                     multicolor_prints.append(p)
-            except Exception:
-                pass
+            except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                logger.debug("Invalid slot_breakdown_json in RPG evaluation: %s", exc)
         elif _has_kw(str(p.get("title") or ""), ("multicolor", "ams", "hueforge", "dual color", "4 color")):
             multicolor_prints.append(p)
 

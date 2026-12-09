@@ -44,14 +44,14 @@ def test_anti_ooze_a1_mini_a1_full_no_ams_and_corexy():
     # Fast tip-freeze (M104 S0 + 6s Bambu native M400 P6000, NO slow blocking M109 S140!) happens AFTER M621 S255 and BEFORE wiper snaps
     assert "M109 S140" not in out_m
     assert "M400 P6000" in out_m
-    assert out_m.index("M621 S255") < out_m.index("\nM104 S0") < out_m.index("M400 P6000") < out_m.index("G1 X0 F30000")
+    assert out_m.index("M621 S255") < out_m.index("\nM104 S0") < out_m.index("M400 P6000") < out_m.index("G1 X0 F18000")
     assert '{if max_layer_z <= 175.0 && print_sequence != "by object"}' in out_m
     assert "G4 S20" not in out_m
 
     # 2. Full-size A1 uses X-48.2 wiper_park and X-28.5 wiper_snap
     out_a1, _ = _apply_anti_ooze_clean_tip(a1m_end, base_printer="Bambu Lab A1 0.4 nozzle")
     assert "G1 X-48.2 F3000" in out_a1
-    assert "G1 X-28.5 F30000" in out_a1
+    assert "G1 X-28.5 F18000" in out_a1
     assert "M109 S140" not in out_a1
     assert "M400 P6000" in out_a1
     assert '{if max_layer_z <= 251.0 && print_sequence != "by object"}' in out_a1
@@ -64,7 +64,7 @@ def test_anti_ooze_a1_mini_a1_full_no_ams_and_corexy():
     assert "M109 S140" not in out_no_ams
     assert "M400 P6000" in out_no_ams
     # Safe retract MUST run while hot BEFORE M104 S0, followed by 6s fan freeze and wiper snaps
-    assert out_no_ams.index("\nG1 E-3.0 F600") < out_no_ams.index("\nM104 S0") < out_no_ams.index("\nM400 P6000") < out_no_ams.index("G1 X0 F30000")
+    assert out_no_ams.index("\nG1 E-3.0 F600") < out_no_ams.index("\nM104 S0") < out_no_ams.index("\nM400 P6000") < out_no_ams.index("G1 X0 F18000")
 
     # 4. CoreXY P1S: Stage 1 retract only, zero negative-X A1 chute moves
     out_p1s, _ = _apply_anti_ooze_clean_tip(a1m_end, base_printer="Bambu Lab P1S 0.4 nozzle")

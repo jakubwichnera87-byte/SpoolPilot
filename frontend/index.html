@@ -1799,6 +1799,17 @@
             </div>
             <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
               <div style="min-width:220px;flex:1">
+                <strong style="font-size:0.86rem" data-i18n="set.cloud_region_lbl">🌐 Bambu Cloud Server Region</strong>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <select id="sel-bambu-cloud-region" name="bambu_cloud_region" class="input" style="width:auto;min-width:200px;font-size:0.82rem">
+                  <option value="global">Global (EU / US / World)</option>
+                  <option value="cn">China Mainland (CN)</option>
+                </select>
+              </div>
+            </div>
+            <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div style="min-width:220px;flex:1">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                   <strong style="font-size:0.86rem" id="lbl-mqtt-cloud-safe-title">🛡️ Bambu MQTT Control Mode</strong>
                   <span id="mqtt-cloud-safe-status-badge" class="badge">Auto</span>
@@ -1908,6 +1919,7 @@
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span data-i18n="set.chk_clear_plate">🧹 Auto-clear finished print banner once bed cools</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-blink-led-finish" /><span data-i18n="set.chk_blink_led_finish">💡 Flash printer LED 3× via LAN MQTT when print finishes (A1 / A1 mini / P1S / X1C)</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-active-fan-bed-cool" /><span><span data-i18n="set.chk_active_fan_bed_cool">❄️ Keep cooling fan ON (100%) via LAN MQTT until bed cools to target °C (auto-OFF + 25 min safety cap; smartly yields if G-code Studio already ran timed cooling)</span>: ≤ <input type="number" min="20" max="80" step="1" id="inp-workshop-bed-cool-temp" style="width:58px;padding:2px 5px" class="input" value="35" /> °C</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-disable-ams-auto-unload" /><span data-i18n="set.chk_disable_ams_auto_unload">🧵 Disable automatic AMS filament unloading (keep filament loaded in toolhead after print &amp; in automated AMS actions)</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-finish-photo" /><span data-i18n="set.chk_finish_photo">📸 Capture camera snapshot after print finishes</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-watch-downloads" /><span data-i18n="set.chk_watch_dl">📥 Auto-capture 3D models (.stl/.3mf/.zip) downloaded to Downloads folder</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-open-studio" /><span data-i18n="set.chk_auto_studio">🚀 Auto-open captured model directly in Bambu Studio</span></label>
@@ -2113,6 +2125,10 @@
               <label class="checkbox-row box-check">
                 <input type="checkbox" id="chk-plug-enabled" />
                 <span><strong data-i18n="set.plug_chk_enabled">Enable printer smart plug integration</strong></span>
+              </label>
+              <label class="checkbox-row box-check">
+                <input type="checkbox" id="chk-smart-plug-auto-off" name="smart_plug_auto_off_night" />
+                <span data-i18n="set.plug_chk_auto_off">🌙 Night Auto-Off: power off after print once nozzle &amp; bed cool down</span>
               </label>
               <details class="adv-settings-box">
                 <summary data-i18n="set.plug_adv_summary">⚙️ Advanced: IP Address, Plug Type (Shelly / Tapo / Tasmota / Tuya) &amp; Keys</summary>

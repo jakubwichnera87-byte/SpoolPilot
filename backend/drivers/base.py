@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import io
+import ipaddress
+import logging
 import math
+import os
 import re
+import socket
 import time
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from PIL import Image
+
+logger = logging.getLogger(__name__)
 
 BADGE_VERIFIED = "Verified"
 BADGE_BETA = "Beta"
@@ -203,22 +209,89 @@ class BasePrinterDriver(ABC):
         self.material_hint = str(material_hint or "PLA").strip() or "PLA"
         self.timeout_sec = float(timeout_sec)
 
+    def _is_safe_camera_url(self, url: str) -> bool:
+        """Validate camera snapshot / redirect URLs against SSRF (metadata, unspecified, cross-host loopback)."""
+        raw = str(url or "").strip()
+        if not raw:
+            return False
+        try:
+            parsed = urlparse(raw)
+        except ValueError:
+            return False
+        if (parsed.scheme or "").lower() not in ("http", "https"):
+            return False
+        host = (parsed.hostname or "").strip().lower().rstrip(".")
+        if not host:
+            return False
+        if host in ("metadata.google.internal", "metadata.goog", "169.254.169.254", "fd00:ec2::254"):
+            return False
+
+        self_host = (self.host or "").strip().lower().rstrip(".")
+        loopback_names = {"127.0.0.1", "localhost", "::1"}
+        same_as_printer = bool(
+            self_host
+            and (host == self_host or (host in loopback_names and self_host in loopback_names))
+        )
+
+        def _ip_blocked(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+            if ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
+                return True
+            if ip_obj.is_loopback and not same_as_printer:
+                return True
+            return False
+
+        # Direct IPv4/IPv6 check
+        try:
+            ip_obj = ipaddress.ip_address(host)
+            return not _ip_blocked(ip_obj)
+        except ValueError:
+            pass
+
+        # Shorthand IPv4 check (e.g. 127.1, 2130706433, 0x7f000001)
+        try:
+            packed = socket.inet_aton(host)
+            ip_obj = ipaddress.IPv4Address(packed)
+            return not _ip_blocked(ip_obj)
+        except OSError:
+            pass
+
+        if host == "localhost" or host.endswith(".localhost"):
+            return same_as_printer
+
+        try:
+            infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+            for info in infos:
+                addr_str = info[4][0]
+                try:
+                    resolved_ip = ipaddress.ip_address(addr_str.split("%", 1)[0])
+                    if _ip_blocked(resolved_ip):
+                        return False
+                except ValueError:
+                    continue
+        except OSError as exc:
+            logger.debug("Camera host DNS check skipped for %s: %s", host, exc)
+        return True
+
     def resolve_camera_candidates(self, default_paths: list[str]) -> list[str]:
-        """Build ordered list of candidate HTTP snapshot URLs."""
+        """Build ordered list of candidate HTTP snapshot URLs (SSRF-filtered)."""
         candidates: list[str] = []
         url_host = f"[{self.host}]" if (":" in self.host and not self.host.startswith("[")) else self.host
         if self.camera_url:
-            if self.camera_url.startswith(("http://", "https://")):
-                candidates.append(self.camera_url)
+            if "://" in self.camera_url:
+                if self._is_safe_camera_url(self.camera_url):
+                    candidates.append(self.camera_url)
             elif url_host:
                 rel = self.camera_url if self.camera_url.startswith("/") else f"/{self.camera_url}"
-                candidates.append(f"{self.base_url}{rel}")
-                if f"http://{url_host}{rel}" not in candidates:
-                    candidates.append(f"http://{url_host}{rel}")
+                cand = f"{self.base_url}{rel}"
+                if self._is_safe_camera_url(cand):
+                    candidates.append(cand)
+                http_cand = f"http://{url_host}{rel}"
+                if http_cand not in candidates and self._is_safe_camera_url(http_cand):
+                    candidates.append(http_cand)
         if url_host:
             for p in default_paths:
                 url = p.format(host=url_host, base_url=self.base_url)
-                if url not in candidates:
+                if url not in candidates and self._is_safe_camera_url(url):
                     candidates.append(url)
         return candidates
 
@@ -228,13 +301,17 @@ class BasePrinterDriver(ABC):
         headers: dict[str, str] | None = None,
         auth: httpx.Auth | None = None,
     ) -> bytes | None:
+        verify_tls = str(os.environ.get("SPOOLPILOT_TLS_VERIFY", "")).strip().lower() in ("1", "true", "yes")
         for url in urls:
-            if not url:
+            if not url or not self._is_safe_camera_url(url):
                 continue
             try:
                 cur_url = url
-                async with httpx.AsyncClient(timeout=self.timeout_sec, follow_redirects=False, verify=False) as client:
+                async with httpx.AsyncClient(timeout=self.timeout_sec, follow_redirects=False, verify=verify_tls) as client:
                     for _hop in range(5):
+                        if not self._is_safe_camera_url(cur_url):
+                            logger.warning("Blocked unsafe camera snapshot redirect/target URL: %s", cur_url)
+                            break
                         target_host = (urlparse(cur_url).hostname or "").strip().lower()
                         same_host = bool(self.host and target_host and target_host == self.host.strip().lower())
                         req_headers: dict[str, str] = {}
@@ -252,8 +329,11 @@ class BasePrinterDriver(ABC):
                                 loc = (resp.headers.get("location") or "").strip()
                                 if not loc:
                                     break
-                                from urllib.parse import urljoin
-                                cur_url = urljoin(cur_url, loc)
+                                next_url = urljoin(cur_url, loc)
+                                if not self._is_safe_camera_url(next_url):
+                                    logger.warning("Blocked SSRF camera redirect target: %s", next_url)
+                                    break
+                                cur_url = next_url
                                 continue
                             if resp.status_code != 200:
                                 break

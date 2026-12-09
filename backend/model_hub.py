@@ -29,6 +29,74 @@ logger = logging.getLogger(__name__)
 
 _BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
+# Per-engine HTTP 403/429 Circuit Breaker: pauses an external engine for 60 min after 2 consecutive 403/429 responses
+_ENGINE_CB_THRESHOLD: int = 2
+_ENGINE_CB_PAUSE_SEC: float = 3600.0
+_ENGINE_CB_STATE: dict[str, dict[str, float | int]] = {}
+
+
+def is_engine_circuit_open(engine: str, now_mono: float | None = None) -> bool:
+    st = _ENGINE_CB_STATE.get(engine)
+    if not st:
+        return False
+    now_m = time.monotonic() if now_mono is None else now_mono
+    open_until = float(st.get("open_until", 0.0) or 0.0)
+    if open_until > now_m:
+        return True
+    if open_until > 0.0:
+        st["open_until"] = 0.0
+        st["streak"] = 0
+    return False
+
+
+def record_engine_http_status(
+    engine: str,
+    status_code: int,
+    *,
+    retry_after_header: str | None = None,
+    now_mono: float | None = None,
+) -> bool:
+    """Record an HTTP status for an external model-search engine; returns True if circuit breaker opened."""
+    now_m = time.monotonic() if now_mono is None else now_mono
+    st = _ENGINE_CB_STATE.setdefault(engine, {"streak": 0, "open_until": 0.0})
+    if status_code in (403, 429):
+        streak = int(st.get("streak", 0) or 0) + 1
+        st["streak"] = streak
+        if streak >= _ENGINE_CB_THRESHOLD:
+            pause_sec = _ENGINE_CB_PAUSE_SEC
+            if retry_after_header:
+                try:
+                    ra = float(str(retry_after_header).strip())
+                    if math.isfinite(ra) and ra > pause_sec:
+                        pause_sec = min(7200.0, ra)
+                except ValueError:
+                    pass
+            st["open_until"] = now_m + pause_sec
+            logger.warning(
+                "Circuit Breaker OPEN for %s (%s consecutive HTTP %s) — pausing requests for %d min",
+                engine,
+                streak,
+                status_code,
+                int(round(pause_sec / 60.0)),
+            )
+            return True
+        return False
+    if 200 <= status_code < 400:
+        st["streak"] = 0
+        st["open_until"] = 0.0
+    return False
+
+
+def get_engine_circuit_state(engine: str) -> dict[str, Any]:
+    st = _ENGINE_CB_STATE.get(engine) or {"streak": 0, "open_until": 0.0}
+    now_m = time.monotonic()
+    rem = max(0.0, float(st.get("open_until", 0.0) or 0.0) - now_m)
+    return {"engine": engine, "streak": int(st.get("streak", 0) or 0), "open": rem > 0.0, "remaining_sec": round(rem, 1)}
+
+
+def reset_engine_circuit_breakers() -> None:
+    _ENGINE_CB_STATE.clear()
+
 # ~190 Polish -> English 3D printing & workshop phrases/terms (phrases first, then single words)
 PL_TO_EN_PHRASES: list[tuple[str, str]] = [
     ("uchwyt na słuchawki", "headphone holder stand"),
@@ -808,15 +876,20 @@ async def _fetch_printables_all_time_top(
         "variables": {"limit": int(limit), "offset": max(0, int(offset)), "ordering": ordering},
     }
     try:
+        if is_engine_circuit_open("api.printables.com"):
+            return []
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
                 "https://api.printables.com/graphql/",
                 json=gql,
                 headers={"User-Agent": _BROWSER_UA},
             )
+        record_engine_http_status("api.printables.com", resp.status_code, retry_after_header=(getattr(resp, "headers", None) or {}).get("Retry-After"))
         body = resp.json() if resp.status_code == 200 else {}
         items = (((body.get("data") or {}).get("result") or {}).get("items")) or []
         if not items:
+            if resp.status_code in (403, 429) or is_engine_circuit_open("api.printables.com"):
+                return []
             return await search_printables("3d print", limit=limit, offset=offset, sort="downloads")
         out: list[dict[str, Any]] = []
         for it in items:
@@ -928,12 +1001,17 @@ async def search_printables(
     }
 
     try:
+        if is_engine_circuit_open("api.printables.com"):
+            return []
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
                 "https://api.printables.com/graphql/",
                 json=rich_gql,
                 headers={"User-Agent": _BROWSER_UA},
             )
+            record_engine_http_status("api.printables.com", resp.status_code, retry_after_header=(getattr(resp, "headers", None) or {}).get("Retry-After"))
+            if resp.status_code in (403, 429) or is_engine_circuit_open("api.printables.com"):
+                return []
             body = resp.json() if resp.status_code == 200 else {}
             if resp.status_code != 200 or body.get("errors"):
                 resp = await client.post(
@@ -941,6 +1019,7 @@ async def search_printables(
                     json=fallback_gql,
                     headers={"User-Agent": _BROWSER_UA},
                 )
+                record_engine_http_status("api.printables.com", resp.status_code, retry_after_header=(getattr(resp, "headers", None) or {}).get("Retry-After"))
                 body = resp.json() if resp.status_code == 200 else {}
 
         items = (((body.get("data") or {}).get("result") or {}).get("items")) or []
@@ -1005,8 +1084,11 @@ async def search_thangs(query: str, page: int = 1, page_size: int = 25) -> list[
         "freeModels": "true",
     }
     try:
+        if is_engine_circuit_open("thangs.com"):
+            return []
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
             resp = await client.get(url, params=params, headers={"User-Agent": _BROWSER_UA, "Accept": "application/json"})
+        record_engine_http_status("thangs.com", resp.status_code, retry_after_header=(getattr(resp, "headers", None) or {}).get("Retry-After"))
         if resp.status_code != 200:
             return []
         data = resp.json()
@@ -1119,6 +1201,8 @@ async def search_myminifactory(query: str, page: int = 1, sort: str = "smart") -
         "sort": mmf_sort,
     }
     try:
+        if is_engine_circuit_open("myminifactory.com"):
+            return []
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
             resp = await client.get(
                 url,
@@ -1129,6 +1213,7 @@ async def search_myminifactory(query: str, page: int = 1, sort: str = "smart") -
                     "X-Requested-With": "XMLHttpRequest",
                 },
             )
+        record_engine_http_status("myminifactory.com", resp.status_code, retry_after_header=(getattr(resp, "headers", None) or {}).get("Retry-After"))
         if resp.status_code != 200:
             return []
         data = resp.json()
@@ -1192,13 +1277,14 @@ async def _search_nasa_3d_resources(query: str, limit: int = 8) -> list[dict[str
     if not (q_words & _SPACE_NASA_KEYWORDS):
         return []
 
-    if _nasa_tree_cache is None and time.monotonic() >= _nasa_tree_retry_after:
+    if _nasa_tree_cache is None and time.monotonic() >= _nasa_tree_retry_after and not is_engine_circuit_open("api.github.com"):
         try:
             async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
                 r = await client.get(
                     "https://api.github.com/repos/nasa/NASA-3D-Resources/git/trees/master?recursive=1",
                     headers={"User-Agent": "BambuSpool/6.5", "Accept": "application/vnd.github+json"},
                 )
+            record_engine_http_status("api.github.com", r.status_code, retry_after_header=(getattr(r, "headers", None) or {}).get("Retry-After"))
             if r.status_code == 200:
                 _nasa_tree_cache = [
                     n for n in (r.json().get("tree") or [])
@@ -1262,6 +1348,8 @@ async def search_github_3d_repos(
     nasa_task = _search_nasa_3d_resources(q_clean or "apollo", limit=6) if page == 1 else asyncio.sleep(0, result=[])
 
     async def _fetch_repos() -> list[dict[str, Any]]:
+        if is_engine_circuit_open("api.github.com"):
+            return []
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.get(
@@ -1269,6 +1357,7 @@ async def search_github_3d_repos(
                     params={"q": gh_q, "sort": gh_sort, "per_page": limit, "page": max(1, page)},
                     headers={"User-Agent": "BambuSpool/6.5", "Accept": "application/vnd.github+json"},
                 )
+            record_engine_http_status("api.github.com", resp.status_code, retry_after_header=(getattr(resp, "headers", None) or {}).get("Retry-After"))
             if resp.status_code != 200:
                 return []
             items = resp.json().get("items") or []

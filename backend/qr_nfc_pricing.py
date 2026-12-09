@@ -7,8 +7,10 @@ import html
 import io
 import json
 import math
+import ipaddress
 import re
 import socket
+import subprocess
 from typing import Any
 
 import qrcode
@@ -33,15 +35,50 @@ def get_local_lan_ip() -> str:
     return "127.0.0.1"
 
 
+FX_RATES_FROM_PLN: dict[str, float] = {
+    "PLN": 1.0,
+    "EUR": 0.2326,
+    "USD": 0.25,
+    "GBP": 0.196,
+    "CZK": 5.85,
+}
+
+
+def convert_pln(amount_pln: float, currency: str = "PLN") -> float:
+    cur = str(currency or "PLN").strip().upper() or "PLN"
+    rate = FX_RATES_FROM_PLN.get(cur, 1.0)
+    try:
+        val = float(amount_pln or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(val):
+        return 0.0
+    return round(val * rate, 2)
+
+
+def _is_tailscale_ipv4(cand: str) -> bool:
+    try:
+        ip = ipaddress.IPv4Address(cand.strip())
+        return ip in ipaddress.IPv4Network("100.64.0.0/10")
+    except ValueError:
+        return False
+
+
 def get_tailscale_ip() -> str:
     """Detects an active Tailscale VPN IPv4 address (100.64.0.0/10) on the host if present."""
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             cand = str(info[4][0])
-            parts = cand.split(".")
-            if len(parts) == 4 and parts[0] == "100":
-                second = int(parts[1])
-                if 64 <= second <= 127:
+            if _is_tailscale_ipv4(cand):
+                return cand
+    except Exception:
+        pass
+    try:
+        res = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=3)
+        if res.returncode == 0 and res.stdout:
+            for line in res.stdout.splitlines():
+                cand = line.strip()
+                if cand and _is_tailscale_ipv4(cand):
                     return cand
     except Exception:
         pass
@@ -97,8 +134,10 @@ def calculate_print_quote(
     client_markup_pct: float = 120.0,
     quantity: int = 1,
     vat_pct: float = 0.0,
+    lang: str = "en",
+    currency: str = "PLN",
 ) -> dict[str, Any]:
-    """Calculate detailed Polish 3D print quote for both friends and commercial clients."""
+    """Calculate detailed 3D print quote for both friends and commercial clients."""
     qty = max(1, min(100_000, int(_finite_nonneg(quantity, default=1.0, cap=100_000.0) or 1)))
     clamped_grams = _finite_nonneg(grams, default=0.0, cap=500_000.0)
     clamped_sec = int(_finite_nonneg(print_seconds, default=0.0, cap=31_536_000.0))
@@ -114,27 +153,34 @@ def calculate_print_quote(
     c_markup = _finite_nonneg(client_markup_pct, default=120.0, cap=5_000.0)
     v_pct = _finite_nonneg(vat_pct, default=0.0, cap=100.0)
 
-    hours = max(0.05, clamped_sec / 3600.0) if clamped_sec > 0 else max(0.1, (max(0.1, clamped_grams) / 18.0))
-    eff_grams = max(0.1, clamped_grams) * (1.0 + clamped_waste / 100.0)
+    is_zero_inputs = clamped_grams <= 0.0 and clamped_sec <= 0
+    if is_zero_inputs:
+        hours = 0.0
+        eff_grams = 0.0
+    else:
+        hours = max(0.05, clamped_sec / 3600.0) if clamped_sec > 0 else max(0.1, (max(0.1, clamped_grams) / 18.0))
+        eff_grams = max(0.1, clamped_grams) * (1.0 + clamped_waste / 100.0)
 
     # Unit costs (1 pc)
     filament_pln = (eff_grams / 1000.0) * fil_rate
     kwh = hours * (watts / 1000.0)
     energy_pln = kwh * en_rate
     machine_wear_pln = hours * depr_h
-    labor_pln = (prep_m / 60.0) * labor_h
+    labor_pln = 0.0 if is_zero_inputs and prep_m == 0.0 else (prep_m / 60.0) * labor_h
 
     raw_direct = filament_pln + energy_pln + machine_wear_pln
     risk_buffer_pln = raw_direct * (risk_pct / 100.0)
     base_unit_cost = raw_direct + risk_buffer_pln
 
     # 1. Friend price ("Po koleżeńsku": direct + wear + risk + small buffer, no hourly labor markup)
-    friend_unit = round(max(2.0, base_unit_cost * (1.0 + f_markup / 100.0)), 2)
+    raw_friend = base_unit_cost * (1.0 + f_markup / 100.0)
+    friend_unit = round(max(2.0, raw_friend) if raw_friend > 0.0 else 0.0, 2)
     friend_total = round(friend_unit * qty, 2)
 
     # 2. Commercial client price (includes labor + commercial margin + optional VAT)
     commercial_base = base_unit_cost + labor_pln
-    client_unit_net = round(max(10.0, commercial_base * (1.0 + c_markup / 100.0)), 2)
+    raw_client = commercial_base * (1.0 + c_markup / 100.0)
+    client_unit_net = round(max(10.0, raw_client) if raw_client > 0.0 else 0.0, 2)
     # Volume discount for 5+ and 10+ pcs
     vol_discount = 0.90 if qty >= 10 else (0.95 if qty >= 5 else 1.0)
     client_unit_net = round(client_unit_net * vol_discount, 2)
@@ -142,21 +188,42 @@ def calculate_print_quote(
     client_total_gross = round(client_unit_gross * qty, 2)
     profit_total = round((client_unit_net - base_unit_cost) * qty, 2)
 
-    total_mins = max(1, int(round(hours * 60)))
+    total_mins = 0 if is_zero_inputs else max(1, int(round(hours * 60)))
     hrs_int, mins_int = divmod(total_mins, 60)
     time_str = f"{hrs_int}h {mins_int}m" if hrs_int > 0 else f"{mins_int} min"
 
-    clean_title = str(title or "Wydruk 3D").strip() or "Wydruk 3D"
-    share_text = (
-        f"🖨️ Wycena druku 3D: {clean_title}\n"
-        f"• Ilość: {qty} szt. | Materiał: ~{eff_grams * qty:.0f} g | Czas druku: ~{time_str}/szt.\n"
-        f"• 🤝 Cena po koleżeńsku: {friend_unit:.2f} zł/szt. (razem: {friend_total:.2f} zł)\n"
-        f"• 💼 Cena standardowa (z obróbką): {client_unit_gross:.2f} zł/szt. (razem: {client_total_gross:.2f} zł)"
-    )
+    is_pl = str(lang or "en").strip().lower().startswith("pl")
+    eff_cur = str(currency or "PLN").strip().upper() or "PLN"
+    if eff_cur not in FX_RATES_FROM_PLN:
+        eff_cur = "PLN"
+    fx_rate = FX_RATES_FROM_PLN[eff_cur]
+    unit_sym = "zł" if (eff_cur == "PLN" and is_pl) else eff_cur
+    f_u_disp = convert_pln(friend_unit, eff_cur)
+    f_tot_disp = convert_pln(friend_total, eff_cur)
+    c_u_disp = convert_pln(client_unit_gross, eff_cur)
+    c_tot_disp = convert_pln(client_total_gross, eff_cur)
+
+    clean_title = str(title or ("Wydruk 3D" if is_pl else "3D Print")).strip() or ("Wydruk 3D" if is_pl else "3D Print")
+    if is_pl:
+        share_text = (
+            f"🖨️ Wycena druku 3D: {clean_title}\n"
+            f"• Ilość: {qty} szt. | Materiał: ~{eff_grams * qty:.0f} g | Czas druku: ~{time_str}/szt.\n"
+            f"• 🤝 Cena po koleżeńsku: {f_u_disp:.2f} {unit_sym}/szt. (razem: {f_tot_disp:.2f} {unit_sym})\n"
+            f"• 💼 Cena standardowa (z obróbką): {c_u_disp:.2f} {unit_sym}/szt. (razem: {c_tot_disp:.2f} {unit_sym})"
+        )
+    else:
+        share_text = (
+            f"🖨️ 3D Print Quote: {clean_title}\n"
+            f"• Qty: {qty} pcs | Material: ~{eff_grams * qty:.0f} g | Print time: ~{time_str}/pc\n"
+            f"• 🤝 Friend price: {f_u_disp:.2f} {unit_sym}/pc (total: {f_tot_disp:.2f} {unit_sym})\n"
+            f"• 💼 Standard price (incl. prep): {c_u_disp:.2f} {unit_sym}/pc (total: {c_tot_disp:.2f} {unit_sym})"
+        )
 
     return {
         "title": clean_title,
         "quantity": qty,
+        "currency": eff_cur,
+        "fx_rate": fx_rate,
         "hours_per_unit": round(hours, 2),
         "effective_grams_per_unit": round(eff_grams, 1),
         "breakdown_unit": {
@@ -173,6 +240,19 @@ def calculate_print_quote(
         "client_unit_net_pln": client_unit_net,
         "client_unit_gross_pln": client_unit_gross,
         "client_total_pln": client_total_gross,
+        "client": {
+            "unit_net_pln": client_unit_net,
+            "unit_gross_pln": client_unit_gross,
+            "total_pln": client_total_gross,
+            "unit_gross_display": c_u_disp,
+            "total_display": c_tot_disp,
+        },
+        "friend": {
+            "unit_pln": friend_unit,
+            "total_pln": friend_total,
+            "unit_display": f_u_disp,
+            "total_display": f_tot_disp,
+        },
         "vat_pct": round(v_pct, 2),
         "estimated_profit_pln": profit_total,
         "share_text": share_text,
@@ -639,20 +719,23 @@ def render_printable_quote_sheet_html(
     """Renders a clean A4/PDF printable EN/PL Quote & Order Specification sheet."""
     is_pl = str(lang or "en").strip().lower().startswith("pl")
     is_friend = str(mode or "client").strip().lower() == "friend"
-    cur = html.escape(str(currency or "PLN").strip().upper()[:8] or "PLN", quote=True)
+    cur_raw = str(currency or "PLN").strip().upper()[:8] or "PLN"
+    if cur_raw not in FX_RATES_FROM_PLN:
+        cur_raw = "PLN"
+    cur = html.escape(cur_raw, quote=True)
     title = html.escape(str(quote.get("title") or ("Wydruk 3D" if is_pl else "3D Print")), quote=True)
     cname = html.escape(str(client_name or ("Klient" if is_pl else "Client")), quote=True)
     pname = html.escape(str(printer_name or "3D Printer"), quote=True)
     qty = max(1, int(quote.get("quantity") or 1))
     hrs = max(0.0, float(quote.get("hours_per_unit") or 0.0))
     grams = max(0.0, float(quote.get("effective_grams_per_unit") or 0.0))
-    total_pln = float((quote.get("friend_total_pln") if is_friend else quote.get("client_total_pln")) or 0.0)
-    unit_pln = float((quote.get("friend_unit_pln") if is_friend else quote.get("client_unit_gross_pln")) or 0.0)
-    unit_net_pln = float((quote.get("friend_unit_pln") if is_friend else quote.get("client_unit_net_pln")) or unit_pln)
+    total_pln = convert_pln(float((quote.get("friend_total_pln") if is_friend else quote.get("client_total_pln")) or 0.0), cur_raw)
+    unit_pln = convert_pln(float((quote.get("friend_unit_pln") if is_friend else quote.get("client_unit_gross_pln")) or 0.0), cur_raw)
+    unit_net_pln = convert_pln(float((quote.get("friend_unit_pln") if is_friend else quote.get("client_unit_net_pln")) or 0.0), cur_raw)
     vat_pct = 0.0 if is_friend else max(0.0, float(quote.get("vat_pct") or 0.0))
     b = quote.get("breakdown_unit") or {}
-    fil_u = float(b.get("filament_pln") or 0.0)
-    en_wear_u = float(b.get("energy_pln") or 0.0) + float(b.get("machine_wear_pln") or 0.0)
+    fil_u = convert_pln(float(b.get("filament_pln") or 0.0), cur_raw)
+    en_wear_u = convert_pln(float(b.get("energy_pln") or 0.0) + float(b.get("machine_wear_pln") or 0.0), cur_raw)
     base_direct_u = fil_u + en_wear_u
     vat_u = max(0.0, round(unit_pln - unit_net_pln, 2)) if vat_pct > 0 else 0.0
     vat_tot = max(0.0, round(total_pln - round(unit_net_pln * qty, 2), 2)) if vat_pct > 0 else 0.0

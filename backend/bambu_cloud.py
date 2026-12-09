@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import re
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -255,6 +256,55 @@ async def get_cloud_slicer_settings(token: str, region: str = "global") -> dict[
     return {"filament": [], "print": [], "printer": []}
 
 
+_CLOUD_429_BACKOFF: dict[str, Any] = {"streak": 0, "until": 0.0}
+_CLOUD_429_BASE_SEC: float = 120.0  # 2 min initial backoff on HTTP 429
+_CLOUD_429_MAX_SEC: float = 300.0  # 5 min max backoff on consecutive HTTP 429
+
+
+def is_cloud_rate_limited(now_mono: float | None = None) -> tuple[bool, float]:
+    now_m = time.monotonic() if now_mono is None else now_mono
+    until = float(_CLOUD_429_BACKOFF.get("until", 0.0) or 0.0)
+    if until > now_m:
+        return True, round(until - now_m, 1)
+    return False, 0.0
+
+
+def record_cloud_http_status(
+    status_code: int,
+    retry_after_header: str | None = None,
+    now_mono: float | None = None,
+) -> float:
+    """Track HTTP 429 rate-limits from api.bambulab.com with exponential backoff (2–5 min)."""
+    now_m = time.monotonic() if now_mono is None else now_mono
+    if status_code == 429:
+        streak = int(_CLOUD_429_BACKOFF.get("streak", 0) or 0) + 1
+        _CLOUD_429_BACKOFF["streak"] = streak
+        delay = min(_CLOUD_429_MAX_SEC, _CLOUD_429_BASE_SEC * (2 ** (streak - 1)))
+        if retry_after_header:
+            try:
+                ra = float(str(retry_after_header).strip())
+                if math.isfinite(ra) and ra > delay:
+                    delay = min(600.0, ra)
+            except ValueError:
+                pass
+        _CLOUD_429_BACKOFF["until"] = now_m + delay
+        logger.warning(
+            "Bambu Cloud HTTP 429 rate limit (streak=%s) — backing off for %ds",
+            streak,
+            int(round(delay)),
+        )
+        return delay
+    if 200 <= status_code < 400:
+        _CLOUD_429_BACKOFF["streak"] = 0
+        _CLOUD_429_BACKOFF["until"] = 0.0
+    return 0.0
+
+
+def reset_cloud_rate_limit_backoff() -> None:
+    _CLOUD_429_BACKOFF["streak"] = 0
+    _CLOUD_429_BACKOFF["until"] = 0.0
+
+
 async def fetch_cloud_tasks(
     token: str,
     region: str = "global",
@@ -262,12 +312,16 @@ async def fetch_cloud_tasks(
     offset: int = 0,
     device_id: str | None = None,
 ) -> dict[str, Any]:
+    limited, rem_sec = is_cloud_rate_limited()
+    if limited:
+        raise RuntimeError(f"Bambu Cloud HTTP 429 backoff active ({int(round(rem_sec))}s remaining)")
     url = f"{_api_base(region)}/v1/user-service/my/tasks"
     params: dict[str, Any] = {"limit": limit, "offset": offset}
     if device_id:
         params["deviceId"] = device_id
     async with httpx.AsyncClient(timeout=25.0) as client:
         resp = await client.get(url, headers=_headers(token), params=params)
+        record_cloud_http_status(resp.status_code, (getattr(resp, "headers", None) or {}).get("Retry-After"))
         resp.raise_for_status()
         data = resp.json()
         if not isinstance(data, dict):
@@ -349,8 +403,8 @@ async def login_request(email: str, password: str, region: str = "global") -> di
                         cj = code_resp.json()
                         if isinstance(cj, dict) and (cj.get("message") or cj.get("error")):
                             code_err = str(cj.get("message") or cj.get("error"))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Could not parse verify-code error response JSON: %s", exc)
                     return {"status": "error", "error": code_err, "message": code_err}
                 return {
                     "status": "verify_code",
@@ -735,6 +789,22 @@ async def sync_cloud_tasks(
     async with _get_cloud_sync_lock():
         own_conn = False
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        limited, rem_sec = is_cloud_rate_limited()
+        if limited:
+            _last_sync_info.update(
+                {
+                    "last_sync_at": now_iso,
+                    "last_ok": False,
+                    "error": f"HTTP 429 backoff ({int(round(rem_sec))}s remaining)",
+                }
+            )
+            return {
+                "ok": False,
+                "skipped": True,
+                "rate_limited": True,
+                "retry_after_sec": rem_sec,
+                "reason": "rate_limited_429",
+            }
         try:
             if conn is None:
                 conn = await get_db()
@@ -1565,8 +1635,8 @@ async def sync_cloud_tasks(
                     res = broadcast_cb()
                     if asyncio.iscoroutine(res):
                         await res
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Cloud sync broadcast callback failed: %s", exc)
 
             return {
                 "ok": True,
@@ -1581,8 +1651,8 @@ async def sync_cloud_tasks(
             if conn is not None:
                 try:
                     await conn.rollback()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Cloud sync rollback failed: %s", exc)
             logger.warning("Cloud sync error: %s", exc)
             _last_sync_info.update({"last_sync_at": now_iso, "last_ok": False, "error": str(exc)})
             return {"ok": False, "error": str(exc)}
@@ -1623,10 +1693,20 @@ def get_last_filament_manager_sync_info() -> dict[str, Any]:
 def _clean_cloud_rfid(val: Any) -> str:
     if not val:
         return ""
-    s = str(val).strip().upper()
+    s = re.sub(r"[\s-]+", "", str(val).strip().upper())
     if len(s) < 8 or all(ch == "0" for ch in s):
         return ""
     return s
+
+
+def _extract_cloud_hit_rfid(hit: dict[str, Any] | None) -> str:
+    if not isinstance(hit, dict):
+        return ""
+    for key in ("RFID", "rfid", "tray_uuid", "trayUuid", "tagUid", "rfidUid"):
+        cleaned = _clean_cloud_rfid(hit.get(key))
+        if cleaned:
+            return cleaned
+    return ""
 
 
 def _normalize_cloud_filament_type(raw_mat: Any) -> str:
@@ -1823,7 +1903,11 @@ async def fetch_cloud_filament_v2(
         offset = 0
         limit = 100
         while offset < 2000:
+            limited, rem_sec = is_cloud_rate_limited()
+            if limited:
+                raise RuntimeError(f"Bambu Cloud HTTP 429 backoff active ({int(round(rem_sec))}s remaining)")
             resp = await client.get(url, headers=_headers(token), params={"offset": offset, "limit": limit})
+            record_cloud_http_status(resp.status_code, (getattr(resp, "headers", None) or {}).get("Retry-After"))
             if resp.status_code in (401, 403):
                 raise PermissionError(f"Bambu Cloud token expired/unauthorized (HTTP {resp.status_code}) — sign in again")
             resp.raise_for_status()
@@ -1956,6 +2040,22 @@ async def sync_cloud_filament_manager(
     async with _get_cloud_filament_lock():
         own_conn = False
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        limited, rem_sec = is_cloud_rate_limited()
+        if limited:
+            _last_filament_manager_sync.update(
+                {
+                    "last_sync_at": now_iso,
+                    "last_ok": False,
+                    "error": f"HTTP 429 backoff ({int(round(rem_sec))}s remaining)",
+                }
+            )
+            return {
+                "ok": False,
+                "skipped": True,
+                "rate_limited": True,
+                "retry_after_sec": rem_sec,
+                "reason": "rate_limited_429",
+            }
         try:
             if conn is None:
                 conn = await get_db()
@@ -2036,7 +2136,7 @@ async def sync_cloud_filament_manager(
                     if saved_cid > 0 and saved_cid in hits_by_id and saved_cid not in claimed_cloud_ids:
                         cand_h = hits_by_id[saved_cid]
                         local_tray = _clean_cloud_rfid(sp["tray_uuid"])
-                        cand_rfid = _clean_cloud_rfid(cand_h.get("RFID"))
+                        cand_rfid = _extract_cloud_hit_rfid(cand_h)
                         if not (cand_rfid and local_tray and cand_rfid != local_tray):
                             matched_by_local_id[sid] = cand_h
                             claimed_cloud_ids.add(saved_cid)
@@ -2057,7 +2157,7 @@ async def sync_cloud_filament_manager(
                         cid = int(h.get("id") or 0)
                         if cid <= 0 or cid in claimed_cloud_ids:
                             continue
-                        h_rfid = _clean_cloud_rfid(h.get("RFID"))
+                        h_rfid = _extract_cloud_hit_rfid(h)
                         if h_rfid and h_rfid in local_rfids:
                             matched_by_local_id[sid] = h
                             claimed_cloud_ids.add(cid)
@@ -2114,7 +2214,7 @@ async def sync_cloud_filament_manager(
                             break
 
                 # Pass 6: Strict 1-to-1 safe unclaimed non-RFID match (prevents Handy <-> SpoolPilot duplicates!)
-                # Links an unlinked local non-RFID spool to a matching unclaimed non-RFID Cloud spool
+                # Links an unlinked (or stale-cloud-id) local non-RFID spool to a matching unclaimed non-RFID Cloud spool
                 # (exact normalized material, RGB distance <= 18, compatible vendor, totalNetWeight +-50g)
                 any_tag_pat = re.compile(r"\b(?:SpoolPilot|BambuSpool|Spoolman)\s*#\d+\b|UUID:[A-Za-z0-9_-]{6,}", re.IGNORECASE)
                 for sp in active_spools:
@@ -2122,7 +2222,8 @@ async def sync_cloud_filament_manager(
                     if sid in matched_by_local_id:
                         continue
                     saved_cid = int(sp["cloud_spool_id"]) if sp["cloud_spool_id"] is not None else 0
-                    if saved_cid > 0:
+                    # Only skip if saved_cid still exists in Cloud; if stale/missing in Cloud, allow relinking!
+                    if saved_cid > 0 and saved_cid in hits_by_id:
                         continue
                     local_rfids = {
                         r
@@ -2138,7 +2239,7 @@ async def sync_cloud_filament_manager(
                         cid = int(h.get("id") or 0)
                         if cid <= 0 or cid in claimed_cloud_ids or cid in deleted_cloud_ids:
                             continue
-                        if _clean_cloud_rfid(h.get("RFID")):
+                        if _extract_cloud_hit_rfid(h):
                             continue
                         h_note_s = str(h.get("note") or "")
                         if any_tag_pat.search(h_note_s):
@@ -2163,18 +2264,34 @@ async def sync_cloud_filament_manager(
                         claimed_cloud_ids.add(int(best_cand[1]["id"]))
 
                 # Bidirectional Import: Import NEW spools added in Bambu Handy / Bambu Studio Cloud
-                # (ONLY unclaimed cloud_spool_id NOT in tombstones; NEVER overwrite already-tracked local spools!)
+                # (ONLY unclaimed cloud_spool_id NOT in tombstones and NOT duplicating any active local spool!)
                 active_spool_ids: set[int] = {int(sp["id"]) for sp in active_spools}
+                active_rfids: set[str] = set()
+                active_client_uuids: set[str] = set()
+                active_spoolman_ids: set[int] = set()
+                for sp in active_spools:
+                    for rf in (_clean_cloud_rfid(sp["tray_uuid"]), _clean_cloud_rfid(sp["tag_uid"])):
+                        if rf:
+                            active_rfids.add(rf)
+                    cu_a = str(sp["client_uuid"] or "").strip() if "client_uuid" in sp.keys() else ""
+                    if cu_a:
+                        active_client_uuids.add(cu_a)
+                    if "spoolman_id" in sp.keys() and sp["spoolman_id"] is not None:
+                        active_spoolman_ids.add(int(sp["spoolman_id"]))
+
                 orphaned_tag_pat = re.compile(r"\b(?:SpoolPilot|BambuSpool)\s*#(\d+)\b", re.IGNORECASE)
+                spoolman_tag_pat = re.compile(r"\bSpoolman\s*#(\d+)\b", re.IGNORECASE)
                 stale_cloud_to_delete: list[dict[str, Any]] = []
                 imported_from_cloud = 0
+                imported_rfids_this_run: set[str] = set()
                 for h in cloud_hits:
                     cid = int(h.get("id") or 0)
                     if cid <= 0 or cid in claimed_cloud_ids:
                         continue
-                    h_rfid = _clean_cloud_rfid(h.get("RFID"))
+                    h_rfid = _extract_cloud_hit_rfid(h)
                     h_note_str = str(h.get("note") or "")
                     m_orphan = orphaned_tag_pat.search(h_note_str)
+                    m_sm = spoolman_tag_pat.search(h_note_str)
                     is_deleted_or_archived = (
                         cid in deleted_cloud_ids
                         or (bool(h_rfid) and h_rfid in archived_rfids)
@@ -2189,8 +2306,35 @@ async def sync_cloud_filament_manager(
                         if cid not in already_cloud_deleted_ids:
                             stale_cloud_to_delete.append(h)
                         continue
-                    if m_orphan and int(m_orphan.group(1)) in matched_by_local_id:
+                    # Duplicate-cloud-entry protection: if this unclaimed Cloud spool has the SAME RFID,
+                    # client_uuid, spoolman_id, or SpoolPilot #<id> as an already-tracked active spool,
+                    # NEVER import it as a duplicate local spool — clean up the redundant Cloud duplicate!
+                    is_duplicate_of_active = (
+                        (bool(h_rfid) and (h_rfid in active_rfids or h_rfid in imported_rfids_this_run))
+                        or (bool(active_client_uuids) and any(cu in h_note_str for cu in active_client_uuids))
+                        or (m_sm is not None and int(m_sm.group(1)) in active_spoolman_ids)
+                        or (m_orphan is not None and int(m_orphan.group(1)) in matched_by_local_id)
+                    )
+                    if is_duplicate_of_active:
+                        if cid not in already_cloud_deleted_ids:
+                            stale_cloud_to_delete.append(h)
                         continue
+                    # Double-check DB before INSERT so concurrent/repeat syncs are 100% idempotent.
+                    dup_chk_cur = await conn.execute(
+                        "SELECT id FROM spools WHERE cloud_spool_id = ? LIMIT 1",
+                        (cid,),
+                    )
+                    if await dup_chk_cur.fetchone() is not None:
+                        claimed_cloud_ids.add(cid)
+                        continue
+                    if h_rfid:
+                        dup_rfid_cur = await conn.execute(
+                            "SELECT id FROM spools WHERE (UPPER(tray_uuid) = ? OR UPPER(tag_uid) = ?) AND archived = 0 LIMIT 1",
+                            (h_rfid, h_rfid),
+                        )
+                        if await dup_rfid_cur.fetchone() is not None:
+                            claimed_cloud_ids.add(cid)
+                            continue
                     h_vendor = str(h.get("filamentVendor") or "Bambu Lab").strip() or "Bambu Lab"
                     h_type = _normalize_cloud_filament_type(h.get("filamentType") or "PLA")
                     h_fname = str(h.get("filamentName") or "").strip()
@@ -2242,6 +2386,9 @@ async def sync_cloud_filament_manager(
                         ),
                     )
                     claimed_cloud_ids.add(cid)
+                    if h_rfid:
+                        imported_rfids_this_run.add(h_rfid)
+                        active_rfids.add(h_rfid)
                     imported_from_cloud += 1
 
                 if imported_from_cloud > 0:
@@ -2385,25 +2532,78 @@ async def sync_cloud_filament_manager(
                                 direct_id = int(p_data.get("id") or (p_data.get("data") or {}).get("id") or 0) if isinstance(p_data, dict) else 0
                                 if direct_id > 0:
                                     db_id_updates.append((direct_id, sid))
-                            except Exception:
-                                pass
+                            except Exception as exc:
+                                logger.debug("Could not parse POST spool response JSON for #%s: %s", sid, exc)
                         else:
                             errors.append(f"POST #{sid}: HTTP {r_post.status_code} {r_post.text[:140]}")
 
                 # Follow-up GET after POST to resolve & persist `cloud_spool_id` for all newly created spools!
+                # Matches deterministically by RFID -> client_uuid -> Spoolman tag -> SpoolPilot tag -> safe attribute fallback
+                # so stripped/truncated Cloud notes NEVER leave `cloud_spool_id` NULL and cause duplicates on next sync.
                 if created_local_ids:
                     refreshed_hits = await fetch_cloud_filament_v2(token, region=region, client=client)
                     cloud_hits = refreshed_hits
-                    already_mapped = {sid_u for _cid_u, sid_u in db_id_updates}
+                    active_by_sid = {int(sp_r["id"]): sp_r for sp_r in active_spools}
+                    already_mapped_sids = {sid_u for _cid_u, sid_u in db_id_updates}
+                    claimed_after_post: set[int] = set(claimed_cloud_ids) | {cid_u for cid_u, _sid_u in db_id_updates}
                     for sid in created_local_ids:
-                        if sid in already_mapped:
+                        if sid in already_mapped_sids:
                             continue
-                        note_pat = re.compile(rf"\b(?:SpoolPilot|BambuSpool)\s*#{sid}\b", re.IGNORECASE)
-                        for h in refreshed_hits:
-                            cid = int(h.get("id") or 0)
-                            if cid > 0 and note_pat.search(str(h.get("note") or "")):
-                                db_id_updates.append((cid, sid))
-                                break
+                        sp_r = active_by_sid.get(sid)
+                        found_cid: int | None = None
+                        # 1) RFID match
+                        if sp_r is not None:
+                            loc_rfs = {r for r in (_clean_cloud_rfid(sp_r["tray_uuid"]), _clean_cloud_rfid(sp_r["tag_uid"])) if r}
+                            if loc_rfs:
+                                for h in refreshed_hits:
+                                    cid = int(h.get("id") or 0)
+                                    if cid > 0 and cid not in claimed_after_post and _extract_cloud_hit_rfid(h) in loc_rfs:
+                                        found_cid = cid
+                                        break
+                        # 2) client_uuid / Spoolman / SpoolPilot note match
+                        if found_cid is None:
+                            c_uuid_s = (
+                                str(sp_r["client_uuid"] or "").strip()
+                                if (sp_r is not None and "client_uuid" in sp_r.keys())
+                                else ""
+                            )
+                            note_pat = re.compile(rf"\b(?:SpoolPilot|BambuSpool)\s*#{sid}\b", re.IGNORECASE)
+                            for h in refreshed_hits:
+                                cid = int(h.get("id") or 0)
+                                if cid <= 0 or cid in claimed_after_post:
+                                    continue
+                                hn = str(h.get("note") or "")
+                                if (c_uuid_s and c_uuid_s in hn) or note_pat.search(hn):
+                                    found_cid = cid
+                                    break
+                        # 3) Unclaimed exact material/vendor/color/weight fallback (when Cloud omits note)
+                        if found_cid is None and sp_r is not None:
+                            lv, lt, _, _, lhex = _build_cloud_filament_fields(sp_r)
+                            lw = float(sp_r["label_weight"] or 1000.0)
+                            best_post: tuple[float, int] | None = None
+                            for h in refreshed_hits:
+                                cid = int(h.get("id") or 0)
+                                if cid <= 0 or cid in claimed_after_post:
+                                    continue
+                                if _normalize_cloud_filament_type(h.get("filamentType") or "PLA") != lt:
+                                    continue
+                                if not _cloud_vendors_compatible(lv, str(h.get("filamentVendor") or "")):
+                                    continue
+                                try:
+                                    htw = float(h.get("totalNetWeight") or 1000.0)
+                                except (TypeError, ValueError):
+                                    htw = 1000.0
+                                if abs(htw - lw) > 50.0:
+                                    continue
+                                cd = color_distance(lhex, str(h.get("color") or ""))
+                                if cd <= 18.0 and (best_post is None or cd < best_post[0]):
+                                    best_post = (cd, cid)
+                            if best_post is not None:
+                                found_cid = best_post[1]
+                        if found_cid is not None:
+                            db_id_updates.append((found_cid, sid))
+                            claimed_after_post.add(found_cid)
+                            already_mapped_sids.add(sid)
 
             if db_id_updates:
                 for cid, sid in db_id_updates:

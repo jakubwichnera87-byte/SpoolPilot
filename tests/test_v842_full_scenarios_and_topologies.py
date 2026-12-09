@@ -104,9 +104,9 @@ def test_color_change_timeline_marathon_380_swaps_and_prepare_fallback():
     assert res is not None
     assert res["remaining_changes"] > 0
     assert res["layer"] == 321
-    # Windowed schedule MUST contain upcoming swap #321 (not truncated to first 300!)
+    # Full schedule preserves upcoming swap #321 without truncating marathon multi-color prints (>300 swaps, H1-14)
     assert any(int(s["layer"]) == 321 for s in res["schedule"])
-    assert len(res["schedule"]) <= 300
+    assert len(res["schedule"]) >= 300
 
     # PREPARE state with rem_min == 0 falls back to total_slicer_min so timeline shows immediately
     pr_prep = dict(pr_state, gcode_state="PREPARE", current_layer=0)

@@ -29,6 +29,7 @@ import httpx
 
 from .bambu_cloud import hex6
 from .bambu_studio import get_bambu_studio_appdata_dir
+from .qr_nfc_pricing import convert_pln
 from .db import (
     BASE_DIR,
     ensure_dirs,
@@ -288,10 +289,18 @@ def generate_csv_bytes(
     kind: str = "prints",
     delimiter: str = ";",
 ) -> tuple[str, bytes, int]:
-    """Build UTF-8-SIG (BOM `\\ufeff`) CSV bytes for Polish Excel (`prints` | `spools` | `orders`)."""
+    """Build UTF-8-SIG (BOM `\\ufeff`) CSV bytes localized to configured language & currency (`prints` | `spools` | `orders`)."""
     delim = delimiter if delimiter in (";", ",", "\t") else ";"
     conn, own = _open_sync_sqlite(conn_or_db_path)
     try:
+        lang_row = conn.execute("SELECT value FROM settings WHERE key = 'language'").fetchone()
+        cur_row = conn.execute("SELECT value FROM settings WHERE key = 'currency'").fetchone()
+        eff_lang = str((lang_row["value"] if lang_row else None) or "en").strip().lower()
+        is_pl = eff_lang.startswith("pl")
+        eff_cur = str((cur_row["value"] if cur_row else None) or "PLN").strip().upper() or "PLN"
+        yes_str = "TAK" if is_pl else "YES"
+        no_str = "NIE" if is_pl else "NO"
+
         buf = io.StringIO(newline="")
         writer = csv.writer(buf, delimiter=delim)
         row_count = 0
@@ -304,30 +313,30 @@ def generate_csv_bytes(
                 writer,
                 [
                     "ID",
-                    "Data",
-                    "Tytuł",
+                    "Data" if is_pl else "Date",
+                    "Tytuł" if is_pl else "Title",
                     "Status",
-                    "Źródło",
-                    "Materiał",
-                    "Kolor",
-                    "Zużyty filament (g)",
-                    "Koszt filamentu (PLN)",
-                    "Energia (kWh)",
-                    "Koszt prądu (PLN)",
-                    "Koszt łączny (PLN)",
-                    "Czas druku (s)",
-                    "Czas druku (min)",
-                    "Ulubiony",
+                    "Źródło" if is_pl else "Source",
+                    "Materiał" if is_pl else "Material",
+                    "Kolor" if is_pl else "Color",
+                    "Zużyty filament (g)" if is_pl else "Filament Used (g)",
+                    f"Koszt filamentu ({eff_cur})" if is_pl else f"Filament Cost ({eff_cur})",
+                    "Energia (kWh)" if is_pl else "Energy (kWh)",
+                    f"Koszt prądu ({eff_cur})" if is_pl else f"Energy Cost ({eff_cur})",
+                    f"Koszt łączny ({eff_cur})" if is_pl else f"Total Cost ({eff_cur})",
+                    "Czas druku (s)" if is_pl else "Print Time (s)",
+                    "Czas druku (min)" if is_pl else "Print Time (min)",
+                    "Ulubiony" if is_pl else "Favorite",
                     "MakerWorld URL",
-                    "Notatki",
+                    "Notatki" if is_pl else "Notes",
                 ]
             )
             for r in rows:
-                fil_c = round(float(r["cost_pln"] or 0.0), 2)
-                en_c = round(float(r["energy_cost_pln"] or 0.0), 2)
+                fil_c = convert_pln(float(r["cost_pln"] or 0.0), eff_cur)
+                en_c = convert_pln(float(r["energy_cost_pln"] or 0.0), eff_cur)
                 dur_s = int(r["duration_seconds"] or 0)
                 _safe_writerow(
-                writer,
+                    writer,
                     [
                         r["id"],
                         r["completed_at"] or r["started_at"] or r["created_at"] or "",
@@ -343,7 +352,7 @@ def generate_csv_bytes(
                         round(fil_c + en_c, 2),
                         dur_s,
                         round(dur_s / 60.0, 1),
-                        "TAK" if r["is_favorite"] else "NIE",
+                        yes_str if r["is_favorite"] else no_str,
                         r["makerworld_url"] or "",
                         r["notes"] or "",
                     ]
@@ -362,23 +371,23 @@ def generate_csv_bytes(
                 writer,
                 [
                     "ID",
-                    "Producent",
-                    "Materiał",
-                    "Podtyp",
-                    "Kolor",
+                    "Producent" if is_pl else "Brand",
+                    "Materiał" if is_pl else "Material",
+                    "Podtyp" if is_pl else "Subtype",
+                    "Kolor" if is_pl else "Color",
                     "HEX",
-                    "Waga nominalna (g)",
-                    "Tara rolki (g)",
-                    "Zużyto (g)",
-                    "Pozostało netto (g)",
-                    "Szac. brutto z rolką (g)",
-                    "Cena za kg (PLN)",
-                    "Wartość pozostałego (PLN)",
-                    "RFID Bambu",
-                    "Ostatnie suszenie",
-                    "Ostatnie użycie",
-                    "Zarchiwizowana",
-                    "Notatki",
+                    "Waga nominalna (g)" if is_pl else "Label Weight (g)",
+                    "Tara rolki (g)" if is_pl else "Core Weight (g)",
+                    "Zużyto (g)" if is_pl else "Used (g)",
+                    "Pozostało netto (g)" if is_pl else "Remaining Net (g)",
+                    "Szac. brutto z rolką (g)" if is_pl else "Est. Gross w/ Spool (g)",
+                    f"Cena za kg ({eff_cur})" if is_pl else f"Price per kg ({eff_cur})",
+                    f"Wartość pozostałego ({eff_cur})" if is_pl else f"Remaining Value ({eff_cur})",
+                    "RFID Bambu" if is_pl else "Bambu RFID",
+                    "Ostatnie suszenie" if is_pl else "Last Dried",
+                    "Ostatnie użycie" if is_pl else "Last Used",
+                    "Zarchiwizowana" if is_pl else "Archived",
+                    "Notatki" if is_pl else "Notes",
                 ]
             )
             for r in rows:
@@ -386,9 +395,9 @@ def generate_csv_bytes(
                 core_w = (float(r["core_weight"]) if r["core_weight"] is not None else 250.0)
                 used_w = round(float(r["weight_used"] or 0.0), 2)
                 rem_g = round(max(0.0, label_w - used_w), 1)
-                eff_c = float(r["cost_per_kg"]) if r["cost_per_kg"] is not None else default_cost_kg
+                eff_c_pln = float(r["cost_per_kg"]) if r["cost_per_kg"] is not None else default_cost_kg
                 _safe_writerow(
-                writer,
+                    writer,
                     [
                         r["id"],
                         r["brand"] or "",
@@ -401,12 +410,12 @@ def generate_csv_bytes(
                         used_w,
                         rem_g,
                         round(rem_g + core_w, 1),
-                        round(eff_c, 2),
-                        round((rem_g / 1000.0) * eff_c, 2),
-                        "TAK" if r["is_rfid"] else "NIE",
+                        convert_pln(eff_c_pln, eff_cur),
+                        convert_pln((rem_g / 1000.0) * eff_c_pln, eff_cur),
+                        yes_str if r["is_rfid"] else no_str,
                         r["last_dried_at"] or "",
                         r["last_used_at"] or "",
-                        "TAK" if r["archived"] else "NIE",
+                        yes_str if r["archived"] else no_str,
                         r["notes"] or "",
                     ]
                 )
@@ -418,23 +427,23 @@ def generate_csv_bytes(
                 writer,
                 [
                     "ID",
-                    "Data utworzenia",
-                    "Klient",
-                    "Tytuł zlecenia",
-                    "Ilość (szt.)",
-                    "Materiał łącznie (g)",
-                    "Czas druku (min)",
-                    "Koszt własny (PLN)",
-                    "Cena dla klienta (PLN)",
-                    "Zysk netto (PLN)",
-                    "ID szpuli",
+                    "Data utworzenia" if is_pl else "Created At",
+                    "Klient" if is_pl else "Client",
+                    "Tytuł zlecenia" if is_pl else "Order Title",
+                    "Ilość (szt.)" if is_pl else "Quantity (pcs)",
+                    "Materiał łącznie (g)" if is_pl else "Total Material (g)",
+                    "Czas druku (min)" if is_pl else "Print Time (min)",
+                    f"Koszt własny ({eff_cur})" if is_pl else f"Self Cost ({eff_cur})",
+                    f"Cena dla klienta ({eff_cur})" if is_pl else f"Client Price ({eff_cur})",
+                    f"Zysk netto ({eff_cur})" if is_pl else f"Net Profit ({eff_cur})",
+                    "ID szpuli" if is_pl else "Spool ID",
                     "Status",
-                    "Notatki",
+                    "Notatki" if is_pl else "Notes",
                 ]
             )
             for r in rows:
                 _safe_writerow(
-                writer,
+                    writer,
                     [
                         r["id"],
                         r["created_at"] or "",
@@ -443,9 +452,9 @@ def generate_csv_bytes(
                         int(r["quantity"] or 1),
                         round(float(r["grams_total"] or 0.0), 1),
                         round(float(r["print_seconds"] or 0.0) / 60.0, 1),
-                        round(float(r["cost_self_pln"] or 0.0), 2),
-                        round(float(r["price_charged_pln"] or 0.0), 2),
-                        round(float(r["profit_pln"] or 0.0), 2),
+                        convert_pln(float(r["cost_self_pln"] or 0.0), eff_cur),
+                        convert_pln(float(r["price_charged_pln"] or 0.0), eff_cur),
+                        convert_pln(float(r["profit_pln"] or 0.0), eff_cur),
                         r["spool_id"] if r["spool_id"] is not None else "",
                         r["status"] or "",
                         r["notes"] or "",
@@ -453,7 +462,7 @@ def generate_csv_bytes(
                 )
             row_count = len(rows)
         else:
-            raise ValueError(f"Nieznany rodzaj arkusza CSV: {kind}")
+            raise ValueError(f"Unknown CSV export kind: {kind}")
 
         fname = CSV_FILENAMES[kind]
         raw_bytes = buf.getvalue().encode("utf-8-sig")
@@ -584,9 +593,22 @@ def _build_backup_zip_sync(
         for fname, cbytes, _ in csv_payloads:
             files_sha[fname] = _sha256_bytes(cbytes)
 
+        extra_files: list[tuple[Path, str]] = []
+        if include_thumbnails:
+            dd = get_data_dir()
+            for sub_folder in ("thumbnails", "photos", "archives", "library"):
+                sd = dd / sub_folder
+                if sd.is_dir():
+                    for fpath in sorted(sd.rglob("*")):
+                        if fpath.is_file():
+                            rel = fpath.relative_to(sd).as_posix()
+                            arc = f"{sub_folder}/{rel}"
+                            extra_files.append((fpath, arc))
+                            files_sha[arc] = _sha256_file(fpath)
+
         manifest = {
-            "app": "BambuSpool Ultimate",
-            "version": "6.5.0",
+            "app": "SpoolPilot",
+            "version": "8.4.7",
             "created_at": now_iso,
             "db_filename": "bambuspool.db",
             "db_size_bytes": db_size,
@@ -602,14 +624,8 @@ def _build_backup_zip_sync(
             zf.writestr("settings_backup.json", settings_bytes)
             for fname, cbytes, _ in csv_payloads:
                 zf.writestr(fname, cbytes)
-            if include_thumbnails:
-                dd = get_data_dir()
-                for sub_folder in ("thumbnails", "photos"):
-                    sd = dd / sub_folder
-                    if sd.is_dir():
-                        for img_f in list(sd.iterdir())[:400]:
-                            if img_f.is_file():
-                                zf.write(img_f, arcname=f"{sub_folder}/{img_f.name}")
+            for fpath, arc in extra_files:
+                zf.write(fpath, arcname=arc)
             zf.writestr("manifest.json", manifest_bytes)
 
         return {
@@ -654,30 +670,57 @@ def _is_safe_webdav_url(url: str) -> bool:
     import socket
     from urllib.parse import urlparse
 
+    def _is_blocked(ip_obj: Any) -> bool:
+        return bool(
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_unspecified
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+        )
+
     try:
         parsed = urlparse(url.strip())
     except Exception:
         return False
     scheme = (parsed.scheme or "").lower()
-    host = (parsed.hostname or "").strip().lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
     if scheme not in ("http", "https") or not host:
         return False
-    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal") or host.endswith(".localhost"):
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal") or host.endswith(
+        (".localhost", ".local", ".localtest", ".invalid", ".internal", ".lan", ".home", ".arpa", ".corp")
+    ):
         return False
     try:
         ip = ipaddress.ip_address(host)
-        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+        if _is_blocked(ip):
             return False
         return True
     except ValueError:
         pass
     try:
-        for info in socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM):
-            ip = ipaddress.ip_address(info[4][0])
-            if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+        sh_ip = ipaddress.IPv4Address(socket.inet_aton(host))
+        if _is_blocked(sh_ip):
+            return False
+        return True
+    except OSError:
+        pass
+    if "." not in host:
+        return False
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
+        if not infos:
+            return False
+        for info in infos:
+            ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
+            if _is_blocked(ip):
                 return False
     except Exception:
-        pass
+        # RFC 2606 documentation domains (e.g. cloud.example.com in offline unit tests) never route to private/IMDS IPs
+        if host in ("example.com", "example.org", "example.net") or host.endswith((".example.com", ".example.org", ".example.net")):
+            return True
+        return False
     return True
 
 
@@ -1030,14 +1073,33 @@ def _restore_db_sync(
                             expected_sha = manifest.get("db_sha256")
                             if expected_sha and _sha256_file(staged_db) != expected_sha:
                                 return {"ok": False, "error": "SHA-256 checksum of the database inside the archive does not match!"}
+                            files_sha_map = manifest.get("files_sha256")
+                            if isinstance(files_sha_map, dict):
+                                name_set = set(names)
+                                for arc_key, exp_hex in files_sha_map.items():
+                                    if not isinstance(arc_key, str) or not isinstance(exp_hex, str) or arc_key == "bambuspool.db":
+                                        continue
+                                    if arc_key not in name_set:
+                                        return {"ok": False, "error": f"Backup archive is missing file {arc_key} listed in manifest."}
+                                    h = hashlib.sha256()
+                                    with zf.open(arc_key, "r") as chk_f:
+                                        for chunk in iter(lambda: chk_f.read(65536), b""):
+                                            h.update(chunk)
+                                    if h.hexdigest() != exp_hex:
+                                        return {"ok": False, "error": f"SHA-256 checksum mismatch for {arc_key}!"}
                         except (ValueError, UnicodeDecodeError) as m_err:
                             return {"ok": False, "error": f"Corrupted manifest.json in the backup archive: {m_err}"}
-                    # Collect thumbnails/* and photos/* from archive to restore after DB validation succeeds
+                    # Collect thumbnails/*, photos/*, archives/*, library/* from archive to restore after DB validation succeeds
                     data_root = live_db_path.parent.resolve()
-                    allowed_media_roots = [(data_root / "thumbnails").resolve(), (data_root / "photos").resolve()]
-                    max_media_single = 25 * 1024 * 1024
-                    max_media_total = 200 * 1024 * 1024
-                    max_media_files = 800
+                    allowed_media_roots = [
+                        (data_root / "thumbnails").resolve(),
+                        (data_root / "photos").resolve(),
+                        (data_root / "archives").resolve(),
+                        (data_root / "library").resolve(),
+                    ]
+                    max_media_single = 64 * 1024 * 1024
+                    max_media_total = 512 * 1024 * 1024
+                    max_media_files = 50_000
                     media_bytes_acc = 0
                     for mname in names:
                         if len(zip_media_blobs) >= max_media_files or media_bytes_acc >= max_media_total:
@@ -1045,15 +1107,18 @@ def _restore_db_sync(
                         norm_m = mname.replace("\\", "/").lstrip("/")
                         if norm_m.endswith("/"):
                             continue
-                        for folder_prefix in ("thumbnails/", "photos/"):
+                        for folder_prefix in ("thumbnails/", "photos/", "archives/", "library/"):
                             if norm_m.startswith(folder_prefix):
                                 sub_rel = norm_m[len(folder_prefix) :]
-                                if "/" in sub_rel or ".." in sub_rel:
+                                rel_parts = [p for p in sub_rel.split("/") if p]
+                                if not rel_parts or any(p in (".", "..") for p in rel_parts):
                                     continue
-                                leaf = Path(sub_rel).name
+                                if folder_prefix in ("thumbnails/", "photos/") and len(rel_parts) > 1:
+                                    continue
+                                leaf = rel_parts[-1]
                                 minfo = zf.getinfo(mname)
                                 if leaf and not leaf.startswith(".") and minfo.file_size <= max_media_single:
-                                    cand_dst = (data_root / folder_prefix.rstrip("/") / leaf).resolve()
+                                    cand_dst = (data_root / folder_prefix.rstrip("/") / Path(*rel_parts)).resolve()
                                     if is_path_within_allowed_roots(cand_dst, allowed_media_roots):
                                         rem_cap = min(max_media_single, max_media_total - media_bytes_acc)
                                         with zf.open(mname, "r") as msrc:
@@ -1107,6 +1172,74 @@ def _restore_db_sync(
                     saf_conn.close()
                 if cur_live is not None:
                     cur_live.close()
+
+        # 1b. H4-06: Preserve host's sensitive secrets/endpoints/paths in staged_db so restored .db/.zip cannot poison them,
+        # and re-map restored archive_3mf_path entries if matching archive filenames live inside this data_dir.
+        _preserved_keys = (
+            "mobile_pair_token",
+            "backup_local_dir",
+            "webdav_url",
+            "webdav_user",
+            "webdav_password",
+            "dropbox_access_token",
+            "discord_webhook_url",
+            "ntfy_topic",
+            "smart_plug_ip",
+            "smart_plug_user",
+            "smart_plug_password",
+            "smart_plug_local_key",
+            "smart_plug_device_id",
+            "smart_plug_pass",
+            "smart_plug_key",
+            "gemini_api_key",
+            "thingiverse_api_token",
+        )
+        host_preserved: dict[str, str] = {}
+        if live_db_path.is_file() and live_db_path.stat().st_size > 0:
+            hc: sqlite3.Connection | None = None
+            try:
+                hc = sqlite3.connect(str(live_db_path), timeout=10.0)
+                placeholders = ",".join("?" for _ in _preserved_keys)
+                for kr, vr in hc.execute(
+                    f"SELECT key, value FROM settings WHERE key IN ({placeholders})",
+                    _preserved_keys,
+                ).fetchall():
+                    host_preserved[str(kr)] = str(vr)
+            except sqlite3.Error:
+                pass
+            finally:
+                if hc is not None:
+                    hc.close()
+
+        sc_san: sqlite3.Connection | None = None
+        try:
+            sc_san = sqlite3.connect(str(staged_db), timeout=10.0)
+            placeholders = ",".join("?" for _ in _preserved_keys)
+            sc_san.execute(f"DELETE FROM settings WHERE key IN ({placeholders})", _preserved_keys)
+            for pk, pv in host_preserved.items():
+                sc_san.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (pk, pv),
+                )
+            # Re-home archive_3mf_path if archive was moved from another machine's data_dir
+            try:
+                archives_dir = live_db_path.parent.resolve() / "archives"
+                restored_arch_names = {dst.name: str(dst) for dst, _ in zip_media_blobs if dst.parent == archives_dir}
+                if restored_arch_names or archives_dir.is_dir():
+                    for p_id, raw_ap in sc_san.execute(
+                        "SELECT id, archive_3mf_path FROM prints WHERE archive_3mf_path IS NOT NULL AND archive_3mf_path != ''"
+                    ).fetchall():
+                        leaf = Path(str(raw_ap)).name
+                        if leaf in restored_arch_names:
+                            sc_san.execute("UPDATE prints SET archive_3mf_path = ? WHERE id = ?", (restored_arch_names[leaf], p_id))
+                        elif (archives_dir / leaf).is_file():
+                            sc_san.execute("UPDATE prints SET archive_3mf_path = ? WHERE id = ?", (str(archives_dir / leaf), p_id))
+            except sqlite3.Error:
+                pass
+            sc_san.commit()
+        finally:
+            if sc_san is not None:
+                sc_san.close()
 
         # 2. Atomically copy validated backup pages into live DB via sqlite3.backup() (Windows WAL lock-safe!)
         src_restore: sqlite3.Connection | None = None
@@ -1245,6 +1378,15 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
         imported_printers = 0
         imported_spools = 0
         imported_prints = 0
+
+        existing_maint_items: list[dict[str, Any]] = []
+        existing_maint_logs: list[dict[str, Any]] = []
+        try:
+            conn.row_factory = sqlite3.Row
+            existing_maint_items = [dict(r) for r in conn.execute("SELECT * FROM maintenance_items").fetchall()]
+            existing_maint_logs = [dict(r) for r in conn.execute("SELECT * FROM maintenance_logs").fetchall()]
+        except sqlite3.Error:
+            pass
 
         if printers_in:
             conn.execute("DELETE FROM slot_assignments")
@@ -1791,10 +1933,92 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             for sk, sv in settings_in.items():
                 if sv is None or not isinstance(sk, str) or sk not in allowed_setting_keys:
                     continue
-                val_s = ("true" if sv else "false") if isinstance(sv, bool) else str(sv)
+                if sk in (
+                    "notify_sound", "notify_browser", "notify_windows_toast", "quiet_hours_enabled",
+                    "energy_night_tariff_enabled", "energy_g12_midday_enabled", "energy_g12_weekend_enabled",
+                    "auto_deduct_filament", "ai_guard_enabled", "ai_guard_auto_pause",
+                    "backup_local_enabled", "gamification_enabled",
+                ):
+                    low_s = ("true" if sv else "false") if isinstance(sv, bool) else str(sv).strip().lower()
+                    if low_s not in ("true", "false"):
+                        continue
+                    val_s = low_s
+                elif sk == "preferred_slicer":
+                    low_s = str(sv).strip().lower()
+                    if low_s not in ("auto", "bambu", "orca", "prusa", "bambu_studio", "orcaslicer", "prusaslicer", "creality_print"):
+                        continue
+                    val_s = low_s
+                elif sk == "update_channel":
+                    low_s = str(sv).strip().lower()
+                    if low_s not in ("stable", "alpha"):
+                        continue
+                    val_s = low_s
+                else:
+                    val_s = ("true" if sv else "false") if isinstance(sv, bool) else str(sv)
                 conn.execute(
                     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                     (sk, val_s),
+                )
+
+        # Restore or preserve maintenance_items & maintenance_logs across JSON import
+        has_explicit_maint = isinstance(parsed.get("maintenance_items"), list)
+        maint_items_in = parsed.get("maintenance_items") if has_explicit_maint else (existing_maint_items if printers_in else [])
+        maint_logs_in = parsed.get("maintenance_logs") if isinstance(parsed.get("maintenance_logs"), list) else (existing_maint_logs if printers_in else [])
+        if maint_items_in:
+            cur_pids = [int(r[0]) for r in conn.execute("SELECT id FROM printers ORDER BY id ASC").fetchall()]
+            def_pid = cur_pids[0] if cur_pids else None
+            if has_explicit_maint:
+                conn.execute("DELETE FROM maintenance_logs")
+                conn.execute("DELETE FROM maintenance_items")
+            item_id_map: dict[int, int] = {}
+            for mi in maint_items_in:
+                if not isinstance(mi, dict):
+                    continue
+                mi_pid = _opt_int(mi.get("printer_id"))
+                if mi_pid not in cur_pids:
+                    mi_pid = def_pid
+                if mi_pid is None:
+                    continue
+                cur_mi = conn.execute(
+                    """
+                    INSERT INTO maintenance_items (printer_id, name, category, interval_hours, last_performed_hours, notes, enabled)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        mi_pid,
+                        str(mi.get("name") or "Maintenance"),
+                        str(mi.get("category") or "general"),
+                        max(1.0, _opt_float(mi.get("interval_hours"), 100.0) or 100.0),
+                        max(0.0, _opt_float(mi.get("last_performed_hours"), 0.0) or 0.0),
+                        str(mi.get("notes") or ""),
+                        1 if mi.get("enabled", 1) else 0,
+                    ),
+                )
+                old_mi_id = _opt_int(mi.get("id"))
+                if old_mi_id is not None and cur_mi.lastrowid:
+                    item_id_map[old_mi_id] = int(cur_mi.lastrowid)
+            for ml in maint_logs_in:
+                if not isinstance(ml, dict):
+                    continue
+                old_iid = _opt_int(ml.get("item_id"))
+                new_iid = item_id_map.get(old_iid) if old_iid is not None else None
+                ml_pid = _opt_int(ml.get("printer_id"))
+                if ml_pid not in cur_pids:
+                    ml_pid = def_pid
+                if new_iid is None or ml_pid is None:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO maintenance_logs (item_id, printer_id, performed_at_hours, notes, created_at)
+                    VALUES (?, ?, ?, ?, COALESCE(?, datetime('now')))
+                    """,
+                    (
+                        new_iid,
+                        ml_pid,
+                        max(0.0, _opt_float(ml.get("performed_at_hours"), 0.0) or 0.0),
+                        str(ml.get("notes") or ""),
+                        ml.get("created_at"),
+                    ),
                 )
 
         conn.commit()

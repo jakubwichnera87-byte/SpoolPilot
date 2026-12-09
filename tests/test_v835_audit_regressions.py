@@ -163,9 +163,11 @@ def test_cors_rejects_foreign_websites_but_allows_local_ui(env):
             headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"},
         )
         assert pre.headers.get("access-control-allow-origin") in (None, "")
-        for ok_origin in ("http://localhost:8090", "http://192.168.1.20:8090", "null"):
+        for ok_origin in ("http://localhost:8090", "http://192.168.1.20:8090", "https://appassets.androidplatform.net"):
             r = client.get("/api/spools", headers={"Origin": ok_origin})
             assert r.headers.get("access-control-allow-origin") == ok_origin
+        null_r = client.get("/api/spools", headers={"Origin": "null"})
+        assert null_r.headers.get("access-control-allow-origin") in (None, "")
 
 
 def test_pairing_token_only_on_pc_and_bundle_hides_cloud_token_from_unpaired_lan(env):

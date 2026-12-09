@@ -1250,7 +1250,7 @@ body {
 
 .apps-download-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -1463,7 +1463,7 @@ body {
 
 .notif-checks-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr));
   gap: 10px;
 }
 
@@ -1506,14 +1506,28 @@ body {
 
 .form-row.two-col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
 .form-row.three-col {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
+}
+
+.form-row.four-col {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.form-row > label,
+.form-stack,
+.adv-settings-box,
+.settings-grid > .card {
+  min-width: 0;
+  max-width: 100%;
 }
 
 label {
@@ -1773,12 +1787,39 @@ label {
   }
 }
 
+@media (max-width: 960px) {
+  .settings-grid,
+  .apps-download-grid,
+  .form-row.three-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .form-row.four-col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .card,
+  .card-header,
+  .form-row,
+  .checkbox-row,
+  .adv-settings-box,
+  #tab-settings select.input,
+  #tab-settings .input {
+    min-width: 0 !important;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .card-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
 @media (max-width: 820px) {
   .kpi-grid,
   .settings-grid,
   .apps-download-grid,
   .form-row.two-col,
-  .form-row.three-col {
+  .form-row.three-col,
+  .form-row.four-col {
     grid-template-columns: minmax(0, 1fr);
   }
   .card,

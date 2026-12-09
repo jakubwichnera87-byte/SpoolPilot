@@ -455,7 +455,9 @@ def compute_partial_slot_grams(
                             elif code.startswith("G92"):
                                 if "E" in code:
                                     try:
-                                        last_e = float(code.split("E", 1)[1].split()[0])
+                                        val = float(code.split("E", 1)[1].split()[0])
+                                        if math.isfinite(val):
+                                            last_e = val
                                     except (ValueError, IndexError):
                                         last_e = 0.0
                             elif code.startswith("T") and len(code) <= 5 and code[1:].isdigit():
@@ -470,7 +472,11 @@ def compute_partial_slot_grams(
                                     if tok.startswith("E"):
                                         try:
                                             ev = float(tok[1:])
+                                            if not math.isfinite(ev):
+                                                continue
                                             delta = ev if rel_e else (ev - last_e)
+                                            if not math.isfinite(delta):
+                                                continue
                                             if not rel_e:
                                                 last_e = ev
                                             if delta < 0:
@@ -618,3 +624,6 @@ def extract_color_changes(file_path: Path, plate_index: int | None = None) -> li
         logger.debug("Colour-change extraction failed for %s: %s", file_path, exc)
         return []
     return out
+
+
+parse_3mf = parse_3mf_file

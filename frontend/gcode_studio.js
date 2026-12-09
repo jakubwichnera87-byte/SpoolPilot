@@ -279,7 +279,7 @@
   function stopM1006Audio() {
     _audioStopFlag = true;
     _audioOscs.forEach((o) => {
-      try { o.stop(); } catch (_) {}
+      try { o.stop(); } catch (err) { console.debug("M1006 oscillator stop ignored:", err); }
     });
     _audioOscs = [];
   }
@@ -1526,7 +1526,7 @@
                   <strong>❄️⚡ ${esc(tr("Hybrydowe Chłodzenie Auto (G-code + LAN MQTT naraz!)", "Hybrid Dual-Mode Bed Cooling (G-code + LAN MQTT together!)"))}</strong>
                   <div class="muted-line" style="font-size:0.74rem;margin-top:2px">
                     ${cfg.wait_bed_cool && cfg.cool_park_center
-                      ? esc(tr(`✅ AKTYWNE (do ${Number(cfg.cool_target_temp || 35)}°C): w Cloud-Safe lub bez PC działa czasówka G-code i parkuje bezpiecznie; w LAN Developer + PC dogasza do dokładnego termistora °C!`, `✅ ACTIVE (to ${Number(cfg.cool_target_temp || 35)}°C): Cloud-Safe / PC OFF runs autonomous G-code timer & parks; LAN Developer + PC tops up to exact thermistor °C!`))
+                      ? esc(tr(`✅ AKTYWNE (do ${typeof window.fmtTemp === "function" ? window.fmtTemp(Number(cfg.cool_target_temp || 35), 0) : Number(cfg.cool_target_temp || 35) + "°C"}): w Cloud-Safe lub bez PC działa czasówka G-code i parkuje bezpiecznie; w LAN Developer + PC dogasza do dokładnego termistora!`, `✅ ACTIVE (to ${typeof window.fmtTemp === "function" ? window.fmtTemp(Number(cfg.cool_target_temp || 35), 0) : Number(cfg.cool_target_temp || 35) + "°C"}): Cloud-Safe / PC OFF runs autonomous G-code timer & parks; LAN Developer + PC tops up to exact thermistor!`))
                       : esc(tr("Możesz zaznaczyć OBA chłodzenia jednocześnie — SpoolPilot sam dopasuje działanie do trybu drukarki (Cloud-Safe vs LAN Developer).", "You can enable BOTH cooling modes at once — SpoolPilot automatically adapts to Cloud-Safe vs LAN Developer Mode."))}
                   </div>
                 </div>
@@ -2692,7 +2692,7 @@
         gs.melodyGcode = res.gcode;
         const ta = document.getElementById("gs-mel-gcode");
         if (ta) ta.value = res.gcode;
-      } catch (_) {}
+      } catch (err) { console.warn("Failed to preview M1006 melody gcode:", err); }
     }, 120);
   };
   window.gsCopyMelodyGcode = async function () {
@@ -2703,14 +2703,14 @@
       try {
         await navigator.clipboard.writeText(ta.value);
         copied = true;
-      } catch (_) {}
+      } catch (err) { console.debug("Clipboard API failed for M1006 gcode:", err); }
     }
     if (!copied) {
       try {
         ta.focus();
         ta.select();
         copied = document.execCommand("copy");
-      } catch (_) {}
+      } catch (err) { console.warn("Fallback copy failed for M1006 gcode:", err); }
     }
     showToast(
       copied
@@ -3077,7 +3077,7 @@
     try {
       gs.v84RefData = await gsFetch("/api/gcode-studio/reference");
       if (gs.subView === "tools") renderGcodeStudio();
-    } catch (_) {}
+    } catch (err) { console.warn("Failed to load G-code Studio reference data:", err); }
   }
 
   function renderV840PowerToolsCardsHtml(libAll) {
@@ -3167,7 +3167,7 @@
                 return `<div class="gs-result-box" style="margin-top:10px">
                   <div class="gs-result-head">
                     <strong>${sm.safety_grade === "PASS" ? "🟢 PASS" : (sm.safety_grade === "WARN" ? "🟡 WARN" : "🔴 FAIL")} — ${esc(gs.v84XrayRes.source_name)}</strong>
-                    <span class="gs-kv">${sm.total_layers} ${esc(tr("warstw", "layers"))} • Z ${sm.max_z_mm} mm • ${sm.peak_nozzle_c}°C / ${sm.peak_bed_c}°C</span>
+                    <span class="gs-kv">${sm.total_layers} ${esc(tr("warstw", "layers"))} • Z ${sm.max_z_mm} mm • ${typeof window.fmtTemp === "function" ? `${window.fmtTemp(sm.peak_nozzle_c, 0)} / ${window.fmtTemp(sm.peak_bed_c, 0)}` : `${sm.peak_nozzle_c}°C / ${sm.peak_bed_c}°C`}</span>
                   </div>
                   ${
                     tl.length >= 2
@@ -3455,7 +3455,7 @@
               t0 += dur + 0.015;
             });
           }
-        } catch (_) {}
+        } catch (err) { console.debug("RTTTL WebAudio playback error:", err); }
       }
     } catch (err) {
       showToast(err.message, "error");
@@ -3466,13 +3466,19 @@
     try {
       await navigator.clipboard.writeText(gs.v84RtttlRes.gcode);
       showToast(tr("📋 Skopiowano M1006 G-code!", "📋 Copied M1006 G-code!"));
-    } catch (_) {}
+    } catch (err) {
+      console.warn("Clipboard write failed for RTTTL G-code:", err);
+      showToast(tr("⚠️ Nie udało się skopiować do schowka", "⚠️ Copy to clipboard failed"), "error");
+    }
   };
   window.gsV84CopySnippet = async function (txt) {
     try {
       await navigator.clipboard.writeText(txt);
       showToast(tr("📋 Skopiowano snippet G-code!", "📋 Copied G-code snippet!"));
-    } catch (_) {}
+    } catch (err) {
+      console.warn("Clipboard write failed for G-code snippet:", err);
+      showToast(tr("⚠️ Nie udało się skopiować do schowka", "⚠️ Copy to clipboard failed"), "error");
+    }
   };
   window.gsV84SendRtttlToWizard = async function () {
     if (!gs.v84RtttlRes?.gcode) {
@@ -3486,9 +3492,9 @@
     if (!gs.wizPreview) {
       try {
         await refreshWizardPreview();
-      } catch (_) {}
+      } catch (err) { console.warn("Failed to refresh wizard preview before RTTTL insert:", err); }
     }
-    const baseEnd = String(gs.wizOverrides.machine_end_gcode || gs.wizPreview?.generated?.machine_end_gcode || "");
+    const baseEnd = String(gs.wizOverrides.machine_end_gcode || gs.wizPreview?.machine_end_gcode || gs.wizPreview?.gcodes?.machine_end_gcode || "");
     const m1006BlockRe = /(?:^|\n)(?:;\s*SpoolPilot Custom Melody[^\n]*\n)?(?:M17\s*\n)?(?:M400 S1\s*\n)?M1006 S1[\s\S]*?M1006 W[^\n]*/m;
     const cleanedBlock = m1006.trim();
     const updatedEnd = m1006BlockRe.test(baseEnd)
@@ -3515,7 +3521,10 @@
     try {
       await navigator.clipboard.writeText(txt);
       showToast(tr("📋 Skopiowano makro serwisowe!", "📋 Copied service macro G-code!"));
-    } catch (_) {}
+    } catch (err) {
+      console.warn("Clipboard write failed for service macro:", err);
+      showToast(tr("⚠️ Nie udało się skopiować do schowka", "⚠️ Copy to clipboard failed"), "error");
+    }
   };
   window.gsV84DownloadMacro = function () {
     const txt = gsBuildUtilityMacroGcode(gs.v84MacroKind, gs.v84MacroParams);

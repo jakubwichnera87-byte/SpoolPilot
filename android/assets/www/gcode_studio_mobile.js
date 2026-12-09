@@ -48,6 +48,7 @@
 
   const LS_WIZ_DRAFT = "sp_mob_gs_wiz_draft_v1";
   const LS_MGR_CACHE = "sp_mob_gs_mgr_cache_v1";
+  const LS_COMBOS = "sp_mob_gs_combos_v1";
   const DEFAULT_BASE_PRINTERS = [
     "Bambu Lab A1 mini 0.4 nozzle",
     "Bambu Lab A1 mini 0.2 nozzle",
@@ -57,6 +58,25 @@
     "Bambu Lab A1 0.2 nozzle",
     "Bambu Lab A1 0.6 nozzle",
     "Bambu Lab A1 0.8 nozzle",
+    "Bambu Lab P1P 0.4 nozzle",
+    "Bambu Lab P1P 0.2 nozzle",
+    "Bambu Lab P1P 0.6 nozzle",
+    "Bambu Lab P1P 0.8 nozzle",
+    "Bambu Lab P1S 0.4 nozzle",
+    "Bambu Lab P1S 0.2 nozzle",
+    "Bambu Lab P1S 0.6 nozzle",
+    "Bambu Lab P1S 0.8 nozzle",
+    "Bambu Lab X1 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.4 nozzle",
+    "Bambu Lab X1 Carbon 0.2 nozzle",
+    "Bambu Lab X1 Carbon 0.6 nozzle",
+    "Bambu Lab X1 Carbon 0.8 nozzle",
+    "Bambu Lab X1E 0.4 nozzle",
+    "Bambu Lab H2D 0.4 nozzle",
+    "Bambu Lab H2D 0.2 nozzle",
+    "Bambu Lab H2D 0.6 nozzle",
+    "Bambu Lab H2D 0.8 nozzle",
+    "Bambu Lab H2D Laser 0.4 nozzle",
   ];
 
   function ensureMobileGsStyles() {
@@ -924,6 +944,31 @@
 
   function buildMobPresetCardsHtml() {
     const c = ms.catalog;
+    if (ms.cat === "⭐ Moje Zestawy") {
+      let localCombos = {};
+      try { localCombos = JSON.parse(localStorage.getItem(LS_COMBOS) || "{}") || {}; } catch (_) {}
+      const mergedCombos = Object.assign({}, c.combos || {}, localCombos);
+      const keys = Object.keys(mergedCombos);
+      const saveCard = `<div class="card" style="margin-bottom:8px">
+        <strong style="font-size:0.84rem;display:block;margin-bottom:6px">⭐ ${esc(tr("Zapisz aktualnie zaznaczone jako Zestaw", "Save Current Selection as Combo"))} (${ms.selected.size})</strong>
+        <div class="row" style="gap:6px">
+          <input type="text" id="mob-gs-combo-name" class="inp" style="flex:1;margin:0" placeholder="${esc(tr("Nazwa zestawu np. Mój PETG", "Combo name e.g. My PETG"))}" />
+          <button type="button" class="btn btn-p btn-sm" onclick="mobGsSaveCombo()" ${ms.selected.size ? "" : "disabled"}>💾 ${esc(tr("Zapisz", "Save"))}</button>
+        </div>
+      </div>`;
+      if (!keys.length) return saveCard + `<div class="card"><div class="muted">${esc(tr("Brak zapisanych zestawów. Zaznacz presety i zapisz pierwszy zestaw powyżej.", "No saved combos yet. Select presets and save your first combo above."))}</div></div>`;
+      return saveCard + keys.map((name) => {
+        const item = mergedCombos[name] || {};
+        const ids = Array.isArray(item) ? item : (item.presets || item.preset_ids || []);
+        return `<div class="card" style="margin-bottom:7px">
+          <div class="row" style="gap:6px;align-items:center">
+            <div style="flex:1;min-width:0"><b>⭐ ${esc(name)}</b><div class="muted" style="font-size:0.72rem">${ids.length} ${esc(tr("presetów", "presets"))}</div></div>
+            <button type="button" class="btn btn-p btn-sm" onclick="mobGsApplyCombo(${esc(JSON.stringify(name))})">⚡ ${esc(tr("Wczytaj", "Load"))}</button>
+            <button type="button" class="btn btn-sm" onclick="mobGsDelCombo(${esc(JSON.stringify(name))})">🗑️</button>
+          </div>
+        </div>`;
+      }).join("");
+    }
     const q = ms.search.trim().toLowerCase();
     const list = (c.presets || []).filter((p) => {
       if (ms.cat !== "Wszystkie" && ms.cat !== "⭐ Moje Zestawy" && p.category !== ms.cat) return false;
@@ -1117,7 +1162,6 @@
         <input type="search" id="mob-gs-search" class="inp" value="${esc(ms.search)}" placeholder="${esc(tr("Szukaj presetu…", "Search presets…"))}" oninput="mobGsSetSearch(this.value)" />
         <div class="mob-gs-chips" style="margin-top:8px">
           ${(c.categories || [])
-            .filter((x) => x !== "⭐ Moje Zestawy")
             .map((cat) => `<button type="button" class="mob-gs-chip ${ms.cat === cat ? "act" : ""}" onclick="mobGsSetCat(${esc(JSON.stringify(cat))})">${esc(trLabel(cat))}</button>`)
             .join("")}
         </div>
@@ -1149,6 +1193,53 @@
     const wrap = document.getElementById("mob-gs-cards-wrap");
     if (wrap) wrap.innerHTML = buildMobPresetCardsHtml();
     updateMobSelBarInPlace();
+  };
+  window.mobGsSaveCombo = async function () {
+    const inp = document.getElementById("mob-gs-combo-name");
+    const name = String(inp?.value || "").trim();
+    if (!name) return mobToast(tr("Podaj nazwę zestawu.", "Enter a combo name."), true);
+    const ids = Array.from(ms.selected);
+    if (!ids.length) return mobToast(tr("Zaznacz najpierw presety.", "Select presets first."), true);
+    let localCombos = {};
+    try { localCombos = JSON.parse(localStorage.getItem(LS_COMBOS) || "{}") || {}; } catch (_) {}
+    localCombos[name] = { preset_ids: ids, params: Object.assign({}, ms.presetParams) };
+    try { localStorage.setItem(LS_COMBOS, JSON.stringify(localCombos)); } catch (_) {}
+    if (ms.catalog) ms.catalog.combos = Object.assign({}, ms.catalog.combos || {}, localCombos);
+    if (ms.online) {
+      try {
+        await apiPc("/api/gcode-studio/combos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, preset_ids: ids, params: ms.presetParams }),
+        });
+      } catch (_) {}
+    }
+    mobToast(tr(`⭐ Zapisano zestaw '${name}'!`, `⭐ Saved combo '${name}'!`));
+    renderMobGcodeStudio();
+  };
+  window.mobGsApplyCombo = function (name) {
+    let localCombos = {};
+    try { localCombos = JSON.parse(localStorage.getItem(LS_COMBOS) || "{}") || {}; } catch (_) {}
+    const merged = Object.assign({}, ms.catalog?.combos || {}, localCombos);
+    const item = merged[name];
+    if (!item) return;
+    const ids = Array.isArray(item) ? item : (item.presets || item.preset_ids || []);
+    ms.selected = new Set(ids);
+    if (item.params) ms.presetParams = Object.assign({}, item.params);
+    mobToast(tr(`✅ Wczytano zestaw '${name}' (${ids.length})`, `✅ Loaded combo '${name}' (${ids.length})`));
+    ms.cat = "Wszystkie";
+    renderMobGcodeStudio();
+  };
+  window.mobGsDelCombo = async function (name) {
+    let localCombos = {};
+    try { localCombos = JSON.parse(localStorage.getItem(LS_COMBOS) || "{}") || {}; } catch (_) {}
+    delete localCombos[name];
+    try { localStorage.setItem(LS_COMBOS, JSON.stringify(localCombos)); } catch (_) {}
+    if (ms.catalog?.combos) delete ms.catalog.combos[name];
+    if (ms.online) {
+      try { await apiPc(`/api/gcode-studio/combos/${encodeURIComponent(name)}`, { method: "DELETE" }); } catch (_) {}
+    }
+    renderMobGcodeStudio();
   };
   window.mobGsToggleExp = function (id) {
     ms.expandedId = ms.expandedId === id ? null : id;
@@ -1380,23 +1471,49 @@
     return mels.find((m) => m.label === val || m.key === val || `${m.icon} ${m.label}` === val) || null;
   }
 
+  function mobDetectPrinterEnvelope(basePrinter) {
+    const bp = String(basePrinter || "").toLowerCase().trim();
+    if (bp.includes("h2")) {
+      return { label: "H2D 350x320x325", isCorexy: true, hasAux: true, hasChamber: true, unknown: false, maxZ: 325, bedMin: 15, bedMaxX: 335, bedMaxY: 305, centerX: 175, centerY: 160, parkX: 175, parkY: 322 };
+    }
+    if (bp.includes("p1p")) {
+      return { label: "P1P 256x256x250", isCorexy: true, hasAux: false, hasChamber: false, unknown: false, maxZ: 250, bedMin: 15, bedMaxX: 241, bedMaxY: 241, centerX: 128, centerY: 128, parkX: 128, parkY: 250 };
+    }
+    if (bp.includes("x1") || bp.includes("p1") || bp.includes("p2")) {
+      return { label: "CoreXY 256x256x250", isCorexy: true, hasAux: true, hasChamber: true, unknown: false, maxZ: 250, bedMin: 15, bedMaxX: 241, bedMaxY: 241, centerX: 128, centerY: 128, parkX: 128, parkY: 250 };
+    }
+    const isMini = bp.includes("mini") || bp.includes("a1m");
+    if (bp.includes("a1") && !isMini) {
+      return { label: "A1 256mm", isCorexy: false, hasAux: false, hasChamber: false, unknown: false, maxZ: 256, bedMin: 15, bedMaxX: 241, bedMaxY: 241, centerX: 128, centerY: 128, parkX: -48, parkY: 250 };
+    }
+    if (bp && !isMini) {
+      const m = bp.match(/\b(\d{3})\b/);
+      const dim = m ? Math.max(256, Math.min(400, Number(m[1]))) : 300;
+      const bmax = Math.max(200, dim - 15);
+      return { label: `CoreXY ${dim}mm`, isCorexy: true, hasAux: false, hasChamber: false, unknown: true, maxZ: dim, bedMin: 15, bedMaxX: bmax, bedMaxY: bmax, centerX: Math.round(dim / 2), centerY: Math.round(dim / 2), parkX: Math.round(dim / 2), parkY: Math.min(dim, bmax + 5) };
+    }
+    return { label: "A1 mini 180mm", isCorexy: false, hasAux: false, hasChamber: false, unknown: false, maxZ: 180, bedMin: 15, bedMaxX: 165, bedMaxY: 165, centerX: 90, centerY: 90, parkX: -13, parkY: 180 };
+  }
+
   function buildMobOfflineWizPreview(cfg) {
     const c = cfg || {};
     const startMel = findMobMelodyByLabelOrKey(c.start_melody);
     const endMel = findMobMelodyByLabelOrKey(c.end_melody);
+    const env = mobDetectPrinterEnvelope(c.base_printer || "Bambu Lab A1 mini 0.4 nozzle");
 
     const startLines = [
       `; ===== SpoolPilot Offline Preview (${c.base_printer || "Bambu Lab A1 mini 0.4 nozzle"}) =====`,
       `; Profile: ${c.profile_name || "Custom Start"}`,
-      `; Build Plate: ${c.build_plate || "Textured PEI Plate"}`,
+      `; Build Plate: ${c.build_plate || "Textured PEI Plate"} | Plate QR: ${c.plate_detect !== false ? "ON" : "OFF"}`,
       `; AMS Load: ${c.ams_load ? "ON" : "OFF"} | Flush: ${c.flush_amount || "25 mm (Poop Saver)"}`,
       `; Parallel Preheat: ${c.parallel_preheat ? "ON" : "OFF"} | ABL: ${c.abl_mode || "checkbox"} | Flow Cal: ${c.flow_cal_mode || "skip"}`,
       `; Vibration Test: ${c.vibration_sweep ? "ON" : "SKIP"} | Nozzle Wipe: ${c.nozzle_wipe ? "ON" : "SKIP"} | Prime: ${c.prime_line || "short"}`,
-      `; PEI Z-Offset: ${c.pei_z_offset || "-0.02"} mm`,
+      `; Clump Detect: ${c.clump_detect ? "ON" : "OFF"} | Tangle: ${c.tangle_detect ? "ON" : "OFF"} | Noise Cancel: ${c.motor_noise_cancel ? "ON" : "OFF"}`,
+      `; PEI Z-Offset: ${c.pei_z_offset || "-0.02"} mm | Z-Hop: ${c.z_hop_height || "factory"} (${c.z_hop_type || "factory"})`,
       "",
       "G28 ; Home axes",
     ];
-    if (c.start_melody === "Cisza (Mute)") {
+    if (c.start_sound === false || c.start_melody === "Cisza (Mute)") {
       startLines.push("; Start melody muted (M1006 skipped)");
     } else if (startMel) {
       startLines.push(`; Start melody: ${startMel.label} (${c.start_melody_volume || 100}%)`);
@@ -1408,27 +1525,37 @@
     else if (c.prime_line === "none") startLines.push("; Skipped prime line");
     startLines.push(`; Note: Full factory Bambu Studio template merge runs on PC.`);
 
-    const isA1Full = /a1\b/i.test(String(c.base_printer || "")) && !/mini/i.test(String(c.base_printer || ""));
-    const maxZ = isA1Full ? 256 : 180;
+    const maxZ = env.maxZ;
     const safeCeil = maxZ - 5;
-    const parkX = isA1Full ? -48 : -13;
+    const parkX = env.parkX;
+    const parkY = env.parkY;
     const coolMode = String(c.wait_bed_cool_temp || "39");
     const defaultSecMap = { "90s": 90, "45": 165, "42": 220, "39": 300, "35": 420 };
     const coolSec = c.wait_bed_cool
       ? (Number(c.wait_bed_cool_sec || 0) > 0 ? Number(c.wait_bed_cool_sec) : (defaultSecMap[coolMode] || 300))
       : (c.slow_anneal_cooldown ? 180 : 0);
     const coolTargetC = Math.max(20, Math.min(65, Math.round(Number(c.cool_target_temp || 35))));
+    const isHybrid = !!(c.wait_bed_cool && c.cool_park_center);
     const anyCool = !!(c.wait_bed_cool || c.slow_anneal_cooldown || c.cool_park_center);
 
+    const auxOn = env.hasAux ? "M106 P2 S255\n" : "";
+    const chmOn = env.hasChamber ? "M106 P3 S255\n" : "";
+    const auxOff = env.hasAux ? "M106 P2 S0\n" : "";
+    const chmOff = env.hasChamber ? "M106 P3 S0\n" : "";
+    const tallCorexyFans = (env.isCorexy && (env.hasAux || env.hasChamber))
+      ? `; (Preset) MQTT_COOL_COREXY_AUX_ONLY\nM106 P1 S0\n${auxOn}${chmOn}G4 S${coolSec || 180}\n${auxOff}${chmOff}`
+      : `; (Preset) MQTT_COOL_PASSIVE_TALL\nM106 P1 S0 ; passive cooldown`;
+
     const endLines = [
-      `; ===== SpoolPilot Offline End Preview (${isA1Full ? "A1 256mm" : "A1 mini 180mm"}) =====`,
-      `; Anti-Ooze Clean Tip: ${c.anti_ooze_tip ? "ON (-4.8mm safe total + 140C snap)" : "OFF"}`,
+      `; ===== SpoolPilot Offline End Preview (${env.label}) =====`,
+      `; Anti-Ooze Clean Tip: ${c.anti_ooze_tip ? "ON (-4.8mm safe retract + M104 S0 + 6s fan freeze)" : "OFF"}`,
       `; AMS Unload: ${c.ams_unload_end !== false ? "ON" : "OFF"} | End Bed: ${anyCool ? "off (overridden by cooling)" : (c.end_bed_mode || "off")}`,
-      `; Active Cooling: ${c.cool_park_center ? `LIVE LAN MQTT (target <=${coolTargetC}C @ +10mm)` : (c.wait_bed_cool ? `${coolMode} (${coolSec}s @ +10mm, guard <=${safeCeil}mm)` : "OFF")} | Anti-Warp 55C: ${c.slow_anneal_cooldown ? "ON (2 min)" : "OFF"}`,
-      `; Auto-Eject: ${c.auto_eject ? "ON (height/by-object guarded)" : "OFF"}`,
+      `; Active Cooling: ${isHybrid ? `HYBRID DUAL-MODE (${coolSec}s timed + LAN MQTT <=${coolTargetC}C)` : (c.cool_park_center ? `LIVE LAN MQTT (target <=${coolTargetC}C @ +10mm)` : (c.wait_bed_cool ? `${coolMode} (${coolSec}s @ +10mm, guard <=${safeCeil}mm)` : "OFF"))} | Anti-Warp 55C: ${c.slow_anneal_cooldown ? "ON (2 min)" : "OFF"}`,
+      `; Auto-Eject: ${c.auto_eject ? (env.isCorexy ? "BLOCKED (CoreXY)" : "ON (height/by-object/all-PLA guarded)") : "OFF"}`,
       "",
     ];
-    if (c.anti_ooze_tip) endLines.push("G92 E0\nG1 E-1.8 F3600 ; Snap retract before lift\nM83\nG1 E-3.0 F600 ; Safe pressure-relief retract (-4.8mm total, stays in meltzone)");
+    if (c.ams_unload_end === false) endLines.push("; AMS unload end disabled");
+    if (c.anti_ooze_tip) endLines.push("; (Preset) Anti-Ooze Clean Tip\nG92 E0\nG1 E-1.8 F3600 ; Snap retract before lift\nM83\nG1 E-3.0 F600 ; Safe pressure-relief retract (-4.8mm total, NO M109 S140)\nM104 S0\nM106 P1 S255\nM400 P6000\nM106 P1 S0");
     if (!anyCool && c.end_bed_mode === "warm_55") endLines.push("M140 S55 ; Keep bed warm 55C");
     else if (!anyCool && c.end_bed_mode === "warm_70") endLines.push("M140 S70 ; Keep bed warm 70C");
     else endLines.push("M140 S0 ; Bed heater off");
@@ -1436,43 +1563,64 @@
     if (c.slow_anneal_cooldown) {
       endLines.push("M106 P1 S0 ; Fan off during 55C anti-warp hold\nM140 S55\nG4 S120 ; 2 min stress relief\nM140 S0");
     }
-    if (c.cool_park_center) {
+    if (c.cool_park_center && !isHybrid) {
       endLines.push(
         `; SPOOLPILOT_COOL_TARGET=${coolTargetC}`,
         `{if max_layer_z <= ${safeCeil}.0 && print_sequence != "by object"}`,
         `G90\nG1 Z{min(max_layer_z + 15.0, ${maxZ}.0)} F1200 ; Lift Z FIRST (+15mm)`,
-        `G1 X{first_layer_center_no_wipe_tower[0]} Y{first_layer_center_no_wipe_tower[1]} F6000 ; Center over model`,
+        `G1 X{max(${env.bedMin}.0, min(${env.bedMaxX}.0, first_layer_center_no_wipe_tower[0]))} Y{max(${env.bedMin}.0, min(${env.bedMaxY}.0, first_layer_center_no_wipe_tower[1]))} F6000 ; Center over model`,
         `G1 Z{min(max_layer_z + 10.0, ${maxZ}.0)} F1200 ; Hover +10mm — SpoolPilot LAN MQTT sweeps fan 100% until <=${coolTargetC}C`,
-        `M106 P1 S255`,
+        `M106 P1 S255\n${auxOn}${chmOn}`.trimEnd(),
         `{else}`,
-        `G90\nG1 Z${maxZ} F1200 ; Tall/by-object: park at full ceiling\nG1 X${parkX} F6000\nM106 P1 S255`,
+        `G90\n${env.unknown ? "G91\nG1 Z15 F1200\nG90" : `G1 Z${maxZ} F1200 ; Tall/by-object: lift Z FIRST`}\nG1 X${parkX} F6000\nG1 X${parkX} Y${parkY} F6000\n${(env.isCorexy && (env.hasAux || env.hasChamber)) ? `M106 P1 S0\n${auxOn}${chmOn}`.trimEnd() : "M106 P1 S0"}`,
         `{endif}`
       );
     } else if (coolSec > 0) {
       endLines.push(
+        `; (Preset) Unified Post-Print Cooling`,
         `{if max_layer_z <= ${safeCeil}.0 && print_sequence != "by object"}`,
         `G90\nG1 Z{min(max_layer_z + 15.0, ${maxZ}.0)} F1200 ; Lift Z FIRST (+15mm)`,
+        `G1 X{max(${env.bedMin}.0, min(${env.bedMaxX}.0, first_layer_center_no_wipe_tower[0]))} Y{max(${env.bedMin}.0, min(${env.bedMaxY}.0, first_layer_center_no_wipe_tower[1]))} F6000`,
         `G1 Z{min(max_layer_z + 10.0, ${maxZ}.0)} F1200 ; Hover +10mm (1cm) strong airflow`,
-        `M106 P1 S255 ; 5-point sweep fan 100% (${coolSec}s, zero M190 R)\nG4 S${coolSec}\nM106 P1 S0`,
-        `G1 Z{min(max_layer_z + 80.0, ${maxZ}.0)} F1200 ; Lift Z FIRST before parking\nG1 X${parkX} Y180 F6000`,
+        `M106 P1 S255\n${auxOn}${chmOn}G4 S${coolSec}\nM106 P1 S0\n${auxOff}${chmOff}`.trimEnd(),
+        `G1 Z{min(max_layer_z + 80.0, ${maxZ}.0)} F1200 ; Lift Z FIRST before parking\nG1 X${parkX} Y${parkY} F6000`,
         `{else}`,
-        `G90\nG1 Z${maxZ} F1200 ; Tall/by-object: lift Z FIRST to full ceiling!\nG1 X${parkX} F6000\nM106 P1 S255\nG4 S${coolSec}\nM106 P1 S0\nG1 X${parkX} Y180 F6000`,
+        `G90\n${env.unknown ? "G91\nG1 Z15 F1200\nG90" : `G1 Z${maxZ} F1200 ; Tall/by-object: lift Z FIRST to full ceiling!`}\nG1 X${parkX} F6000\nG1 X${parkX} Y${parkY} F6000\n${tallCorexyFans.trimEnd()}`,
         `{endif}`
       );
+      if (isHybrid) {
+        endLines.push(
+          `; (Preset) Hybrid Dual-Mode Bed Cooling (G-code Cloud-Safe + Live LAN MQTT) TARGET=${coolTargetC}`,
+          `{if max_layer_z <= ${safeCeil}.0 && print_sequence != "by object"}`,
+          `; (Preset) MQTT_COOL_SWEEP_SAFE XMID={max(${env.bedMin}.0, min(${env.bedMaxX}.0, first_layer_center_no_wipe_tower[0]))} YMID={max(${env.bedMin}.0, min(${env.bedMaxY}.0, first_layer_center_no_wipe_tower[1]))} PARKX=${parkX} PARKY=${parkY} TARGET=${coolTargetC}`,
+          `{else}`,
+          `${(env.isCorexy && (env.hasAux || env.hasChamber)) ? "; (Preset) MQTT_COOL_COREXY_AUX_ONLY" : "; (Preset) MQTT_COOL_PASSIVE_TALL"} TARGET=${coolTargetC}`,
+          `{endif}`
+        );
+      }
     }
-    if (c.present_print) endLines.push(`G1 X${parkX} F6000 ; Safe off-bed clearance\nG1 X${parkX} Y180 F6000 ; Present print`);
-    if (c.auto_eject) {
-      const bedMax = isA1Full ? 241 : 165;
-      const backSafe = bedMax - 30;
+    if (c.present_print && !c.cool_park_center && !c.end_showcase_pose) {
+      endLines.push(`G1 X${parkX} F6000 ; Safe off-bed clearance\nG1 X${parkX} Y${parkY} F6000 ; Present print`);
+    }
+    if (c.end_showcase_pose && !c.cool_park_center) {
+      endLines.push(`; (Preset) Photo / Camera Showcase Pose\nG90\nG1 X${parkX} F6000\nG1 X${parkX} Y${parkY} F6000\nM960 S5 P1`);
+    }
+    if (c.end_lamp_blink) {
+      endLines.push("; (Preset) Visual LED blink completion alert\nM400\nM960 S5 P0\nM400 P450\nM960 S5 P1");
+    }
+    if (c.auto_eject && !env.isCorexy) {
+      const bedMaxX = env.bedMaxX;
+      const bedMaxY = env.bedMaxY;
+      const backSafe = bedMaxY - 30;
       endLines.push(
-        `{if max_layer_z < 120.0 && print_sequence != "by object" && (first_layer_print_min[1] + first_layer_print_size[1]) <= ${backSafe}.0}`,
-        `G90\nG1 Z{min(max_layer_z + 15.0, ${maxZ}.0)} F1200\nG1 X{max(15.0, min(${bedMax}.0, first_layer_center_no_wipe_tower[0]))} Y${bedMax} F6000`,
+        `{if max_layer_z < 120.0 && print_sequence != "by object" && curr_bed_type == "Textured PEI Plate" && filament_type[initial_no_support_extruder] == "PLA" && filament_type[initial_extruder] == "PLA" && (first_layer_print_min[1] + first_layer_print_size[1]) <= ${backSafe}.0}`,
+        `G90\nG1 Z{min(max_layer_z + 15.0, ${maxZ}.0)} F1200\nG1 X{max(15.0, min(${bedMaxX}.0, first_layer_center_no_wipe_tower[0]))} Y${bedMaxY} F6000`,
         `M17 S\nM17 Y0.3 ; Soft-torque 30% Y fuse (stalls gently if stuck!)\nG1 Z4 F600\nG1 Y5 F1200\nM400`,
-        `G1 Z{min(max_layer_z + 20.0, ${maxZ}.0)} F1200 ; Lift Z FIRST\nM17 R\nG28 Y ; Re-home Y safely\nG1 X${parkX} Y180 F6000`,
+        `G1 Z{min(max_layer_z + 20.0, ${maxZ}.0)} F1200 ; Lift Z FIRST\nM17 R\nG28 Y ; Re-home Y safely\nG1 X${parkX} Y${parkY} F6000`,
         `{endif}`
       );
     }
-    if (c.end_melody === "Cisza (Mute)") {
+    if (c.end_sound === false || c.end_melody === "Cisza (Mute)") {
       endLines.push("; End melody muted");
     } else if (endMel) {
       endLines.push(`; End melody: ${endMel.label} (${c.end_melody_volume || 100}%)`);
@@ -1695,11 +1843,17 @@
         <div class="mob-gs-field-lbl" style="font-weight:700;color:#eef4fb;margin-bottom:6px">🚀 ${esc(tr("Start, czujniki i zakończenie druku", "Start, Sensors & End Behavior"))}</div>
         <div class="mob-gs-chk-list">
           ${mobChk("ams_load", tr("Ładowanie filamentu z AMS", "AMS Filament Loading"), tr("Zachowuje automatyczne pobranie szpuli z AMS na starcie (wyłącz tylko bez AMS).", "Keeps automatic AMS spool loading at start (disable only without AMS)."))}
+          ${mobChk("ams_unload_end", tr("Rozładowanie AMS na końcu", "AMS Unload at End"), tr("Odblokowuje/cofa filament z powrotem do AMS po zakończeniu wydruku (M621).", "Unloads filament back to AMS after print completes (M621)."))}
           ${mobChk("parallel_preheat", tr("Równoległe grzanie stołu i dyszy", "Parallel Bed & Nozzle Preheat"), tr("Grzeje stół i dyszę jednocześnie zamiast po kolei (~45 s krótszy start).", "Heats bed & nozzle together instead of sequentially (~45s faster start)."))}
           ${mobChk("vibration_sweep", tr("Test rezonansu silników (Input Shaper)", "Vibration Resonance Sweep"), tr("Krótki test wibracji przed drukiem — można wyłączyć, gdy drukarka stoi stabilnie.", "Pre-print vibration sweep — safe to skip if printer hasn't been moved."))}
-          ${mobChk("nozzle_wipe", tr("Długie szorowanie dyszy", "Long Nozzle Wipe Scrub"), tr("Pełna fabryczna procedura czyszczenia dyszy na wycieraczce (~70 s wolniej).", "Full factory wiper scrub before printing (~70s slower start)."))}
-          ${mobChk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm — bez ryzyka zatkania hotendu), schładza dyszę do 140°C (M109 S140) i 3× strzepuje na wycieraczce.", "Safe -3 mm retract over chute (-4.8 mm total — zero clog risk), cools nozzle to 140°C (M109 S140) & snaps clean 3× on wiper."))}
+          ${mobChk("nozzle_wipe", tr("Długie szorowanie dyszy", "Long Nozzle Wipe Scrub"), tr("Pełna fabryczna procedura czyszczenia dyszy na wycieraczce (~70 s wolniej).", "Full factory wiper scrub before printing (~70s slower slower start)."))}
+          ${mobChk("clump_detect", tr("Wykrywanie brył (Nozzle Clump)", "Nozzle Clump Detection"), tr("Sprawdza czy na dyszy nie skleiła się bryła filamentu przed startem.", "Detects filament blobs on nozzle prior to printing."))}
+          ${mobChk("start_sound", tr("Dźwięk startowy drukarki", "Printer Start Sound"), tr("Włącza lub całkowicie wycisza melodię startową (M1006).", "Enables or mutes startup chime (M1006)."))}
+          ${mobChk("end_sound", tr("Dźwięk zakończenia druku", "Print Finish Sound"), tr("Włącza lub całkowicie wycisza melodię końcową (M1006).", "Enables or mutes completion chime (M1006)."))}
+          ${mobChk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm — bez ryzyka zatkania hotendu), natychmiastowe M104 S0 + 6 s podmuchu chłodzącego końcówkę i strzepnięcie.", "Safe -3 mm retract over chute (-4.8 mm total — zero clog risk), instant M104 S0 + 6s tip-freeze blast & wiper snap."))}
           ${mobChk("present_print", tr("Wysuń stół po zakończeniu", "Present Print Forward"), tr("Odjeżdża bezpiecznie głowicą poza stół i wysuwa płytę do przodu do łatwego odbioru.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
+          ${mobChk("end_lamp_blink", tr("3× Mruganie LED po wydruku", "3× Finish LED Blink Alert"), tr("Mruga lampką komory/głowicy 3 razy po zakończeniu druku (M960 + MQTT).", "Blinks printer lamp 3 times on completion (M960 + MQTT)."))}
+          ${mobChk("end_showcase_pose", tr("Poza Foto / Podgląd (Lampka ON)", "Photo Showcase Pose (Lamp ON)"), tr("Wysuwa stół z lampką włączoną i parkuje głowicę z dala od kadru kamery.", "Presents print with lamp ON and parks toolhead out of camera view."))}
           ${mobChk("cool_park_center", tr("❄️💨 Chłodzenie LIVE do dokładnej °C (SpoolPilot LAN MQTT — zalecane)", "❄️💨 Live Cooling to Exact °C (SpoolPilot LAN MQTT — Recommended)"), tr("Omiata +10 mm nad modelem do dokładnej temp. stołu poniżej (np. 35°C), po czym sam odjeżdża, wysuwa stół i wyłącza silniki.", "Sweeps +10 mm over the model until the live bed sensor hits the exact °C below (e.g. 35°C), then auto-parks & disables steppers."))}
           ${mobChk("wait_bed_cool", tr("❄️ Chłodzenie CZASOWE w G-code (offline, bez SpoolPilot)", "❄️ Timed Cooling in G-code (Offline, no SpoolPilot needed)"), tr("Stały czas nadmuchu +10 mm nad modelem (90 s – 7 min wg trybu poniżej). Działa bez SpoolPilot; wyklucza tryb LAN MQTT.", "Fixed-duration +10 mm fan sweep (90s – 7 min via mode below). Works standalone; mutually exclusive with Live LAN MQTT."))}
           ${mobChk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
@@ -2433,12 +2587,17 @@
   ms.v84CalStart = "0.010";
   ms.v84CalEnd = "0.060";
   ms.v84CalStep = "0.005";
+  ms.v84CalStepHeight = "5.0";
+  ms.v84CalBaseHeight = "1.0";
   ms.v84CalRes = null;
   ms.v84XrayPrinter = "a1";
   ms.v84XrayRes = null;
   ms.v84Events = [{ trigger: "layer", value: 15, action: "pause", param: "", label: "Insert Magnet" }];
   ms.v84EventsRes = null;
   ms.v84Rtttl = "WorkshopChime:d=8,o=5,b=160:c,e,g,4c6";
+  ms.v84RtttlVol = 100;
+  ms.v84RtttlTempoPct = 100;
+  ms.v84RtttlTranspose = 0;
   ms.v84RtttlGcode = "";
   ms.v84RefQ = "";
   ms.v84MacroKind = "cold_pull";
@@ -2555,7 +2714,11 @@
     ].join("\n");
   }
 
-  function mobParseRtttlOffline(rawStr) {
+  function mobParseRtttlOffline(rawStr, opts) {
+    const o = opts || {};
+    const vol = Math.max(10, Math.min(100, Number(o.vol != null ? o.vol : (ms.v84RtttlVol || 100))));
+    const tempoPct = Math.max(40, Math.min(250, Number(o.tempoPct != null ? o.tempoPct : (ms.v84RtttlTempoPct || 100))));
+    const transpose = Math.max(-24, Math.min(24, Math.round(Number(o.transpose != null ? o.transpose : (ms.v84RtttlTranspose || 0)))));
     const parts = String(rawStr || "").trim().split(":");
     if (parts.length < 3) throw new Error(tr("Nieprawidłowy format RTTTL (Nazwa:d=4,o=5,b=120:nuty)", "Invalid RTTTL format (Name:d=4,o=5,b=120:notes)"));
     const name = parts[0].replace(/[\r\n;]+/g, " ").trim().slice(0, 64) || "Custom";
@@ -2567,8 +2730,9 @@
       if (k === "o" && iv >= 3 && iv <= 7) oDef = iv;
       if (k === "b" && iv >= 30 && iv <= 400) bpm = iv;
     });
+    const effBpm = Math.max(20, Math.min(500, (bpm * tempoPct) / 100));
     const semi = { c: 0, "c#": 1, d: 2, "d#": 3, e: 4, f: 5, "f#": 6, g: 7, "g#": 8, a: 9, "a#": 10, b: 11, h: 11 };
-    const wholeMs = (60000 / bpm) * 4;
+    const wholeMs = (60000 / effBpm) * 4;
     const notes = [];
     const tuples = [];
     parts.slice(2).join(":").split(",").slice(0, 100).forEach((tok) => {
@@ -2586,13 +2750,13 @@
       const sVal = semi[m[2]];
       if (sVal === undefined) return;
       const oct = parseInt(m[4] || String(oDef), 10) || oDef;
-      const midi = Math.max(48, Math.min(96, (oct + 1) * 12 + sVal));
+      const midi = Math.max(48, Math.min(96, (oct + 1) * 12 + sVal + transpose));
       const bNote = Math.max(24, Math.min(72, midi - 24));
       const freq = 440 * Math.pow(2, (midi - 69) / 12);
       notes.push({ freq, durMs: dur10 * 10 });
       tuples.push([bNote, dur10, 80]);
     });
-    const gcode = `; SpoolPilot Custom Melody: ${name}\n` + buildM1006Offline(tuples, 100).trim();
+    const gcode = `; SpoolPilot Custom Melody: ${name}\n` + buildM1006Offline(tuples, vol).trim();
     return { name, gcode, notes };
   }
 
@@ -2632,6 +2796,16 @@
           <input type="number" step="any" class="inp" value="${esc(ms.v84CalEnd)}" oninput="mobGsV84SetField('v84CalEnd',this.value)" placeholder="End" />
           <input type="number" step="any" class="inp" value="${esc(ms.v84CalStep)}" oninput="mobGsV84SetField('v84CalStep',this.value)" placeholder="Step" />
         </div>
+        <div class="grid2" style="gap:6px;margin-bottom:6px">
+          <div>
+            <label class="mob-gs-field-lbl">${esc(tr("Wysokość segmentu (mm)", "Segment Height (mm)"))}</label>
+            <input type="number" step="0.5" min="1" max="50" class="inp" style="margin:0" value="${esc(ms.v84CalStepHeight)}" oninput="mobGsV84SetField('v84CalStepHeight',this.value)" />
+          </div>
+          <div>
+            <label class="mob-gs-field-lbl">${esc(tr("Wysokość podstawy (mm)", "Base Height (mm)"))}</label>
+            <input type="number" step="0.2" min="0" max="30" class="inp" style="margin:0" value="${esc(ms.v84CalBaseHeight)}" oninput="mobGsV84SetField('v84CalBaseHeight',this.value)" />
+          </div>
+        </div>
         <select id="mob-cal-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz .3mf / .gcode z biblioteki PC", "Pick .3mf / .gcode from PC Library"))} —</option>${lib3mf}</select>
         <input type="file" id="mob-cal-file" accept=".3mf,.gcode" class="inp" style="margin-bottom:6px" />
         <button type="button" class="btn ${ms.online ? "btn-p" : ""} btn-sm" style="width:100%" onclick="mobGsV84RunCalTower()">🧪 ${esc(ms.online ? tr("Generuj wieżę + linijkę Z", "Generate Tower + Z-Ruler") : tr("Wymaga PC Online", "Requires PC Online"))}</button>
@@ -2641,9 +2815,13 @@
       <div class="card">
         <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🔬 ${esc(tr("Inspektor Warstw X-Ray & 10 Reguł Bezpieczeństwa", "Deep Layer X-Ray & 10-Rule Safety Audit"))}</strong>
         <select id="mob-xray-printer" class="inp" style="margin-bottom:6px" onchange="mobGsV84SetField('v84XrayPrinter',this.value)">
-          <option value="a1_mini" ${ms.v84XrayPrinter === "a1_mini" ? "selected" : ""}>A1 mini (180³ mm)</option>
-          <option value="a1" ${ms.v84XrayPrinter === "a1" ? "selected" : ""}>A1 / P1 / X1 (256³ mm)</option>
-          <option value="h2d" ${ms.v84XrayPrinter === "h2d" ? "selected" : ""}>H2D (350×320×325 mm)</option>
+          <option value="a1_mini" ${ms.v84XrayPrinter === "a1_mini" ? "selected" : ""}>A1 mini (180³ mm / 80°C bed)</option>
+          <option value="a1" ${ms.v84XrayPrinter === "a1" ? "selected" : ""}>A1 (256³ mm / 100°C bed)</option>
+          <option value="p1p" ${ms.v84XrayPrinter === "p1p" ? "selected" : ""}>P1P (256×256×250 mm / 100°C)</option>
+          <option value="p1s" ${ms.v84XrayPrinter === "p1s" ? "selected" : ""}>P1S (256×256×250 mm / 100°C)</option>
+          <option value="x1c" ${ms.v84XrayPrinter === "x1c" ? "selected" : ""}>X1 / X1C (256×256×250 mm / 110°C)</option>
+          <option value="x1e" ${ms.v84XrayPrinter === "x1e" ? "selected" : ""}>X1E (256×256×250 mm / 320°C / 120°C)</option>
+          <option value="h2d" ${ms.v84XrayPrinter === "h2d" ? "selected" : ""}>H2D (350×320×325 mm / 350°C / 120°C)</option>
           <option value="large_350" ${ms.v84XrayPrinter === "large_350" ? "selected" : ""}>Large 350³ mm</option>
         </select>
         <select id="mob-xray-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz pocięty plik z biblioteki PC", "Pick sliced file from PC Library"))} —</option>${lib3mf}</select>
@@ -2674,6 +2852,7 @@
                   <option value="bed_temp" ${ev.action === "bed_temp" ? "selected" : ""}>🛏️ Bed</option>
                   <option value="speed_pct" ${ev.action === "speed_pct" ? "selected" : ""}>⚡ Speed</option>
                   <option value="fan_pct" ${ev.action === "fan_pct" ? "selected" : ""}>❄️ Fan</option>
+                  <option value="custom" ${ev.action === "custom" ? "selected" : ""}>⌨️ Custom G-code</option>
                 </select>
                 <button type="button" class="btn btn-sm" onclick="mobGsV84DelEvent(${idx})">✕</button>
               </div>
@@ -2694,6 +2873,20 @@
         <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🎹 ${esc(tr("Kompozytor M1006 / RTTTL (100% Offline)", "M1006 / RTTTL Composer (100% Offline)"))}</strong>
         ${rtttlPresets.length ? `<div class="mob-gs-chips" style="margin-bottom:6px">${rtttlPresets.map((p) => `<button type="button" class="mob-gs-chip" onclick="mobGsV84LoadRtttl(${esc(JSON.stringify(p.rtttl))})">${esc(pl ? p.name_pl : p.name_en)}</button>`).join("")}</div>` : ""}
         <input type="text" class="inp" value="${esc(ms.v84Rtttl)}" oninput="mobGsV84SetField('v84Rtttl',this.value)" style="margin-bottom:6px" />
+        <div class="grid3" style="gap:6px;margin-bottom:6px">
+          <div>
+            <label class="mob-gs-field-lbl">${esc(tr("Głośność %", "Vol %"))}</label>
+            <input type="number" min="10" max="100" step="5" class="inp" style="margin:0" value="${Number(ms.v84RtttlVol || 100)}" oninput="mobGsV84SetField('v84RtttlVol',Number(this.value||100))" />
+          </div>
+          <div>
+            <label class="mob-gs-field-lbl">${esc(tr("Tempo %", "Tempo %"))}</label>
+            <input type="number" min="40" max="250" step="5" class="inp" style="margin:0" value="${Number(ms.v84RtttlTempoPct || 100)}" oninput="mobGsV84SetField('v84RtttlTempoPct',Number(this.value||100))" />
+          </div>
+          <div>
+            <label class="mob-gs-field-lbl">${esc(tr("Transpozycja", "Transpose"))}</label>
+            <input type="number" min="-24" max="24" step="1" class="inp" style="margin:0" value="${Number(ms.v84RtttlTranspose || 0)}" oninput="mobGsV84SetField('v84RtttlTranspose',Number(this.value||0))" />
+          </div>
+        </div>
         <div class="grid2" style="gap:6px;margin-bottom:6px">
           <button type="button" class="btn btn-p btn-sm" onclick="mobGsV84PlayRtttl()">▶ ${esc(tr("Kompiluj i graj", "Compile & Play"))}</button>
           <button type="button" class="btn btn-sm" onclick="mobGsV84CopyRtttl()">📋 ${esc(tr("Kopiuj M1006", "Copy M1006"))}</button>
@@ -2710,6 +2903,7 @@
           <button type="button" class="mob-gs-chip ${ms.v84MacroKind === "nozzle_swap" ? "act" : ""}" onclick="mobGsV84MacroKind('nozzle_swap')">🔧 ${esc(tr("Dysza", "Nozzle"))}</button>
           <button type="button" class="mob-gs-chip ${ms.v84MacroKind === "color_flush" ? "act" : ""}" onclick="mobGsV84MacroKind('color_flush')">🎨 ${esc(tr("Płukanie", "Purge"))}</button>
         </div>
+        ${mobBuildMacroInputsHtml()}
         <textarea id="mob-gs-v84-macro-ta" class="inp" readonly style="min-height:110px;font-family:monospace;font-size:0.68rem;margin-bottom:6px">${esc(mobBuildUtilityMacroGcode(ms.v84MacroKind, ms.v84MacroParams))}</textarea>
         <div class="grid2" style="gap:6px">
           <button type="button" class="btn btn-sm" onclick="mobGsV84CopyMacro()">📋 ${esc(tr("Kopiuj", "Copy"))}</button>
@@ -2726,6 +2920,31 @@
       </div>
     `;
   }
+
+  function mobBuildMacroInputsHtml() {
+    const p = ms.v84MacroParams || {};
+    const fld = (key, label, min, max) => `<div>
+      <label class="mob-gs-field-lbl">${esc(label)}</label>
+      <input type="number" class="inp" style="margin:0" min="${min}" max="${max}" value="${Number(p[key] ?? 0)}" oninput="mobGsV84SetMacroParam('${key}', Number(this.value || 0))" />
+    </div>`;
+    if (ms.v84MacroKind === "cold_pull") {
+      return `<div class="grid3" style="gap:6px;margin-bottom:6px">${fld("meltC", tr("Topnienie °C", "Melt °C"), 180, 300)}${fld("pullC", tr("Wyciąg °C", "Pull °C"), 70, 160)}${fld("coolSec", tr("Chłodz. s", "Cool s"), 10, 180)}</div>`;
+    }
+    if (ms.v84MacroKind === "heat_soak") {
+      return `<div class="grid3" style="gap:6px;margin-bottom:6px">${fld("bedC", tr("Stół °C", "Bed °C"), 40, 120)}${fld("soakMin", tr("Czas min", "Minutes"), 1, 60)}${fld("auxFanPct", tr("Aux Fan %", "Aux %"), 0, 100)}</div>`;
+    }
+    if (ms.v84MacroKind === "nozzle_swap") {
+      return `<div class="grid2" style="gap:6px;margin-bottom:6px">${fld("swapC", tr("Dysza °C", "Swap °C"), 170, 290)}${fld("liftZ", tr("Wys. Z mm", "Lift Z mm"), 60, 220)}</div>`;
+    }
+    return `<div class="grid2" style="gap:6px;margin-bottom:6px">${fld("purgeC", tr("Dysza °C", "Purge °C"), 180, 300)}${fld("purgeMm", tr("Długość mm", "Purge mm"), 15, 250)}</div>`;
+  }
+
+  window.mobGsV84SetMacroParam = function (k, v) {
+    if (!ms.v84MacroParams) ms.v84MacroParams = {};
+    ms.v84MacroParams[k] = v;
+    const ta = document.getElementById("mob-gs-v84-macro-ta");
+    if (ta) ta.value = mobBuildUtilityMacroGcode(ms.v84MacroKind, ms.v84MacroParams);
+  };
 
   function buildMobV84RefListHtml(list) {
     const pl = isPl();
@@ -2764,6 +2983,8 @@
     fd.append("start_val", ms.v84CalStart);
     fd.append("end_val", ms.v84CalEnd);
     fd.append("step_val", ms.v84CalStep);
+    fd.append("step_height_mm", ms.v84CalStepHeight || "5.0");
+    fd.append("base_height_mm", ms.v84CalBaseHeight || "1.0");
     if (file) fd.append("file", file); else fd.append("library_model_id", libId);
     try {
       ms.v84CalRes = await apiPc("/api/gcode-studio/tools/calibration-tower", { method: "POST", body: fd });
@@ -2838,6 +3059,7 @@
     if (!file && !libId) return mobToast(tr("Wybierz .3mf lub .gcode.", "Choose a .3mf or .gcode."), true);
     const fd = new FormData();
     fd.append("events_json", JSON.stringify(ms.v84Events));
+    if (ms.v84XrayPrinter) fd.append("printer_profile", ms.v84XrayPrinter);
     if (file) fd.append("file", file); else fd.append("library_model_id", libId);
     try {
       ms.v84EventsRes = await apiPc("/api/gcode-studio/tools/inject-layer-events", { method: "POST", body: fd });
@@ -2860,7 +3082,12 @@
     if (!ms.wizPreview) {
       try { await mobGsRefreshWizard(); } catch (_) {}
     }
-    const baseEnd = String(ms.wizOverrides.machine_end_gcode || ms.wizPreview?.generated?.machine_end_gcode || "");
+    const baseEnd = String(
+      ms.wizOverrides.machine_end_gcode ||
+      ms.wizPreview?.gcodes?.machine_end_gcode ||
+      ms.wizPreview?.machine_end_gcode ||
+      ""
+    );
     const m1006Re = /(?:^|\n)(?:;\s*SpoolPilot Custom Melody[^\n]*\n)?(?:M17\s*\n)?(?:M400 S1\s*\n)?M1006 S1[\s\S]*?M1006 W[^\n]*/m;
     const block = ms.v84RtttlGcode.trim();
     const nextEnd = m1006Re.test(baseEnd)

@@ -1352,15 +1352,20 @@
         <summary data-i18n="q_adv_sum">Pricing, Waste, Margin &amp; Night Tariff</summary>
         <div class="adv-details-body">
           <div class="grid2">
-            <label class="muted"><span data-i18n="lbl_q_kg">Spool (/kg)</span><input id="q-kg" type="number" class="inp" value="65" oninput="calcQuoteMobile()" /></label>
+            <label class="muted"><span data-i18n="lbl_q_kg">Spool (/kg)</span><input id="q-kg" type="number" class="inp" value="60" oninput="calcQuoteMobile()" /></label>
             <label class="muted"><span data-i18n="lbl_q_waste">AMS Waste (%)</span><input id="q-waste" type="number" class="inp" value="8" oninput="calcQuoteMobile()" /></label>
           </div>
           <div class="grid2">
             <label class="muted"><span data-i18n="lbl_q_prep">Post-processing (min)</span><input id="q-prep" type="number" class="inp" value="10" oninput="calcQuoteMobile()" /></label>
             <label class="muted"><span data-i18n="lbl_q_margin">Client Margin (%)</span><input id="q-client-m" type="number" class="inp" value="120" oninput="calcQuoteMobile()" /></label>
           </div>
+          <div class="grid3">
+            <label class="muted"><span>Qty</span><input id="q-qty" type="number" min="1" step="1" class="inp" value="1" oninput="calcQuoteMobile()" /></label>
+            <label class="muted"><span>Risk (%)</span><input id="q-risk" type="number" min="0" step="1" class="inp" value="10" oninput="calcQuoteMobile()" /></label>
+            <label class="muted"><span>VAT (%)</span><input id="q-vat" type="number" min="0" step="1" class="inp" value="0" oninput="calcQuoteMobile()" /></label>
+          </div>
           <label class="chk-row" style="margin-bottom:0">
-            <span><span data-i18n="lbl_night_tariff">Use night electricity tariff</span> (<span id="q-night-rate-lbl">0.72</span>/kWh)</span>
+            <span><span data-i18n="lbl_night_tariff">Use night electricity tariff</span> (<span id="q-night-rate-lbl">0.75</span>/kWh)</span>
             <input type="checkbox" id="q-use-night" onchange="calcQuoteMobile()" />
           </label>
         </div>
@@ -2029,6 +2034,7 @@
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-auto-clear-plate">🧹 Auto-clear finished banner after bed cools</span><input type="checkbox" id="st-auto-clear-plate" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-blink-led">💡 Flash printer LED 3× on print finish</span><input type="checkbox" id="st-blink-led" /></label>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-active-fan-cool">❄️ Keep cooling fan ON via LAN MQTT until bed cools (PC LAN Developer Mode; smartly yields if G-code Studio already ran timed cooling)</span><input type="checkbox" id="st-active-fan-cool" /></label>
+            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-disable-ams-unload">🧵 Disable automatic AMS filament unloading (keep filament loaded in toolhead)</span><input type="checkbox" id="st-disable-ams-unload" /></label>
             <label class="chk-row" style="background:var(--card)"><span>📸 Capture finish snapshot photo on PC</span><input type="checkbox" id="st-finish-photo" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span>🎨 Inject AMS spools when opening STL on PC</span><input type="checkbox" id="st-studio-inject" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-export-all-slicers">🔁 Sync spools to ALL slicers (Bambu + Orca + Prusa)</span><input type="checkbox" id="st-export-all-slicers" /></label>
@@ -2545,6 +2551,10 @@
         <select id="mob-lang" class="btn btn-lg" style="width:100%" onchange="setMobLang(this.value)" aria-label="Language">
           <option value="en">🇬🇧 English</option>
           <option value="pl">🇵🇱 Polski</option>
+          <option value="de">🇩🇪 Deutsch</option>
+          <option value="es">🇪🇸 Español</option>
+          <option value="fr">🇫🇷 Français</option>
+          <option value="cs">🇨🇿 Čeština</option>
         </select>
         <button class="btn btn-lg" id="btn-mob-ui-mode-toggle" onclick="toggleMobUiExperienceMode()">✨ Clean Mode</button>
         <button class="btn btn-lg" id="btn-mob-tts" onclick="toggleMobileTts()" title="TTS">🔇 Voice</button>
@@ -2823,7 +2833,15 @@
             headers["Authorization"] = "Bearer " + bearerToken;
           }
         }
-        if (bodyJson) headers["Content-Type"] = "application/json; charset=utf-8";
+        if (bodyJson) {
+          headers["Content-Type"] = "application/json; charset=utf-8";
+          try {
+            const parsedBody = JSON.parse(bodyJson);
+            if (parsedBody && typeof parsedBody === "object" && parsedBody.op_id) {
+              headers["X-Sync-Op-Id"] = String(parsedBody.op_id);
+            }
+          } catch (e) { console.debug("httpRequestAsync op_id parse", e); }
+        }
         const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
         const tmr = ac ? setTimeout(() => { try { ac.abort(); } catch (_) {} }, 8500) : null;
         fetch(urlStr, {
@@ -2851,7 +2869,7 @@
           a.href = URL.createObjectURL(blob);
           a.download = fn;
           a.click();
-        } catch (_) {}
+        } catch (e) { console.warn("saveExportToDownloads", e); }
         return JSON.stringify({ ok: true, path: "/storage/emulated/0/Download/SpoolPilot/" + fn, uri: "file:///" + fn });
       },
       shareExportFile: (fn, mime, content) => {
@@ -3334,12 +3352,14 @@
       const activeSpoolmanIds = new Set(store.spools.map(s => Number(s?.spoolman_id || 0)).filter(Boolean));
       const orphanedTagRx = /\b(?:SpoolPilot|BambuSpool)\s*#(\d+)\b/i;
       const spoolmanTagRx = /\bSpoolman\s*#(\d+)\b/i;
+      const seenImportedRfids = new Set();
       let imported = 0;
       for (const h of hits) {
         const cid = Number(h.id || 0);
         if (!cid || deletedSet.has(cid)) continue;
-        const hRfid = String(h.RFID || "").trim().toUpperCase();
+        const hRfid = String(h.RFID || h.rfid || h.trayUuid || h.tray_uuid || "").replace(/[\s-]+/g, "").trim().toUpperCase();
         const validRfid = hRfid.length >= 8 && !/^0+$/.test(hRfid) ? hRfid : "";
+        if (validRfid && seenImportedRfids.has(validRfid)) continue;
         const hNote = String(h.note || "");
         if (validRfid && archivedRfids.has(validRfid)) {
           if (!Array.isArray(store.deleted_cloud_spool_ids)) store.deleted_cloud_spool_ids = [];
@@ -3424,6 +3444,7 @@
           archived: false
         };
         store.spools.push(newSpoolObj);
+        if (validRfid) seenImportedRfids.add(validRfid);
         if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
         const createPayload = {
           brand: newSpoolObj.brand,
@@ -3471,9 +3492,15 @@
 
         const region = String(store.cloud?.region || "global").trim().toLowerCase();
         const baseHost = (region === "cn" || region === "china") ? "https://api.bambulab.cn" : "https://api.bambulab.com";
-        const hits = (await fetchCloudFilamentInventoryHits(baseHost, token)) || [];
+        let hits = (await fetchCloudFilamentInventoryHits(baseHost, token)) || [];
         const claimedIds = (opts && opts.claimedIds instanceof Set) ? opts.claimedIds : null;
-        const matched = matchSpoolInCloudHits(sp, hits, claimedIds);
+        let matched = matchSpoolInCloudHits(sp, hits, claimedIds);
+        // Before POSTing a brand-new spool to Bambu Cloud, refresh hits live so a spool recently created by PC never duplicates!
+        if (!matched) {
+          const freshHits = (await fetchCloudFilamentInventoryHits(baseHost, token, true)) || hits;
+          hits = freshHits;
+          matched = matchSpoolInCloudHits(sp, hits, claimedIds);
+        }
         if (matched && matched.id && claimedIds) claimedIds.add(Number(matched.id));
 
         const labelW = Math.max(50, Math.round(Number(sp.label_weight || matched?.totalNetWeight || 1000)));
@@ -3960,7 +3987,262 @@
         switched_msg: "🖨️ Aktiver Drucker gewechselt zu: {name}",
         tts_on_voice: "SpoolPilot Sprachassistent aktiviert.",
         tts_print_done: "Der Druck auf {printer} ist abgeschlossen.",
-        tts_bed_cooled: "Das Druckbett ist abgekühlt, du kannst das Modell abnehmen."
+        tts_bed_cooled: "Das Druckbett ist abgekühlt, du kannst das Modell abnehmen.",
+        ready_to_print: "Druckbereit",
+        live_ro_sub: "Live-Statusüberwachung (nur Lesen)",
+        cool_pei_title: "PEI-Druckplatte kühlt ab…",
+        lbl_noz: "Düse",
+        lbl_noz2: "Düse 2",
+        lane_all: "Alle (Mega-Pool)",
+        lane_for_you: "Dein Stil",
+        lane_recent: "Zuletzt gedruckt",
+        lane_xp: "XP-Quests",
+        lane_spools: "Spulen-Match",
+        lane_mech: "Mechanik",
+        lane_explore: "Neu entdecken",
+        btn_load_more_recs: "~120+ weitere Vorschläge laden (Seite 2)",
+        ph_cat_filter: "48 Kategorien filtern (z.B. BMW, Gridfinity, DUMMY 13, Drohnen, Küche)…",
+        rsub_near: "Fast 100%",
+        rsub_trees: "16 Bäume (96)",
+        rsub_ch: "60 Challenges",
+        rsub_ranks: "50 Ränge & 10 Ligen",
+        rsub_badges: "12 Abzeichen",
+        ph_ch_search: "Challenge suchen (z.B. PETG, BMW, Nacht, Mehrfarbig)…",
+        ideas_hdr: "Bewährter Ideenkatalog (260)",
+        ideas_cnt_badge: "260 Projekte",
+        ph_ideas_filter: "260 Ideen filtern (z.B. BMW, Gridfinity, DUMMY 13, Lampe, PETG)…",
+        btn_global_top: "Allzeit-TOP",
+        ttl_global_top: "Globale Allzeit-Rangliste (leere Suche)",
+        eng_all: "Alle 6 Suchmaschinen",
+        eng_bookmarks: "Lesezeichen",
+        og_ai_printer: "KI & Mein Drucker (7)",
+        og_time: "Zeit & Sicherheit (5)",
+        og_cost: "Kosten, Gewicht & ROI (6)",
+        og_community: "Community & Entdecken (10)",
+        sort_smart_match: "Beste KI-Übereinstimmung",
+        sort_taste: "Geschmackstreffer",
+        sort_ams: "AMS-Farbabgleich",
+        sort_remnant: "Ideal für Spulenreste",
+        sort_xp: "Max +XP / Stunde",
+        sort_bed: "Optimal für Druckbett",
+        sort_safe: "Zuverlässigster Druck (ohne Stützen)",
+        sort_fast: "Schnellste Sprints (Min ↑)",
+        sort_long: "Nachtmarathons (Min ↓)",
+        sort_deadline: "Vor Zielzeit fertig",
+        sort_sweet: "Deine optimale Druckzeit",
+        sort_weekend: "Große Wochenendprojekte",
+        sort_light: "Leichtestes Gewicht (g ↑)",
+        sort_heavy: "Schwerste / massiv (g ↓)",
+        sort_cheap: "Geringste Filamentkosten (↑)",
+        sort_roi: "Höchster Gewinn / Stunde",
+        sort_wow: "Bester Effekt pro Gramm",
+        sort_low_purge: "Wenig AMS-Farbwechselabfall",
+        sort_dl: "Meiste Downloads (↓)",
+        sort_likes: "Community-Likes (↓)",
+        sort_trend: "Am schnellsten im Trend",
+        sort_gems: "Geheimtipps (hohe Like/DL-Quote)",
+        sort_rated: "Beste Bewertung",
+        sort_makes: "Meiste Community-Makes",
+        sort_new: "Neueste Veröffentlichungen",
+        sort_3mf: "Fertige Bambu-.3mf-Profile",
+        sort_cc: "Offene CC- / Remix-Lizenz",
+        sort_rand: "Zufällig entdecken",
+        flt_have_spool: "Spule vorhanden",
+        flt_remnant: "Restspule",
+        pro_filters_hdr: "PRO-Filter (24 Kriterien: Uhr, AMS, Gewicht, Kosten)",
+        lbl_finish_by: "Fertig vor (-12m Aufheizen)",
+        lbl_target_mat: "Zielmaterial",
+        opt_any_mat: "Beliebiges Material",
+        lbl_specific_spool: "Bestimmte Spule aus Lager",
+        opt_any_spool: "Beliebige Spule",
+        mpf_ams: "AMS-Palette",
+        mpf_nosup: "Ohne Stützen",
+        mpf_nohw: "Ohne Schrauben",
+        mpf_multi: "Mehrfarbig",
+        mpf_single: "1-Farbig",
+        mpf_vase: "Vasenmodus",
+        mpf_bed: "Passt aufs Druckbett",
+        mpf_hide: "Gedruckte ausblenden",
+        mpf_inspect: "Dateivorschau",
+        mpf_open: "Offene Lizenz",
+        btn_clear_pro: "PRO-Filter löschen",
+        btn_apply_search: "Anwenden & Suchen",
+        btn_load_more_models: "Weitere Modelle laden (Seite 2)",
+        sub_lib_3d: "3D-Bibliothek",
+        sub_lib_queue: "Druckwarteschlange",
+        sub_lib_sd: "SD-Karte",
+        lib_3d_hint: "Tippe auf 3D, um das Modell-Mesh um 360° auf dem Druckbett des aktiven Druckers zu drehen.",
+        q_add_hdr: "Auftrag zur Warteschlange hinzufügen",
+        q_lbl_title: "Modell- / Projektname",
+        q_ph_title: "z.B. Sensorgehäuse",
+        lbl_material: "Material",
+        q_lbl_grams: "Gesch. Gewicht (g)",
+        q_lbl_hours: "Gesch. Zeit (Std.)",
+        q_lbl_autooff: "Smart-Steckdose Auto-Off nach Druck aktivieren",
+        q_btn_add: "Zur Warteschlange",
+        q_list_hdr: "Auftragswarteschlange",
+        btn_refresh: "Aktualisieren",
+        sd_hdr: "Drucker-microSD-Karte (FTPS)",
+        sd_btn_cache: "3MF/Cache-Dateien",
+        sd_desc: "Lade Zeitraffer und Dateien von der SD-Karte direkt in Downloads/SpoolPilot oder Google Drive.",
+        sd_empty_hint: "Tippe auf „Zeitraffer“ oder „3MF/Cache-Dateien“, um Dateien vom Drucker zu laden.",
+        ph_spool_search: "Marke, Material, Farbe, #ID suchen…",
+        flt_all: "Alle",
+        roi_hdr: "Drucker-Amortisation (ROI)",
+        btn_rates: "Tarife",
+        lbl_night_tariff: "Nachtstromtarif verwenden",
+        btn_save_friend: "Speichern (Freund)",
+        btn_save_client: "Auftrag speichern",
+        btn_share_quote: "Angebot teilen",
+        hdr_orders: "Kundenaufträge",
+        orders_tap_hint: "Status antippen zum Weiterschalten",
+        sub_hist_csv: "Verlauf & CSV",
+        sub_maint_fleet: "Service & Flotte",
+        sub_backup_drive: "Backup & Drive",
+        hdr_14d_chart: "14-Tage-Diagramm & Statistik",
+        btn_csv_dl: "CSV-Downloads",
+        kpi_ok: "Erfolg",
+        kpi_used: "Verbraucht",
+        kpi_cost: "Kosten + kWh",
+        ph_hist_search: "Drucke nach Name, Material, Notiz suchen…",
+        flt_ok: "Erfolgreich",
+        flt_fail: "Fehlgeschlagen",
+        flt_fav: "Favoriten",
+        hdr_maint: "Wartungsprotokoll",
+        hdr_full_cfg: "Vollständige Konfiguration & Backups",
+        btn_open_pro_settings: "Pro-Einstellungen öffnen",
+        full_cfg_desc: "Druckerflotte, AMS-Module, Bambu Cloud, Strom-/ROI-Tarife sowie .json/.csv/.db-Exporte nach Downloads und Google Drive sind in den Einstellungen verfügbar.",
+        lbl_spool: "Spule",
+        btn_edit: "Bearbeiten",
+        weigh_hdr: "Küchenwaage (Brutto − Tara = Netto)",
+        lbl_gross_w: "Bruttogewicht auf Waage (g)",
+        lbl_tare_w: "Leerspulen-Tara (g)",
+        lbl_calc_net: "Berechnetes Netto",
+        lbl_net_direct: "…oder direkt eingeben, wie viel Filament übrig ist (g)",
+        btn_save_weight: "Gewicht speichern",
+        dry_hdr: "Filamenttrocknung",
+        btn_snooze_3d: "3 Tage schlummern",
+        lbl_hours: "Dauer (Std.)",
+        lbl_temp_c: "Temperatur (°C)",
+        btn_log_dry: "Trocknung speichern",
+        btn_show_qr: "QR-Code zeigen",
+        se_new_hdr: "Neue Filamentspule",
+        se_brand_cat: "Marken- & Leertara-Katalog",
+        se_other_brand: "Andere Marke (unten eingeben)",
+        lbl_brand: "Marke",
+        lbl_variant: "Variante (Basic, Matte, HF, Silk)",
+        ph_variant: "z.B. Basic / Matte",
+        lbl_color_name: "Farbname",
+        lbl_palette: "18-Farben-Palette + eigenes HEX:",
+        se_cat_hdr: "🎨 Farbkatalog (Bambu Lab & andere)",
+        lbl_init_net: "Anfangsnettogewicht (g)",
+        lbl_rem_net: "Verbleibendes Netto (g)",
+        lbl_spool_price: "Spulenpreis (/kg)",
+        lbl_notes: "Notizen (z.B. Drucktemp., Charge, Vakuumbeutel)",
+        ph_notes: "Optionale Notizen…",
+        btn_save_spool: "Spule speichern",
+        btn_dup_spool: "Spule duplizieren",
+        btn_del_spool: "Archivieren / Löschen",
+        btn_finish_spool: "🏁 Spule leer (0 g → Archiv & Lernen)",
+        pd_hdr: "Druckdetails",
+        st_modal_hdr: "Einstellungen, Flotte & Backups",
+        sec_backup_hdr: "Backup & CSV-Export (Downloads / Google Drive / Dropbox)",
+        sec_backup_desc: "Dateien werden in Downloads/SpoolPilot gespeichert oder per 1-Klick an Google Drive / Dropbox / OneDrive geteilt:",
+        btn_save_full_bak: "Vollbackup (.json) in Downloads/SpoolPilot speichern",
+        btn_share_bak: "Backup teilen (Drive / Dropbox)",
+        btn_pick_saf: "Ordner wählen (SAF)",
+        sec_csv_desc: "Excel-CSV-Export (UTF-8 mit BOM + Semikolon `;`):",
+        btn_hist_csv_dl: "Verlauf (.csv) → Downloads",
+        btn_hist_csv_drv: "Verlauf (.csv) → Drive",
+        btn_spools_csv_dl: "Spulen (.csv) → Downloads",
+        btn_spools_csv_drv: "Spulen (.csv) → Drive",
+        sec_db_desc: "PC-SQLite-Datenbank & Wiederherstellung:",
+        btn_dl_db: ".db vom PC herunterladen",
+        btn_db_drv: "Datenbank .db → Google Drive",
+        btn_restore_bak: "Backup laden / wiederherstellen (.json)",
+        lbl_auto_bak: "Automatisches tägliches Backup in Downloads/SpoolPilot (beim Start)",
+        sec_rates_hdr: "Preise, Strom & Währungskurse",
+        lbl_def_fil: "Standard-Filament (/kg)",
+        lbl_currency: "Währung",
+        lbl_kwh_day: "Tagstrom (/kWh)",
+        lbl_pr_price: "Drucker-Kaufpreis (ROI)",
+        adv_rates_sum: "Erweitert: Nachttarif, Abschreibung & Arbeit",
+        lbl_kwh_night: "Nachttarif (/kWh)",
+        lbl_avg_watts: "Ø Druckerleistung (W)",
+        lbl_depr: "Abschreibung (/Std.)",
+        lbl_labor: "Arbeit (/Std.)",
+        sec_alerts_hdr: "Werkstattalarme, PEI-Bett, NFC & Automation",
+        lbl_bed_cool: "Kaltes PEI-Bett Schwellwert (°C)",
+        lbl_low_spool: "Niedriger Spulenstand (g)",
+        lbl_reorder_days: "Lieferzeit Spule (Tage für „Bestellen bis“)",
+        lbl_gamif_on: "Gamification aktivieren (RPG, Ränge, Challenges & +XP)",
+        lbl_haptic: "Haptisches Feedback bei Aktionen & NFC-Scan",
+        lbl_studio_sync: "Auto-Sync Spulen zu Desktop-Slicern am PC",
+        btn_export_spools: "Spulen exportieren",
+        adv_ai_sum: "Erweitert: KI Spaghetti Guard, Smart Plug & Trockentage",
+        lbl_ai_on: "KI-Kamera-Wächter auf PC aktiv",
+        lbl_ai_pause: "Auto-Pause Sicherheitsabschaltung bei KI-Spaghetti-Erkennung",
+        lbl_quiet_night: "Ruhezeiten für Sprachalarme (22:00 – 07:00)",
+        lbl_dry_petg: "PETG/TPU-Trocknung (Tage)",
+        lbl_dry_pla: "PLA-Trocknung (Tage)",
+        lbl_plug_type: "Smart-Steckdosentyp",
+        lbl_plug_ip: "Smart-Steckdosen-IP",
+        sec_fleet_hdr: "Universelle Druckerflotte, QR-Kopplung & Netzwerkmodi",
+        sec_upd_hdr: "Updates & Release-Kanal",
+        lbl_upd_channel: "Release-Kanal",
+        opt_ch_stable: "Stable (Empfohlen)",
+        opt_ch_alpha: "Alpha (Vorabversion)",
+        upd_ch_hint: "Stable erhält offizielle getestete Releases. Alpha erhält fortlaufende Vorab-Builds aus auto-alpha.",
+        btn_check_upd: "Nach Updates suchen",
+        btn_switch_stable: "Zurück zu Stable wechseln",
+        btn_save_all: "Alle Einstellungen speichern & verbinden",
+        se_edit_hdr: "Spule #{id} bearbeiten",
+        dry_state_dry: "Trocken",
+        dry_state_drying: "Trocknet",
+        dry_state_soon: "Bald trocknen",
+        dry_state_wet: "Feucht",
+        btn_start_dryer: "Trockner starten",
+        btn_stop_dryer: "Stoppen & abschließen",
+        btn_cancel_timer: "Timer abbrechen",
+        cal_hdr: "Kalibrierungsprofil (Optional)",
+        cal_flow: "Flow Ratio",
+        cal_pa_k: "PA K-Faktor",
+        cal_nozzle: "Düse (°C)",
+        cal_bed: "Bett (°C)",
+        waste_purge: "Spülung",
+        waste_scrap: "Ausschuss",
+        waste_pct: "Abfall %",
+        waste_cost: "Ausschusskosten",
+        ph_top_search: "3D-Modelle suchen…",
+        sub_stats: "Statistik",
+        btn_to_shop: "Zur Einkaufsliste",
+        sub_spools_inv: "Lager",
+        sub_spools_shop: "Einkauf",
+        sub_spools_dry: "Trocknung",
+        disc_prefs_fold: "Präferenzen & Filter (Ziel • Zeit • Spule)",
+        lbl_bg_watch: "Drucker überwachen, wenn App geschlossen",
+        lbl_bg_watch_hint: "Leise minimierte Benachrichtigung — ein vom PC/Studio/Handy gestarteter Druck erhält Fortschrittsbalken und Endalarm.",
+        lib_import_url_hdr: "➕ 3D-Modell per URL importieren",
+        btn_import_url: "Importieren",
+        q_btn_clear: "🧹 Leeren",
+        btn_add_manual_print: "➕ Druck manuell erfassen",
+        btn_export_csv_top: "📥 CSV exportieren",
+        hdr_manual_print: "➕ Manueller Druckeintrag",
+        lbl_time_min: "Druckzeit (Min)",
+        opt_cancelled: "Abgebrochen",
+        lbl_deduct_spool: "Gramm von ausgewählter Spule abziehen",
+        btn_save_manual_print: "💾 Druck speichern",
+        maint_add_hdr: "➕ Wartungsaufgabe hinzufügen",
+        maint_lbl_name: "Aufgabenname",
+        maint_ph_name: "z.B. X/Y-Führungen schmieren",
+        maint_lbl_interval: "Intervall (Stunden)",
+        maint_btn_add: "➕ Aufgabe hinzufügen",
+        q_adv_sum: "Preise, Abfall, Marge & Nachttarif",
+        se_adv_sum: "⚙️ Erweitert: Tara, Preis/kg, Kalibrierung & Notizen",
+        hdr_waste_cal: "🎯 Filamentgenauigkeit & Selbstkalibrierung",
+        lbl_waste_mult: "Filament-Verlustfaktor (%)",
+        lbl_print_overhead: "Zusatzverbrauch pro Druck (g)",
+        lbl_auto_cal_waste: "🎯 Verlustfaktor beim Wiegen / leerer Spule automatisch kalibrieren (≥150 g)"
       },
       es: {
         hdr_sub: "Ecosistema 360° (Wi-Fi + 4G/5G LTE + Multi-AMS + NFC)",
@@ -4011,7 +4293,262 @@
         switched_msg: "🖨️ Impresora activa cambiada a: {name}",
         tts_on_voice: "Asistente de voz SpoolPilot activado.",
         tts_print_done: "La impresión en {printer} ha finalizado.",
-        tts_bed_cooled: "La cama se ha enfriado, ya puedes retirar la pieza."
+        tts_bed_cooled: "La cama se ha enfriado, ya puedes retirar la pieza.",
+        ready_to_print: "Lista para imprimir",
+        live_ro_sub: "Monitoreo en vivo (solo lectura)",
+        cool_pei_title: "Enfriando placa PEI…",
+        lbl_noz: "Boquilla",
+        lbl_noz2: "Boquilla 2",
+        lane_all: "Todos (Mega-Pool)",
+        lane_for_you: "Tu estilo",
+        lane_recent: "De recientes",
+        lane_xp: "Misiones XP",
+        lane_spools: "Por bobina",
+        lane_mech: "Mecánica",
+        lane_explore: "Explorar nuevos",
+        btn_load_more_recs: "Cargar ~120+ sugerencias más (Página 2)",
+        ph_cat_filter: "Filtrar 48 categorías (ej. BMW, Gridfinity, DUMMY 13, drones, cocina)…",
+        rsub_near: "Cerca del 100%",
+        rsub_trees: "16 Árboles (96)",
+        rsub_ch: "60 Retos",
+        rsub_ranks: "50 Rangos y 10 Ligas",
+        rsub_badges: "12 Insignias",
+        ph_ch_search: "Buscar reto (ej. PETG, BMW, nocturno, multicolor)…",
+        ideas_hdr: "Catálogo de Ideas Probadas (260)",
+        ideas_cnt_badge: "260 proyectos",
+        ph_ideas_filter: "Filtrar 260 ideas (ej. BMW, Gridfinity, DUMMY 13, lámpara, PETG)…",
+        btn_global_top: "TOP Histórico",
+        ttl_global_top: "Ranking Global Histórico (búsqueda vacía)",
+        eng_all: "Los 6 motores",
+        eng_bookmarks: "Marcadores",
+        og_ai_printer: "IA y Mi Impresora (7)",
+        og_time: "Tiempo y Seguridad (5)",
+        og_cost: "Costo, Peso y ROI (6)",
+        og_community: "Comunidad y Descubrimiento (10)",
+        sort_smart_match: "Mejor coincidencia IA",
+        sort_taste: "Afinidad de gusto",
+        sort_ams: "Coincidencia colores AMS",
+        sort_remnant: "Ideal para restos de bobina",
+        sort_xp: "Máx. +XP / hora",
+        sort_bed: "Óptimo para la cama",
+        sort_safe: "Más fiable (sin soportes)",
+        sort_fast: "Sprints más rápidos (min ↑)",
+        sort_long: "Maratones nocturnos (min ↓)",
+        sort_deadline: "Terminar antes de hora",
+        sort_sweet: "Tu duración ideal",
+        sort_weekend: "Proyectos grandes de fin de semana",
+        sort_light: "Menor peso (g ↑)",
+        sort_heavy: "Más pesado / sólido (g ↓)",
+        sort_cheap: "Menor costo de filamento (↑)",
+        sort_roi: "Mayor beneficio / hora",
+        sort_wow: "Mayor impacto por gramo",
+        sort_low_purge: "Baja purga multicolor AMS",
+        sort_dl: "Descargas históricas (↓)",
+        sort_likes: "Me gusta comunidad (↓)",
+        sort_trend: "Tendencia más rápida",
+        sort_gems: "Joyas ocultas (alto ratio like/dl)",
+        sort_rated: "Mejor valoración",
+        sort_makes: "Más Makes de comunidad",
+        sort_new: "Estrenos más recientes",
+        sort_3mf: "Perfiles Bambu .3mf listos",
+        sort_cc: "Licencia abierta CC / Remix",
+        sort_rand: "Descubrimiento aleatorio",
+        flt_have_spool: "Tengo bobina",
+        flt_remnant: "Resto",
+        pro_filters_hdr: "Filtros PRO (24 criterios: Reloj, AMS, Peso, Costo)",
+        lbl_finish_by: "Terminar antes (-12m calentamiento)",
+        lbl_target_mat: "Material objetivo",
+        opt_any_mat: "Cualquier material",
+        lbl_specific_spool: "Bobina específica del inventario",
+        opt_any_spool: "Cualquier bobina",
+        mpf_ams: "Paleta AMS",
+        mpf_nosup: "Sin soportes",
+        mpf_nohw: "Sin tornillos",
+        mpf_multi: "Multicolor",
+        mpf_single: "1 Color",
+        mpf_vase: "Modo jarrón",
+        mpf_bed: "Cabe en cama",
+        mpf_hide: "Ocultar impresos",
+        mpf_inspect: "Vista de archivos",
+        mpf_open: "Licencia abierta",
+        btn_clear_pro: "Limpiar filtros PRO",
+        btn_apply_search: "Aplicar y Buscar",
+        btn_load_more_models: "Cargar más modelos (Página 2)",
+        sub_lib_3d: "Biblioteca 3D",
+        sub_lib_queue: "Cola de impresión",
+        sub_lib_sd: "Tarjeta SD",
+        lib_3d_hint: "Pulsa 3D para girar la malla del modelo en 360° sobre la cama de la impresora activa.",
+        q_add_hdr: "Añadir trabajo a la cola",
+        q_lbl_title: "Nombre del modelo / proyecto",
+        q_ph_title: "ej. Caja de sensor",
+        lbl_material: "Material",
+        q_lbl_grams: "Peso est. (g)",
+        q_lbl_hours: "Tiempo est. (h)",
+        q_lbl_autooff: "Armar Auto-Off del enchufe al terminar",
+        q_btn_add: "Añadir a la cola",
+        q_list_hdr: "Cola de trabajos",
+        btn_refresh: "Actualizar",
+        sd_hdr: "Tarjeta microSD de impresora (FTPS)",
+        sd_btn_cache: "Archivos 3MF/Caché",
+        sd_desc: "Descarga timelapses y archivos de la SD directamente a Descargas/SpoolPilot o Google Drive.",
+        sd_empty_hint: "Pulsa \"Timelapse\" o \"Archivos 3MF/Caché\" para cargar archivos.",
+        ph_spool_search: "Buscar marca, material, color, #ID…",
+        flt_all: "Todas",
+        roi_hdr: "Amortización impresora (ROI)",
+        btn_rates: "Tarifas",
+        lbl_night_tariff: "Usar tarifa eléctrica nocturna",
+        btn_save_friend: "Guardar (Amigo)",
+        btn_save_client: "Guardar Pedido",
+        btn_share_quote: "Compartir",
+        hdr_orders: "Pedidos de Clientes",
+        orders_tap_hint: "Toca el estado para avanzar etapa",
+        sub_hist_csv: "Historial y CSV",
+        sub_maint_fleet: "Servicio y Flota",
+        sub_backup_drive: "Copia y Drive",
+        hdr_14d_chart: "Gráfico 14 días y Estadísticas",
+        btn_csv_dl: "Descargas CSV",
+        kpi_ok: "Éxito",
+        kpi_used: "Usado",
+        kpi_cost: "Costo + kWh",
+        ph_hist_search: "Buscar impresiones por nombre, material, nota…",
+        flt_ok: "Completadas",
+        flt_fail: "Fallidas",
+        flt_fav: "Favoritas",
+        hdr_maint: "Registro de Mantenimiento",
+        hdr_full_cfg: "Configuración Completa y Copias",
+        btn_open_pro_settings: "Abrir Ajustes Pro",
+        full_cfg_desc: "Flota de impresoras, módulos AMS, Bambu Cloud, tarifas y exportaciones .json/.csv/.db están disponibles en Ajustes.",
+        lbl_spool: "Bobina",
+        btn_edit: "Editar",
+        weigh_hdr: "Pesaje en báscula (Bruto − Tara = Neto)",
+        lbl_gross_w: "Peso bruto en báscula (g)",
+        lbl_tare_w: "Tara de bobina vacía (g)",
+        lbl_calc_net: "Neto calculado",
+        lbl_net_direct: "…o escribe directamente cuánto filamento queda (g)",
+        btn_save_weight: "Guardar Peso",
+        dry_hdr: "Secado de Filamento",
+        btn_snooze_3d: "Posponer 3 días",
+        lbl_hours: "Tiempo (h)",
+        lbl_temp_c: "Temperatura (°C)",
+        btn_log_dry: "Registrar Secado",
+        btn_show_qr: "Mostrar Código QR",
+        se_new_hdr: "Nueva Bobina de Filamento",
+        se_brand_cat: "Catálogo de marcas y taras vacías",
+        se_other_brand: "Otra marca (escribir abajo)",
+        lbl_brand: "Marca",
+        lbl_variant: "Variante (Basic, Matte, HF, Silk)",
+        ph_variant: "ej. Basic / Matte",
+        lbl_color_name: "Nombre del color",
+        lbl_palette: "Paleta de 18 colores + HEX propio:",
+        se_cat_hdr: "🎨 Catálogo de colores (Bambu Lab y otros)",
+        lbl_init_net: "Peso neto inicial (g)",
+        lbl_rem_net: "Neto restante (g)",
+        lbl_spool_price: "Precio bobina (/kg)",
+        lbl_notes: "Notas (ej. temp., lote, bolsa vacío)",
+        ph_notes: "Notas opcionales…",
+        btn_save_spool: "Guardar Bobina",
+        btn_dup_spool: "Duplicar Bobina",
+        btn_del_spool: "Archivar / Eliminar",
+        btn_finish_spool: "🏁 Bobina agotada (0 g → Archivo + Aprendizaje)",
+        pd_hdr: "Detalles de Impresión",
+        st_modal_hdr: "Ajustes, Flota y Copias",
+        sec_backup_hdr: "Copia de Seguridad y CSV (Descargas / Drive / Dropbox)",
+        sec_backup_desc: "Los archivos se guardan en Descargas/SpoolPilot o se comparten en 1 toque a Google Drive / Dropbox / OneDrive:",
+        btn_save_full_bak: "Guardar copia completa (.json) en Descargas/SpoolPilot",
+        btn_share_bak: "Compartir copia (Drive / Dropbox)",
+        btn_pick_saf: "Elegir Carpeta (SAF)",
+        sec_csv_desc: "Exportación CSV Excel (UTF-8 BOM + punto y coma `;`):",
+        btn_hist_csv_dl: "Historial (.csv) → Descargas",
+        btn_hist_csv_drv: "Historial (.csv) → Drive",
+        btn_spools_csv_dl: "Bobinas (.csv) → Descargas",
+        btn_spools_csv_drv: "Bobinas (.csv) → Drive",
+        sec_db_desc: "Base SQLite del PC y restauración:",
+        btn_dl_db: "Descargar .db del PC",
+        btn_db_drv: "Base .db → Google Drive",
+        btn_restore_bak: "Cargar / Restaurar copia (.json)",
+        lbl_auto_bak: "Copia diaria automática en Descargas/SpoolPilot (al iniciar)",
+        sec_rates_hdr: "Tarifas, Electricidad y Moneda",
+        lbl_def_fil: "Filamento por defecto (/kg)",
+        lbl_currency: "Moneda",
+        lbl_kwh_day: "Electricidad diurna (/kWh)",
+        lbl_pr_price: "Precio compra impresora (ROI)",
+        adv_rates_sum: "Avanzado: Tarifa nocturna, Amortización y Mano de obra",
+        lbl_kwh_night: "Tarifa nocturna (/kWh)",
+        lbl_avg_watts: "Potencia media (W)",
+        lbl_depr: "Amortización (/h)",
+        lbl_labor: "Mano de obra (/h)",
+        sec_alerts_hdr: "Alertas de Taller, Cama PEI, NFC y Automatización",
+        lbl_bed_cool: "Umbral de cama PEI fría (°C)",
+        lbl_low_spool: "Umbral de bobina baja (g)",
+        lbl_reorder_days: "Plazo entrega bobina (días para \"Pedir antes de\")",
+        lbl_gamif_on: "Activar gamificación (RPG, rangos, retos e insignias +XP)",
+        lbl_haptic: "Vibración háptica en acciones y NFC",
+        lbl_studio_sync: "Auto-Sync bobinas a Slicers en PC",
+        btn_export_spools: "Exportar Bobinas",
+        adv_ai_sum: "Avanzado: Guardia IA, Enchufe Smart y Días de secado",
+        lbl_ai_on: "Guardia IA de cámara activo en PC",
+        lbl_ai_pause: "Auto-Pausa de seguridad al detectar espagueti IA",
+        lbl_quiet_night: "Horas de silencio para voz (22:00 – 07:00)",
+        lbl_dry_petg: "Secado PETG/TPU (días)",
+        lbl_dry_pla: "Secado PLA (días)",
+        lbl_plug_type: "Tipo de Enchufe Smart",
+        lbl_plug_ip: "IP de Enchufe Smart",
+        sec_fleet_hdr: "Flota Universal, Emparejamiento QR y Modos de Red",
+        sec_upd_hdr: "Actualizaciones y Canal",
+        lbl_upd_channel: "Canal de versiones",
+        opt_ch_stable: "Stable (Recomendado)",
+        opt_ch_alpha: "Alpha (Pre-release)",
+        upd_ch_hint: "Stable recibe versiones oficiales probadas. Alpha recibe compilaciones continuas de auto-alpha.",
+        btn_check_upd: "Buscar actualizaciones",
+        btn_switch_stable: "Volver a Stable",
+        btn_save_all: "Guardar ajustes y conectar",
+        se_edit_hdr: "Editar Bobina #{id}",
+        dry_state_dry: "Seco",
+        dry_state_drying: "Secando",
+        dry_state_soon: "Secar pronto",
+        dry_state_wet: "Húmedo",
+        btn_start_dryer: "Iniciar secador",
+        btn_stop_dryer: "Detener y completar",
+        btn_cancel_timer: "Cancelar temporizador",
+        cal_hdr: "Perfil de Calibración (Opcional)",
+        cal_flow: "Flow Ratio",
+        cal_pa_k: "PA K-Factor",
+        cal_nozzle: "Boquilla (°C)",
+        cal_bed: "Cama (°C)",
+        waste_purge: "Purga",
+        waste_scrap: "Desperdicio",
+        waste_pct: "Desperdicio %",
+        waste_cost: "Costo fallo",
+        ph_top_search: "Buscar modelos 3D…",
+        sub_stats: "Estadísticas",
+        btn_to_shop: "A lista de compras",
+        sub_spools_inv: "Inventario",
+        sub_spools_shop: "Compras",
+        sub_spools_dry: "Secado",
+        disc_prefs_fold: "Preferencias y Filtros (Meta • Tiempo • Bobina)",
+        lbl_bg_watch: "Vigilar impresora con la app cerrada",
+        lbl_bg_watch_hint: "Notificación silenciosa — impresiones iniciadas desde PC/Studio/Handy reciben barra y alerta al terminar.",
+        lib_import_url_hdr: "➕ Importar modelo 3D desde URL",
+        btn_import_url: "Importar",
+        q_btn_clear: "🧹 Vaciar",
+        btn_add_manual_print: "➕ Registrar Impresión Manual",
+        btn_export_csv_top: "📥 Exportar CSV",
+        hdr_manual_print: "➕ Entrada de Impresión Manual",
+        lbl_time_min: "Tiempo (min)",
+        opt_cancelled: "Cancelado",
+        lbl_deduct_spool: "Descontar gramos de bobina seleccionada",
+        btn_save_manual_print: "💾 Guardar Impresión",
+        maint_add_hdr: "➕ Añadir tarea de mantenimiento",
+        maint_lbl_name: "Nombre de tarea",
+        maint_ph_name: "ej. Lubricar guías X/Y",
+        maint_lbl_interval: "Intervalo (horas)",
+        maint_btn_add: "➕ Añadir tarea",
+        q_adv_sum: "Tarifas, Desperdicio, Margen y Tarifa Nocturna",
+        se_adv_sum: "⚙️ Avanzado: Tara, Precio/kg, Calibración y Notas",
+        hdr_waste_cal: "🎯 Precisión de Filamento y Autocalibración",
+        lbl_waste_mult: "Factor de pérdida de filamento (%)",
+        lbl_print_overhead: "Gasto fijo por impresión (g)",
+        lbl_auto_cal_waste: "🎯 Autocalibrar factor de pérdida al pesar / agotar bobina (≥150 g)"
       },
       fr: {
         hdr_sub: "Écosystème 360° (Wi-Fi + 4G/5G LTE + Multi-AMS + NFC)",
@@ -4062,7 +4599,262 @@
         switched_msg: "🖨️ Imprimante active basculée sur : {name}",
         tts_on_voice: "Assistant vocal SpoolPilot activé.",
         tts_print_done: "L'impression sur {printer} est terminée.",
-        tts_bed_cooled: "Le plateau a refroidi, vous pouvez retirer l'impression."
+        tts_bed_cooled: "Le plateau a refroidi, vous pouvez retirer l'impression.",
+        ready_to_print: "Prête à imprimer",
+        live_ro_sub: "Suivi d'état en direct (lecture seule)",
+        cool_pei_title: "Refroidissement du plateau PEI…",
+        lbl_noz: "Buse",
+        lbl_noz2: "Buse 2",
+        lane_all: "Tout (Méga-Pool)",
+        lane_for_you: "Votre Style",
+        lane_recent: "Récents",
+        lane_xp: "Quêtes XP",
+        lane_spools: "Selon bobines",
+        lane_mech: "Mécanique",
+        lane_explore: "Explorer",
+        btn_load_more_recs: "Charger ~120+ suggestions (Page 2)",
+        ph_cat_filter: "Filtrer 48 catégories (ex. BMW, Gridfinity, DUMMY 13, drones, cuisine)…",
+        rsub_near: "Proche de 100%",
+        rsub_trees: "16 Arbres (96)",
+        rsub_ch: "60 Défis",
+        rsub_ranks: "50 Rangs & 10 Ligues",
+        rsub_badges: "12 Badges",
+        ph_ch_search: "Chercher un défi (ex. PETG, BMW, nuit, multicolore)…",
+        ideas_hdr: "Catalogue d'Idées Éprouvées (260)",
+        ideas_cnt_badge: "260 projets",
+        ph_ideas_filter: "Filtrer 260 idées (ex. BMW, Gridfinity, DUMMY 13, lampe, PETG)…",
+        btn_global_top: "TOP Historique",
+        ttl_global_top: "Classement Global Historique (requête vide)",
+        eng_all: "Les 6 moteurs",
+        eng_bookmarks: "Favoris",
+        og_ai_printer: "IA & Mon Imprimante (7)",
+        og_time: "Temps & Sécurité (5)",
+        og_cost: "Coût, Poids & ROI (6)",
+        og_community: "Communauté & Découverte (10)",
+        sort_smart_match: "Meilleure correspondance IA",
+        sort_taste: "Affinité de style",
+        sort_ams: "Correspondance couleurs AMS",
+        sort_remnant: "Idéal fins de bobine",
+        sort_xp: "Max +XP / heure",
+        sort_bed: "Adapté au plateau",
+        sort_safe: "Plus fiable (sans supports)",
+        sort_fast: "Sprints rapides (min ↑)",
+        sort_long: "Marathons nocturnes (min ↓)",
+        sort_deadline: "Finir avant l'heure cible",
+        sort_sweet: "Votre durée idéale",
+        sort_weekend: "Grands projets week-end",
+        sort_light: "Plus léger (g ↑)",
+        sort_heavy: "Plus lourd / solide (g ↓)",
+        sort_cheap: "Coût filament min. (↑)",
+        sort_roi: "Meilleur profit / heure",
+        sort_wow: "Meilleur impact par gramme",
+        sort_low_purge: "Faible purge AMS",
+        sort_dl: "Téléchargements (↓)",
+        sort_likes: "J'aime communauté (↓)",
+        sort_trend: "Tendances rapides",
+        sort_gems: "Pépites cachées (ratio like/dl)",
+        sort_rated: "Mieux notés",
+        sort_makes: "Plus de Makes",
+        sort_new: "Nouveautés",
+        sort_3mf: "Profils Bambu .3mf prêts",
+        sort_cc: "Licence ouverte CC / Remix",
+        sort_rand: "Découverte aléatoire",
+        flt_have_spool: "En stock",
+        flt_remnant: "Fin de bobine",
+        pro_filters_hdr: "Filtres PRO (24 critères : Heure, AMS, Poids, Coût)",
+        lbl_finish_by: "Finir avant (-12m préchauffage)",
+        lbl_target_mat: "Matériau cible",
+        opt_any_mat: "Tout matériau",
+        lbl_specific_spool: "Bobine spécifique du stock",
+        opt_any_spool: "Toute bobine",
+        mpf_ams: "Palette AMS",
+        mpf_nosup: "Sans supports",
+        mpf_nohw: "Sans visserie",
+        mpf_multi: "Multicolore",
+        mpf_single: "1-Couleur",
+        mpf_vase: "Mode vase",
+        mpf_bed: "Tient sur plateau",
+        mpf_hide: "Masquer imprimés",
+        mpf_inspect: "Aperçu fichiers",
+        mpf_open: "Licence libre",
+        btn_clear_pro: "Effacer filtres PRO",
+        btn_apply_search: "Appliquer & Chercher",
+        btn_load_more_models: "Charger plus de modèles (Page 2)",
+        sub_lib_3d: "Biblio 3D",
+        sub_lib_queue: "File d'attente",
+        sub_lib_sd: "Carte SD",
+        lib_3d_hint: "Touchez 3D pour inspecter le maillage à 360° sur le plateau de l'imprimante active.",
+        q_add_hdr: "Ajouter une tâche à la file",
+        q_lbl_title: "Nom du modèle / projet",
+        q_ph_title: "ex. Boîtier capteur",
+        lbl_material: "Matériau",
+        q_lbl_grams: "Poids est. (g)",
+        q_lbl_hours: "Durée est. (h)",
+        q_lbl_autooff: "Armer l'arrêt auto prise après impression",
+        q_btn_add: "Ajouter à la file",
+        q_list_hdr: "File des tâches",
+        btn_refresh: "Actualiser",
+        sd_hdr: "Carte microSD imprimante (FTPS)",
+        sd_btn_cache: "Fichiers 3MF/Cache",
+        sd_desc: "Téléchargez timelapses et fichiers SD vers Téléchargements/SpoolPilot ou Google Drive.",
+        sd_empty_hint: "Touchez « Timelapse » ou « Fichiers 3MF/Cache » pour charger la liste.",
+        ph_spool_search: "Chercher marque, matériau, couleur, #ID…",
+        flt_all: "Toutes",
+        roi_hdr: "Rentabilité imprimante (ROI)",
+        btn_rates: "Tarifs",
+        lbl_night_tariff: "Utiliser le tarif de nuit",
+        btn_save_friend: "Enregistrer (Ami)",
+        btn_save_client: "Enregistrer Commande",
+        btn_share_quote: "Partager Devis",
+        hdr_orders: "Commandes Clients",
+        orders_tap_hint: "Touchez le statut pour avancer",
+        sub_hist_csv: "Historique & CSV",
+        sub_maint_fleet: "Entretien & Flotte",
+        sub_backup_drive: "Sauvegarde & Drive",
+        hdr_14d_chart: "Graphique 14j & Stats",
+        btn_csv_dl: "CSV Téléchargements",
+        kpi_ok: "Réussies",
+        kpi_used: "Utilisé",
+        kpi_cost: "Coût + kWh",
+        ph_hist_search: "Chercher impressions par nom, matériau, note…",
+        flt_ok: "Réussies",
+        flt_fail: "Échouées",
+        flt_fav: "Favorites",
+        hdr_maint: "Carnet d'Entretien",
+        hdr_full_cfg: "Configuration Complète & Sauvegardes",
+        btn_open_pro_settings: "Ouvrir Paramètres Pro",
+        full_cfg_desc: "Flotte, modules AMS, Bambu Cloud, tarifs et exports .json/.csv/.db sont disponibles dans Paramètres.",
+        lbl_spool: "Bobine",
+        btn_edit: "Modifier",
+        weigh_hdr: "Pesée balance cuisine (Brut − Tare = Net)",
+        lbl_gross_w: "Poids brut sur balance (g)",
+        lbl_tare_w: "Tare bobine vide (g)",
+        lbl_calc_net: "Net calculé",
+        lbl_net_direct: "…ou saisissez directement le filament restant (g)",
+        btn_save_weight: "Enregistrer Poids",
+        dry_hdr: "Séchage du Filament",
+        btn_snooze_3d: "Reporter 3 jours",
+        lbl_hours: "Durée (h)",
+        lbl_temp_c: "Température (°C)",
+        btn_log_dry: "Enregistrer Séchage",
+        btn_show_qr: "Afficher Code QR",
+        se_new_hdr: "Nouvelle Bobine",
+        se_brand_cat: "Catalogue marques & tares vides",
+        se_other_brand: "Autre marque (saisir ci-dessous)",
+        lbl_brand: "Marque",
+        lbl_variant: "Variante (Basic, Matte, HF, Silk)",
+        ph_variant: "ex. Basic / Matte",
+        lbl_color_name: "Nom de couleur",
+        lbl_palette: "Palette 18 couleurs + HEX perso :",
+        se_cat_hdr: "🎨 Catalogue couleurs (Bambu Lab & autres)",
+        lbl_init_net: "Poids net initial (g)",
+        lbl_rem_net: "Net restant (g)",
+        lbl_spool_price: "Prix bobine (/kg)",
+        lbl_notes: "Notes (ex. temp., lot, sac sous vide)",
+        ph_notes: "Notes optionnelles…",
+        btn_save_spool: "Enregistrer Bobine",
+        btn_dup_spool: "Dupliquer Bobine",
+        btn_del_spool: "Archiver / Supprimer",
+        btn_finish_spool: "🏁 Bobine vide (0 g → Archive + Calibration)",
+        pd_hdr: "Détails de l'impression",
+        st_modal_hdr: "Paramètres, Flotte & Sauvegardes",
+        sec_backup_hdr: "Sauvegarde & Export CSV (Téléchargements / Drive / Dropbox)",
+        sec_backup_desc: "Fichiers enregistrés dans Téléchargements/SpoolPilot ou partagés en 1 clic vers Google Drive / Dropbox / OneDrive :",
+        btn_save_full_bak: "Sauvegarde complète (.json) dans Téléchargements/SpoolPilot",
+        btn_share_bak: "Partager sauvegarde (Drive / Dropbox)",
+        btn_pick_saf: "Choisir Dossier (SAF)",
+        sec_csv_desc: "Export CSV Excel (UTF-8 BOM + points-virgules `;`) :",
+        btn_hist_csv_dl: "Historique (.csv) → Téléchargements",
+        btn_hist_csv_drv: "Historique (.csv) → Drive",
+        btn_spools_csv_dl: "Bobines (.csv) → Téléchargements",
+        btn_spools_csv_drv: "Bobines (.csv) → Drive",
+        sec_db_desc: "Base SQLite PC & restauration :",
+        btn_dl_db: "Télécharger .db du PC",
+        btn_db_drv: "Base .db → Google Drive",
+        btn_restore_bak: "Charger / Restaurer sauvegarde (.json)",
+        lbl_auto_bak: "Sauvegarde quotidienne auto dans Téléchargements/SpoolPilot (au démarrage)",
+        sec_rates_hdr: "Tarifs, Électricité & Devise",
+        lbl_def_fil: "Filament par défaut (/kg)",
+        lbl_currency: "Devise",
+        lbl_kwh_day: "Tarif jour (/kWh)",
+        lbl_pr_price: "Prix d'achat imprimante (ROI)",
+        adv_rates_sum: "Avancé : Tarif nuit, Amortissement & Main-d'œuvre",
+        lbl_kwh_night: "Tarif nuit (/kWh)",
+        lbl_avg_watts: "Puissance moy. (W)",
+        lbl_depr: "Amortissement (/h)",
+        lbl_labor: "Main-d'œuvre (/h)",
+        sec_alerts_hdr: "Alertes Atelier, Plateau PEI, NFC & Automatisation",
+        lbl_bed_cool: "Seuil plateau PEI refroidi (°C)",
+        lbl_low_spool: "Seuil bobine faible (g)",
+        lbl_reorder_days: "Délai livraison bobine (jours pour « Commander avant »)",
+        lbl_gamif_on: "Activer gamification (RPG, rangs, défis & +XP)",
+        lbl_haptic: "Vibration haptique aux actions & NFC",
+        lbl_studio_sync: "Auto-Sync bobines vers Slicers sur PC",
+        btn_export_spools: "Exporter Bobines",
+        adv_ai_sum: "Avancé : Gardien IA, Prise Connectée & Séchage",
+        lbl_ai_on: "Gardien IA caméra actif sur PC",
+        lbl_ai_pause: "Auto-Pause de sécurité si spaghetti IA détecté",
+        lbl_quiet_night: "Heures calmes alertes vocales (22:00 – 07:00)",
+        lbl_dry_petg: "Séchage PETG/TPU (jours)",
+        lbl_dry_pla: "Séchage PLA (jours)",
+        lbl_plug_type: "Type de Prise Connectée",
+        lbl_plug_ip: "IP Prise Connectée",
+        sec_fleet_hdr: "Flotte Universelle, Appairage QR & Modes Réseau",
+        sec_upd_hdr: "Mises à jour & Canal",
+        lbl_upd_channel: "Canal de diffusion",
+        opt_ch_stable: "Stable (Recommandé)",
+        opt_ch_alpha: "Alpha (Pré-version)",
+        upd_ch_hint: "Stable reçoit les versions officielles. Alpha reçoit les builds continus de auto-alpha.",
+        btn_check_upd: "Vérifier les mises à jour",
+        btn_switch_stable: "Revenir à Stable",
+        btn_save_all: "Enregistrer & Connecter",
+        se_edit_hdr: "Modifier Bobine #{id}",
+        dry_state_dry: "Sec",
+        dry_state_drying: "Séchage",
+        dry_state_soon: "À sécher bientôt",
+        dry_state_wet: "Humide",
+        btn_start_dryer: "Démarrer séchoir",
+        btn_stop_dryer: "Arrêter & terminer",
+        btn_cancel_timer: "Annuler minuteur",
+        cal_hdr: "Profil de Calibration (Optionnel)",
+        cal_flow: "Flow Ratio",
+        cal_pa_k: "PA K-Factor",
+        cal_nozzle: "Buse (°C)",
+        cal_bed: "Plateau (°C)",
+        waste_purge: "Purge",
+        waste_scrap: "Rebut",
+        waste_pct: "Pertes %",
+        waste_cost: "Coût rebut",
+        ph_top_search: "Chercher des modèles 3D…",
+        sub_stats: "Statistiques",
+        btn_to_shop: "À la liste d'achats",
+        sub_spools_inv: "Stock",
+        sub_spools_shop: "Achats",
+        sub_spools_dry: "Séchage",
+        disc_prefs_fold: "Préférences & Filtres (But • Durée • Bobine)",
+        lbl_bg_watch: "Surveiller l'imprimante app fermée",
+        lbl_bg_watch_hint: "Notification silencieuse — toute impression lancée depuis PC/Studio/Handy reçoit la barre et l'alerte de fin.",
+        lib_import_url_hdr: "➕ Importer modèle 3D par URL",
+        btn_import_url: "Importer",
+        q_btn_clear: "🧹 Vider",
+        btn_add_manual_print: "➕ Ajouter Impression Manuelle",
+        btn_export_csv_top: "📥 Export CSV",
+        hdr_manual_print: "➕ Saisie d'Impression Manuelle",
+        lbl_time_min: "Durée (min)",
+        opt_cancelled: "Annulée",
+        lbl_deduct_spool: "Déduire les grammes de la bobine choisie",
+        btn_save_manual_print: "💾 Enregistrer",
+        maint_add_hdr: "➕ Ajouter tâche d'entretien",
+        maint_lbl_name: "Nom de la tâche",
+        maint_ph_name: "ex. Graisser axes X/Y",
+        maint_lbl_interval: "Intervalle (heures)",
+        maint_btn_add: "➕ Ajouter",
+        q_adv_sum: "Tarifs, Pertes, Marge & Tarif Nuit",
+        se_adv_sum: "⚙️ Avancé : Tare, Prix/kg, Calibration & Notes",
+        hdr_waste_cal: "🎯 Précision Filament & Auto-Calibration",
+        lbl_waste_mult: "Facteur de pertes filament (%)",
+        lbl_print_overhead: "Surcoût par impression (g)",
+        lbl_auto_cal_waste: "🎯 Auto-calibrer pertes lors de pesée / fin de bobine (≥150 g)"
       },
       cs: {
         hdr_sub: "360° Ekosystém (Wi-Fi + 4G/5G LTE + Multi-AMS + NFC)",
@@ -4113,7 +4905,262 @@
         switched_msg: "🖨️ Aktivní tiskárna přepnuta na: {name}",
         tts_on_voice: "Hlasový asistent SpoolPilot zapnut.",
         tts_print_done: "Tisk na tiskárně {printer} byl dokončen.",
-        tts_bed_cooled: "Podložka tiskárny vychladla, můžete výtisk sundat."
+        tts_bed_cooled: "Podložka tiskárny vychladla, můžete výtisk sundat.",
+        ready_to_print: "Připravena k tisku",
+        live_ro_sub: "Živé sledování stavu (pouze pro čtení)",
+        cool_pei_title: "Chlazení PEI podložky…",
+        lbl_noz: "Tryska",
+        lbl_noz2: "Tryska 2",
+        lane_all: "Vše (Mega-Fond)",
+        lane_for_you: "Tvůj styl",
+        lane_recent: "Z posledních",
+        lane_xp: "XP Výzvy",
+        lane_spools: "Podle cívek",
+        lane_mech: "Mechanika",
+        lane_explore: "Nové obzory",
+        btn_load_more_recs: "Načíst dalších ~120+ tipů (Strana 2)",
+        ph_cat_filter: "Filtrovat 48 kategorií (např. BMW, Gridfinity, DUMMY 13, drony, kuchyně)…",
+        rsub_near: "Blízko 100%",
+        rsub_trees: "16 Stromů (96)",
+        rsub_ch: "60 Výzev",
+        rsub_ranks: "50 Hodností & 10 Lig",
+        rsub_badges: "12 Odznaků",
+        ph_ch_search: "Hledat výzvu (např. PETG, BMW, noční, vícebarevný)…",
+        ideas_hdr: "Katalog ověřených nápadů (260)",
+        ideas_cnt_badge: "260 projektů",
+        ph_ideas_filter: "Filtrovat 260 nápadů (např. BMW, Gridfinity, DUMMY 13, lampa, PETG)…",
+        btn_global_top: "TOP všech dob",
+        ttl_global_top: "Globální žebříček všech dob (prázdný dotaz)",
+        eng_all: "Všech 6 vyhledávačů",
+        eng_bookmarks: "Záložky",
+        og_ai_printer: "AI a Moje tiskárna (7)",
+        og_time: "Čas a Bezpečnost (5)",
+        og_cost: "Cena, Hmotnost a ROI (6)",
+        og_community: "Komunita a Objevování (10)",
+        sort_smart_match: "Nejlepší AI shoda",
+        sort_taste: "Podle vkusu",
+        sort_ams: "Shoda barev AMS",
+        sort_remnant: "Ideální pro zbytky cívek",
+        sort_xp: "Max +XP / hod",
+        sort_bed: "Optimální na podložku",
+        sort_safe: "Nejspolehlivější (bez podpor)",
+        sort_fast: "Nejrychlejší sprinty (min ↑)",
+        sort_long: "Noční maratony (min ↓)",
+        sort_deadline: "Stihnout do zvoleného času",
+        sort_sweet: "Tvůj oblíbený čas tisku",
+        sort_weekend: "Velké víkendové projekty",
+        sort_light: "Nejlehčí (g ↑)",
+        sort_heavy: "Nejtěžší / masivní (g ↓)",
+        sort_cheap: "Nejlevnější filament (↑)",
+        sort_roi: "Nejvyšší zisk / hod",
+        sort_wow: "Nejlepší efekt na gram",
+        sort_low_purge: "Nízký odpad změn AMS",
+        sort_dl: "Stažení celkem (↓)",
+        sort_likes: "Oblíbenost v komunitě (↓)",
+        sort_trend: "Nejrychleji rostoucí",
+        sort_gems: "Skryté klenoty (vysoké like/dl)",
+        sort_rated: "Nejvyšší hodnocení",
+        sort_makes: "Nejvíce výtisků (Makes)",
+        sort_new: "Nejnovější modely",
+        sort_3mf: "Hotové Bambu .3mf profily",
+        sort_cc: "Otevřená licence CC / Remix",
+        sort_rand: "Náhodné objevování",
+        flt_have_spool: "Mám cívku",
+        flt_remnant: "Zbytek",
+        pro_filters_hdr: "PRO filtry (24 kritérií: Čas, AMS, Hmotnost, Cena)",
+        lbl_finish_by: "Dokončit do (-12m ohřev)",
+        lbl_target_mat: "Cílový materiál",
+        opt_any_mat: "Jakýkoli materiál",
+        lbl_specific_spool: "Konkrétní cívka ze skladu",
+        opt_any_spool: "Jakákoli cívka",
+        mpf_ams: "Paleta AMS",
+        mpf_nosup: "Bez podpor",
+        mpf_nohw: "Bez šroubků",
+        mpf_multi: "Vícebarevný",
+        mpf_single: "1-Barevný",
+        mpf_vase: "Režim vázy",
+        mpf_bed: "Vejde se na podložku",
+        mpf_hide: "Skrýt vytištěné",
+        mpf_inspect: "Náhled souborů",
+        mpf_open: "Otevřená licence",
+        btn_clear_pro: "Vymazat PRO filtry",
+        btn_apply_search: "Použít a hledat",
+        btn_load_more_models: "Načíst další modely (Strana 2)",
+        sub_lib_3d: "3D Knihovna",
+        sub_lib_queue: "Fronta tisku",
+        sub_lib_sd: "SD Karta",
+        lib_3d_hint: "Klepnutím na 3D prohlédnete síť modelu ve 360° na podložce aktivní tiskárny.",
+        q_add_hdr: "Přidat úlohu do fronty tisku",
+        q_lbl_title: "Název modelu / projektu",
+        q_ph_title: "např. Kryt senzoru",
+        lbl_material: "Materiál",
+        q_lbl_grams: "Odhad hmotnosti (g)",
+        q_lbl_hours: "Odhad času (hod.)",
+        q_lbl_autooff: "Aktivovat Auto-Off zásuvky po tisku",
+        q_btn_add: "Přidat do fronty",
+        q_list_hdr: "Fronta úloh",
+        btn_refresh: "Obnovit",
+        sd_hdr: "microSD karta tiskárny (FTPS)",
+        sd_btn_cache: "Soubory 3MF/Cache",
+        sd_desc: "Stahujte timelapsy a soubory z SD karty přímo do Stažené/SpoolPilot nebo Google Drive.",
+        sd_empty_hint: "Klepněte na \"Timelapse\" nebo \"Soubory 3MF/Cache\" pro načtení z tiskárny.",
+        ph_spool_search: "Hledat značku, materiál, barvu, #ID…",
+        flt_all: "Všechny",
+        roi_hdr: "Návratnost tiskárny (ROI)",
+        btn_rates: "Sazby",
+        lbl_night_tariff: "Použít noční tarif elektřiny",
+        btn_save_friend: "Uložit (Kamarád)",
+        btn_save_client: "Uložit zakázku",
+        btn_share_quote: "Sdílet kalkulaci",
+        hdr_orders: "Zakázky klientů",
+        orders_tap_hint: "Klepnutím na stav posunete fázi",
+        sub_hist_csv: "Historie a CSV",
+        sub_maint_fleet: "Servis a Flotila",
+        sub_backup_drive: "Záloha a Drive",
+        hdr_14d_chart: "14denní graf a statistiky",
+        btn_csv_dl: "CSV Stažené",
+        kpi_ok: "Úspěšné",
+        kpi_used: "Spotřebováno",
+        kpi_cost: "Cena + kWh",
+        ph_hist_search: "Hledat výtisky podle názvu, materiálu, poznámky…",
+        flt_ok: "Úspěšné",
+        flt_fail: "Nezdařené",
+        flt_fav: "Oblíbené",
+        hdr_maint: "Servisní knížka",
+        hdr_full_cfg: "Kompletní konfigurace a zálohy",
+        btn_open_pro_settings: "Otevřít Pro Nastavení",
+        full_cfg_desc: "Flotila tiskáren, moduly AMS, Bambu Cloud, sazby a exporty .json/.csv/.db jsou dostupné v Nastavení.",
+        lbl_spool: "Cívka",
+        btn_edit: "Upravit",
+        weigh_hdr: "Vážení na kuchyňské váze (Brutto − Táry = Netto)",
+        lbl_gross_w: "Hrubá hmotnost na váze (g)",
+        lbl_tare_w: "Tára prázdné cívky (g)",
+        lbl_calc_net: "Vypočtené netto",
+        lbl_net_direct: "…nebo zadejte rovnou zbývající filament (g)",
+        btn_save_weight: "Uložit hmotnost",
+        dry_hdr: "Sušení filamentu",
+        btn_snooze_3d: "Odložit o 3 dny",
+        lbl_hours: "Čas (hod.)",
+        lbl_temp_c: "Teplota (°C)",
+        btn_log_dry: "Zapsat sušení cívky",
+        btn_show_qr: "Zobrazit QR kód",
+        se_new_hdr: "Nová cívka filamentu",
+        se_brand_cat: "Katalog značek a tár prázdných cívek",
+        se_other_brand: "Jiná značka (zadejte níže)",
+        lbl_brand: "Značka",
+        lbl_variant: "Varianta (Basic, Matte, HF, Silk)",
+        ph_variant: "např. Basic / Matte",
+        lbl_color_name: "Název barvy",
+        lbl_palette: "Paleta 18 barev + vlastní HEX:",
+        se_cat_hdr: "🎨 Katalog barev (Bambu Lab a další)",
+        lbl_init_net: "Počáteční netto hmotnost (g)",
+        lbl_rem_net: "Zbývající netto (g)",
+        lbl_spool_price: "Cena cívky (/kg)",
+        lbl_notes: "Poznámky (např. teplota, šarže, vakuový sáček)",
+        ph_notes: "Volitelné poznámky…",
+        btn_save_spool: "Uložit cívku",
+        btn_dup_spool: "Duplikovat cívku",
+        btn_del_spool: "Archivovat / Smazat",
+        btn_finish_spool: "🏁 Cívka prázdná (0 g → Archiv + Učení)",
+        pd_hdr: "Detaily výtisku",
+        st_modal_hdr: "Nastavení, Flotila a Zálohy",
+        sec_backup_hdr: "Záloha a Export CSV (Stažené / Google Drive / Dropbox)",
+        sec_backup_desc: "Soubory se ukládají do Stažené/SpoolPilot nebo jedním klepnutím na Google Drive / Dropbox / OneDrive:",
+        btn_save_full_bak: "Uložit plnou zálohu (.json) do Stažené/SpoolPilot",
+        btn_share_bak: "Sdílet zálohu (Drive / Dropbox)",
+        btn_pick_saf: "Vybrat složku (SAF)",
+        sec_csv_desc: "Excel CSV export (UTF-8 s BOM + středníky `;`):",
+        btn_hist_csv_dl: "Historie (.csv) → Stažené",
+        btn_hist_csv_drv: "Historie (.csv) → Drive",
+        btn_spools_csv_dl: "Cívky (.csv) → Stažené",
+        btn_spools_csv_drv: "Cívky (.csv) → Drive",
+        sec_db_desc: "PC SQLite databáze a obnova:",
+        btn_dl_db: "Stáhnout .db z PC",
+        btn_db_drv: "Databáze .db → Google Drive",
+        btn_restore_bak: "Načíst / Obnovit zálohu (.json)",
+        lbl_auto_bak: "Automatická denní záloha do Stažené/SpoolPilot (při startu)",
+        sec_rates_hdr: "Ceny, Elektřina a Měna",
+        lbl_def_fil: "Výchozí filament (/kg)",
+        lbl_currency: "Měna",
+        lbl_kwh_day: "Denní elektřina (/kWh)",
+        lbl_pr_price: "Pořizovací cena tiskárny (ROI)",
+        adv_rates_sum: "Pokročilé: Noční tarif, Amortizace a Práce",
+        lbl_kwh_night: "Noční tarif (/kWh)",
+        lbl_avg_watts: "Prům. příkon tiskárny (W)",
+        lbl_depr: "Amortizace (/hod.)",
+        lbl_labor: "Práce (/hod.)",
+        sec_alerts_hdr: "Dílenské alarmy, PEI podložka, NFC a Automatizace",
+        lbl_bed_cool: "Práh chladné PEI podložky (°C)",
+        lbl_low_spool: "Práh docházející cívky (g)",
+        lbl_reorder_days: "Dodací lhůta cívky (dny pro „Objednat do“)",
+        lbl_gamif_on: "Povolit gamifikaci (RPG, hodnosti, výzvy a +XP)",
+        lbl_haptic: "Haptická odezva při akcích a NFC",
+        lbl_studio_sync: "Auto-Sync cívek do slicerů na PC",
+        btn_export_spools: "Exportovat cívky",
+        adv_ai_sum: "Pokročilé: AI Strážce, Chytrá zásuvka a Sušení",
+        lbl_ai_on: "AI kamerový strážce aktivní na PC",
+        lbl_ai_pause: "Auto-Pauza pojistka při detekci špaget AI",
+        lbl_quiet_night: "Noční klid pro hlasová upozornění (22:00 – 07:00)",
+        lbl_dry_petg: "Sušení PETG/TPU (dny)",
+        lbl_dry_pla: "Sušení PLA (dny)",
+        lbl_plug_type: "Typ chytré zásuvky",
+        lbl_plug_ip: "IP chytré zásuvky",
+        sec_fleet_hdr: "Univerzální flotila tiskáren, QR párování a Režimy sítě",
+        sec_upd_hdr: "Aktualizace a Kanál vydání",
+        lbl_upd_channel: "Kanál vydání",
+        opt_ch_stable: "Stable (Doporučeno)",
+        opt_ch_alpha: "Alpha (Předběžná verze)",
+        upd_ch_hint: "Stable dostává oficiální otestovaná vydání. Alpha dostává průběžné buildy z auto-alpha.",
+        btn_check_upd: "Zkontrolovat aktualizace",
+        btn_switch_stable: "Zpět na kanál Stable",
+        btn_save_all: "Uložit nastavení a připojit",
+        se_edit_hdr: "Upravit cívku #{id}",
+        dry_state_dry: "Suchý",
+        dry_state_drying: "Sušení",
+        dry_state_soon: "Brzy vysušit",
+        dry_state_wet: "Vlhký",
+        btn_start_dryer: "Spustit sušičku",
+        btn_stop_dryer: "Zastavit a dokončit",
+        btn_cancel_timer: "Zrušit časovač",
+        cal_hdr: "Kalibrační profil (Volitelné)",
+        cal_flow: "Flow Ratio",
+        cal_pa_k: "PA K-Factor",
+        cal_nozzle: "Tryska (°C)",
+        cal_bed: "Podložka (°C)",
+        waste_purge: "Proplach",
+        waste_scrap: "Zmetky",
+        waste_pct: "Odpad %",
+        waste_cost: "Cena zmetků",
+        ph_top_search: "Hledat 3D modely…",
+        sub_stats: "Statistiky",
+        btn_to_shop: "Na nákupní seznam",
+        sub_spools_inv: "Sklad",
+        sub_spools_shop: "Nákupy",
+        sub_spools_dry: "Sušení",
+        disc_prefs_fold: "Předvolby a Filtry (Cíl • Čas • Cívka)",
+        lbl_bg_watch: "Sledovat tiskárnu i při zavřené aplikaci",
+        lbl_bg_watch_hint: "Tiché minimalizované oznámení — tisk spuštěný z PC/Studia/Handy dostane lištu postupu a upozornění na konec.",
+        lib_import_url_hdr: "➕ Importovat 3D model z URL",
+        btn_import_url: "Importovat",
+        q_btn_clear: "🧹 Vyčistit",
+        btn_add_manual_print: "➕ Zapsat ruční tisk",
+        btn_export_csv_top: "📥 Export CSV",
+        hdr_manual_print: "➕ Ruční zápis tisku",
+        lbl_time_min: "Doba tisku (min)",
+        opt_cancelled: "Zrušeno",
+        lbl_deduct_spool: "Odečíst gramy z vybrané cívky",
+        btn_save_manual_print: "💾 Uložit výtisk",
+        maint_add_hdr: "➕ Přidat úkol údržby",
+        maint_lbl_name: "Název úkolu",
+        maint_ph_name: "např. Promazat pojezdy X/Y",
+        maint_lbl_interval: "Interval (hodiny)",
+        maint_btn_add: "➕ Přidat úkol",
+        q_adv_sum: "Sazby, Odpad AMS, Marže a Noční tarif",
+        se_adv_sum: "⚙️ Pokročilé: Tára, Cena/kg, Kalibrace a Poznámky",
+        hdr_waste_cal: "🎯 Přesnost filamentu a Autokalibrace",
+        lbl_waste_mult: "Faktor ztrát filamentu (%)",
+        lbl_print_overhead: "Režie na jeden tisk (g)",
+        lbl_auto_cal_waste: "🎯 Autokalibrovat ztráty při vážení / prázdné cívce (≥150 g)"
       }
     };
 
@@ -4288,8 +5335,25 @@
       }
     }
 
+    const MOB_FX_RATES_FROM_PLN = { PLN: 1.0, EUR: 0.2326, USD: 0.25, GBP: 0.196, CZK: 5.85 };
+
     function getCurrencyCode() {
-      return String(store.settings?.currency || "PLN").toUpperCase();
+      const c = String(store.settings?.currency || "PLN").trim().toUpperCase();
+      return MOB_FX_RATES_FROM_PLN[c] ? c : "PLN";
+    }
+
+    function getMobFxRate(code = getCurrencyCode()) {
+      const c = String(code || "PLN").trim().toUpperCase();
+      const srvRates = store.fx_rates || store.settings?.fx_rates;
+      const rSrv = srvRates && Number(srvRates[c]);
+      if (Number.isFinite(rSrv) && rSrv > 0) return rSrv;
+      return MOB_FX_RATES_FROM_PLN[c] || 1.0;
+    }
+
+    function fromPlnMob(plnVal) {
+      const n = Number(plnVal);
+      if (!Number.isFinite(n)) return 0;
+      return Math.round(n * getMobFxRate(getCurrencyCode()) * 100) / 100;
     }
 
     function getCurrencySuffix() {
@@ -4379,20 +5443,21 @@
       return Boolean(defVal);
     }
 
-    function queueMobSettingsPatch(patchObj) {
+    function queueMobSettingsPatch(patchObj, opts = {}) {
       if (!patchObj || typeof patchObj !== "object" || !Object.keys(patchObj).length) return;
+      const opKind = String(opts?.kind || "settings_patch");
       if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
       const existingStOp = !_flushPendingOpsPromise
-        ? store.pending_ops.find(op => op && op.kind === "settings_patch" && op._payload && typeof op._payload === "object")
+        ? store.pending_ops.find(op => op && op.kind === opKind && op._payload && typeof op._payload === "object")
         : null;
       if (existingStOp) {
         existingStOp._payload = Object.assign({}, existingStOp._payload, patchObj);
         existingStOp.op_id = makeMobOpId();
         existingStOp.ts = new Date().toISOString();
         persist();
-        flushPendingOpsToPc(true).catch(() => {});
+        flushPendingOpsToPc(true).catch(e => console.warn("queueMobSettingsPatch flush", e));
       } else {
-        queueOrPushOp({ kind: "settings_patch" }, "PATCH", "/api/settings", { ...patchObj }).catch(() => {});
+        queueOrPushOp({ kind: opKind }, "PATCH", "/api/settings", { ...patchObj }).catch(e => console.warn("queueMobSettingsPatch queue", e));
       }
     }
 
@@ -4726,8 +5791,8 @@
       try {
         const serialized = JSON.stringify(store);
         if (typeof Bridge.saveState === "function") Bridge.saveState(serialized);
-        try { localStorage.setItem("bs_mob", serialized); } catch (_) {}
-      } catch (_) {}
+        try { localStorage.setItem("bs_mob", serialized); } catch (e) { console.debug("localStorage.setItem bs_mob", e); }
+      } catch (e) { console.warn("flushPersistNow failed", e); }
     }
     function persist(immediate = false) {
       __persistDirty = true;
@@ -4809,6 +5874,22 @@
       __lastPcErrorDetail = "";
     }
 
+    let __lastMobAuthWarnMs = 0;
+    function notifyMobPairTokenInvalid(statusCode) {
+      const now = Date.now();
+      if (now - __lastMobAuthWarnMs < 30000) return;
+      __lastMobAuthWarnMs = now;
+      try {
+        const pl = typeof isMobPl === "function" && isMobPl();
+        showMobToast(
+          pl
+            ? `🔑 Token parowania z PC wygasł lub został obrócony (HTTP ${statusCode}) — zeskanuj nowy kod QR z PC.`
+            : `🔑 PC pairing token rotated or rejected (HTTP ${statusCode}) — please re-pair via QR on PC.`,
+          "warn"
+        );
+      } catch (e) { console.warn("notifyMobPairTokenInvalid", e); }
+    }
+
     async function callPcIfReachable(method, path, bodyObj, opts = {}) {
       const pref = getPreferredConnMode();
       if (pref === "standalone") {
@@ -4833,23 +5914,31 @@
         return { ok: false, away: true, backoff: true };
       }
       const bodyStr = bodyObj ? JSON.stringify(bodyObj) : "";
-      const pcAuth = String(store.pc_pair_token || "").trim();
+      const pcAuth = String((opts && opts.authToken !== undefined) ? opts.authToken : (store.pc_pair_token || "")).trim();
       if (wantLan && lan) {
         try {
           const r1 = await httpAsync(method, lan + path, bodyStr, pcAuth);
+          const st1 = Number(r1?.status || 0);
           if (r1 && r1.ok) {
             resetPcReachableBackoff();
             lastActiveConnMode = "wifi_lan";
             updateNetworkBadge();
             return r1;
           }
-          if (r1 && Number(r1.status) >= 400 && Number(r1.status) < 500 && Number(r1.status) !== 401) {
+          if (r1 && (st1 === 401 || st1 === 403)) {
+            resetPcReachableBackoff();
+            lastActiveConnMode = "wifi_lan";
+            updateNetworkBadge();
+            if (!opts?.silentAuth) notifyMobPairTokenInvalid(st1);
+            return { ...r1, ok: false, away: false, authError: true, error: r1.error || ("HTTP " + st1) };
+          }
+          if (r1 && st1 >= 400 && st1 < 500) {
             resetPcReachableBackoff();
             lastActiveConnMode = "wifi_lan";
             updateNetworkBadge();
             return r1;
           }
-          __lastPcErrorDetail = `LAN ${lan} -> ${r1?.error || ("HTTP " + (r1?.status || 0))}`;
+          __lastPcErrorDetail = `LAN ${lan} -> ${r1?.error || ("HTTP " + st1)}`;
         } catch (e) {
           __lastPcErrorDetail = `LAN ${lan} -> ${e?.message || e}`;
         }
@@ -4857,19 +5946,27 @@
       if (wantRem && rem) {
         try {
           const r2 = await httpAsync(method, rem + path, bodyStr, pcAuth);
+          const st2 = Number(r2?.status || 0);
           if (r2 && r2.ok) {
             resetPcReachableBackoff();
             lastActiveConnMode = "tailscale";
             updateNetworkBadge();
             return r2;
           }
-          if (r2 && Number(r2.status) >= 400 && Number(r2.status) < 500 && Number(r2.status) !== 401) {
+          if (r2 && (st2 === 401 || st2 === 403)) {
+            resetPcReachableBackoff();
+            lastActiveConnMode = "tailscale";
+            updateNetworkBadge();
+            if (!opts?.silentAuth) notifyMobPairTokenInvalid(st2);
+            return { ...r2, ok: false, away: false, authError: true, error: r2.error || ("HTTP " + st2) };
+          }
+          if (r2 && st2 >= 400 && st2 < 500) {
             resetPcReachableBackoff();
             lastActiveConnMode = "tailscale";
             updateNetworkBadge();
             return r2;
           }
-          __lastPcErrorDetail = `Tailscale ${rem} -> ${r2?.error || ("HTTP " + (r2?.status || 0))}`;
+          __lastPcErrorDetail = `Tailscale ${rem} -> ${r2?.error || ("HTTP " + st2)}`;
         } catch (e) {
           __lastPcErrorDetail = `Tailscale ${rem} -> ${e?.message || e}`;
         }
@@ -4924,9 +6021,9 @@
         if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
         store.pending_ops.push({ ...opWithId, _method: method, _path: path, _payload: payload, _ts: Date.now() });
         persist(true);
-        try { await flushPendingOpsToPc(true); } catch (_) {}
+        try { await flushPendingOpsToPc(true); } catch (e) { console.warn("queueOrPushOp flush1", e); }
         if (!_flushPendingOpsPromise && Array.isArray(store.pending_ops) && store.pending_ops.some(o => o && o.op_id === opWithId.op_id)) {
-          try { await flushPendingOpsToPc(true); } catch (_) {}
+          try { await flushPendingOpsToPc(true); } catch (e) { console.warn("queueOrPushOp flush2", e); }
         }
         const stillQueued = Array.isArray(store.pending_ops) && store.pending_ops.some(o => o && o.op_id === opWithId.op_id);
         return stillQueued ? { ok: false, queued: true } : { ok: true, flushed: true };
@@ -4961,7 +6058,8 @@
           "maint_done", "maint_add", "maint_patch", "maint_del", "spool_delete", "spool_finish",
           "spool_refill", "spool_restore",
           "bookmark_add", "bookmark_del", "mount_spool", "clear_plate",
-          "print_quick_deduct", "print_fav", "print_manual", "print_del", "queue_del"
+          "print_quick_deduct", "print_fav", "print_manual", "print_del",
+          "queue_add", "queue_patch", "queue_move", "queue_complete", "queue_clear", "queue_del"
         ]);
         const batchOps = [];
         const customOps = [];
@@ -5135,12 +6233,12 @@
                       showMobToast(isMobPl()
                         ? `⚠️ Nie udało się zsynchronizować zmiany (${op.kind}) z PC po 20 próbach — pominięto.`
                         : `⚠️ Could not sync a change (${op.kind}) to the PC after 20 attempts — dropped.`, "warn");
-                    } catch (_) {}
+                    } catch (e) { console.warn("showMobToast batch drop", e); }
                   }
                 });
               }
               applyBatchIdMap(parsed.id_map || {});
-            } catch (_) {}
+            } catch (e) { console.warn("sync-ops response parse", e); }
           }
         }
         const pendingTempCreates = new Set(
@@ -5180,17 +6278,17 @@
             continue;
           }
           if (batchFailed) {
-            if (!batchNetworkOffline) {
-              cop._retries = Number(cop._retries || 0) + 1;
-            }
-            if (Number(cop._retries || 0) <= 20) failedOps.push(cop);
+            failedOps.push(cop);
             continue;
           }
-          const bodyObj = cop._payload !== undefined
+          const rawBodyObj = cop._payload !== undefined
             ? cop._payload
             : (typeof cop._body === "string"
-              ? (() => { try { return JSON.parse(cop._body); } catch (_) { return null; } })()
+              ? (() => { try { return JSON.parse(cop._body); } catch (e) { console.warn("sync op body parse", e); return null; } })()
               : (cop._body || null));
+          const bodyObj = (rawBodyObj && typeof rawBodyObj === "object" && !Array.isArray(rawBodyObj) && cop.op_id && rawBodyObj.op_id === undefined)
+            ? { ...rawBodyObj, op_id: cop.op_id }
+            : ((cop.op_id && rawBodyObj == null && m !== "GET" && m !== "DELETE") ? { op_id: cop.op_id } : rawBodyObj);
           const rc = await callPcIfReachable(m, p, bodyObj, { force });
           const rcStatus = Number(rc?.status || 0);
           if (rc && rc.ok) {
@@ -5221,11 +6319,14 @@
                   }
                 }
               }
-            } catch (_) {}
+            } catch (e) { console.warn("customOp id remap parse", e); }
+          } else if (rcStatus === 401 || rcStatus === 403 || rc?.authError) {
+            // Token rotated/rejected — preserve op without dropping or burning retry budget until re-paired
+            failedOps.push(cop);
           } else if (!rc || rc.away || rc.backoff || !rcStatus) {
             // PC offline / away on LTE / network timeout — preserve op indefinitely without burning retry budget!
             failedOps.push(cop);
-          } else if (rcStatus !== 401 && rcStatus !== 403 && rcStatus !== 404 && rcStatus !== 400 && rcStatus !== 422) {
+          } else if (rcStatus !== 404 && rcStatus !== 400 && rcStatus !== 422) {
             cop._retries = Number(cop._retries || 0) + 1;
             if (cop._retries <= 20) failedOps.push(cop);
           }
@@ -5368,8 +6469,8 @@
         dry_days_petg_tpu: prevSt.dry_days_petg_tpu ?? 14,
         dry_days_pa_tpu: prevSt.dry_days_pa_tpu ?? 3,
         dry_days_petg_abs: prevSt.dry_days_petg_abs ?? 7,
-        low_spool_threshold_g: prevSt.low_spool_threshold_g ?? prevSt.low_spool_grams ?? 100,
-        low_spool_grams: prevSt.low_spool_grams ?? prevSt.low_spool_threshold_g ?? 100,
+        low_spool_threshold_g: prevSt.low_spool_threshold_g ?? prevSt.low_spool_grams ?? 120,
+        low_spool_grams: prevSt.low_spool_grams ?? prevSt.low_spool_threshold_g ?? 120,
         per_print_overhead_g: prevSt.per_print_overhead_g ?? 1.5,
         dynamic_gcode_overhead: prevSt.dynamic_gcode_overhead ?? true,
         m983_flow_cal_overhead_g: prevSt.m983_flow_cal_overhead_g ?? 0.95,
@@ -5387,6 +6488,11 @@
         extra_reusable_spools: prevSt.extra_reusable_spools ?? "0",
         energy_night_rate_kwh: prevSt.energy_night_rate_kwh ?? prevSt.night_energy_cost_per_kwh ?? 0.75,
         night_energy_cost_per_kwh: prevSt.night_energy_cost_per_kwh ?? prevSt.energy_night_rate_kwh ?? 0.75,
+        energy_midday_cheap_enabled: prevSt.energy_midday_cheap_enabled ?? prevSt.energy_g12_midday_enabled ?? false,
+        energy_midday_start: prevSt.energy_midday_start ?? prevSt.energy_g12_midday_start ?? "13:00",
+        energy_midday_end: prevSt.energy_midday_end ?? prevSt.energy_g12_midday_end ?? "15:00",
+        energy_weekend_cheap_enabled: prevSt.energy_weekend_cheap_enabled ?? prevSt.energy_g12_weekend_enabled ?? false,
+        bambu_cloud_region: prevSt.bambu_cloud_region || store.cloud?.region || "global",
         ui_theme: prevSt.ui_theme || "dark",
         ui_density: prevSt.ui_density || "comfortable",
         ui_experience_mode: prevSt.ui_experience_mode || "clean",
@@ -5523,6 +6629,30 @@
       let mergedSpools = (!hasPendingSpoolOps && Array.isArray(bundle.spools) && (opts.fromPc || opts.fromRestore || bundle.spools.length))
         ? bundle.spools.map(s => (s && typeof s === "object") ? { ...s } : s)
         : prevSpools;
+      // Even when unrelated spool ops are pending, still merge PC dryer state for spools with no pending dryer op!
+      if (hasPendingSpoolOps && opts.fromPc && Array.isArray(bundle.spools) && Array.isArray(mergedSpools)) {
+        const pendingDryerSpoolIds = new Set(
+          prevPendingOps
+            .filter(op => op && (op.kind === "dryer_start" || op.kind === "dryer_stop" || op.kind === "dry"))
+            .map(op => Number(op.spool_id || 0))
+            .filter(Boolean)
+        );
+        const pcSpoolsById = new Map(bundle.spools.filter(Boolean).map(s => [Number(s.id), s]));
+        mergedSpools = mergedSpools.map(locSp => {
+          if (!locSp) return locSp;
+          const sid = Number(locSp.id || 0);
+          if (!sid || pendingDryerSpoolIds.has(sid)) return locSp;
+          const pcSp = pcSpoolsById.get(sid);
+          if (!pcSp) return locSp;
+          return {
+            ...locSp,
+            drying_started_at: pcSp.drying_started_at ?? pcSp.drying?.drying_started_at ?? null,
+            drying_until: pcSp.drying_until ?? pcSp.drying?.drying_until ?? null,
+            drying_target_temp: pcSp.drying_target_temp ?? pcSp.drying?.drying_target_temp ?? null,
+            drying: pcSp.drying ? { ...pcSp.drying } : locSp.drying
+          };
+        });
+      }
       // Preserve mobile-ahead Cloud print gram deductions on phone spools until PC imports the same cloud_task_id
       // (zero loss if PC lacks Cloud/internet, and zero double-deduction once PC imports the task and mobileAheadPrints clears!)
       if (!hasPendingSpoolOps && opts.fromPc && appliedMobileAheadPrints.length > 0) {
@@ -5585,17 +6715,17 @@
         ),
         printers_list: mergedPrintersList
       };
-      const hasPendingSettingsPatch = prevPendingOps.some(op => op && op.kind === "settings_patch");
+      const hasPendingSettingsPatch = prevPendingOps.some(op => op && (op.kind === "settings_patch" || op.kind === "settings_patch_priv"));
       const incSt = bundle.settings || {};
-      store.settings = hasPendingSettingsPatch
+      store.settings = (hasPendingSettingsPatch || isSeed || opts.isSeed)
         ? { ...incSt, ...localCustomSettings, ...prevSt }
-        : { ...localCustomSettings, ...incSt };
+        : { ...prevSt, ...localCustomSettings, ...incSt };
       if (!hasPendingSettingsPatch) {
         const syncedLowSpool = incSt.low_spool_threshold_g !== undefined
           ? Number(incSt.low_spool_threshold_g)
           : (incSt.low_spool_grams !== undefined
             ? Number(incSt.low_spool_grams)
-            : Number(localCustomSettings.low_spool_threshold_g ?? 150));
+            : Number(localCustomSettings.low_spool_threshold_g ?? 120));
         if (Number.isFinite(syncedLowSpool) && syncedLowSpool > 0) {
           store.settings.low_spool_threshold_g = syncedLowSpool;
           store.settings.low_spool_grams = syncedLowSpool;
@@ -5604,7 +6734,7 @@
           ? Number(incSt.energy_night_rate_kwh)
           : (incSt.night_energy_cost_per_kwh !== undefined
             ? Number(incSt.night_energy_cost_per_kwh)
-            : Number(localCustomSettings.energy_night_rate_kwh ?? 0.72));
+            : Number(localCustomSettings.energy_night_rate_kwh ?? 0.75));
         if (Number.isFinite(syncedNightRate) && syncedNightRate >= 0) {
           store.settings.energy_night_rate_kwh = syncedNightRate;
           store.settings.night_energy_cost_per_kwh = syncedNightRate;
@@ -6195,6 +7325,7 @@
       setLbl("lbl-st-auto-clear-plate", "🧹 Auto-ukryj baner po ostygnięciu stołu", "🧹 Auto-clear finished banner after bed cools");
       setLbl("lbl-st-blink-led", "💡 Mrugnij LED drukarki 3× po zakończeniu wydruku", "💡 Flash printer LED 3× on print finish");
       setLbl("lbl-st-active-fan-cool", "❄️💨 Chłodź wentylatorem przez LAN MQTT aż stół ostygnie (PC + LAN Developer Mode; nie koliduje z czasówką G-code Studio)", "❄️💨 Keep cooling fan ON via LAN MQTT until bed cools (PC LAN Developer Mode; yields if G-code Studio already ran timed cooling)");
+      setLbl("lbl-st-disable-ams-unload", "🧵 Wyłącz automatyczne cofanie (unloading) filamentu do AMS (zostawia filament w głowicy)", "🧵 Disable automatic AMS filament unloading (keep filament loaded in toolhead)");
       setLbl("lbl-st-export-all-slicers", "🔁 Synchronizuj szpule do WSZYSTKICH slicerów (Bambu + Orca + Prusa)", "🔁 Sync spools to ALL slicers (Bambu + Orca + Prusa)");
       setLbl("lbl-st-search-hdr", "🔍 Wyszukiwarka 3D i Ustawienia PC", "🔍 3D Search & PC Desktop Options");
       setLbl("lbl-st-search-bilingual", "🌐 Dwujęzyczne wyszukiwanie modeli 3D (PL + EN)", "🌐 Bilingual PL + EN 3D model search");
@@ -7519,7 +8650,7 @@
       const matLabels = { PLA: "PLA", PETG: "PETG", ABS: "ABS/ASA", TPU: "TPU", CF: "PA/CF" };
       box.innerHTML = `
         <div class="row" style="margin-bottom:6px">
-          <strong style="font-size:0.82rem;flex:1">🩺 ${pl ? "Print Doctor — Diagnostyka Wad (12)" : "Print Doctor — Defect Troubleshooter (12)"}</strong>
+          <strong style="font-size:0.82rem;flex:1">🩺 ${pl ? `Print Doctor — Diagnostyka Wad (${items.length})` : `Print Doctor — Defect Troubleshooter (${items.length})`}</strong>
           <button type="button" class="btn btn-sm" onclick="toggleMobPrintDoctor(false)">✕</button>
         </div>
         <div class="chips" style="gap:4px;margin-bottom:7px">
@@ -8449,8 +9580,8 @@
       }
       if (!Array.isArray(store.prints)) store.prints = [];
       const nowIso = new Date().toISOString().replace("T", " ").slice(0, 19);
-      const defKg = Number(store.settings?.default_cost_per_kg || 65);
-      const filCost = Number(((grams / 1000) * (sp?.cost_per_kg || defKg)).toFixed(2));
+      const defKg = Number(store.settings?.default_cost_per_kg ?? 60);
+      const filCost = Number(((grams / 1000) * Number(sp?.cost_per_kg ?? defKg)).toFixed(2));
       store.prints.unshift({
         id: _nextMobTempId(),
         title: q.title,
@@ -8733,9 +9864,9 @@
       if (sp.pa_k !== null && sp.pa_k !== undefined && sp.pa_k !== "") parts.push(`K ${Number(sp.pa_k).toFixed(3)}`);
       const noz = sp.nozzle_temp ?? sp.nozzle_temp_opt;
       const bed = sp.bed_temp ?? sp.bed_temp_opt;
-      if (noz != null && bed != null) parts.push(`${Number(noz)}/${Number(bed)}°C`);
-      else if (noz != null) parts.push(`${Number(noz)}°C`);
-      else if (bed != null) parts.push(`Bed ${Number(bed)}°C`);
+      if (noz != null && bed != null) parts.push(`${convMobTempNum(noz, 0)}/${fmtMobTemp(bed, 0)}`);
+      else if (noz != null) parts.push(`${fmtMobTemp(noz, 0)}`);
+      else if (bed != null) parts.push(`Bed ${fmtMobTemp(bed, 0)}`);
       return parts.join(" · ");
     }
 
@@ -9244,7 +10375,7 @@
       if (!card) return;
       const pl = isMobPl();
       const cur = getCurrencySuffix();
-      const defKg = Number(store.settings?.default_cost_per_kg || 65);
+      const defKg = Number(store.settings?.default_cost_per_kg ?? 60);
       const archSpools = Array.isArray(store.archived_spools) ? store.archived_spools : [];
       const freeArchReusable = archSpools.filter(
         s => !Boolean(s.is_refill) && String(s.brand || "").toLowerCase().includes("bambu")
@@ -9256,7 +10387,7 @@
         const fc = computeLocalSpoolForecast(sp);
         const labelW = Math.max(50, Number(sp.label_weight || 1000));
         const remG = Math.max(0, sp.remaining_g !== undefined && sp.remaining_g !== null ? Number(sp.remaining_g) : (labelW - Number(sp.weight_used || 0)));
-        const costKg = Number(sp.cost_per_kg || sp.effective_cost_per_kg || defKg);
+        const costKg = Number(sp.cost_per_kg ?? sp.effective_cost_per_kg ?? defKg);
         const dailyG = Math.max(0, Number(fc.grams_per_day) || 0);
         const rolls = Math.max(1, Math.min(5, Math.ceil(Math.max(labelW * 0.5, dailyG * 30 - remG) / labelW)));
         const brandL = String(sp.brand || "").toLowerCase();
@@ -9588,13 +10719,29 @@
         if (remVal <= 0.1) {
           const rUndo = await callPcIfReachable("POST", `/api/spools/${encodeURIComponent(idNum)}/undo-finish`, {}, { force: true });
           if (rUndo && rUndo.ok) {
+            try {
+              const undoData = JSON.parse(rUndo.body || "{}");
+              const srvSp = undoData?.spool || undoData;
+              if (srvSp && typeof srvSp === "object" && srvSp.weight_used !== undefined) {
+                sp.weight_used = Number(srvSp.weight_used);
+                const lw = Math.max(50, Number(srvSp.label_weight ?? sp.label_weight ?? 1000));
+                sp.remaining_g = Number(Math.max(0, lw - sp.weight_used).toFixed(1));
+                sp.remaining_grams = sp.remaining_g;
+              }
+            } catch (e) { console.warn("undo-finish parse", e); }
+            if (Array.isArray(store.spool_usage_logs)) {
+              const idxLog = store.spool_usage_logs.findIndex(l => l && Number(l.spool_id) === idNum && String(l.event_type || "") === "empty_spool");
+              if (idxLog >= 0) store.spool_usage_logs.splice(idxLog, 1);
+            }
+            persist(true);
+            renderSpoolsInventory();
             pullSilentBundleFromPc(true);
           } else {
             await queueOrPushOp(
               { kind: "spool_restore", spool_id: idNum },
-              "PATCH",
-              `/api/spools/${encodeURIComponent(idNum)}`,
-              { archived: false }
+              "POST",
+              `/api/spools/${encodeURIComponent(idNum)}/undo-finish`,
+              {}
             );
           }
         } else {
@@ -10716,7 +11863,7 @@
           <div class="ring" style="width:26px;height:26px;${spoolRingStyle(hx)}"></div>
           <div style="flex:1;min-width:0">
             <strong style="font-size:0.8rem">#${Number(l.spool_id)} ${escM(lbl)}</strong>
-            <div class="muted" style="font-size:0.72rem"><strong>${Number(l.duration_hours || 0).toFixed(1)}h</strong>${l.temp_c ? ` @ ${Number(l.temp_c)}°C` : ""} • ${escM(String(l.dried_at || "").slice(0, 16))}${l.notes ? ` • ${escM(l.notes)}` : ""}</div>
+            <div class="muted" style="font-size:0.72rem"><strong>${Number(l.duration_hours || 0).toFixed(1)}h</strong>${l.temp_c ? ` @ ${fmtMobTemp(l.temp_c, 0)}` : ""} • ${escM(String(l.dried_at || "").slice(0, 16))}${l.notes ? ` • ${escM(l.notes)}` : ""}</div>
           </div>
           <button type="button" class="btn btn-sm btn-d" style="flex-shrink:0" onclick="deleteMobDryingLog(${Number(l.id)}, ${Number(l.spool_id)})" title="${pl ? "Usuń" : "Delete"}">🗑️</button>
         </div>`;
@@ -10737,7 +11884,7 @@
       box.innerHTML = list.map(l => `
         <div class="row" style="padding:5px 0;border-bottom:1px solid var(--border);gap:6px">
           <div style="min-width:0;flex:1;font-size:0.74rem">
-            <strong>${Number(l.duration_hours || 0).toFixed(1)}h${l.temp_c ? ` @ ${Number(l.temp_c)}°C` : ""}</strong>
+            <strong>${Number(l.duration_hours || 0).toFixed(1)}h${l.temp_c ? ` @ ${fmtMobTemp(l.temp_c, 0)}` : ""}</strong>
             <span class="muted"> • ${escM(String(l.dried_at || "").slice(0, 16))}${l.notes ? ` • ${escM(l.notes)}` : ""}</span>
           </div>
           <button type="button" class="btn btn-sm btn-d" style="min-height:28px;padding:3px 7px;flex-shrink:0" onclick="deleteMobDryingLog(${Number(l.id)}, ${Number(spoolId)})">🗑️</button>
@@ -11172,7 +12319,7 @@
       renderMobShoppingListCard(all);
       try { renderMobMyShopping(); } catch (e) { console.warn("shopping list", e); }
       document.getElementById("spools-cnt").textContent = all.length;
-      const lowThr = Number(store.settings?.low_spool_threshold_g ?? store.settings?.low_spool_grams ?? 150);
+      const lowThr = Number(store.settings?.low_spool_threshold_g ?? store.settings?.low_spool_grams ?? 120);
       const cur = getCurrencySuffix();
 
       // Update localized filter chips & sort dropdown cleanly (zero stale PL strings in EN mode)
@@ -11186,11 +12333,11 @@
       const refillCount = all.filter(s => Boolean(s.is_refill)).length;
       const withSpoolCount = all.length - refillCount;
       const dryDueCount = all.filter(s => evalDrying(s).due).length;
-      const lowCount = all.filter(s => Math.max(0, Number(s.label_weight || 1000) - Number(s.weight_used || 0)) < lowThr).length;
+      const lowCount = all.filter(s => Math.max(0, Number(s.label_weight || 1000) - Number(s.weight_used || 0)) <= lowThr).length;
       if (spBtn) spBtn.textContent = pl ? `🧵 Ze szpulą (${withSpoolCount})` : `🧵 With spool (${withSpoolCount})`;
       if (refBtn) refBtn.textContent = `♻️ Refill (${refillCount})`;
       if (dryBtn) dryBtn.textContent = pl ? `💧 Do suszenia (${dryDueCount})` : `💧 Needs Drying (${dryDueCount})`;
-      if (lowBtn) lowBtn.textContent = pl ? `⚠️ Końcówki <${lowThr}g (${lowCount})` : `⚠️ Low <${lowThr}g (${lowCount})`;
+      if (lowBtn) lowBtn.textContent = pl ? `⚠️ Końcówki ≤${lowThr}g (${lowCount})` : `⚠️ Low ≤${lowThr}g (${lowCount})`;
       if (archBtn) archBtn.textContent = pl ? `📦 Archiwum (${archived.length})` : `📦 Archive (${archived.length})`;
 
       const sortSel = document.getElementById("mob-spool-sort");
@@ -11208,19 +12355,20 @@
       if (whBox) {
         let totalRemG = 0;
         let totalVal = 0;
-        const defCost = Number(store.settings?.default_cost_per_kg || 65);
+        const defCost = Number(store.settings?.default_cost_per_kg ?? 60);
         all.forEach(sp => {
           const lw = Math.max(1, Number(sp.label_weight || 1000));
           const rem = Math.max(0, lw - Number(sp.weight_used || 0));
-          const ck = Number(sp.cost_per_kg || sp.effective_cost_per_kg || defCost);
+          const ck = Number(sp.cost_per_kg ?? sp.effective_cost_per_kg ?? defCost);
           totalRemG += rem;
           totalVal += (rem / 1000) * ck;
         });
+        const totalValDisp = fromPlnMob(totalVal);
         whBox.innerHTML = `
           <div class="mob-wh-bar">
             <div style="cursor:pointer;min-width:0" onclick="setSpoolFilter('all')">
               <strong style="font-size:0.84rem">${all.length} ${pl ? "szpul" : "spools"} • ${(totalRemG / 1000).toFixed(2)} kg</strong>
-              <span class="muted" style="margin-left:6px;font-size:0.74rem">~${totalVal.toFixed(0)} ${escM(cur)}</span>
+              <span class="muted" style="margin-left:6px;font-size:0.74rem">~${totalValDisp.toFixed(0)} ${escM(cur)}</span>
             </div>
             <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
               <button type="button" class="badge ${activeSpoolFilter === "with_spool" ? "info" : ""}" style="border:1px solid rgba(59,130,246,.35);cursor:pointer" onclick="setSpoolFilter(activeSpoolFilter==='with_spool'?'all':'with_spool')">🧵 ${withSpoolCount}</button>
@@ -11231,16 +12379,28 @@
           </div>`;
       }
 
-      const slotSpoolIds = new Set(getEffectiveSlots().map(s => Number(s.spool_id)).filter(Boolean));
+      const effSlots = getEffectiveSlots();
+      const slotSpoolIds = new Set(effSlots.map(s => Number(s.spool_id)).filter(Boolean));
+      const slotTitleBySpool = new Map();
+      effSlots.forEach(s => {
+        const sid = Number(s.spool_id);
+        if (!sid) return;
+        const lbl = typeof formatSlotDisplayTitle === "function" ? formatSlotDisplayTitle(s) : (s.slot_label || "");
+        slotTitleBySpool.set(sid, `${slotTitleBySpool.get(sid) || ""} ${lbl}`.trim());
+      });
       const q = (document.getElementById("spool-search-inp")?.value || "").trim().toLowerCase();
+      const qTerms = q ? q.split(/\s+/).filter(Boolean) : [];
+      const matchesMobSpoolQuery = (sp) => {
+        if (!qTerms.length) return true;
+        const assignedTxt = Array.isArray(sp.assigned_slots) ? sp.assigned_slots.join(" ") : (sp.assigned_slots || "");
+        const slotTxt = slotTitleBySpool.get(Number(sp.id)) || "";
+        const hay = `#${sp.id} ${sp.brand || ""} ${sp.material || ""} ${sp.subtype || ""} ${sp.color_name || ""} ${sp.color_hex || ""} ${sp.hex || ""} ${sp.rgba || ""} ${sp.ean_barcode || ""} ${assignedTxt} ${slotTxt} ${sp.notes || ""}`.toLowerCase();
+        return qTerms.every(t => hay.includes(t));
+      };
       const box = document.getElementById("mob-spools");
 
       if (activeSpoolFilter === "archived") {
-        const filteredArch = archived.filter(sp => {
-          if (!q) return true;
-          const hay = `#${sp.id} ${sp.brand || ""} ${sp.material || ""} ${sp.subtype || ""} ${sp.color_name || ""} ${sp.notes || ""}`.toLowerCase();
-          return hay.includes(q);
-        });
+        const filteredArch = archived.filter(matchesMobSpoolQuery);
         if (!filteredArch.length) {
           box.innerHTML = `<div class="empty-mob-box"><strong>${pl ? "Archiwum jest puste" : "Archive is empty"}</strong><div class="muted" style="margin-top:4px">${pl ? "Zarchiwizowane (zużyte) szpule pojawią się tutaj po synchronizacji z PC lub archiwizacji." : "Archived (finished) spools will appear here after syncing with PC or archiving a spool."}</div></div>`;
           return;
@@ -11286,11 +12446,8 @@
         if (activeSpoolFilter === "PETG" && !String(sp.material || "").toUpperCase().includes("PETG")) return false;
         if (activeSpoolFilter === "TPU" && !String(sp.material || "").toUpperCase().includes("TPU")) return false;
         if (activeSpoolFilter === "dry" && !dr.due) return false;
-        if (activeSpoolFilter === "low" && rem >= lowThr) return false;
-        if (q) {
-          const hay = `#${sp.id} ${sp.brand || ""} ${sp.material || ""} ${sp.subtype || ""} ${sp.color_name || ""} ${sp.notes || ""}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
+        if (activeSpoolFilter === "low" && rem > lowThr) return false;
+        if (!matchesMobSpoolQuery(sp)) return false;
         return true;
       });
 
@@ -11315,23 +12472,23 @@
         const labelW = Math.max(1, Number(sp.label_weight || 1000));
         const rem = Math.max(0, labelW - Number(sp.weight_used || 0));
         const pct = Math.min(100, Math.round((rem / labelW) * 100));
-        const costKg = Number(sp.cost_per_kg || sp.effective_cost_per_kg || store.settings?.default_cost_per_kg || 65);
-        const valLeft = ((rem / 1000) * costKg).toFixed(1);
+        const costKg = Number(sp.cost_per_kg ?? sp.effective_cost_per_kg ?? store.settings?.default_cost_per_kg ?? 60);
+        const valLeft = fromPlnMob((rem / 1000) * costKg).toFixed(1);
         const dr = evalDrying(sp);
         const calTxt = buildMobCalLine(sp);
-        const inAms = getEffectiveSlots().find(s => Number(s.spool_id) === idNum);
+        const inAms = effSlots.find(s => Number(s.spool_id) === idNum);
         const slotTag = inAms ? `<span class="badge info">${escM(formatSlotDisplayTitle(inAms))}</span>` : "";
         const qInfo = Number(sp.reserved_queue_g) > 0 ? ` (${escM(tM("in_queue_lbl"))}: -${Number(sp.reserved_queue_g).toFixed(0)}g)` : "";
         const isRef = Boolean(sp.is_refill);
         const refillPill = `<button type="button" class="badge" style="cursor:pointer;border:1px solid ${isRef ? "rgba(16,185,129,.45)" : "rgba(59,130,246,.38)"};background:${isRef ? "rgba(16,185,129,.16)" : "rgba(59,130,246,.12)"};color:${isRef ? "#6ee7b7" : "#93c5fd"}" onclick="event.stopPropagation();mobSetRefill(${idNum}, ${!isRef})" title="${pl ? "Dotknij, aby przełączyć: Refill ↔ Ze szpulą" : "Tap to toggle: Refill ↔ With spool"}">${isRef ? "♻️ Refill" : (pl ? "🧵 Ze szpulą" : "🧵 With spool")}</button>`;
-        const barCls = pct < 10 ? "crit" : (rem < lowThr || pct < 22 ? "low" : "");
+        const barCls = pct < 10 ? "crit" : (rem <= lowThr || pct < 22 ? "low" : "");
         return `<div class="spool" onclick="openSpoolSheet(${idNum})">
           <div class="spool-top-row">
             <div class="ring" style="${spoolRingStyle(sp.color_hex || sp.hex)}"></div>
             <div style="flex:1;min-width:0">
               <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px">
                 <strong style="font-size:0.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">#${idNum} ${escM(sp.brand)} ${escM(sp.material)} ${escM(sp.subtype || "")}</strong>
-                <strong style="font-size:0.85rem;color:${rem < lowThr ? '#fcd34d' : '#4ade80'};flex-shrink:0">${rem.toFixed(0)} g</strong>
+                <strong style="font-size:0.85rem;color:${rem <= lowThr ? '#fcd34d' : '#4ade80'};flex-shrink:0">${rem.toFixed(0)} g</strong>
               </div>
               <div class="muted" style="font-size:0.74rem;display:flex;justify-content:space-between;gap:6px">
                 <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escM(sp.color_name)}${calTxt ? " • " + escM(calTxt) : ""}${qInfo}</span>
@@ -11593,7 +12750,7 @@
       document.getElementById("se-label-w").value = labelW;
       document.getElementById("se-rem-w").value = Number(remW.toFixed(1));
       document.getElementById("se-tare-w").value = sp ? Number(sp.core_weight ?? 250) : 250;
-      document.getElementById("se-cost-kg").value = sp ? Number(sp.cost_per_kg ?? sp.effective_cost_per_kg ?? store.settings?.default_cost_per_kg ?? 65) : Number(store.settings?.default_cost_per_kg || 65);
+      document.getElementById("se-cost-kg").value = sp ? Number(sp.cost_per_kg ?? sp.effective_cost_per_kg ?? store.settings?.default_cost_per_kg ?? 60) : Number(store.settings?.default_cost_per_kg ?? 60);
       const fEl = document.getElementById("se-flow-ratio");
       const kEl = document.getElementById("se-pa-k");
       const nEl = document.getElementById("se-nozzle-temp");
@@ -11638,7 +12795,11 @@
       const rawTare = String(document.getElementById("se-tare-w").value ?? "").trim();
       const parsedTare = Number(rawTare);
       const coreW = rawTare === "" || !Number.isFinite(parsedTare) ? 250 : Math.max(0, parsedTare);
-      const costKg = Math.max(1, Number(document.getElementById("se-cost-kg").value || 65));
+      const rawCost = String(document.getElementById("se-cost-kg").value ?? "").trim();
+      const parsedCost = Number(rawCost);
+      const costKg = (rawCost === "" || !Number.isFinite(parsedCost))
+        ? Number(store.settings?.default_cost_per_kg ?? 60)
+        : Math.max(0, parsedCost);
       const isRefill = Boolean(document.getElementById("se-is-refill")?.checked);
       const parseOptCal = (id, isInt) => {
         const raw = (document.getElementById(id)?.value || "").trim();
@@ -12401,7 +13562,7 @@
         actBar.classList.toggle("hidden", !dr.isDrying);
         if (dr.isDrying) {
           document.getElementById("sm-dryer-active-lbl").textContent = dr.lbl;
-          document.getElementById("sm-dryer-active-temp").textContent = `${dr.targetTemp || getRecommendedDryTemp(sp.material)}°C`;
+          document.getElementById("sm-dryer-active-temp").textContent = fmtMobTemp(dr.targetTemp || getRecommendedDryTemp(sp.material), 0);
         }
       }
       document.getElementById("sm-dry-hrs").value = sp.drying?.recommended_hours || 8;
@@ -12529,9 +13690,19 @@
       }
       const mPills = Object.entries(d.proposed_material_waste_factors || {})
         .map(([k, v]) => `<span class="badge">${escM(k)}: ${Number(v.waste_pct).toFixed(2)}%</span>`).join(" ");
+      const spListMob = (d.qualified_spools || []).slice(0, 6).map((sp) => {
+        const srcTxt = sp.residual_source === "empty_spool"
+          ? (pl ? "zakończona 0 g (empty_spool)" : "finished 0 g (empty_spool)")
+          : (pl ? "archiwalna resztka" : "archived residual");
+        const densTag = sp.density_adjusted
+          ? (pl ? ` • gęstość ${sp.density_g_cm3}` : ` • density ${sp.density_g_cm3}`)
+          : "";
+        const sign = Number(sp.observed_extra_pct) >= 0 ? "+" : "";
+        return `• #${sp.id} ${escM(sp.material)} ${escM(sp.color_name || "")} (${sp.weight_used}g, ${sign}${sp.observed_extra_pct}% • ${escM(srcTxt)}${escM(densTag)})`;
+      }).join("<br>");
       box.innerHTML = (pl
-        ? `<strong>🔬 Podgląd (${d.qualified_count} szpul ≥500 g, pominięto ${d.skipped_count}):</strong><br>Globalnie: <strong>${d.current_global_waste_pct}% → ${d.proposed_global_waste_pct}%</strong> ${mPills}<br><div class="muted" style="font-size:0.69rem;margin:4px 0">🛡️ Zero zmian wstecz — działa tylko na przyszłe wydruki (EMA, limit 0–6%).</div><button type="button" class="btn btn-p btn-sm" style="width:100%;margin-top:4px" onclick="applyMobArchivedCalibration()">✅ Zastosuj na przyszłe wydruki</button>`
-        : `<strong>🔬 Preview (${d.qualified_count} spools ≥500 g, skipped ${d.skipped_count}):</strong><br>Global: <strong>${d.current_global_waste_pct}% → ${d.proposed_global_waste_pct}%</strong> ${mPills}<br><div class="muted" style="font-size:0.69rem;margin:4px 0">🛡️ Zero retroactive changes — applies to FUTURE prints only (EMA, 0–6% clamp).</div><button type="button" class="btn btn-p btn-sm" style="width:100%;margin-top:4px" onclick="applyMobArchivedCalibration()">✅ Apply to Future Prints</button>`);
+        ? `<strong>🔬 Podgląd (${d.qualified_count} szpul ≥500 g, pominięto ${d.skipped_count}):</strong><div class="muted" style="font-size:0.70rem;margin:3px 0">${spListMob}</div>Globalnie: <strong>${d.current_global_waste_pct}% → ${d.proposed_global_waste_pct}%</strong> ${mPills}<br><div class="muted" style="font-size:0.69rem;margin:4px 0">🛡️ Zero zmian wstecz — działa tylko na przyszłe wydruki (EMA, limit 0–6%).</div><button type="button" class="btn btn-p btn-sm" style="width:100%;margin-top:4px" onclick="applyMobArchivedCalibration()">✅ Zastosuj na przyszłe wydruki</button>`
+        : `<strong>🔬 Preview (${d.qualified_count} spools ≥500 g, skipped ${d.skipped_count}):</strong><div class="muted" style="font-size:0.70rem;margin:3px 0">${spListMob}</div>Global: <strong>${d.current_global_waste_pct}% → ${d.proposed_global_waste_pct}%</strong> ${mPills}<br><div class="muted" style="font-size:0.69rem;margin:4px 0">🛡️ Zero retroactive changes — applies to FUTURE prints only (EMA, 0–6% clamp).</div><button type="button" class="btn btn-p btn-sm" style="width:100%;margin-top:4px" onclick="applyMobArchivedCalibration()">✅ Apply to Future Prints</button>`);
     }
 
     async function applyMobArchivedCalibration() {
@@ -12681,7 +13852,7 @@
       renderMobDryingHistory();
       Bridge.notifyUser(
         isMobPl() ? "Zapisano suszenie" : "Drying logged",
-        isMobPl() ? `#${sp.id} ${formatMobSpoolFilamentLabel(sp) || sp.material}: ${hrs}h w ${temp}°C` : `#${sp.id} ${formatMobSpoolFilamentLabel(sp) || sp.material}: ${hrs}h at ${temp}°C`
+        isMobPl() ? `#${sp.id} ${formatMobSpoolFilamentLabel(sp) || sp.material}: ${hrs}h w ${fmtMobTemp(temp, 0)}` : `#${sp.id} ${formatMobSpoolFilamentLabel(sp) || sp.material}: ${hrs}h at ${fmtMobTemp(temp, 0)}`
       );
     }
 
@@ -12713,12 +13884,43 @@
         sp.drying.drying_target_temp = temp;
         sp.drying.needs_drying = false;
         persist();
-        await queueOrPushOp(
-          { kind: "dryer_start", spool_id: Number(sp.id) || 0, duration_hours: hrs, target_temp_c: temp, temp_c: temp },
+        const startRes = await queueOrPushOp(
+          {
+            kind: "dryer_start",
+            spool_id: Number(sp.id) || 0,
+            client_uuid: sp.client_uuid || null,
+            cloud_spool_id: sp.cloud_spool_id || null,
+            duration_hours: hrs,
+            target_temp_c: temp,
+            temp_c: temp,
+            started_at: startedIso,
+            drying_until: untilIso
+          },
           "POST",
           `/api/spools/${encodeURIComponent(sp.id)}/dryer/start`,
-          { duration_hours: hrs, temp_c: temp, target_temp_c: temp }
+          {
+            duration_hours: hrs,
+            temp_c: temp,
+            target_temp_c: temp,
+            started_at: startedIso,
+            drying_until: untilIso,
+            client_uuid: sp.client_uuid || null,
+            cloud_spool_id: sp.cloud_spool_id || null
+          }
         );
+        if (startRes && startRes.ok && startRes.body) {
+          const srvSp = safeJsonParse(startRes.body, null);
+          if (srvSp && typeof srvSp === "object") {
+            sp.drying_started_at = srvSp.drying_started_at ?? srvSp.drying?.drying_started_at ?? startedIso;
+            sp.drying_until = srvSp.drying_until ?? srvSp.drying?.drying_until ?? untilIso;
+            sp.drying_target_temp = srvSp.drying_target_temp ?? srvSp.drying?.drying_target_temp ?? temp;
+            if (srvSp.drying && typeof srvSp.drying === "object") sp.drying = { ...srvSp.drying };
+            persist();
+          }
+        } else if (startRes && startRes.queued) {
+          resetPcReachableBackoff();
+          setTimeout(() => { flushPendingOpsToPc(true).catch(() => {}); }, 3000);
+        }
         vibrateIfEnabled();
         closeSpoolSheet();
         renderAll();
@@ -12787,11 +13989,33 @@
         }
         persist();
         const stopRes = await queueOrPushOp(
-          { kind: "dryer_stop", spool_id: Number(sp.id) || 0, complete: Boolean(complete), ...(tmpLogId != null ? { client_log_id: tmpLogId } : {}) },
+          {
+            kind: "dryer_stop",
+            spool_id: Number(sp.id) || 0,
+            client_uuid: sp.client_uuid || null,
+            cloud_spool_id: sp.cloud_spool_id || null,
+            complete: Boolean(complete),
+            ...(tmpLogId != null ? { client_log_id: tmpLogId } : {})
+          },
           "POST",
           `/api/spools/${encodeURIComponent(sp.id)}/dryer/stop`,
-          { complete: Boolean(complete) }
+          {
+            complete: Boolean(complete),
+            completed_at: nowIso,
+            client_uuid: sp.client_uuid || null,
+            cloud_spool_id: sp.cloud_spool_id || null
+          }
         );
+        if (stopRes && stopRes.ok && stopRes.body) {
+          const srvSp = safeJsonParse(stopRes.body, null);
+          if (srvSp && typeof srvSp === "object" && srvSp.drying) {
+            sp.drying = { ...srvSp.drying };
+            persist();
+          }
+        } else if (stopRes && stopRes.queued) {
+          resetPcReachableBackoff();
+          setTimeout(() => { flushPendingOpsToPc(true).catch(() => {}); }, 3000);
+        }
         if (complete && stopRes && stopRes.ok) refreshMobDryingHistory(false);
         vibrateIfEnabled();
         closeSpoolSheet();
@@ -13336,7 +14560,7 @@
       act.forEach(s => {
         const rem = s.remaining_g !== undefined && s.remaining_g !== null ? num(s.remaining_g) : Math.max(0, num(s.label_weight || 1000) - num(s.weight_used));
         out.stock_g += rem;
-        out.stock_value += rem / 1000 * num(s.cost_per_kg || s.effective_cost_per_kg || defaultCostPerKg || 0);
+        out.stock_value += rem / 1000 * num(s.cost_per_kg ?? s.effective_cost_per_kg ?? defaultCostPerKg ?? 0);
         if (s.is_refill) out.refill_spools++;
       });
       return out;
@@ -13372,7 +14596,7 @@
       if (!box) return;
       const pl = isMobPl();
       const cur = getCurrencySuffix();
-      const st = computeMobStats(store.prints || [], store.spools || [], mobStatsPeriod, Date.now(), Number(store.settings?.default_cost_per_kg || 65));
+      const st = computeMobStats(store.prints || [], store.spools || [], mobStatsPeriod, Date.now(), Number(store.settings?.default_cost_per_kg ?? 60));
       const safeN = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
       const f1 = (v) => (Math.round(safeN(v) * 10) / 10).toLocaleString(pl ? "pl-PL" : undefined);
       const kg = (g) => { const n = safeN(g); return n >= 1000 ? `${f1(n / 1000)} kg` : `${Math.round(n)} g`; };
@@ -13539,7 +14763,7 @@
       const topRep = Object.values(titleMap).filter(x => x.count >= 2).sort((a, b) => b.count - a.count).slice(0, 3);
 
       // Brand leaderboard & Inventory valuation on phone
-      const defCostKg = Number(store.settings?.default_cost_per_kg || 65);
+      const defCostKg = Number(store.settings?.default_cost_per_kg ?? 60);
       const allSpoolsM = [...(store.spools || []), ...(store.archived_spools || [])];
       const brandMapM = {};
       let purchasedValM = 0, consumedValM = 0, cheapestSpM = null, priciestSpM = null;
@@ -13547,7 +14771,7 @@
         if (!sp) return;
         const bnm = String(sp.brand || "Generic").trim() || "Generic";
         const bk = bnm.toLowerCase();
-        const uc = Number(sp.effective_cost_per_kg || sp.cost_per_kg || defCostKg);
+        const uc = Number(sp.effective_cost_per_kg ?? sp.cost_per_kg ?? defCostKg);
         const remG = sp.archived ? 0 : Math.max(0, Number(sp.remaining_g ?? (Number(sp.label_weight || 1000) - Number(sp.weight_used || 0))));
         const usedG = Math.max(0, Number(sp.weight_used || 0));
         purchasedValM += (Number(sp.label_weight || 1000) / 1000) * uc;
@@ -13571,8 +14795,8 @@
       const avgGph = st.hours > 0.05 ? (st.grams / st.hours) : 0;
       const spanDaysM = mobStatsPeriod > 0 ? mobStatsPeriod : Math.max(1, st.active_days || 1);
       const dutyPct = st.hours > 0 ? Math.min(100, (st.hours / Math.max(24, spanDaysM * 24)) * 100) : 0;
-      const dayRate = Number(store.settings?.energy_cost_per_kwh || 1.15);
-      const nightRate = Number(store.settings?.energy_night_rate_kwh || store.settings?.night_energy_cost_per_kwh || 0.72);
+      const dayRate = Number(store.settings?.energy_cost_per_kwh ?? 1.15);
+      const nightRate = Number(store.settings?.energy_night_rate_kwh ?? store.settings?.night_energy_cost_per_kwh ?? 0.75);
       const hours6 = [0, 1, 2, 3].map(q => st.by_hour.slice(q * 6, q * 6 + 6).reduce((a, b) => a + b, 0));
       const hbTot = Math.max(1, hours6.reduce((a, b) => a + b, 0));
       const nightSavingsEst = Math.max(0, st.energy_kwh * (1 - hours6[0] / hbTot) * Math.max(0, dayRate - nightRate));
@@ -13809,7 +15033,7 @@
       }
       targetG = Number(targetG.toFixed(2));
       let targetSpool = null;
-      const defCostKg = Number(store.settings?.default_cost_per_kg || 65);
+      const defCostKg = Number(store.settings?.default_cost_per_kg ?? 60);
       if (hasMultiSlot) {
         const hasAnyMatchedSlotSpool = p.slot_breakdown.some(
           b => b?.spool_id && (store.spools || []).some(s => Number(s.id) === Number(b.spool_id))
@@ -13831,7 +15055,7 @@
           const ratio = planSum > 0 ? (bPlan / planSum) : (1 / p.slot_breakdown.length);
           const gPart = Number((targetG * ratio).toFixed(2));
           const sp = b?.spool_id ? (store.spools || []).find(s => Number(s.id) === Number(b.spool_id)) : null;
-          const costKg = Number(sp?.cost_per_kg || defCostKg);
+          const costKg = Number(sp?.cost_per_kg ?? defCostKg);
           const cPart = Number(((gPart / 1000) * costKg).toFixed(2));
           totalCost = Number((totalCost + cPart).toFixed(2));
           if (sp && gPart > 0) {
@@ -14173,8 +15397,8 @@
         sp.remaining_grams = sp.remaining_g;
       }
       const nowIso = new Date().toISOString().replace("T", " ").slice(0, 19);
-      const defKg = Number(store.settings?.default_cost_per_kg || 65);
-      const filCost = Number(((grams / 1000) * (sp?.cost_per_kg || defKg)).toFixed(2));
+      const defKg = Number(store.settings?.default_cost_per_kg ?? 60);
+      const filCost = Number(((grams / 1000) * Number(sp?.cost_per_kg ?? defKg)).toFixed(2));
       const tempId = _nextMobTempId();
       const newP = {
         id: tempId,
@@ -14337,46 +15561,87 @@
     function calcQuoteMobile() {
       const pl = isMobPl();
       const cur = getCurrencySuffix();
+      const curCode = getCurrencyCode();
+      const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
       const numOr = (raw, fb) => {
         if (raw === null || raw === undefined || String(raw).trim() === "") return fb;
         const n = Number(raw);
         return Number.isFinite(n) ? n : fb;
       };
-      const nightRate = Math.max(0, numOr(store.settings?.energy_night_rate_kwh ?? store.settings?.night_energy_cost_per_kwh, 0.72));
+      const nightRate = Math.max(0, numOr(store.settings?.energy_night_rate_kwh ?? store.settings?.night_energy_cost_per_kwh, 0.75));
       const dayRate = Math.max(0, numOr(store.settings?.energy_cost_per_kwh, 1.15));
       const nightLbl = document.getElementById("q-night-rate-lbl");
-      if (nightLbl) nightLbl.textContent = `${nightRate.toFixed(2)} ${cur}`;
+      if (nightLbl) nightLbl.textContent = `${fromPlnMob(nightRate).toFixed(2)} ${cur}`;
 
       const title = document.getElementById("q-title").value || (pl ? "Wydruk 3D" : "3D Print");
       const clientName = document.getElementById("q-client").value || (pl ? "Klient" : "Client");
-      const grams = Math.max(0.5, numOr(document.getElementById("q-grams").value, 0.5));
-      const hours = Math.max(0.1, numOr(document.getElementById("q-hours").value, 0.5));
-      const defKg = Math.max(1, numOr(store.settings?.default_cost_per_kg, 65));
-      const kgCost = Math.max(1, numOr(document.getElementById("q-kg").value, defKg));
+      const grams = Math.max(0, numOr(document.getElementById("q-grams").value, 0));
+      const rawHours = Math.max(0, numOr(document.getElementById("q-hours").value, 0));
+      const defKg = Math.max(0, numOr(store.settings?.default_cost_per_kg, 60));
+      const kgCost = Math.max(0, numOr(document.getElementById("q-kg").value, defKg));
       const wastePct = Math.max(0, numOr(document.getElementById("q-waste").value, 8));
       const prepMin = Math.max(0, numOr(document.getElementById("q-prep").value, 10));
       const clientM = Math.max(0, numOr(document.getElementById("q-client-m").value, 120));
+      const qty = Math.max(1, Math.min(100000, Math.round(numOr(document.getElementById("q-qty")?.value, 1)) || 1));
+      const riskPct = Math.max(0, numOr(document.getElementById("q-risk")?.value, numOr(store.settings?.quote_default_risk_pct, 10)));
+      const vatPct = Math.max(0, Math.min(100, numOr(document.getElementById("q-vat")?.value, numOr(store.settings?.quote_default_vat_pct, 0))));
+      const friendMarkupPct = Math.max(0, numOr(store.settings?.quote_friend_markup_pct, 15));
       const useNight = Boolean(document.getElementById("q-use-night")?.checked);
 
-      const effGrams = grams * (1 + wastePct / 100);
+      const isZeroInputs = grams <= 0 && rawHours <= 0;
+      const hours = isZeroInputs ? 0 : (rawHours > 0 ? Math.max(0.05, rawHours) : Math.max(0.1, Math.max(0.1, grams) / 18.0));
+      const effGrams = isZeroInputs ? 0 : Math.max(0.1, grams) * (1 + wastePct / 100);
       const filCost = (effGrams / 1000) * kgCost;
       const kwhRate = useNight ? nightRate : dayRate;
-      const avgWatts = Math.max(0, numOr(store.settings?.printer_avg_watts ?? 95, 95));
+      const avgWatts = Math.max(0, numOr(store.settings?.printer_avg_watts, 95));
       const elecCost = ((hours * avgWatts) / 1000) * kwhRate;
       const deprCost = hours * Math.max(0, numOr(store.settings?.machine_depreciation_pln_h ?? 1.5, 1.5));
-      const laborCost = (prepMin / 60) * Math.max(0, numOr(store.settings?.labor_rate_pln_h ?? 40, 40));
-      const selfCost = filCost + elecCost + deprCost;
-      const friendPrice = Math.max(5, Math.ceil(selfCost * 1.15));
-      const clientPrice = Math.max(15, Math.ceil((selfCost * 1.10 + laborCost) * (1 + clientM / 100)));
+      const laborCost = (isZeroInputs && prepMin === 0) ? 0 : (prepMin / 60) * Math.max(0, numOr(store.settings?.labor_rate_pln_h, 40));
 
-      document.getElementById("q-out-friend").textContent = `${friendPrice.toFixed(2)} ${cur}`;
-      document.getElementById("q-out-client").textContent = `${clientPrice.toFixed(2)} ${cur}`;
-      document.getElementById("q-breakdown").innerHTML = `${escM(tM("q_self_cost"))}: <strong>${selfCost.toFixed(2)} ${escM(cur)}</strong> (${escM(tM("q_mat"))}: ${filCost.toFixed(2)} ${escM(cur)} • ${escM(tM("q_elec"))}: ${(elecCost + deprCost).toFixed(2)} ${escM(cur)})`;
+      const rawDirect = filCost + elecCost + deprCost;
+      const riskBuffer = rawDirect * (riskPct / 100);
+      const selfCost = rawDirect + riskBuffer;
+
+      const rawFriend = selfCost * (1 + friendMarkupPct / 100);
+      const friendUnit = rawFriend > 0 ? round2(Math.max(2.0, rawFriend)) : 0;
+      const friendTotal = round2(friendUnit * qty);
+
+      const commercialBase = selfCost + laborCost;
+      const rawClient = commercialBase * (1 + clientM / 100);
+      let clientUnitNet = rawClient > 0 ? round2(Math.max(10.0, rawClient)) : 0;
+      const volDiscount = qty >= 10 ? 0.90 : (qty >= 5 ? 0.95 : 1.0);
+      clientUnitNet = round2(clientUnitNet * volDiscount);
+      const clientUnitGross = round2(clientUnitNet * (1 + vatPct / 100));
+      const clientTotalGross = round2(clientUnitGross * qty);
+
+      const friendDisp = fromPlnMob(friendTotal);
+      const clientDisp = fromPlnMob(clientTotalGross);
+      const friendUnitDisp = fromPlnMob(friendUnit);
+      const clientUnitDisp = fromPlnMob(clientUnitGross);
+      const selfCostTotal = round2(selfCost * qty);
+      const selfCostDisp = fromPlnMob(selfCostTotal);
+      const filDisp = fromPlnMob(filCost * qty);
+      const elecWearDisp = fromPlnMob((elecCost + deprCost) * qty);
+      const discTag = volDiscount < 1 ? ` • -${Math.round((1 - volDiscount) * 100)}%` : "";
+
+      document.getElementById("q-out-friend").textContent = `${friendDisp.toFixed(2)} ${cur}`;
+      document.getElementById("q-out-client").textContent = `${clientDisp.toFixed(2)} ${cur}`;
+      document.getElementById("q-breakdown").innerHTML = `${escM(tM("q_self_cost"))}: <strong>${selfCostDisp.toFixed(2)} ${escM(cur)}</strong> (${escM(tM("q_mat"))}: ${filDisp.toFixed(2)} ${escM(cur)} • ${escM(tM("q_elec"))}: ${elecWearDisp.toFixed(2)} ${escM(cur)})${qty > 1 ? ` • ×${qty}${discTag}` : ""}${vatPct > 0 ? ` • VAT ${vatPct}%` : ""}`;
       lastQuoteObj = {
-        friend: friendPrice, client: clientPrice, selfCost, grams: effGrams, hours,
+        friend: friendTotal,
+        client: clientTotalGross,
+        friend_unit: friendUnit,
+        client_unit: clientUnitGross,
+        friend_disp: friendDisp,
+        client_disp: clientDisp,
+        selfCost: selfCostTotal,
+        grams: effGrams * qty,
+        hours: hours * qty,
+        qty,
+        currency: curCode,
         text: pl
-          ? `Wycena druku 3D: ${title}\nDla: ${clientName}\nMateriał: ~${effGrams.toFixed(0)} g | Czas: ${hours.toFixed(1)} h\n${tM("lbl_friend_tier")}: ${friendPrice.toFixed(2)} ${getCurrencyCode()}\n${tM("lbl_client_tier")}: ${clientPrice.toFixed(2)} ${getCurrencyCode()}`
-          : `3D Print Quote: ${title}\nFor: ${clientName}\nMaterial: ~${effGrams.toFixed(0)} g | Time: ${hours.toFixed(1)} h\n${tM("lbl_friend_tier")}: ${friendPrice.toFixed(2)} ${getCurrencyCode()}\n${tM("lbl_client_tier")}: ${clientPrice.toFixed(2)} ${getCurrencyCode()}`
+          ? `Wycena druku 3D: ${title}\nDla: ${clientName}\nIlość: ${qty} szt. | Materiał: ~${(effGrams * qty).toFixed(0)} g | Czas: ${(hours * qty).toFixed(1)} h\n${tM("lbl_friend_tier")}: ${friendUnitDisp.toFixed(2)} ${curCode}/szt. (razem: ${friendDisp.toFixed(2)} ${curCode})\n${tM("lbl_client_tier")}: ${clientUnitDisp.toFixed(2)} ${curCode}/szt. (razem: ${clientDisp.toFixed(2)} ${curCode})`
+          : `3D Print Quote: ${title}\nFor: ${clientName}\nQty: ${qty} pcs | Material: ~${(effGrams * qty).toFixed(0)} g | Time: ${(hours * qty).toFixed(1)} h\n${tM("lbl_friend_tier")}: ${friendUnitDisp.toFixed(2)} ${curCode}/pc (total: ${friendDisp.toFixed(2)} ${curCode})\n${tM("lbl_client_tier")}: ${clientUnitDisp.toFixed(2)} ${curCode}/pc (total: ${clientDisp.toFixed(2)} ${curCode})`
       };
     }
 
@@ -14403,7 +15668,7 @@
       const payload = {
         client_name: client,
         title,
-        quantity: 1,
+        quantity: Number(lastQuoteObj.qty || 1),
         grams_total: Number(lastQuoteObj.grams.toFixed(1)),
         print_seconds: Math.round(lastQuoteObj.hours * 3600),
         cost_self_pln: Number(lastQuoteObj.selfCost.toFixed(2)),
@@ -14656,7 +15921,7 @@
         return [
           s.id || "", s.brand || "", s.material || "", s.subtype || "", s.color_name || "", s.hex || "",
           lw.toFixed(0), wu.toFixed(1), rem.toFixed(1), Number(s.core_weight || 250).toFixed(0),
-          Number(s.cost_per_kg || s.effective_cost_per_kg || store.settings?.default_cost_per_kg || 65).toFixed(2),
+          Number(s.cost_per_kg ?? s.effective_cost_per_kg ?? store.settings?.default_cost_per_kg ?? 60).toFixed(2),
           s.drying?.last_dried_at || s.last_dried_at || "", s.notes || ""
         ].map(csvCell).join(sep);
       });
@@ -14846,6 +16111,7 @@
       setChk("st-auto-clear-plate", asMobBool(st.auto_clear_finished_after_cooldown, true));
       setChk("st-blink-led", asMobBool(st.blink_led_on_finish, false));
       setChk("st-active-fan-cool", asMobBool(st.active_fan_until_bed_cooled, false));
+      setChk("st-disable-ams-unload", asMobBool(st.disable_ams_auto_unload, false));
       setChk("st-finish-photo", asMobBool(st.auto_finish_photo, true));
       setChk("st-notif-finish", asMobBool(st.notify_print_finish, true));
       setChk("st-notif-failed", asMobBool(st.notify_print_failed, true));
@@ -14927,7 +16193,7 @@
       if (cEmailEl && store.cloud?.email) cEmailEl.value = store.cloud.email;
       const cRegEl = document.getElementById("cfg-cloud-region");
       if (cRegEl) {
-        const reg = String(store.cloud?.region || "global").trim().toLowerCase();
+        const reg = String(st.bambu_cloud_region || store.cloud?.region || "global").trim().toLowerCase();
         cRegEl.value = (reg === "cn" || reg === "china") ? "china" : "global";
       }
       if (typeof updateMobCloudLoginUi === "function") updateMobCloudLoginUi();
@@ -15077,6 +16343,7 @@
       s.auto_clear_finished_after_cooldown = getChk("st-auto-clear-plate", true);
       s.blink_led_on_finish = getChk("st-blink-led", false);
       s.active_fan_until_bed_cooled = getChk("st-active-fan-cool", false);
+      s.disable_ams_auto_unload = getChk("st-disable-ams-unload", false);
       s.auto_finish_photo = getChk("st-finish-photo", true);
       s.notify_print_finish = getChk("st-notif-finish", true);
       s.notify_print_failed = getChk("st-notif-failed", true);
@@ -15122,6 +16389,14 @@
       if (updChEl) s.update_channel = updChEl.value === "alpha" ? "alpha" : "stable";
       const prefSlEl = document.getElementById("st-pref-slicer");
       if (prefSlEl) s.preferred_slicer = prefSlEl.value || "auto";
+      const regVal = String(document.getElementById("cfg-cloud-region")?.value || s.bambu_cloud_region || store.cloud?.region || "global").trim().toLowerCase();
+      s.bambu_cloud_region = (regVal === "cn" || regVal === "china") ? "china" : "global";
+      if (!store.cloud) store.cloud = {};
+      store.cloud.region = s.bambu_cloud_region;
+      s.energy_midday_cheap_enabled = asMobBool(s.energy_midday_cheap_enabled ?? s.energy_g12_midday_enabled, false);
+      s.energy_midday_start = String(s.energy_midday_start ?? s.energy_g12_midday_start ?? "13:00");
+      s.energy_midday_end = String(s.energy_midday_end ?? s.energy_g12_midday_end ?? "15:00");
+      s.energy_weekend_cheap_enabled = asMobBool(s.energy_weekend_cheap_enabled ?? s.energy_g12_weekend_enabled, false);
 
       document.getElementById("q-kg").value = s.default_cost_per_kg;
       applyMobGamifVisibility();
@@ -15150,6 +16425,11 @@
         energy_night_rate_kwh: s.energy_night_rate_kwh,
         energy_night_start: s.energy_night_start,
         energy_night_end: s.energy_night_end,
+        energy_midday_cheap_enabled: s.energy_midday_cheap_enabled,
+        energy_midday_start: s.energy_midday_start,
+        energy_midday_end: s.energy_midday_end,
+        energy_weekend_cheap_enabled: s.energy_weekend_cheap_enabled,
+        bambu_cloud_region: s.bambu_cloud_region,
         printer_avg_watts: s.printer_avg_watts,
         machine_depreciation_pln_h: s.machine_depreciation_pln_h,
         labor_rate_pln_h: s.labor_rate_pln_h,
@@ -15187,6 +16467,7 @@
         auto_clear_finished_after_cooldown: s.auto_clear_finished_after_cooldown,
         blink_led_on_finish: s.blink_led_on_finish,
         active_fan_until_bed_cooled: s.active_fan_until_bed_cooled,
+        disable_ams_auto_unload: s.disable_ams_auto_unload,
         auto_finish_photo: s.auto_finish_photo,
         notify_print_finish: s.notify_print_finish,
         notify_print_failed: s.notify_print_failed,
@@ -15227,32 +16508,30 @@
       };
       queueMobSettingsPatch(stPatchPayload);
 
-      // Pair-auth-only settings (smart_plug_*, webhooks, Gemini key): send separately ONLY when paired & changed!
-      if (String(store.pc_pair_token || "").trim()) {
-        const privPatch = {};
-        if (s.smart_plug_enabled !== prevPlugEn || s.smart_plug_type !== prevPlugType || nextPlugIp !== prevPlugIp || nextPlugUser || nextPlugPass || nextPlugDevId || nextPlugLocalKey) {
-          privPatch.smart_plug_enabled = s.smart_plug_enabled;
-          privPatch.smart_plug_type = s.smart_plug_type;
-          privPatch.smart_plug_ip = nextPlugIp;
-          if (nextPlugUser) privPatch.smart_plug_user = nextPlugUser;
-          if (nextPlugPass) privPatch.smart_plug_password = nextPlugPass;
-          if (nextPlugDevId) privPatch.smart_plug_device_id = nextPlugDevId;
-          if (nextPlugLocalKey) privPatch.smart_plug_local_key = nextPlugLocalKey;
-        }
-        if (nextNtfy !== prevNtfy) privPatch.ntfy_topic = nextNtfy;
-        if (nextDiscord !== prevDiscord) privPatch.discord_webhook_url = nextDiscord;
-        if (nextGemini) privPatch.gemini_api_key = nextGemini;
-        if (nextThingi) privPatch.thingiverse_api_token = nextThingi;
-        if (nextBakDir !== prevBakDir) privPatch.backup_local_dir = nextBakDir;
-        if (nextWebdavUrl !== prevWebdavUrl) privPatch.webdav_url = nextWebdavUrl;
-        if (nextWebdavUser !== prevWebdavUser) privPatch.webdav_user = nextWebdavUser;
-        if (nextWebdavPass) privPatch.webdav_password = nextWebdavPass;
-        if (nextDropboxTok) privPatch.dropbox_access_token = nextDropboxTok;
-        if (s.start_with_windows !== prevStartWin) privPatch.start_with_windows = s.start_with_windows;
-        if (s.close_to_tray !== prevCloseTray) privPatch.close_to_tray = s.close_to_tray;
-        if (Object.keys(privPatch).length > 0) {
-          callPcIfReachable("PATCH", "/api/settings", privPatch, { force: true }).catch(() => {});
-        }
+      // Pair-auth-only settings (smart_plug_*, webhooks, Gemini key): queue offline-safely as separate priv patch!
+      const privPatch = {};
+      if (s.smart_plug_enabled !== prevPlugEn || s.smart_plug_type !== prevPlugType || nextPlugIp !== prevPlugIp || nextPlugUser || nextPlugPass || nextPlugDevId || nextPlugLocalKey) {
+        privPatch.smart_plug_enabled = s.smart_plug_enabled;
+        privPatch.smart_plug_type = s.smart_plug_type;
+        privPatch.smart_plug_ip = nextPlugIp;
+        if (nextPlugUser) privPatch.smart_plug_user = nextPlugUser;
+        if (nextPlugPass) privPatch.smart_plug_password = nextPlugPass;
+        if (nextPlugDevId) privPatch.smart_plug_device_id = nextPlugDevId;
+        if (nextPlugLocalKey) privPatch.smart_plug_local_key = nextPlugLocalKey;
+      }
+      if (nextNtfy !== prevNtfy) privPatch.ntfy_topic = nextNtfy;
+      if (nextDiscord !== prevDiscord) privPatch.discord_webhook_url = nextDiscord;
+      if (nextGemini) privPatch.gemini_api_key = nextGemini;
+      if (nextThingi) privPatch.thingiverse_api_token = nextThingi;
+      if (nextBakDir !== prevBakDir) privPatch.backup_local_dir = nextBakDir;
+      if (nextWebdavUrl !== prevWebdavUrl) privPatch.webdav_url = nextWebdavUrl;
+      if (nextWebdavUser !== prevWebdavUser) privPatch.webdav_user = nextWebdavUser;
+      if (nextWebdavPass) privPatch.webdav_password = nextWebdavPass;
+      if (nextDropboxTok) privPatch.dropbox_access_token = nextDropboxTok;
+      if (s.start_with_windows !== prevStartWin) privPatch.start_with_windows = s.start_with_windows;
+      if (s.close_to_tray !== prevCloseTray) privPatch.close_to_tray = s.close_to_tray;
+      if (Object.keys(privPatch).length > 0) {
+        queueMobSettingsPatch(privPatch, { kind: "settings_patch_priv" });
       }
 
       saveCfgAndReconnect(true);
@@ -15990,7 +17269,7 @@
         }
       }
       const cleanProfiles = [...new Set(rawProfiles.map(x => x.replace(/\s*@.*$/, "").trim()).filter(Boolean))];
-      const cleanTemps = [...new Set(rawTemps)].map(t => (/^\d+$/.test(t) ? `${t}°C` : t));
+      const cleanTemps = [...new Set(rawTemps)].map(t => (/^\d+$/.test(t) ? fmtMobTemp(t, 0) : t));
 
       add(pl ? "Profil" : "Profile", st.print_profile);
       add(pl ? "Warstwa" : "Layer", st.layer_height ? `${st.layer_height} mm` : "");
@@ -16153,7 +17432,7 @@
           progSec.classList.add("hidden");
           readyBox.classList.add("hidden");
           coolBox.classList.remove("hidden");
-          document.getElementById("pr-cool-title").textContent = pl ? `❄️ Studzenie stołu: ${Number(live.bed).toFixed(1)}°C → ≤${Math.round(coolLim)}°C` : `❄️ Cooling build plate: ${Number(live.bed).toFixed(1)}°C → ≤${Math.round(coolLim)}°C`;
+          document.getElementById("pr-cool-title").textContent = pl ? `❄️ Studzenie stołu: ${fmtMobTemp(live.bed, 1)} → ≤${fmtMobTemp(coolLim, 0)}` : `❄️ Cooling build plate: ${fmtMobTemp(live.bed, 1)} → ≤${fmtMobTemp(coolLim, 0)}`;
           document.getElementById("pr-cool-sub").textContent = pl ? `✅ ${lastModel} — poczekaj na ostygnięcie przed zdjęciem ze stołu` : `✅ ${lastModel} — wait for plate cooldown before removing`;
           const coolPct = Math.max(8, Math.min(98, Math.round(((65 - live.bed) / Math.max(5, 65 - coolLim)) * 100)));
           document.getElementById("pr-cool-bar").style.width = coolPct + "%";
@@ -16162,7 +17441,7 @@
           progSec.classList.add("hidden");
           coolBox.classList.add("hidden");
           readyBox.classList.remove("hidden");
-          document.getElementById("pr-finish-last-model").textContent = `📦 ${lastModel} • ${pl ? "Stół" : "Bed"}: ${Number(live.bed).toFixed(1)}°C`;
+          document.getElementById("pr-finish-last-model").textContent = `📦 ${lastModel} • ${pl ? "Stół" : "Bed"}: ${fmtMobTemp(live.bed, 1)}`;
         }
       } else {
         coolBox.classList.add("hidden");
@@ -19611,9 +20890,19 @@
         const coolLim = Number(store.settings?.bed_cooled_temp_c || 35);
         if (bedWatchArmed && live.state !== "RUNNING" && live.state !== "PREPARE" && live.bed > 1 && live.bed <= coolLim) {
           bedWatchArmed = false;
-          vibrateIfEnabled();
-          Bridge.notifyUser(`❄️ ${Number(live.bed).toFixed(1)}°C`, tM("tts_bed_cooled"));
-          speakIfEnabled(tM("tts_bed_cooled"));
+          const bedNotifAllowed = asMobBool(store.settings?.notify_bed_cooled, true) && !isQuietHoursNow();
+          const nativeHandlesBedNotif = Boolean(
+            window.NativeBridge
+            && String(store.printer?.driver_type || "bambu").toLowerCase() === "bambu"
+            && String(Bridge.getMqttDiagnostic?.() || "").toLowerCase().includes("connected")
+          );
+          if (bedNotifAllowed) {
+            vibrateIfEnabled();
+            if (!nativeHandlesBedNotif) {
+              Bridge.notifyUser(`❄️ ${fmtMobTemp(live.bed, 1)}`, tM("tts_bed_cooled"));
+            }
+            speakIfEnabled(tM("tts_bed_cooled"));
+          }
         }
 
         // Local phone Smart Plug Auto-Off (Shelly / Tasmota direct over Wi-Fi when PC is off!)
@@ -19726,11 +21015,11 @@
             if (typeof live === "object" && live) live.active_bed_cooling = false;
             showMobToast(pl ? "⏹️ Zatrzymano chłodzenie stołu." : "⏹️ Bed cooling stopped.", "ok");
           } else if (data.already_cool) {
-            showMobToast(pl ? `✅ Stół jest już chłodny (≤${targetC}°C)!` : `✅ Bed is already cool (≤${targetC}°C)!`, "ok");
+            showMobToast(pl ? `✅ Stół jest już chłodny (≤${fmtMobTemp(targetC, 0)})!` : `✅ Bed is already cool (≤${fmtMobTemp(targetC, 0)})!`, "ok");
           } else if (data.ok !== false) {
             bedWatchArmed = true;
             if (typeof live === "object" && live) live.active_bed_cooling = true;
-            showMobToast(pl ? `❄️💨 Chłodzenie stołu WŁĄCZONE (do ≤${targetC}°C)!` : `❄️💨 Active bed cooling ON (until ≤${targetC}°C)!`, "ok");
+            showMobToast(pl ? `❄️💨 Chłodzenie stołu WŁĄCZONE (do ≤${fmtMobTemp(targetC, 0)})!` : `❄️💨 Active bed cooling ON (until ≤${fmtMobTemp(targetC, 0)})!`, "ok");
           } else {
             showMobToast(data.error || (pl ? "⚠️ Nie udało się uruchomić chłodzenia." : "⚠️ Could not start bed cooling."), "err");
           }
@@ -19753,7 +21042,7 @@
         vibrateIfEnabled();
         showMobToast(
           wantArm
-            ? (pl ? `❄️💨 Wysłano nawiew 100% + grzałki OFF przez MQTT (do ≤${targetC}°C)!` : `❄️💨 Sent 100% fan + heaters OFF via MQTT (until ≤${targetC}°C)!`)
+            ? (pl ? `❄️💨 Wysłano nawiew 100% + grzałki OFF przez MQTT (do ≤${fmtMobTemp(targetC, 0)})!` : `❄️💨 Sent 100% fan + heaters OFF via MQTT (until ≤${fmtMobTemp(targetC, 0)})!`)
             : (pl ? "⏹️ Wyłączono nawiew chłodzenia (MQTT)." : "⏹️ Cooling fan stopped (MQTT)."),
           "ok"
         );
@@ -20101,7 +21390,7 @@
                   grams: Number(effW.toFixed(2)), planned_grams: Number(w.toFixed(1)),
                   filament_type: ftype || "PLA", color: fhex,
                   spool_id: null, spool_name: `${ftype || "PLA"} (${fhex})`,
-                  cost_pln: Number(((effW / 1000) * Number(store.settings.default_cost_per_kg || 65)).toFixed(2))
+                  cost_pln: Number(((effW / 1000) * Number(store.settings.default_cost_per_kg ?? 60)).toFixed(2))
                 });
               }
             });
@@ -20194,7 +21483,7 @@
         const sumBreakdownCost = breakdown.reduce((a, b) => a + Number(b.cost_pln || 0), 0);
         const finalCostPln = sumBreakdownCost > 0
           ? Number(sumBreakdownCost.toFixed(2))
-          : Number(((grams / 1000) * (store.settings.default_cost_per_kg || 65)).toFixed(2));
+          : Number(((grams / 1000) * Number(store.settings.default_cost_per_kg ?? 60)).toFixed(2));
         // Compute real elapsed duration for cancelled tasks (or when costTime <= 0)
         let durSec = Number(h.costTime || 0);
         const startMs = mobParseTs(h.startTime);
@@ -20834,34 +22123,38 @@
           }
         } catch (_) {}
 
-        if (tokParam) {
-          // Pairing secret: sent as "Authorization: Bearer" on PC calls so the PC may share account secrets.
-          store.pc_pair_token = tokParam;
-        }
+        const prevToken = store.pc_pair_token || "";
+        const prevLan = store.lan_base_url || "";
+        const prevRem = store.remote_base_url || "";
+        const prevSanitized = Boolean(store.sanitized_seed);
         if (lanParam) {
           store.lan_base_url = lanParam;
           store.sanitized_seed = false;
-          const pcInp = document.getElementById("cfg-pc-url");
-          if (pcInp) pcInp.value = lanParam;
         }
         if (tsParam) {
           store.remote_base_url = tsParam;
           store.sanitized_seed = false;
-          const remInp = document.getElementById("cfg-remote-url");
-          if (remInp) remInp.value = tsParam;
         }
         if (store.settings?.preferred_conn_mode === "standalone") store.settings.preferred_conn_mode = "auto";
         resetPcReachableBackoff();
-        persist(true);
 
         const claimPath = tokParam
           ? `/api/mobile/pair-claim?t=${encodeURIComponent(tokParam)}&lang=${encodeURIComponent(getMobLang())}`
           : `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`;
-        const r = await callPcIfReachable("GET", claimPath, null, { force: true });
+        const r = await callPcIfReachable("GET", claimPath, null, {
+          force: true,
+          authToken: tokParam || prevToken,
+          silentAuth: Boolean(tokParam)
+        });
         if (r && r.ok) {
           try {
             const parsed = JSON.parse(r.body || "{}");
             const bundleObj = parsed.bundle || parsed;
+            if (tokParam) store.pc_pair_token = tokParam;
+            const pcInp = document.getElementById("cfg-pc-url");
+            if (pcInp && (parsed.lan_base_url || lanParam)) pcInp.value = parsed.lan_base_url || lanParam;
+            const remInp = document.getElementById("cfg-remote-url");
+            if (remInp && (parsed.remote_base_url || tsParam)) remInp.value = parsed.remote_base_url || tsParam;
             if (parsed.lan_base_url) store.lan_base_url = parsed.lan_base_url;
             if (parsed.remote_base_url) store.remote_base_url = parsed.remote_base_url;
             // Securely store user's paired Gemini API key locally on device for 4G/5G standalone AI Spool Label Scanning!
@@ -20879,8 +22172,24 @@
             const pairedTarget = store.lan_base_url || store.remote_base_url || "";
             alert(pl ? `✅ Połączono z komputerem PC (${pairedTarget})!\nZaimportowano drukarki i szpule.` : `✅ Paired with SpoolPilot PC (${pairedTarget})!\nPrinters & spools synced.`);
             return true;
-          } catch (_) {}
+          } catch (e) { console.warn("pair-claim JSON parse failed", e); }
         }
+        // Revert URL/token state if QR pairing failed (never persist unverified pc_pair_token!)
+        store.pc_pair_token = prevToken;
+        if (tokParam) {
+          store.lan_base_url = prevLan;
+          store.remote_base_url = prevRem;
+          store.sanitized_seed = prevSanitized;
+          persist(true);
+          const isAuthFail = Boolean(r?.authError || Number(r?.status) === 401 || Number(r?.status) === 403);
+          alert(
+            isAuthFail
+              ? (pl ? "❌ Kod QR parowania jest nieprawidłowy lub wygasł (401/403). Wygeneruj nowy kod QR na PC." : "❌ Pairing QR token is invalid or expired (401/403). Please generate a fresh QR code on PC.")
+              : (pl ? `⚠️ Nie udało się połączyć z PC (${r?.error || "brak połączenia"}). Sprawdź Wi-Fi / Tailscale i spróbuj ponownie.` : `⚠️ Could not reach PC to verify pairing (${r?.error || "unreachable"}). Check Wi-Fi / Tailscale and retry.`)
+          );
+          return false;
+        }
+        persist(true);
         await pullBundleFromPc();
         return true;
       }
@@ -21188,6 +22497,10 @@
 
       const allFlushed = await flushPendingOpsToPc(true);
       const res = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: true });
+      if (res && (res.authError || Number(res.status) === 401 || Number(res.status) === 403)) {
+        alert(isMobPl() ? "🔑 Token parowania z PC jest nieaktualny (401/403). Zeskanuj nowy kod QR parowania w ustawieniach PC." : "🔑 PC pairing token is invalid or rotated (401/403). Please scan a fresh pairing QR code on PC.");
+        return;
+      }
       if (!res || !res.ok) {
         alert(isMobPl() ? "Poza zasięgiem domowego PC — synchronizuję bezpośrednio z Bambu Cloud (4G/5G LTE)!" : "Home PC unreachable — syncing directly via Bambu Cloud (4G/5G LTE)!");
         await syncBambuCloudNow(false, true);
@@ -21200,6 +22513,7 @@
       try {
         mergeBundleIntoStore(JSON.parse(res.body || "{}"), { fromPc: true });
       } catch (e) {
+        console.warn("pullBundleFromPc JSON error", e);
         alert(isMobPl() ? "Błąd odpowiedzi z PC (nieprawidłowy JSON)." : "Invalid response from PC server (expected JSON).");
         return;
       }
@@ -21209,7 +22523,8 @@
       pollDirectMultiVendorLan();
       pollPcExtras();
       vibrateIfEnabled();
-      alert(isMobPl() ? "✅ SpoolPilot v8.3 — Synchronizacja z PC ukończona!" : "✅ SpoolPilot v8.3 — Synced with PC!");
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "8.4.7";
+      alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
@@ -21357,13 +22672,14 @@
           mobLatestReleaseInfo = null;
           if (banner) banner.classList.add("hidden");
           if (manual) {
-            alert(pl
-              ? `Masz najnowszą wersję SpoolPilot v${MOB_APP_VERSION} (${ch === "alpha" ? "Alpha" : "Stable"}).`
-              : `You are up to date (SpoolPilot v${MOB_APP_VERSION} • ${ch === "alpha" ? "Alpha" : "Stable"}).`);
+            showMobToast(pl
+              ? `✅ Masz najnowszą wersję SpoolPilot v${MOB_APP_VERSION} (${ch === "alpha" ? "Alpha" : "Stable"}).`
+              : `✅ You are up to date (SpoolPilot v${MOB_APP_VERSION} • ${ch === "alpha" ? "Alpha" : "Stable"}).`, "ok");
           }
         }
-      } catch (_) {
-        if (manual) alert(pl ? "Nie udało się sprawdzić aktualizacji." : "Could not check for updates.");
+      } catch (e) {
+        console.warn("checkForMobileAppUpdates failed", e);
+        if (manual) showMobToast(pl ? "⚠️ Nie udało się sprawdzić aktualizacji." : "⚠️ Could not check for updates.", "warn");
       }
     }
     function downloadLatestMobileApk() {
@@ -21579,8 +22895,8 @@
         setV("se-rem-w", initG);
         if (scanned.spool_tare_grams) setV("se-tare-w", Number(scanned.spool_tare_grams));
         const noteBits = [];
-        if (scanned.nozzle_temp_min && scanned.nozzle_temp_max) noteBits.push(`Nozzle ${scanned.nozzle_temp_min}-${scanned.nozzle_temp_max}°C`);
-        if (scanned.bed_temp) noteBits.push(`Bed ${scanned.bed_temp}°C`);
+        if (scanned.nozzle_temp_min && scanned.nozzle_temp_max) noteBits.push(`Nozzle ${convMobTempNum(scanned.nozzle_temp_min, 0)}-${fmtMobTemp(scanned.nozzle_temp_max, 0)}`);
+        if (scanned.bed_temp) noteBits.push(`Bed ${fmtMobTemp(scanned.bed_temp, 0)}`);
         if (scanned.ean_barcode) {
           setV("se-ean", String(scanned.ean_barcode).trim());
           noteBits.push(`EAN: ${scanned.ean_barcode}`);
@@ -21770,16 +23086,18 @@
           mergeBundleIntoStore(bridgeParsed, { isSeed: true });
         }
         persist(true);
-      } else if (bridgeParsed && (bridgeParsed.spools || bridgeParsed.printer || bridgeParsed.smart_blueprints)) {
+      } else if (bridgeParsed && (bridgeParsed.spools || bridgeParsed.printer || bridgeParsed.smart_blueprints || bridgeParsed.settings || bridgeParsed.pc_url || bridgeParsed.lan_base_url)) {
         const bridgeIsSeed = isSanitizedSeedBundle(bridgeParsed);
         if (!bridgeIsSeed || !lsHasUser) {
-          mergeBundleIntoStore(bridgeParsed, { isSeed: bridgeIsSeed && lsHasUser });
+          mergeBundleIntoStore(bridgeParsed, { fromRestore: !bridgeIsSeed, isSeed: bridgeIsSeed && lsHasUser });
         }
         if (lsHasUser && bridgeIsSeed) {
           mergeBundleIntoStore(lsParsed, { fromRestore: true });
+        } else if (lsParsed && (lsParsed.settings || lsParsed.pc_url || lsParsed.lan_base_url)) {
+          mergeBundleIntoStore(lsParsed, { fromRestore: true });
         }
         persist(true);
-      } else if (lsParsed && (lsParsed.spools || lsParsed.printer)) {
+      } else if (lsParsed && (lsParsed.spools || lsParsed.printer || lsParsed.settings || lsParsed.pc_url || lsParsed.lan_base_url)) {
         mergeBundleIntoStore(lsParsed, { fromRestore: true });
         persist(true);
       }
@@ -21796,7 +23114,7 @@
     })();
 
     ensurePrintersList();
-    document.getElementById("q-kg").value = Number(store.settings?.default_cost_per_kg || 65);
+    document.getElementById("q-kg").value = Number(store.settings?.default_cost_per_kg ?? 60);
 
     // --- Universal Live Omnibox 2.0 (Android Top Window Omnibox) ---
     const _mobNormStr = (s) =>
@@ -22912,7 +24230,7 @@
 
     const _buildDynamicMobOmniboxEntries = (rawTrimmed) => {
       const dyn = [];
-      // 1. All 12 Print Doctor defects
+      // 1. All Print Doctor defects (13)
       (MOB_PRINT_DOCTOR_PL || []).forEach((d, idx) => {
         const dEn = (MOB_PRINT_DOCTOR_EN || [])[idx] || d;
         dyn.push({
@@ -23219,8 +24537,92 @@
       if (store.cloud?.token) syncBambuCloudNow(false, false);
       checkMobileAppUpdates(false);
     }, 1500);
+    async function pollPcActiveDryersFast() {
+      if (!store.lan_base_url && !store.remote_base_url) return;
+      if (isOnMobileData() && !store.remote_base_url) return;
+      const pendingOps = Array.isArray(store.pending_ops) ? store.pending_ops : [];
+      if (pendingOps.some(op => op && (op.kind === "dryer_start" || op.kind === "dryer_stop"))) {
+        await flushPendingOpsToPc(false).catch(() => {});
+      }
+      const res = await callPcIfReachable("GET", "/api/dryers/active", null, { force: false }).catch(() => null);
+      if (!res || !res.ok || !res.body) return;
+      const data = safeJsonParse(res.body, null);
+      if (!data || !Array.isArray(data.active_dryers)) return;
+      const pendingDrySids = new Set(
+        (store.pending_ops || [])
+          .filter(op => op && (op.kind === "dryer_start" || op.kind === "dryer_stop" || op.kind === "dry"))
+          .map(op => Number(op.spool_id || 0))
+          .filter(Boolean)
+      );
+      const activeBySid = new Map();
+      const activeByUuid = new Map();
+      data.active_dryers.forEach(d => {
+        if (!d) return;
+        if (d.spool_id) activeBySid.set(Number(d.spool_id), d);
+        if (d.client_uuid) activeByUuid.set(String(d.client_uuid), d);
+      });
+      let changed = false;
+      (store.spools || []).forEach(sp => {
+        if (!sp || pendingDrySids.has(Number(sp.id || 0))) return;
+        const match = activeBySid.get(Number(sp.id)) || (sp.client_uuid ? activeByUuid.get(String(sp.client_uuid)) : null);
+        const curUntil = String(sp.drying_until || sp.drying?.drying_until || "");
+        if (match) {
+          const nextUntil = String(match.drying_until || "");
+          const nextStart = String(match.drying_started_at || "");
+          const nextTemp = Number(match.drying_target_temp || getRecommendedDryTemp(sp.material));
+          if (curUntil !== nextUntil || Number(sp.drying_target_temp || 0) !== nextTemp) {
+            sp.drying_started_at = nextStart || null;
+            sp.drying_until = nextUntil || null;
+            sp.drying_target_temp = nextTemp;
+            sp.drying_snoozed_until = null;
+            if (!sp.drying) sp.drying = {};
+            sp.drying.status = "drying";
+            sp.drying.moisture_state = "drying";
+            sp.drying.is_drying = true;
+            sp.drying.drying_started_at = nextStart || null;
+            sp.drying.drying_until = nextUntil || null;
+            sp.drying.drying_target_temp = nextTemp;
+            sp.drying.drying_remaining_sec = Number(match.drying_remaining_sec || 0);
+            sp.drying.needs_drying = false;
+            changed = true;
+          }
+        } else if (curUntil) {
+          sp.drying_started_at = null;
+          sp.drying_until = null;
+          sp.drying_target_temp = null;
+          if (sp.drying) {
+            sp.drying.is_drying = false;
+            sp.drying.drying_started_at = null;
+            sp.drying.drying_until = null;
+            sp.drying.drying_target_temp = null;
+            if (sp.drying.status === "drying") sp.drying.status = "ok";
+            if (sp.drying.moisture_state === "drying") sp.drying.moisture_state = "dry";
+          }
+          changed = true;
+        }
+      });
+      if (changed) {
+        persist();
+        if (typeof renderSpoolsInventory === "function") renderSpoolsInventory();
+        if (typeof renderAmsSlotsSection === "function") renderAmsSlotsSection();
+        if (activeSpoolModalId && !document.getElementById("spool-modal")?.classList.contains("hidden")) {
+          const curSp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
+          if (curSp) {
+            const dr = evalDrying(curSp);
+            const actBar = document.getElementById("sm-dryer-active-bar");
+            if (actBar) actBar.classList.toggle("hidden", !dr.isDrying);
+            const lblEl = document.getElementById("sm-dryer-active-lbl");
+            if (lblEl && dr.isDrying) lblEl.textContent = dr.lbl;
+            const tmpEl = document.getElementById("sm-dryer-active-temp");
+            if (tmpEl && dr.isDrying) tmpEl.textContent = fmtMobTemp(dr.targetTemp || getRecommendedDryTemp(curSp.material), 0);
+          }
+        }
+      }
+    }
+
     setInterval(() => {
       pollDirectMultiVendorLan();
+      pollPcActiveDryersFast();
     }, 8000);
     setInterval(async () => {
       if (store.lan_base_url || store.remote_base_url) {

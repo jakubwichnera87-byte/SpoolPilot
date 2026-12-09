@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 from pathlib import Path
 from typing import Any
 
 import aiosqlite
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 _INITIAL_ENV_DIR = os.environ.get("SPOOLPILOT_DATA_DIR") or os.environ.get("BAMBUSPOOL_DATA_DIR")
@@ -39,6 +42,38 @@ def get_db_path() -> Path:
     if sp_db.exists():
         return sp_db
     return legacy_db
+
+
+def get_thumbnails_dir() -> Path:
+    return get_data_dir() / "thumbnails"
+
+
+def get_photos_dir() -> Path:
+    return get_data_dir() / "photos"
+
+
+def get_archives_dir() -> Path:
+    return get_data_dir() / "archives"
+
+
+def get_downloads_dir() -> Path:
+    return get_data_dir() / "downloads"
+
+
+def get_library_dir() -> Path:
+    return get_data_dir() / "library"
+
+
+def get_temp_dir() -> Path:
+    return get_data_dir() / "temp"
+
+
+def get_logs_dir() -> Path:
+    return get_data_dir() / "logs"
+
+
+def get_backups_internal_dir() -> Path:
+    return get_data_dir() / "backups"
 
 
 def ensure_dirs() -> None:
@@ -75,8 +110,8 @@ CREATE TABLE IF NOT EXISTS printers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     serial_number TEXT NOT NULL UNIQUE,
-    ip_address TEXT NOT NULL,
-    access_code TEXT NOT NULL,
+    ip_address TEXT NOT NULL DEFAULT '',
+    access_code TEXT NOT NULL DEFAULT '',
     model TEXT DEFAULT 'A1 Mini',
     brand TEXT DEFAULT 'Bambu Lab',
     driver_type TEXT DEFAULT 'bambu',
@@ -93,6 +128,7 @@ CREATE TABLE IF NOT EXISTS printers (
     ht_count INTEGER DEFAULT 0,
     is_active INTEGER DEFAULT 1,
     print_hours_offset REAL DEFAULT 0.0,
+    total_print_hours REAL DEFAULT 0.0,
     runtime_seconds INTEGER DEFAULT 0,
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
@@ -104,6 +140,7 @@ CREATE TABLE IF NOT EXISTS spools (
     material TEXT NOT NULL,
     subtype TEXT DEFAULT '',
     color_name TEXT DEFAULT '',
+    color_hex TEXT DEFAULT '',
     rgba TEXT DEFAULT 'FFFFFFFF',
     label_weight REAL DEFAULT 1000.0,
     core_weight REAL DEFAULT 250.0,
@@ -114,6 +151,7 @@ CREATE TABLE IF NOT EXISTS spools (
     is_rfid INTEGER DEFAULT 0,
     notes TEXT,
     archived INTEGER DEFAULT 0,
+    is_favorite INTEGER DEFAULT 0,
     bambuddy_spool_id INTEGER,
     cloud_spool_id INTEGER,
     spoolman_id INTEGER,
@@ -188,9 +226,6 @@ CREATE TABLE IF NOT EXISTS prints (
     created_at TEXT DEFAULT (datetime('now'))
 );
 
-CREATE INDEX IF NOT EXISTS idx_prints_subtask_id ON prints(subtask_id);
-CREATE INDEX IF NOT EXISTS idx_prints_started_at ON prints(started_at);
-
 CREATE TABLE IF NOT EXISTS spool_usage_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     spool_id INTEGER NOT NULL,
@@ -224,13 +259,15 @@ CREATE TABLE IF NOT EXISTS maintenance_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     printer_id INTEGER NOT NULL,
     key_code TEXT,
-    name TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    title TEXT DEFAULT '',
     description TEXT DEFAULT '',
     interval_hours REAL NOT NULL DEFAULT 50.0,
     icon TEXT DEFAULT '🔧',
     enabled INTEGER DEFAULT 1,
     last_performed_at TEXT,
     last_performed_hours REAL DEFAULT 0.0,
+    last_done_hours REAL DEFAULT 0.0,
     bambuddy_maint_id INTEGER UNIQUE,
     created_at TEXT DEFAULT (datetime('now'))
 );
@@ -284,12 +321,15 @@ CREATE TABLE IF NOT EXISTS model_library (
     source_url TEXT DEFAULT '',
     file_path TEXT NOT NULL UNIQUE,
     filename TEXT NOT NULL,
-    file_ext TEXT NOT NULL,
+    file_ext TEXT NOT NULL DEFAULT '',
     size_bytes INTEGER DEFAULT 0,
     thumbnail_url TEXT DEFAULT '',
     dim_x_mm REAL DEFAULT 0.0,
     dim_y_mm REAL DEFAULT 0.0,
     dim_z_mm REAL DEFAULT 0.0,
+    width_mm REAL DEFAULT 0.0,
+    depth_mm REAL DEFAULT 0.0,
+    height_mm REAL DEFAULT 0.0,
     volume_cm3 REAL DEFAULT 0.0,
     triangles INTEGER DEFAULT 0,
     fits_a1_mini TEXT DEFAULT 'ok',
@@ -429,6 +469,7 @@ CREATE TABLE IF NOT EXISTS shopping_list (
     material TEXT DEFAULT 'PLA',
     subtype TEXT DEFAULT '',
     color_name TEXT DEFAULT '',
+    color_hex TEXT DEFAULT '',
     rgba TEXT DEFAULT 'FFFFFFFF',
     is_refill INTEGER DEFAULT 0,
     qty INTEGER DEFAULT 1,
@@ -443,6 +484,9 @@ CREATE TABLE IF NOT EXISTS shopping_list (
 """
 
 TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
+    "settings": [
+        ("updated_at", "TEXT DEFAULT ''"),
+    ],
     "printers": [
         ("brand", "TEXT DEFAULT 'Bambu Lab'"),
         ("driver_type", "TEXT DEFAULT 'bambu'"),
@@ -458,15 +502,28 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("ams_count", "INTEGER DEFAULT 1"),
         ("ht_count", "INTEGER DEFAULT 0"),
         ("print_hours_offset", "REAL DEFAULT 0.0"),
+        ("total_print_hours", "REAL DEFAULT 0.0"),
         ("runtime_seconds", "INTEGER DEFAULT 0"),
         ("created_at", "TEXT"),
         ("updated_at", "TEXT"),
     ],
     "spools": [
+        ("brand", "TEXT DEFAULT 'Bambu Lab'"),
+        ("subtype", "TEXT DEFAULT ''"),
+        ("color_name", "TEXT DEFAULT ''"),
+        ("color_hex", "TEXT DEFAULT ''"),
+        ("rgba", "TEXT DEFAULT 'FFFFFFFF'"),
+        ("label_weight", "REAL DEFAULT 1000.0"),
+        ("core_weight", "REAL DEFAULT 250.0"),
+        ("weight_used", "REAL DEFAULT 0.0"),
+        ("cost_per_kg", "REAL"),
+        ("notes", "TEXT"),
+        ("archived", "INTEGER DEFAULT 0"),
+        ("is_favorite", "INTEGER DEFAULT 0"),
         ("tag_uid", "TEXT"),
         ("tray_uuid", "TEXT"),
-        ("rgba", "TEXT DEFAULT 'FFFFFFFF'"),
         ("is_rfid", "INTEGER DEFAULT 0"),
+        ("bambuddy_spool_id", "INTEGER"),
         ("cloud_spool_id", "INTEGER"),
         ("spoolman_id", "INTEGER"),
         ("client_uuid", "TEXT"),
@@ -478,6 +535,7 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("flow_ratio", "REAL"),
         ("pa_k", "REAL"),
         ("diameter_mm", "REAL DEFAULT 1.75"),
+        ("last_used_at", "TEXT"),
         ("last_dried_at", "TEXT"),
         ("last_dried_temp", "INTEGER"),
         ("last_dried_hours", "REAL"),
@@ -490,10 +548,27 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("grams_used_since_last_weigh", "REAL DEFAULT 0.0"),
         ("last_weighed_at", "TEXT"),
         ("density_g_cm3", "REAL DEFAULT NULL"),
+        ("created_at", "TEXT"),
+        ("updated_at", "TEXT"),
     ],
     "prints": [
+        ("printer_id", "INTEGER"),
+        ("title", "TEXT DEFAULT ''"),
+        ("filename", "TEXT DEFAULT ''"),
+        ("status", "TEXT DEFAULT 'completed'"),
+        ("source", "TEXT DEFAULT 'lan'"),
+        ("filament_grams", "REAL DEFAULT 0.0"),
+        ("subtask_id", "TEXT"),
+        ("cloud_task_id", "TEXT"),
+        ("bambuddy_archive_id", "INTEGER"),
+        ("plate_index", "INTEGER"),
         ("planned_grams", "REAL DEFAULT 0.0"),
         ("purge_grams", "REAL DEFAULT 0.0"),
+        ("filament_type", "TEXT"),
+        ("filament_color", "TEXT"),
+        ("cost_pln", "REAL"),
+        ("duration_seconds", "INTEGER"),
+        ("thumbnail_file", "TEXT"),
         ("photo_file", "TEXT"),
         ("archive_3mf_path", "TEXT"),
         ("is_favorite", "INTEGER DEFAULT 0"),
@@ -504,8 +579,13 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("total_layers", "INTEGER"),
         ("energy_kwh", "REAL"),
         ("energy_cost_pln", "REAL"),
+        ("grams_deducted", "INTEGER DEFAULT 0"),
+        ("slot_breakdown_json", "TEXT"),
+        ("started_at", "TEXT"),
+        ("completed_at", "TEXT"),
         ("settings_json", "TEXT"),
         ("objects_json", "TEXT"),
+        ("created_at", "TEXT"),
     ],
     "print_queue": [
         ("spool_id", "INTEGER"),
@@ -516,7 +596,54 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("priority", "INTEGER DEFAULT 0"),
     ],
     "shopping_list": [
+        ("color_hex", "TEXT DEFAULT ''"),
+        ("rgba", "TEXT DEFAULT 'FFFFFFFF'"),
+        ("is_refill", "INTEGER DEFAULT 0"),
+        ("qty", "INTEGER DEFAULT 1"),
         ("refill_qty", "INTEGER DEFAULT NULL"),
+        ("label_weight", "REAL DEFAULT 1000.0"),
+        ("note", "TEXT DEFAULT ''"),
+        ("source_spool_id", "INTEGER"),
+        ("bought", "INTEGER DEFAULT 0"),
+        ("updated_at", "TEXT DEFAULT ''"),
+    ],
+    "slot_assignments": [
+        ("printer_id", "INTEGER DEFAULT 1"),
+        ("manual_lock", "INTEGER DEFAULT 0"),
+        ("updated_at", "TEXT DEFAULT ''"),
+    ],
+    "spool_usage_logs": [
+        ("printer_id", "INTEGER"),
+        ("bambuddy_log_id", "INTEGER"),
+        ("created_at", "TEXT DEFAULT ''"),
+    ],
+    "maintenance_items": [
+        ("key_code", "TEXT"),
+        ("name", "TEXT DEFAULT ''"),
+        ("title", "TEXT DEFAULT ''"),
+        ("description", "TEXT DEFAULT ''"),
+        ("interval_hours", "REAL DEFAULT 50.0"),
+        ("icon", "TEXT DEFAULT '🔧'"),
+        ("enabled", "INTEGER DEFAULT 1"),
+        ("last_performed_at", "TEXT"),
+        ("last_performed_hours", "REAL DEFAULT 0.0"),
+        ("last_done_hours", "REAL DEFAULT 0.0"),
+        ("bambuddy_maint_id", "INTEGER"),
+        ("created_at", "TEXT DEFAULT ''"),
+    ],
+    "model_library": [
+        ("width_mm", "REAL DEFAULT 0.0"),
+        ("depth_mm", "REAL DEFAULT 0.0"),
+        ("height_mm", "REAL DEFAULT 0.0"),
+        ("opened_in_studio_count", "INTEGER DEFAULT 0"),
+        ("is_favorite", "INTEGER DEFAULT 0"),
+    ],
+    "client_orders": [
+        ("spool_id", "INTEGER"),
+        ("notes", "TEXT DEFAULT ''"),
+    ],
+    "notifications": [
+        ("meta_json", "TEXT"),
     ],
     "deleted_cloud_spools": [
         ("cloud_deleted", "INTEGER DEFAULT 0"),
@@ -562,6 +689,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "waste_last_drift_g": "0.0",
     "blink_led_on_finish": "false",
     "active_fan_until_bed_cooled": "false",
+    "disable_ams_auto_unload": "false",
     "extra_reusable_spools": "0",
     "cloud_sync_enabled": "true",
     "cloud_sync_interval_sec": "60",
@@ -698,8 +826,8 @@ async def get_db() -> aiosqlite.Connection:
         try:
             conn = await conn_fut
             await conn.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("DB connection close on cancel failed: %s", exc)
         raise
     try:
         conn.row_factory = aiosqlite.Row
@@ -709,8 +837,8 @@ async def get_db() -> aiosqlite.Connection:
     except BaseException:
         try:
             await asyncio.shield(conn.close())
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("DB connection cleanup failed: %s", exc)
         raise
 
 
@@ -728,6 +856,12 @@ async def init_db() -> None:
                 if col_name not in existing_cols:
                     await conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} {col_def}")
 
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_prints_subtask_id ON prints(subtask_id)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_prints_started_at ON prints(started_at)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_prints_status_completed ON prints(status, completed_at)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_prints_printer_status ON prints(printer_id, status)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_spools_archived ON spools(archived)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_logs_spool ON spool_usage_logs(spool_id, created_at)")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_spools_tray_uuid ON spools(tray_uuid)")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_spools_tag_uid ON spools(tag_uid)")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_spools_cloud_id ON spools(cloud_spool_id)")

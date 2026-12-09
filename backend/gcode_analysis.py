@@ -15,6 +15,7 @@ Formats verified on a real A1 mini file (Bambu Studio 02.09): "; CHANGE_LAYER" +
 from __future__ import annotations
 
 import logging
+import math
 import re
 import xml.etree.ElementTree as ET
 import zipfile
@@ -60,6 +61,7 @@ SETTINGS_KEYS = (
 )
 
 _LAYER_NUM_RE = re.compile(r";\s*layer\s+num/total_layer_(?:num|count):\s*(\d+)")
+_CURA_LAYER_RE = re.compile(r"^;\s*LAYER\s*:\s*(\d+)\b", re.IGNORECASE)
 _M73_R_RE = re.compile(r"^M73\s+(?:.*\s)?R(\d+)")
 _M73_L_RE = re.compile(r"^M73\s+(?:.*\s)?L(\d+)")
 _OBJ_START_RE = re.compile(r"start printing object, unique label id:\s*(\d+)")
@@ -478,11 +480,11 @@ def resolve_effective_waste_pct(
     mkey = normalize_material_cal_key(material, subtype)
     entry = material_factors.get(mkey)
     if isinstance(entry, dict) and int(entry.get("samples") or 0) >= 1 and entry.get("waste_pct") is not None:
-        try:
-            mp = max(0.0, min(25.0, float(entry["waste_pct"])))
-            return mp, mkey
-        except (TypeError, ValueError):
-            pass
+            try:
+                mp = max(0.0, min(25.0, float(entry["waste_pct"])))
+                return mp, mkey
+            except (TypeError, ValueError) as exc:
+                logger.debug("Invalid per-material waste_pct for %s: %s", mkey, exc)
     # Fallback to base material family (e.g. PLA MATTE -> PLA) if exact subtype hasn't been calibrated yet
     base_key = mkey.split()[0].split("-")[0]
     if base_key != mkey:
@@ -491,8 +493,8 @@ def resolve_effective_waste_pct(
             try:
                 mp = max(0.0, min(25.0, float(b_ent["waste_pct"])))
                 return mp, base_key
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                logger.debug("Invalid base-material waste_pct for %s: %s", base_key, exc)
     return g_pct, "global"
 
 
@@ -612,11 +614,40 @@ def compute_self_calibrated_waste_pct(
     When the user manually configured a starting multiplier above `max_pct` (up to 15.0%), `eff_max` preserves
     that ceiling instead of silently truncating it down to `max_pct` on zero-drift weigh-ins.
     """
-    raw_cur = float(current_waste_pct or 0.0)
+    try:
+        raw_cur = float(current_waste_pct if current_waste_pct is not None else 0.0)
+    except (TypeError, ValueError):
+        raw_cur = 0.0
+    if not math.isfinite(raw_cur):
+        raw_cur = 0.0
     eff_max = max(float(max_pct), min(15.0, raw_cur))
     cur_pct = max(min_pct, min(eff_max, raw_cur))
-    sample_g = max(0.0, float(grams_used_since_last_weigh or 0.0))
-    drift_g = float(expected_remaining_g) - float(measured_remaining_g)
+    try:
+        raw_sample = float(grams_used_since_last_weigh if grams_used_since_last_weigh is not None else 0.0)
+        exp_rem = float(expected_remaining_g)
+        meas_rem = float(measured_remaining_g)
+    except (TypeError, ValueError):
+        return {
+            "updated": False,
+            "reason": "invalid_input",
+            "old_waste_pct": round(cur_pct, 2),
+            "new_waste_pct": round(cur_pct, 2),
+            "drift_g": 0.0,
+            "observed_extra_pct": 0.0,
+            "sample_grams": 0.0,
+        }
+    if not (math.isfinite(raw_sample) and math.isfinite(exp_rem) and math.isfinite(meas_rem)) or exp_rem < 0.0 or meas_rem < 0.0:
+        return {
+            "updated": False,
+            "reason": "invalid_input",
+            "old_waste_pct": round(cur_pct, 2),
+            "new_waste_pct": round(cur_pct, 2),
+            "drift_g": 0.0,
+            "observed_extra_pct": 0.0,
+            "sample_grams": round(max(0.0, raw_sample), 1) if math.isfinite(raw_sample) else 0.0,
+        }
+    sample_g = max(0.0, raw_sample)
+    drift_g = exp_rem - meas_rem
     if sample_g < min_sample_g:
         return {
             "updated": False,
@@ -736,6 +767,8 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                         m = _LAYER_NUM_RE.search(line)
                         if m:
                             layer = int(m.group(1))
+                        elif (mc := _CURA_LAYER_RE.match(line)) is not None:
+                            layer = int(mc.group(1))
                         elif comment.startswith(("CHANGE_LAYER", "LAYER_CHANGE")):
                             layer += 1
                         elif comment.startswith("FLUSH_START"):
@@ -798,9 +831,18 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                             kv: dict[str, float] = {}
                             for km in re.finditer(r"\b(XMIN|XMAX|XMID|YMIN|YMAX|YMID|ZUP|ZHOVER|PARKX|PARKY|TARGET)=(-?\d+(?:\.\d+)?)", line):
                                 try:
-                                    kv[km.group(1).lower()] = float(km.group(2))
-                                except ValueError:
-                                    pass
+                                    fval = float(km.group(2))
+                                    if math.isfinite(fval):
+                                        kname = km.group(1).lower()
+                                        if kname in ("zup", "zhover"):
+                                            fval = max(0.0, min(400.0, fval))
+                                        elif kname == "target":
+                                            fval = max(0.0, min(120.0, fval))
+                                        else:
+                                            fval = max(-100.0, min(500.0, fval))
+                                        kv[kname] = fval
+                                except ValueError as exc:
+                                    logger.debug("Invalid sweep metadata token: %s", exc)
                             req_keys = ("xmin", "xmax", "xmid", "ymin", "ymax", "ymid", "zup", "parkx", "parky")
                             if all(k in kv for k in req_keys):
                                 out.mqtt_cool_sweep = kv
@@ -873,7 +915,9 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                         if code.startswith("G92"):
                             if "E" in code:
                                 try:
-                                    last_e = float(code.split("E", 1)[1].split()[0])
+                                    g92_e = float(code.split("E", 1)[1].split()[0])
+                                    if math.isfinite(g92_e):
+                                        last_e = g92_e
                                 except (ValueError, IndexError):
                                     last_e = 0.0
                             continue
@@ -884,10 +928,10 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                                 if tok_z[0] == "Z":
                                     try:
                                         zv = float(tok_z[1:])
-                                        if 0.0 < zv <= 400.0 and zv > out.max_z_mm:
+                                        if math.isfinite(zv) and 0.0 < zv <= 400.0 and zv > out.max_z_mm:
                                             out.max_z_mm = zv
                                     except ValueError:
-                                        pass
+                                        logger.debug("Ignoring non-numeric Z token %r", tok_z)
                                     break
                         if "E" not in code:
                             continue
@@ -896,6 +940,8 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                                 try:
                                     ev = float(tok[1:])
                                 except ValueError:
+                                    break
+                                if not math.isfinite(ev):
                                     break
                                 delta = ev if rel_e else (ev - last_e)
                                 if not rel_e:

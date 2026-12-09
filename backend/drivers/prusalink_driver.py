@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 from .base import BADGE_BETA, BasePrinterDriver, PrinterTelemetry, as_dict, finite_float, finite_float_or_none, safe_int
 from .filament_math import mm_to_grams
@@ -218,8 +221,8 @@ class PrusaLinkDriver(BasePrinterDriver):
                             fw = str(ver.get("firmware") or ver.get("text") or ver.get("server") or "").strip()
                     if fw:
                         res["firmware_version"] = fw
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("PrusaLink info probe failed: %s", exc)
         return res
 
     async def _resolve_active_job_id(self, client: httpx.AsyncClient) -> int | None:

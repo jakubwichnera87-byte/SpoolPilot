@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import PurePosixPath
 from typing import Any
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 from .base import BADGE_BETA, BasePrinterDriver, PrinterTelemetry, as_dict, finite_float, safe_int
 from .filament_math import mm_to_grams
@@ -164,8 +167,8 @@ class MoonrakerDriver(BasePrinterDriver):
                         sw = as_dict(as_dict(info_r.json()).get("result")).get("software_version") or ""
                         if sw:
                             res["firmware_version"] = str(sw)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Moonraker printer/info probe failed: %s", exc)
         return res
 
     async def _post_action(self, endpoint: str, label: str) -> tuple[bool, str]:

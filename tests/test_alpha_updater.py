@@ -91,8 +91,10 @@ def test_patch_settings_persists_auto_check_updates_and_update_channel_and_norma
         assert b_settings["update_channel"] == "alpha"
         assert b_settings["auto_check_updates"] is False
 
-        # Invalid update_channel must normalize to "stable"
-        r2 = client.patch("/api/settings", json={"auto_check_updates": True, "update_channel": "nightly-bogus"})
+        # Invalid update_channel is strictly rejected with 422 (H3-15 validation); valid "stable" succeeds
+        r_bad = client.patch("/api/settings", json={"update_channel": "nightly-bogus"})
+        assert r_bad.status_code == 422
+        r2 = client.patch("/api/settings", json={"auto_check_updates": True, "update_channel": "stable"})
         assert r2.status_code == 200
         st2 = asyncio.run(_read_settings())
         assert st2["auto_check_updates"] == "true"

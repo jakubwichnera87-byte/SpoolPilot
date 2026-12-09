@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import random
 from typing import Any
 
@@ -20,7 +21,9 @@ from .categories_catalog import (
 )
 from .model_hub import (
     enrich_model_pro_metadata,
+    is_engine_circuit_open,
     match_model_against_spools,
+    record_engine_http_status,
     search_makerworld,
     search_printables,
     search_thangs,
@@ -32,6 +35,16 @@ _BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHT
 
 TRENDING_CATEGORIES: list[dict[str, Any]] = DISCOVER_CATEGORIES_ALL
 CURATED_IDEA_CARDS: list[dict[str, Any]] = BLUEPRINTS_264
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        f = float(val)
+        return int(f) if math.isfinite(f) else default
+    except (ValueError, TypeError):
+        return default
 
 
 def evaluate_print_challenges(
@@ -77,12 +90,15 @@ async def _fetch_printables_7day_trending(limit: int = 28) -> list[dict[str, Any
         """
     }
     try:
+        if is_engine_circuit_open("api.printables.com"):
+            return []
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
                 "https://api.printables.com/graphql/",
                 json=gql,
                 headers={"User-Agent": _BROWSER_UA},
             )
+        record_engine_http_status("api.printables.com", resp.status_code, retry_after_header=(getattr(resp, "headers", None) or {}).get("Retry-After"))
         if resp.status_code != 200:
             return []
         body = resp.json()
@@ -114,9 +130,9 @@ async def _fetch_printables_7day_trending(limit: int = 28) -> list[dict[str, Any
                     "title": it.get("name") or f"Printables #{pid}",
                     "author": (it.get("user") or {}).get("publicUsername") or "Printables",
                     "thumbnail_url": thumb,
-                    "likes": int(it.get("likesCount") or 0),
-                    "downloads": int(it.get("downloadCount") or 0),
-                    "prints_count": int(it.get("makesCount") or 0),
+                    "likes": _safe_int(it.get("likesCount")),
+                    "downloads": _safe_int(it.get("downloadCount")),
+                    "prints_count": _safe_int(it.get("makesCount")),
                     "weight_g": wg,
                     "duration_sec": dsec,
                     "has_3mf": False,
@@ -145,12 +161,15 @@ async def _fetch_printables_live_contests(limit: int = 8) -> list[dict[str, Any]
         """
     }
     try:
+        if is_engine_circuit_open("api.printables.com"):
+            return []
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.post(
                 "https://api.printables.com/graphql/",
                 json=gql,
                 headers={"User-Agent": _BROWSER_UA},
             )
+        record_engine_http_status("api.printables.com", resp.status_code, retry_after_header=(getattr(resp, "headers", None) or {}).get("Retry-After"))
         if resp.status_code != 200:
             return []
         comps = ((resp.json().get("data") or {}).get("competitions")) or []
@@ -166,7 +185,7 @@ async def _fetch_printables_live_contests(limit: int = 8) -> list[dict[str, Any]
                     "id": cid,
                     "title": name,
                     "slug": slug,
-                    "entries_count": int(c.get("printsCount") or 0),
+                    "entries_count": _safe_int(c.get("printsCount")),
                     "platform": "printables",
                     "search_query": name,
                     "web_url": f"https://www.printables.com/contest/{cid}-{slug}" if slug else "https://www.printables.com/contests",

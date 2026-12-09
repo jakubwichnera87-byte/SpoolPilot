@@ -165,6 +165,7 @@ def test_gcode_studio_raw_anti_ooze_safety_tombstones_rename_and_safe_process(tm
     assert "G1 Z180 F1200" in out_tall
     assert "G1 Z3.0 F1200" not in _code_lines(out_tall)
     assert "F30000" not in _code_lines(out_tall)
+    assert "F18000" not in _code_lines(out_tall)
 
     # 2. Unknown raw_max_z (None) or by-object raw gcode must also stay collision-safe
     out_byobj, _ = eng._apply_anti_ooze_clean_tip(
@@ -172,13 +173,15 @@ def test_gcode_studio_raw_anti_ooze_safety_tombstones_rename_and_safe_process(tm
     )
     assert "G1 Z180 F1200" in out_byobj
     assert "F30000" not in _code_lines(out_byobj)
+    assert "F18000" not in _code_lines(out_byobj)
 
     # 3. Safe low raw_max_z (40mm) uses clamped absolute Z43.0 and includes wiper snaps
     out_low, _ = eng._apply_anti_ooze_clean_tip(
         sample_end, is_raw_gcode=True, base_printer="Bambu Lab A1 mini 0.4 nozzle", raw_max_z=40.0, raw_by_object=False
     )
     assert "G1 Z43.0 F1200" in out_low
-    assert "F30000" in _code_lines(out_low)
+    assert "F30000" not in _code_lines(out_low)
+    assert "G1 X0 F18000" in _code_lines(out_low)
 
     # 4. only_safe=True filters out aggressive turbo/draft process presets
     all_ids = [pid for pid, sp in eng.PROCESS_PRESET_SPECS.items() if sp.get("nozzle", "0.4") == "0.4"]

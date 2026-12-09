@@ -117,7 +117,7 @@ jobs:
 
   build-windows-exe:
     name: Build Windows Alpha Installer (.exe)
-    needs: verify-alpha
+    needs: [verify-alpha, build-android-apk]
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -132,6 +132,18 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+
+      - name: Download Stream Deck Alpha Artifact into dist/
+        uses: actions/download-artifact@v7
+        with:
+          name: streamdeck-alpha
+          path: dist
+
+      - name: Download Android Alpha APK Artifact into dist/
+        uses: actions/download-artifact@v7
+        with:
+          name: android-alpha
+          path: dist
 
       - name: Write alpha build_info.json metadata
         shell: pwsh

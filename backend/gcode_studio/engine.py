@@ -42,6 +42,57 @@ def _get_bambu_studio_root() -> Optional[Path]:
     return None
 
 
+_MAX_ZIP_MEMBER_BYTES = 64 * 1024 * 1024
+_MAX_ZIP_META_BYTES = 16 * 1024 * 1024
+
+
+def _read_zip_member_capped(
+    zf: zipfile.ZipFile,
+    member: Any,
+    max_bytes: int = _MAX_ZIP_MEMBER_BYTES,
+) -> bytes:
+    """Safely read a ZIP member with strict compressed-header & streaming decompression limits."""
+    info = member if isinstance(member, zipfile.ZipInfo) else zf.getinfo(member)
+    if info.file_size > max_bytes:
+        raise ValueError(
+            f"Wpis '{info.filename}' w archiwum przekracza limit bezpieczeństwa ({info.file_size} > {max_bytes} B)"
+        )
+    chunks: List[bytes] = []
+    total = 0
+    with zf.open(info, "r") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(
+                    f"Rozpakowany wpis '{info.filename}' przekracza limit bezpieczeństwa ({max_bytes} B)"
+                )
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _get_printer_thermal_caps(printer_name: str = "") -> Dict[str, int]:
+    """Return physical nozzle & bed temperature caps (°C) for a Bambu/Orca printer model."""
+    low = (printer_name or "").strip().lower()
+    if "h2" in low:
+        return {"nozzle_max": 350, "bed_max": 120}
+    if "x1e" in low:
+        return {"nozzle_max": 320, "bed_max": 120}
+    if any(k in low for k in ("x1c", "x1 carbon", "x1")):
+        return {"nozzle_max": 300, "bed_max": 110}
+    if any(k in low for k in ("p1p", "p1s", "p2")):
+        return {"nozzle_max": 300, "bed_max": 100}
+    if "mini" in low or "a1m" in low:
+        return {"nozzle_max": 300, "bed_max": 80}
+    if "a1" in low:
+        return {"nozzle_max": 300, "bed_max": 100}
+    if low:
+        return {"nozzle_max": 300, "bed_max": 110}
+    return {"nozzle_max": 300, "bed_max": 80}
+
+
 def _get_bambu_exe() -> Optional[Path]:
     """Resolve bambu-studio executable dynamically (respecting BAMBU_EXE override and OS install paths)."""
     if BAMBU_EXE and os.path.isfile(BAMBU_EXE):
@@ -3389,6 +3440,76 @@ def _apply_disable_motor_noise_cancel(start_gcode: str) -> Tuple[str, List[str]]
     return start_gcode, ["Nie znaleziono M982.2 S1"]
 
 
+def _clamp_first_end_z_move(end_gcode: str, base_printer: str = "") -> str:
+    """Clamps the factory initial end-of-print Z hop `G1 Z{max_layer_z + 0.4} F900` to the printer's physical Z ceiling
+    (e.g. `G1 Z{min(max_layer_z + 0.4, 180.0)} F900` on A1 mini, `256.0` on A1) so full-height prints never exceed Z max."""
+    if not end_gcode:
+        return end_gcode
+    env = _detect_printer_envelope(end_gcode, base_printer)
+    max_z = float(env.get("max_z") or 180.0)
+    return re.sub(
+        r"(G1\s+Z)\{\s*max_layer_z\s*\+\s*0\.4\s*\}(\s+F900\b)",
+        rf"\1{{min(max_layer_z + 0.4, {max_z:.1f})}}\2",
+        end_gcode,
+    )
+
+
+def _strip_factory_bambu_park_block(end_gcode: str) -> str:
+    """Removes the redundant Bambu A1 / A1 mini factory parking block (`M17 Z0.4` -> `G1 Z{max_layer_z + 100.0} F600`
+    -> `G1 X-13/-48 Y180 F3600` -> `G1 Z-1 F600`) when Unified Post-Print Cooling handles lifting & parking at the end,
+    eliminating the Z yo-yo while preserving parameter resets (`M220 S100`, `M201.2 K1.0`, `M73.2 R1.0`, `M1002 set_gcode_claim_speed_level : 0`)."""
+    if not end_gcode or "M17 Z0.4" not in end_gcode:
+        return end_gcode
+    pattern = re.compile(
+        r"(?:^[ \t]*M400[^\n]*\r?\n)?"
+        r"(?:^[ \t]*M17\s+S[^\n]*\r?\n)?"
+        r"^[ \t]*M17\s+Z0\.4[^\n]*\r?\n"
+        r"[\s\S]*?"
+        r"^[ \t]*M17\s+R[^\n]*\r?\n"
+        r"(?:[ \t]*\r?\n)*"
+        r"(?:^[ \t]*G90[^\n]*\r?\n)?"
+        r"^[ \t]*G1\s+X-(?:13(?:\.0)?|48(?:\.2)?)\s+Y(?:180|256)(?:\.0)?\s+F\d+[^\n]*\r?\n"
+        r"(?:(?:[ \t]*\r?\n)*^[ \t]*G91[^\n]*\r?\n^[ \t]*G1\s+Z-1(?:\.0)?\s+F\d+[^\n]*\r?\n(?:^[ \t]*G90[^\n]*\r?\n)?(?:^[ \t]*M83[^\n]*\r?\n)?)?",
+        flags=re.M,
+    )
+    cleaned, n = pattern.subn("; (Preset) Removed factory yo-yo park block (handled once after cooling)\n", end_gcode, count=1)
+    return cleaned if n else end_gcode
+
+
+def _deduplicate_consecutive_heater_off(end_gcode: str) -> str:
+    """Removes directly consecutive duplicate `M104 S0` or `M140 S0` lines (including when separated only by blank lines)."""
+    if not end_gcode:
+        return end_gcode
+    lines = end_gcode.splitlines()
+    out: List[str] = []
+    last_cmd: Optional[str] = None
+    for line in lines:
+        stripped = line.strip()
+        if not stripped:
+            out.append(line)
+            continue
+        code_only = stripped.split(";", 1)[0].strip().upper()
+        if code_only in ("M104 S0", "M140 S0"):
+            if last_cmd == code_only:
+                continue
+            last_cmd = code_only
+            out.append(line)
+            continue
+        if stripped.startswith(";"):
+            out.append(line)
+            continue
+        last_cmd = None
+        out.append(line)
+    suffix = "\n" if end_gcode.endswith("\n") else ""
+    return "\n".join(out) + suffix
+
+
+def _sanitize_end_gcode(end_gcode: str, base_printer: str = "") -> str:
+    g = _clamp_first_end_z_move(end_gcode, base_printer=base_printer)
+    g = _deduplicate_consecutive_heater_off(g)
+    return g
+
+
 def _apply_disable_ams_unload_end(end_gcode: str) -> Tuple[str, List[str]]:
     g, ok = _remove_section(
         end_gcode,
@@ -3396,8 +3517,17 @@ def _apply_disable_ams_unload_end(end_gcode: str) -> Tuple[str, List[str]]:
         r"M621 S255",
         "; (Preset) Kept filament loaded in toolhead (skipped AMS retract)",
     )
+    if not ok:
+        g, ok = _remove_section(
+            end_gcode,
+            r"^\s*M620\s+S255\b",
+            r"M621 S255",
+            "; (Preset) Kept filament loaded in toolhead (skipped AMS retract)",
+        )
     if ok:
-        return g, ["Wyłączono cofanie filamentu do AMS na końcu druku (filament zostaje w głowicy!)"]
+        return _deduplicate_consecutive_heater_off(g), [
+            "Wyłączono cofanie filamentu do AMS na końcu druku (filament zostaje w głowicy!)"
+        ]
     return end_gcode, ["Nie znaleziono sekcji cofania filamentu (M620 S255)"]
 
 
@@ -3434,6 +3564,8 @@ def _apply_keep_bed_warm(end_gcode: str, temp: int = 55) -> Tuple[str, List[str]
 
 
 def _apply_present_print(end_gcode: str, base_printer: str = "") -> Tuple[str, List[str]]:
+    if "; (Preset) Present print" in end_gcode:
+        return end_gcode, ["Prezentacja stołu była już skonfigurowana (pominięto duplikat)"]
     env = _detect_printer_envelope(end_gcode, base_printer)
     park_x = env["park_x"]
     park_y = env["park_y"]
@@ -3459,12 +3591,13 @@ def _apply_auto_eject(
     prior_cool_sec: int = 0,
     raw_max_z: Optional[float] = None,
     raw_eject_meta: Optional[Dict[str, Any]] = None,
+    filament_types: Optional[List[str]] = None,
 ) -> Tuple[str, List[str]]:
     """
     Soft-torque Auto-Eject ('try gently, stall safely if stuck'):
     - Strictly blocked on CoreXY (P1/X1/H2D) where M17 Y0.3 would skew A/B gantry!
     - Uses printer envelope (A1 mini 180mm / A1 256mm) so A1 never descends into center of bed!
-    - Material & plate guard: Textured PEI Plate + PLA only (never rams PETG/TPU/SuperTack!).
+    - Material & plate guard: Textured PEI Plate + all-extruder PLA only (never rams PETG/TPU/SuperTack!).
     - Thermal safety: guarantees >= 420s (7 min) total active cooldown (tops up shorter prior cooling!).
     - Triple collision guard: max_layer_z < 120mm, not 'by object', AND back of plate clear (>=30mm behind model).
     - Drops Y-motor current to 30% (M17 S / M17 Y0.3) and pushes gently (F1200 = 20mm/s): loose PLA slides off,
@@ -3472,20 +3605,31 @@ def _apply_auto_eject(
     - Lifts Z FIRST above model (max_layer_z + 20mm), restores motor current (M17 R), re-homes Y (G28 Y), and parks.
     - Injected BEFORE the finish melody so the printer does not chime 'finished' before pushing!
     """
+    if "; (Preset) Soft-Torque Auto-Eject" in end_gcode:
+        return end_gcode, ["Soft-Torque Auto-Eject był już obecny (pominięto duplikat)"]
+
     env = _detect_printer_envelope(end_gcode, base_printer)
     if env.get("is_corexy"):
         return end_gcode, ["Pominięto Auto-Eject: funkcja jest przeznaczona wyłącznie dla drukarek bedslinger (A1 / A1 mini), a nie CoreXY (P1/X1/H2D)!"]
 
+    if not is_raw_gcode and filament_types:
+        clean_fils = [str(f).strip().upper() for f in filament_types if str(f).strip()]
+        if clean_fils and any(f != "PLA" for f in clean_fils):
+            return end_gcode, [
+                f"Pominięto Auto-Eject: wykryto materiał poza PLA ({', '.join(clean_fils)}) — blokada kolizyjna dla PETG/TPU/ABS!"
+            ]
+
     max_z = env["max_z"]
     bed_min = env["bed_min"]
-    bed_max = env["bed_max"]
-    back_safe_y = bed_max - 30.0  # 135mm on A1 mini, 211mm on A1 -> ensures clear space behind print before descending!
+    bed_max_x = env.get("bed_max_x", env["bed_max"])
+    bed_max_y = env.get("bed_max_y", env["bed_max"])
+    back_safe_y = bed_max_y - 30.0  # 135mm on A1 mini, 211mm on A1 -> ensures clear space behind print before descending!
     park_x = env["park_x"]
     park_y = env["park_y"]
 
-    eff_prior = int(prior_cool_sec or 0)
-    if skip_cooldown and eff_prior <= 0:
-        eff_prior = 420
+    # Thermal safety: NEVER allow skip_cooldown with prior_cool_sec == 0 to drop cooldown!
+    # Minimum >= 420s total active cooldown must ALWAYS be emitted before ramming/pushing.
+    eff_prior = max(0, int(prior_cool_sec or 0)) if not skip_cooldown else max(0, int(prior_cool_sec or 0))
     rem_cool = max(0, 420 - eff_prior)
     if rem_cool > 0:
         cool_lines = (
@@ -3527,7 +3671,7 @@ def _apply_auto_eject(
             f"{cool_lines}"
             "G90\n"
             f"G1 Z{z_lift1:.1f} F1200 ; lift Z FIRST above model (clamped to {max_z:.1f}mm)\n"
-            f"G1 X{env['center_x']:g} Y{bed_max:g} F6000 ; safe behind model (away from back steel tab)\n"
+            f"G1 X{env['center_x']:g} Y{bed_max_y:g} F6000 ; safe behind model (away from back steel tab)\n"
             "M17 S ; save factory motor currents\n"
             "M17 Y0.3 ; soft-torque Y fuse (30pct power — stalls gently if print is still stuck!)\n"
             "G1 Z4 F600 ; push height (4mm above PEI, clears brims)\n"
@@ -3540,15 +3684,15 @@ def _apply_auto_eject(
         )
     else:
         eject = (
-            "\n; (Preset) Soft-Torque Auto-Eject (M17 Y0.3 fuse + PLA/Textured PEI + back-clearance guard + G28 Y recovery, NO M190 R!)\n"
-            f"{{if max_layer_z < 120.0 && print_sequence != \"by object\" && curr_bed_type == \"Textured PEI Plate\" && filament_type[initial_no_support_extruder] == \"PLA\" && (first_layer_print_min[1] + first_layer_print_size[1]) <= {back_safe_y:.1f}}}\n"
+            "\n; (Preset) Soft-Torque Auto-Eject (M17 Y0.3 fuse + all-extruder PLA/Textured PEI blocks PETG/TPU + back-clearance guard + G28 Y recovery, NO M190 R!)\n"
+            f"{{if max_layer_z < 120.0 && print_sequence != \"by object\" && curr_bed_type == \"Textured PEI Plate\" && filament_type[initial_no_support_extruder] == \"PLA\" && filament_type[initial_extruder] == \"PLA\" && (first_layer_print_min[1] + first_layer_print_size[1]) <= {back_safe_y:.1f}}}\n"
             "M400\n"
             "M104 S0 ; hotend off\n"
             "M140 S0 ; bed off\n"
             f"{cool_lines}"
             "G90\n"
             f"G1 Z{{min(max_layer_z + 15.0, {max_z:.1f})}} F1200 ; lift Z FIRST before moving XY\n"
-            f"G1 X{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}} Y{bed_max:g} F6000 ; align behind actual model X center\n"
+            f"G1 X{{max({bed_min:.1f}, min({bed_max_x:.1f}, first_layer_center_no_wipe_tower[0]))}} Y{bed_max_y:g} F6000 ; align behind actual model X center\n"
             "M17 S ; save factory motor currents\n"
             "M17 Y0.3 ; soft-torque Y fuse (30pct power — stalls gently if print is still stuck!)\n"
             "G1 Z4 F600 ; push height (4mm above PEI, clears brims)\n"
@@ -3585,6 +3729,9 @@ def _apply_anti_ooze_clean_tip(
        blast (`M106 P1 S255` -> `M400 P6000` -> `M106 P1 S0`), and executes Bambu's F3000-latch / F30000-snap
        purge wiper sequence guarded against tall (`max_layer_z > max_z - 5.0`) and `by object` prints.
     """
+    if "; (Preset) Anti-Ooze Clean Tip" in end_gcode:
+        return end_gcode, ["Anty-nitka Anti-Ooze Clean Tip był już obecny (pominięto duplikat)"]
+
     g = end_gcode
     notes: List[str] = []
 
@@ -3653,7 +3800,7 @@ def _apply_anti_ooze_clean_tip(
         g = g[:m_pre_cut.start()] + evac_before_cut + g[m_pre_cut.start():]
         notes.append(f"Bezpieczna retrakcja -3 mm @ F600 nad zsypem X{wiper_park:g} (łącznie -4.8 mm) tuż PRZED obcięciem M620/T255")
 
-    # Stage 3: Immediate heater OFF (M104 S0) + crisp 6s tip-freeze blast + collision-guarded Bambu F3000/F30000 wiper snap
+    # Stage 3: Immediate heater OFF (M104 S0) + crisp 6s tip-freeze blast + collision-guarded Bambu F3000/F18000 wiper snap
     if is_raw_gcode:
         if raw_must_guard:
             z_lift_snippet = (
@@ -3668,9 +3815,9 @@ def _apply_anti_ooze_clean_tip(
                 f"G1 X{wiper_park:g} F3000 ; stay off-bed over purge chute\n"
             )
             wiper_snap_snippet = (
-                f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 1\n"
+                f"G1 X{wiper_snap:g} F18000 ; controlled wiper snap 1\n"
                 f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
-                f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 2\n"
+                f"G1 X{wiper_snap:g} F18000 ; controlled wiper snap 2\n"
                 f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
                 f"G1 X{wiper_snap:g} F18000 ; wiper snap 3\n"
                 f"G1 X{wiper_park:g} F3000 ; park over chute\n"
@@ -3687,9 +3834,9 @@ def _apply_anti_ooze_clean_tip(
         )
         wiper_snap_snippet = (
             f"{{if max_layer_z <= {safe_ceiling:.1f} && print_sequence != \"by object\"}}\n"
-            f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 1\n"
+            f"G1 X{wiper_snap:g} F18000 ; controlled wiper snap 1\n"
             f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
-            f"G1 X{wiper_snap:g} F30000 ; high-speed wiper snap 2\n"
+            f"G1 X{wiper_snap:g} F18000 ; controlled wiper snap 2\n"
             f"G1 X{wiper_park:g} F3000 ; latch paddle\n"
             f"G1 X{wiper_snap:g} F18000 ; wiper snap 3\n"
             f"G1 X{wiper_park:g} F3000 ; park over chute\n"
@@ -3705,7 +3852,7 @@ def _apply_anti_ooze_clean_tip(
         )
     )
     wipe_block = (
-        "\n; (Preset) Anti-Ooze Clean Tip 3/3 (fast M104 S0 + 6s tip-freeze blast & collision-guarded F3000/F30000 wiper snap)\n"
+        "\n; (Preset) Anti-Ooze Clean Tip 3/3 (fast M104 S0 + 6s tip-freeze blast & collision-guarded F3000/F18000 wiper snap)\n"
         "G90\n"
         f"{z_lift_snippet}"
         f"{no_ams_hot_retract}"
@@ -3721,7 +3868,7 @@ def _apply_anti_ooze_clean_tip(
     if m_ams:
         pos = m_ams.end()
         g = g[:pos] + wipe_block + g[pos:]
-        notes.append("Natychmiastowe wyłączenie grzałki (M104 S0), krótki 6 s przedmuch (M400 P6000) i 3× strzał wycieraczki (F3000/F30000, z blokadą dla wysokich modeli)")
+        notes.append("Natychmiastowe wyłączenie grzałki (M104 S0), krótki 6 s przedmuch (M400 P6000) i 3× strzał wycieraczki (F3000/F18000, z blokadą dla wysokich modeli)")
     else:
         m_m104 = re.search(r"^\s*M104\s+S0[^\n]*$", g, flags=re.M)
         if m_m104:
@@ -3729,41 +3876,48 @@ def _apply_anti_ooze_clean_tip(
         else:
             g = _inject_before_finish_sound_or_m18(g, wipe_block)
         notes.append("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm), szybki 6 s przedmuch (M104 S0 + M400 P6000) i 3× strzał wycieraczki")
+    g = _sanitize_end_gcode(g, base_printer=base_printer)
     return g, notes
 
 
 def _detect_printer_envelope(end_gcode: str, base_printer: str = "") -> Dict[str, Any]:
     """
     Detects physical printer build envelope & safe park/wiper coordinates so cooling/park/anti-ooze
-    moves NEVER drive a 256mm Bambu A1 gantry down to Z180 or emit negative-X bed-slinger moves on CoreXY!
+    moves NEVER drive a 256mm/325mm CoreXY gantry down to Z180 or emit negative-X bed-slinger moves on CoreXY!
     """
-    bp = (base_printer or "").lower()
+    bp = (base_printer or "").lower().strip()
     eg = end_gcode or ""
-    # 0. Bambu Lab H2D / H2D Laser (350x320x325 mm CoreXY) — MUST precede generic 250mm CoreXY bucket!
+    # 0. Bambu Lab H2D / H2D Laser (350x320x325 mm asymmetric CoreXY) — MUST precede generic 250mm CoreXY!
     if "h2" in bp:
         return {
             "is_corexy": True,
+            "has_aux_fan": True,
+            "has_chamber_fan": True,
+            "unknown_printer": False,
             "max_z": 325.0,
             "bed_min": 15.0,
             "bed_max": 305.0,
+            "bed_max_x": 335.0,
+            "bed_max_y": 305.0,
             "center_x": 175.0,
             "center_y": 160.0,
             "park_x": 175.0,
-            "park_y": 310.0,
-            "wiper_park": 65.0,
-            "wiper_snap": 100.0,
+            "park_y": 322.0,
+            "wiper_park": 175.0,
+            "wiper_snap": 210.0,
         }
-    # 1. Bambu Lab CoreXY FIRST (P1/X1/P2 256x256x250, parks at X128 Y250) — NEVER classify as bed-slinger A1!
-    is_corexy = (
-        any(k in bp for k in ("x1", "p1", "p2"))
-        or (not bp and ("G1 Z250" in eg or "G1 X128 Y250" in eg) and "G1 X-13" not in eg and "G1 X-48" not in eg)
-    )
-    if is_corexy:
+    # 1. Bambu Lab P1P (256x256x250 mm open-frame CoreXY: NO aux P2 or chamber P3 fan!)
+    if "p1p" in bp:
         return {
             "is_corexy": True,
+            "has_aux_fan": False,
+            "has_chamber_fan": False,
+            "unknown_printer": False,
             "max_z": 250.0,
             "bed_min": 15.0,
             "bed_max": 241.0,
+            "bed_max_x": 241.0,
+            "bed_max_y": 241.0,
             "center_x": 128.0,
             "center_y": 128.0,
             "park_x": 128.0,
@@ -3771,7 +3925,30 @@ def _detect_printer_envelope(end_gcode: str, base_printer: str = "") -> Dict[str
             "wiper_park": 65.0,
             "wiper_snap": 100.0,
         }
-    # 2. Bambu Lab A1 (full-size 256x256x256, parks at X-48 Y250, wiper at X-48.2 <-> X-28.5)
+    # 2. Bambu Lab CoreXY (P1S/X1/X1C/X1E/P2 256x256x250, parks at X128 Y250)
+    is_corexy = (
+        any(k in bp for k in ("x1", "p1", "p2"))
+        or (not bp and ("G1 Z250" in eg or "G1 X128 Y250" in eg) and "G1 X-13" not in eg and "G1 X-48" not in eg)
+    )
+    if is_corexy:
+        return {
+            "is_corexy": True,
+            "has_aux_fan": True,
+            "has_chamber_fan": True,
+            "unknown_printer": False,
+            "max_z": 250.0,
+            "bed_min": 15.0,
+            "bed_max": 241.0,
+            "bed_max_x": 241.0,
+            "bed_max_y": 241.0,
+            "center_x": 128.0,
+            "center_y": 128.0,
+            "park_x": 128.0,
+            "park_y": 250.0,
+            "wiper_park": 65.0,
+            "wiper_snap": 100.0,
+        }
+    # 3. Bambu Lab A1 (full-size 256x256x256, parks at X-48 Y250, wiper at X-48.2 <-> X-28.5)
     is_a1_mini = ("mini" in bp) or ("a1m" in bp)
     is_a1_full = (
         ("a1" in bp and not is_a1_mini)
@@ -3780,9 +3957,14 @@ def _detect_printer_envelope(end_gcode: str, base_printer: str = "") -> Dict[str
     if is_a1_full:
         return {
             "is_corexy": False,
+            "has_aux_fan": False,
+            "has_chamber_fan": False,
+            "unknown_printer": False,
             "max_z": 256.0,
             "bed_min": 15.0,
             "bed_max": 241.0,
+            "bed_max_x": 241.0,
+            "bed_max_y": 241.0,
             "center_x": 128.0,
             "center_y": 128.0,
             "park_x": -48.0,
@@ -3790,12 +3972,39 @@ def _detect_printer_envelope(end_gcode: str, base_printer: str = "") -> Dict[str
             "wiper_park": -48.2,
             "wiper_snap": -28.5,
         }
+    # 4. Unknown/Custom explicit non-Bambu printer (e.g. "Custom CoreXY 300") — NEVER drop to A1 mini Z180 / X-13!
+    if bp and not is_a1_mini:
+        m_size = re.search(r"\b(\d{3})\b", bp)
+        guess_dim = max(256.0, min(400.0, float(m_size.group(1)))) if m_size else 300.0
+        bed_m = max(200.0, guess_dim - 15.0)
+        return {
+            "is_corexy": True,
+            "has_aux_fan": False,
+            "has_chamber_fan": False,
+            "unknown_printer": True,
+            "max_z": guess_dim,
+            "bed_min": 15.0,
+            "bed_max": bed_m,
+            "bed_max_x": bed_m,
+            "bed_max_y": bed_m,
+            "center_x": round(guess_dim * 0.5, 1),
+            "center_y": round(guess_dim * 0.5, 1),
+            "park_x": round(guess_dim * 0.5, 1),
+            "park_y": min(guess_dim, bed_m + 5.0),
+            "wiper_park": 65.0,
+            "wiper_snap": 100.0,
+        }
     # Default: Bambu Lab A1 mini (180x180x180, parks at X-13 Y180, wiper at X-13.5 <-> X0)
     return {
         "is_corexy": False,
+        "has_aux_fan": False,
+        "has_chamber_fan": False,
+        "unknown_printer": False,
         "max_z": 180.0,
         "bed_min": 15.0,
         "bed_max": 165.0,
+        "bed_max_x": 165.0,
+        "bed_max_y": 165.0,
         "center_x": 90.0,
         "center_y": 90.0,
         "park_x": -13.0,
@@ -3963,12 +4172,18 @@ def _apply_unified_post_cooling(
     notes: List[str] = []
     if not wait_bed_temp and turbo_fan_sec <= 0 and not slow_anneal and not explicit_cool_sec:
         return end_gcode, notes
+    if "; (Preset) Unified Post-Print Cooling" in end_gcode:
+        return end_gcode, ["Chłodzenie końcowe było już skonfigurowane (pominięto duplikat)"]
 
     env = _detect_printer_envelope(end_gcode, base_printer)
     max_z = env["max_z"]
     safe_ceiling = max_z - 5.0  # 175mm on A1 mini, 251mm on A1 -> guarantees >=5-10mm clearance & prevents 0mm scrape at Z180/Z256!
     bed_min = env["bed_min"]
-    bed_max = env["bed_max"]
+    bed_max_x = env.get("bed_max_x", env["bed_max"])
+    bed_max_y = env.get("bed_max_y", env["bed_max"])
+    has_aux = bool(env.get("has_aux_fan"))
+    has_chamber = bool(env.get("has_chamber_fan"))
+    is_unknown = bool(env.get("unknown_printer"))
     park_x = env["park_x"]
     park_y = env["park_y"]
 
@@ -3992,13 +4207,13 @@ def _apply_unified_post_cooling(
             move_out = ""
     else:
         # ALWAYS lift Z FIRST (+15mm) before ANY X/Y move (even if user manually deleted factory Z-lift!),
-        # clamp X/Y strictly inside [bed_min..bed_max] (clear of plate edges & rear steel alignment tab),
+        # clamp X/Y strictly inside [bed_min..bed_max_x / bed_max_y] (clear of plate edges & rear steel alignment tab),
         # and aim nozzle + wrap-around part-cooling duct directly at the print center (zero Y offset!).
         move_in = (
             "G90\n"
             f"G1 Z{{min(max_layer_z + 15.0, {max_z:.1f})}} F1200 ; lift Z FIRST (+15mm) before moving over plate\n"
-            f"G1 X{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}} "
-            f"Y{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1]))}} F6000 ; center cooling duct directly over print\n"
+            f"G1 X{{max({bed_min:.1f}, min({bed_max_x:.1f}, first_layer_center_no_wipe_tower[0]))}} "
+            f"Y{{max({bed_min:.1f}, min({bed_max_y:.1f}, first_layer_center_no_wipe_tower[1]))}} F6000 ; center cooling duct directly over print\n"
             f"G1 Z{{min(max_layer_z + 10.0, {max_z:.1f})}} F1200 ; settle safely +10mm (1cm) above tallest model\n"
         )
         move_out = (
@@ -4038,43 +4253,42 @@ def _apply_unified_post_cooling(
         is_corexy = bool(env.get("is_corexy"))
         if is_raw_gcode and not move_in:
             # Tall raw G-code (or unknown Z) — toolhead cannot safely hover over the model!
-            # NEVER blow P1 part fan uselessly over the purge wiper:
-            # - CoreXY (P1/X1/H2): run ONLY Aux (P2) + Chamber (P3) fans; keep P1 OFF.
-            # - A1 / A1 Mini (bedslinger): silent passive cooldown (P1 OFF, park cleanly).
             lines.append("M106 P1 S0 ; part fan OFF — model too tall for overhead cooling (no useless blowing over wiper)")
-            if is_corexy:
+            if is_corexy and (has_aux or has_chamber):
                 lines.append("; (Preset) MQTT_COOL_COREXY_AUX_ONLY")
-                lines.append("M106 P2 S255 ; CoreXY aux bed fan 100pct (P1 stays OFF)")
-                lines.append("M106 P3 S255 ; CoreXY chamber fan 100pct")
+                if has_aux:
+                    lines.append("M106 P2 S255 ; CoreXY aux bed fan 100pct (P1 stays OFF)")
+                if has_chamber:
+                    lines.append("M106 P3 S255 ; CoreXY chamber fan 100pct")
                 lines.append(f"G4 S{cool_sec} ; safe CoreXY aux+chamber cooldown ({cool_sec}s)")
-                lines.append("M106 P2 S0")
-                lines.append("M106 P3 S0")
+                if has_aux:
+                    lines.append("M106 P2 S0")
+                if has_chamber:
+                    lines.append("M106 P3 S0")
             else:
                 lines.append("; (Preset) MQTT_COOL_PASSIVE_TALL")
             notes.append(
                 "Wysoki model: chłodzenie CoreXY wyłącznie Aux P2 + Komora P3 (P1 wyłączony nad wiperem)"
-                if is_corexy
+                if (is_corexy and (has_aux or has_chamber))
                 else "Wysoki model (brak miejsca nad wydrukiem): ciche chłodzenie pasywne bez P1 nad wiperem"
             )
         else:
             if not is_raw_gcode:
-                # Double collision guard:
-                # 1) max_layer_z <= safe_ceiling (max_z - 5mm) -> prevents 0-4mm scraping on Z180/Z256 ceiling-touching prints!
-                # 2) print_sequence != "by object" -> prevents sweeping over a taller earlier object!
                 lines.append(f"{{if max_layer_z <= {safe_ceiling:.1f} && print_sequence != \"by object\"}}")
             if move_in:
                 lines.append(move_in.rstrip())
             lines.append("M106 P1 S255 ; part fan 100pct directly above model(s)")
-            if is_corexy:
+            if has_aux:
                 lines.append("M106 P2 S255 ; CoreXY aux fan 100pct")
+            if has_chamber:
                 lines.append("M106 P3 S255 ; CoreXY chamber fan 100pct")
             if not is_raw_gcode and cool_sec >= 50:
-                x_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
-                x_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
-                x_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}}"
-                y_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15))}}"
-                y_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85))}}"
-                y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1]))}}"
+                x_in_min = f"{{max({bed_min:.1f}, min({bed_max_x:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
+                x_in_max = f"{{max({bed_min:.1f}, min({bed_max_x:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
+                x_mid = f"{{max({bed_min:.1f}, min({bed_max_x:.1f}, first_layer_center_no_wipe_tower[0]))}}"
+                y_in_min = f"{{max({bed_min:.1f}, min({bed_max_y:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15))}}"
+                y_in_max = f"{{max({bed_min:.1f}, min({bed_max_y:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85))}}"
+                y_mid = f"{{max({bed_min:.1f}, min({bed_max_y:.1f}, first_layer_center_no_wipe_tower[1]))}}"
                 ring_loop = [
                     (x_mid, y_in_min),
                     (x_in_max, y_in_min),
@@ -4101,11 +4315,11 @@ def _apply_unified_post_cooling(
             elif is_raw_gcode and move_in and cool_sec >= 50:
                 cx = float(env["center_x"])
                 cy = float(env["center_y"])
-                rad = round(min(48.0, (bed_max - bed_min) * 0.32), 1)
+                rad = round(min(48.0, (min(bed_max_x, bed_max_y) - bed_min) * 0.32), 1)
                 raw_ring = [
                     (cx, max(bed_min, cy - rad)),
-                    (min(bed_max, cx + rad), cy),
-                    (cx, min(bed_max, cy + rad)),
+                    (min(bed_max_x, cx + rad), cy),
+                    (cx, min(bed_max_y, cy + rad)),
                     (max(bed_min, cx - rad), cy),
                     (cx, cy),
                 ]
@@ -4124,45 +4338,59 @@ def _apply_unified_post_cooling(
             else:
                 lines.append(f"G4 S{cool_sec} ; unified active cooldown ({cool_sec}s, zero HMS errors)")
             lines.append("M106 P1 S0 ; part fan off")
-            if is_corexy:
+            if has_aux:
                 lines.append("M106 P2 S0 ; aux fan off")
+            if has_chamber:
                 lines.append("M106 P3 S0 ; chamber fan off")
             if move_out:
                 lines.append(move_out.rstrip())
             if not is_raw_gcode:
                 lines.append("{else}")
-                lines.append("G90")
-                lines.append(f"G1 Z{max_z:g} F1200 ; lift Z FIRST to full safe ceiling BEFORE any XY move (tall/by-object safe!)")
+                if is_unknown:
+                    lines.append("G91")
+                    lines.append("G1 Z15 F1200 ; safe relative Z lift (custom printer — preserve gantry height)")
+                    lines.append("G90")
+                else:
+                    lines.append("G90")
+                    lines.append(f"G1 Z{max_z:g} F1200 ; lift Z FIRST to full safe ceiling BEFORE any XY move (tall/by-object safe!)")
                 lines.append(f"G1 X{park_x:g} F6000 ; stay clear off bed side")
                 lines.append(f"G1 X{park_x:g} Y{park_y:g} F6000 ; park head & present print")
                 lines.append("M106 P1 S0 ; keep P1 part fan OFF over purge wiper (tall/by-object model)")
-                if is_corexy:
+                if is_corexy and (has_aux or has_chamber):
                     lines.append("; (Preset) MQTT_COOL_COREXY_AUX_ONLY")
-                    lines.append("M106 P2 S255 ; CoreXY aux fan 100pct (P1 stays OFF over chute)")
-                    lines.append("M106 P3 S255 ; CoreXY chamber fan 100pct")
+                    if has_aux:
+                        lines.append("M106 P2 S255 ; CoreXY aux fan 100pct (P1 stays OFF over chute)")
+                    if has_chamber:
+                        lines.append("M106 P3 S255 ; CoreXY chamber fan 100pct")
                     lines.append(f"G4 S{cool_sec} ; CoreXY aux+chamber cooldown ({cool_sec}s)")
-                    lines.append("M106 P2 S0")
-                    lines.append("M106 P3 S0")
+                    if has_aux:
+                        lines.append("M106 P2 S0")
+                    if has_chamber:
+                        lines.append("M106 P3 S0")
                 else:
-                    lines.append("; (Preset) MQTT_COOL_PASSIVE_TALL ; silent passive cooldown on A1/A1 mini — zero P1 noise over wiper")
+                    lines.append("; (Preset) MQTT_COOL_PASSIVE_TALL ; passive cooldown without auxiliary/chamber fan over chute")
                 lines.append("{endif}")
             if wait_bed_temp is not None:
                 notes.append(
                     f"Bezpieczne chłodzenie ~{wait_bed_temp}°C ({cool_sec} s nadmuchu +10 mm z omiataniem; dla wysokich modeli: "
-                    + ("samo P2+P3" if is_corexy else "ciche pasywne bez P1 nad wiperem")
+                    + ("samo P2+P3" if (is_corexy and (has_aux or has_chamber)) else "ciche pasywne bez P1 nad wiperem")
                     + ")"
                 )
             elif turbo_fan_sec > 0 or explicit_cool_sec:
                 notes.append(
                     f"Aktywny nadmuch 100% przez {cool_sec} s (+10 mm z omiataniem; dla wysokich modeli: "
-                    + ("samo P2+P3" if is_corexy else "ciche pasywne bez P1 nad wiperem")
+                    + ("samo P2+P3" if (is_corexy and (has_aux or has_chamber)) else "ciche pasywne bez P1 nad wiperem")
                     + ")"
                 )
             else:
                 notes.append(f"Spokojne dochłodzenie po Anti-Warp ({cool_sec} s)")
 
     block = "\n".join(lines) + "\n"
-    return _inject_before_finish_sound_or_m18(end_gcode, block), notes
+    # Eliminate the A1 / A1 mini Z yo-yo by stripping Bambu's factory parking block before Unified Post-Print Cooling
+    # while keeping parameter resets (M220 S100, M201.2 K1.0, M73.2 R1.0, M1002 set_gcode_claim_speed_level : 0).
+    cleaned_end = _strip_factory_bambu_park_block(end_gcode) if not is_raw_gcode else end_gcode
+    out_end = _inject_before_finish_sound_or_m18(cleaned_end, block)
+    return _sanitize_end_gcode(out_end, base_printer=base_printer), notes
 
 
 def _apply_end_lamp_blink(end_gcode: str, blinks: int = 3) -> Tuple[str, List[str]]:
@@ -4211,13 +4439,19 @@ def _apply_cool_park_center(
     and emits evaluated `; (Preset) MQTT_COOL_SWEEP_SAFE ...` bounds so SpoolPilot LAN MQTT continuously
     sweeps 100% airflow over the exact model footprint until bed_temp <= target_c, then lifts Z, parks
     aside, presents the build plate, and disables steppers (M18)."""
+    if "; (Preset) Park Center Over Bed for Live MQTT Bed Cooling" in end_gcode:
+        return end_gcode, ["Omiatanie LAN MQTT było już obecne (pominięto duplikat)"]
+
     env = _detect_printer_envelope(end_gcode, base_printer)
     cx = env["center_x"]
     cy = env["center_y"]
     max_z = env["max_z"]
     safe_ceiling = max_z - 5.0
     bed_min = env["bed_min"]
-    bed_max = env["bed_max"]
+    bed_max_x = env.get("bed_max_x", env["bed_max"])
+    bed_max_y = env.get("bed_max_y", env["bed_max"])
+    has_aux = bool(env.get("has_aux_fan"))
+    has_chamber = bool(env.get("has_chamber_fan"))
     park_x = env["park_x"]
     park_y = env["park_y"]
     t_clamped: Optional[int] = None
@@ -4229,34 +4463,37 @@ def _apply_cool_park_center(
     target_tok = f" TARGET={t_clamped}" if t_clamped is not None else ""
     target_lbl = f"{t_clamped}°C" if t_clamped is not None else "zadanej °C"
     is_corexy = bool(env.get("is_corexy"))
-    fan_cmds = (
-        "M106 P1 S255 ; 100% part fan ON — SpoolPilot LAN MQTT sweeps & turns OFF at exact target bed temp\n"
-        "M106 P2 S255 ; 100% aux fan ON (CoreXY)\n"
-        "M106 P3 S255 ; 100% chamber fan ON (CoreXY)\n"
-        if is_corexy
-        else "M106 P1 S255 ; 100% part fan ON — SpoolPilot LAN MQTT sweeps & turns OFF at exact target bed temp\n"
-    )
-    tall_fan_cmds = (
-        f"; (Preset) MQTT_COOL_COREXY_AUX_ONLY{target_tok}\n"
-        "M106 P1 S0 ; part fan OFF over purge chute (tall/by-object model)\n"
-        "M106 P2 S255 ; 100% aux fan ON (CoreXY tall-model safe cooling)\n"
-        "M106 P3 S255 ; 100% chamber fan ON (CoreXY tall-model safe cooling)\n"
-        if is_corexy
-        else (
+    fan_parts = ["M106 P1 S255 ; 100% part fan ON — SpoolPilot LAN MQTT sweeps & turns OFF at exact target bed temp\n"]
+    if has_aux:
+        fan_parts.append("M106 P2 S255 ; 100% aux fan ON (CoreXY)\n")
+    if has_chamber:
+        fan_parts.append("M106 P3 S255 ; 100% chamber fan ON (CoreXY)\n")
+    fan_cmds = "".join(fan_parts)
+    if is_corexy and (has_aux or has_chamber):
+        tall_parts = [
+            f"; (Preset) MQTT_COOL_COREXY_AUX_ONLY{target_tok}\n",
+            "M106 P1 S0 ; part fan OFF over purge chute (tall/by-object model)\n",
+        ]
+        if has_aux:
+            tall_parts.append("M106 P2 S255 ; 100% aux fan ON (CoreXY tall-model safe cooling)\n")
+        if has_chamber:
+            tall_parts.append("M106 P3 S255 ; 100% chamber fan ON (CoreXY tall-model safe cooling)\n")
+        tall_fan_cmds = "".join(tall_parts)
+    else:
+        tall_fan_cmds = (
             f"; (Preset) MQTT_COOL_PASSIVE_TALL{target_tok}\n"
             "M106 P1 S0 ; part fan OFF — silent passive cooldown (model too tall for overhead cooling over bed)\n"
         )
-    )
     if is_raw_gcode:
         if raw_max_z is not None and raw_max_z <= safe_ceiling:
             z_safe = f"{min(raw_max_z + 15.0, max_z):.2f}"
             z_hover = f"{min(raw_max_z + 10.0, max_z):.2f}"
             z_up = f"{min(raw_max_z + 80.0, max_z):.2f}"
-            rad = round(min(48.0, (bed_max - bed_min) * 0.32), 1)
+            rad = round(min(48.0, (min(bed_max_x, bed_max_y) - bed_min) * 0.32), 1)
             x_min = max(bed_min, cx - rad)
-            x_max = min(bed_max, cx + rad)
+            x_max = min(bed_max_x, cx + rad)
             y_min = max(bed_min, cy - rad)
-            y_max = min(bed_max, cy + rad)
+            y_max = min(bed_max_y, cy + rad)
             block = (
                 f"\n; (Preset) Park Center Over Bed for Live MQTT Bed Cooling{target_tok}\n"
                 "M400\n"
@@ -4296,12 +4533,12 @@ def _apply_cool_park_center(
         return _inject_before_finish_sound_or_m18(end_gcode, block), [note]
 
     cond = f'max_layer_z <= {safe_ceiling:.1f} && print_sequence != "by object"'
-    x_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
-    x_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
-    x_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}}"
-    y_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15))}}"
-    y_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85))}}"
-    y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1]))}}"
+    x_in_min = f"{{max({bed_min:.1f}, min({bed_max_x:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
+    x_in_max = f"{{max({bed_min:.1f}, min({bed_max_x:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
+    x_mid = f"{{max({bed_min:.1f}, min({bed_max_x:.1f}, first_layer_center_no_wipe_tower[0]))}}"
+    y_in_min = f"{{max({bed_min:.1f}, min({bed_max_y:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15))}}"
+    y_in_max = f"{{max({bed_min:.1f}, min({bed_max_y:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85))}}"
+    y_mid = f"{{max({bed_min:.1f}, min({bed_max_y:.1f}, first_layer_center_no_wipe_tower[1]))}}"
     z_up_expr = f"{{min(max_layer_z + 80.0, {max_z:.1f})}}"
 
     block = (
@@ -4353,11 +4590,16 @@ def _apply_hybrid_cool_mqtt_markers(
         smoothly re-enters at ZUP -> (XMID, YMID) -> ZHOVER (+10 mm) and sweeps until the exact real bed
         thermistor hits target_temp, then parks & M18! (Zero overhead crash on tall models.)
     """
+    if "; (Preset) Hybrid Dual-Mode Bed Cooling" in end_gcode:
+        return end_gcode, ["Hybrydowe chłodzenie dual-mode było już obecne (pominięto duplikat)"]
     env = _detect_printer_envelope(end_gcode, base_printer)
     max_z = env["max_z"]
     safe_ceiling = max_z - 5.0
     bed_min = env["bed_min"]
-    bed_max = env["bed_max"]
+    bed_max_x = env.get("bed_max_x", env["bed_max"])
+    bed_max_y = env.get("bed_max_y", env["bed_max"])
+    has_aux = bool(env.get("has_aux_fan"))
+    has_chamber = bool(env.get("has_chamber_fan"))
     park_x = env["park_x"]
     park_y = env["park_y"]
     is_corexy = bool(env.get("is_corexy"))
@@ -4368,17 +4610,17 @@ def _apply_hybrid_cool_mqtt_markers(
         except (TypeError, ValueError):
             t_clamped = 35
     cond = f'max_layer_z <= {safe_ceiling:.1f} && print_sequence != "by object"'
-    x_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
-    x_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
-    x_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[0]))}}"
-    y_in_min = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15))}}"
-    y_in_max = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85))}}"
-    y_mid = f"{{max({bed_min:.1f}, min({bed_max:.1f}, first_layer_center_no_wipe_tower[1]))}}"
+    x_in_min = f"{{max({bed_min:.1f}, min({bed_max_x:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.15))}}"
+    x_in_max = f"{{max({bed_min:.1f}, min({bed_max_x:.1f}, first_layer_print_min[0] + first_layer_print_size[0] * 0.85))}}"
+    x_mid = f"{{max({bed_min:.1f}, min({bed_max_x:.1f}, first_layer_center_no_wipe_tower[0]))}}"
+    y_in_min = f"{{max({bed_min:.1f}, min({bed_max_y:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.15))}}"
+    y_in_max = f"{{max({bed_min:.1f}, min({bed_max_y:.1f}, first_layer_print_min[1] + first_layer_print_size[1] * 0.85))}}"
+    y_mid = f"{{max({bed_min:.1f}, min({bed_max_y:.1f}, first_layer_center_no_wipe_tower[1]))}}"
     z_up_expr = f"{{min(max_layer_z + 80.0, {max_z:.1f})}}"
     z_hover_expr = f"{{min(max_layer_z + 10.0, {max_z:.1f})}}"
     tall_marker = (
         f"; (Preset) MQTT_COOL_COREXY_AUX_ONLY TARGET={t_clamped}\n"
-        if is_corexy
+        if (is_corexy and (has_aux or has_chamber))
         else f"; (Preset) MQTT_COOL_PASSIVE_TALL TARGET={t_clamped}\n"
     )
     block = (
@@ -4440,9 +4682,12 @@ def apply_presets_to_3mf(
     with zipfile.ZipFile(input_path, "r") as zin:
         if "Metadata/project_settings.config" not in zin.namelist():
             raise ValueError("Plik .3mf nie zawiera Metadata/project_settings.config (to nie jest projekt Bambu Studio).")
-        cfg = json.loads(zin.read("Metadata/project_settings.config").decode("utf-8"))
+        cfg = json.loads(
+            _read_zip_member_capped(zin, "Metadata/project_settings.config", _MAX_ZIP_META_BYTES).decode("utf-8")
+        )
 
-        base_printer = str(cfg.get("printer_settings_id") or "")
+        base_printer = str(cfg.get("printer_settings_id") or cfg.get("printer_model") or "")
+        is_vase_mode = str(cfg.get("spiral_mode") or "0").strip() == "1"
         start_gcode = cfg.get("machine_start_gcode", "")
         end_gcode = cfg.get("machine_end_gcode", "")
         before_layer = cfg.get("before_layer_change_gcode", "")
@@ -4450,8 +4695,30 @@ def apply_presets_to_3mf(
         has_cool_preset = any(p in preset_ids for p in ("wait_bed_cool_39", "post_print_fan_cool_90s", "slow_anneal_cooldown"))
         has_auto_eject = "auto_eject_cool" in preset_ids
         has_cool_park_center = ("cool_park_center_mqtt" in preset_ids) and not has_auto_eject
+        pause_layer_nums: List[int] = []
+        raw_pause_layers = (params.get("pause_layers") or "").strip()
+        if raw_pause_layers:
+            for tok in re.split(r"[,;\s]+", raw_pause_layers):
+                if tok.isdigit() and int(tok) >= 1:
+                    lv = int(tok)
+                    if lv not in pause_layer_nums:
+                        pause_layer_nums.append(lv)
+                        layer_injections.append(
+                            f"{{if layer_num == {lv - 1}}}\nM400 U1 ; (Preset) Pause at layer {lv}\n{{endif}}"
+                        )
+            if pause_layer_nums:
+                log.append(f"[Pauza] Przygotowano pauzę M400 U1 na warstwach: {', '.join(map(str, pause_layer_nums))}")
 
-        for pid in preset_ids:
+        # Ensure disable_ams_unload_end runs BEFORE anti_ooze_clean_tip regardless of caller ordering
+        # so Anti-Ooze runs its safe no-AMS pressure-relief pull + chute wipe + M104 S0 cleanly.
+        ordered_preset_ids = list(preset_ids)
+        if "disable_ams_unload_end" in ordered_preset_ids and "anti_ooze_clean_tip" in ordered_preset_ids:
+            idx_dis = ordered_preset_ids.index("disable_ams_unload_end")
+            idx_ao = ordered_preset_ids.index("anti_ooze_clean_tip")
+            if idx_dis > idx_ao:
+                ordered_preset_ids.pop(idx_dis)
+                ordered_preset_ids.insert(idx_ao, "disable_ams_unload_end")
+        for pid in ordered_preset_ids:
             if pid == "daily_driver_start":
                 start_gcode, notes = _apply_daily_driver_start(start_gcode, base_printer=base_printer)
                 log.extend([f"[Codzienny Start] {n}" for n in notes])
@@ -4757,6 +5024,9 @@ def apply_presets_to_3mf(
                 log.append("[Temp Boost] Podbicie temperatury dyszy o +10°C")
 
             elif pid in ZHOP_PRESET_IDS:
+                if is_vase_mode:
+                    log.append("[Vase Mode] Pominięto Z-Hop — tryb spiralny (spiral_mode=1) wymaga ciągłego ekstrudowania")
+                    continue
                 zm_ov, zf_ov, zp_ov, z_log = _resolve_zhop_preset(pid, params)
                 # Expand single-extruder lists to match multi-extruder .3mf configs (e.g. H2D dual nozzle)
                 raw_zh = cfg.get("z_hop")
@@ -4795,6 +5065,8 @@ def apply_presets_to_3mf(
                     target_layer = max(1, int(params.get("pause_layer", "20")))
                 except ValueError:
                     target_layer = 20
+                if target_layer not in pause_layer_nums:
+                    pause_layer_nums.append(target_layer)
                 layer_injections.append(
                     f"{{if layer_num == {target_layer - 1}}}\nM400 U1 ; (Preset) Pause at layer {target_layer}\n{{endif}}"
                 )
@@ -4852,14 +5124,32 @@ def apply_presets_to_3mf(
             log.append("[Chłodzenie LAN MQTT] Pominięto parkowanie na środku — konflikt z Auto-Eject")
 
         if has_auto_eject:
-            prior_cool = _estimate_preset_cooling_seconds(preset_ids) if has_cool_preset else 0
+            eff_ids_for_eject = [p for p in preset_ids if p != "slow_anneal_cooldown"]
+            prior_cool = _estimate_preset_cooling_seconds(eff_ids_for_eject) if has_cool_preset else 0
+            raw_fil_types = cfg.get("filament_type")
+            fil_type_list = (
+                [str(x) for x in raw_fil_types]
+                if isinstance(raw_fil_types, list)
+                else ([str(raw_fil_types)] if raw_fil_types else None)
+            )
             end_gcode, notes = _apply_auto_eject(
                 end_gcode,
                 is_raw_gcode=False,
                 base_printer=base_printer,
                 prior_cool_sec=prior_cool,
+                filament_types=fil_type_list,
             )
             log.extend([f"[Auto-Eject] {n}" for n in notes])
+
+        if is_vase_mode:
+            for incompatible_k in ("seam_position", "sparse_infill_density", "sparse_infill_pattern", "wall_loops"):
+                if incompatible_k in process_ov:
+                    del process_ov[incompatible_k]
+            log.append("[Vase Mode] Zachowano oryginalne parametry spiral_mode=1 (szew/wypełnienie/ściany)")
+
+        tcaps = _get_printer_thermal_caps(base_printer)
+        nozzle_cap = tcaps["nozzle_max"]
+        bed_cap = 75 if tcaps["bed_max"] <= 80 else tcaps["bed_max"]
 
         # Apply accumulated temperature deltas safely
         raw_nt = cfg.get("nozzle_temperature", ["220"])
@@ -4874,8 +5164,11 @@ def apply_presets_to_3mf(
 
         def _expand(val_list: List[str]) -> List[str]:
             if len(val_list) == 1 and n_filaments > 1:
-                return val_list * n_filaments
+                return val_list * n_ext_or_fil(val_list)
             return val_list
+
+        def n_ext_or_fil(vl: List[str]) -> int:
+            return n_filaments
 
         if temp_delta:
             for key in ("nozzle_temperature", "nozzle_temperature_initial_layer"):
@@ -4884,8 +5177,7 @@ def apply_presets_to_3mf(
                 for v in base:
                     try:
                         val = int(float(v))
-                        # Never cool down high-temp materials (>260C) when boosting temperature
-                        cap = max(val, min(300, val + temp_delta)) if temp_delta > 0 else max(150, val + temp_delta)
+                        cap = max(val, min(nozzle_cap, val + temp_delta)) if temp_delta > 0 else max(150, val + temp_delta)
                         updated.append(str(cap))
                     except (ValueError, TypeError):
                         updated.append(v)
@@ -4906,9 +5198,8 @@ def apply_presets_to_3mf(
                     for v in base:
                         try:
                             val = int(float(v))
-                            # A1 mini physical bed limit is 80C; cap safely at 75C without cooling down higher-temp presets
                             if val > 0:
-                                nxt = max(val, min(75, val + bed_first_layer_delta)) if bed_first_layer_delta > 0 else max(0, val + bed_first_layer_delta)
+                                nxt = max(val, min(bed_cap, val + bed_first_layer_delta)) if bed_first_layer_delta > 0 else max(0, val + bed_first_layer_delta)
                                 updated.append(str(nxt))
                             else:
                                 updated.append("0")
@@ -4920,10 +5211,19 @@ def apply_presets_to_3mf(
         if start_gcode != cfg.get("machine_start_gcode", ""):
             machine_ov["machine_start_gcode"] = start_gcode
         if end_gcode != cfg.get("machine_end_gcode", ""):
+            end_gcode = _sanitize_end_gcode(end_gcode, base_printer=base_printer)
             machine_ov["machine_end_gcode"] = end_gcode
         if layer_injections:
-            combined = (before_layer.rstrip() + "\n" if before_layer.strip() else "") + "\n".join(layer_injections) + "\n"
-            machine_ov["before_layer_change_gcode"] = combined
+            deduped = []
+            acc_layer = before_layer
+            for inj in layer_injections:
+                tok = inj.strip()
+                if tok and tok not in acc_layer:
+                    deduped.append(inj)
+                    acc_layer = acc_layer + "\n" + inj
+            if deduped:
+                combined = (before_layer.rstrip() + "\n" if before_layer.strip() else "") + "\n".join(deduped) + "\n"
+                machine_ov["before_layer_change_gcode"] = combined
 
         # Expand single-element filament overrides to match filament slot count
         expanded_filament_ov = {k: _expand(v) if isinstance(v, list) else v for k, v in filament_ov.items()}
@@ -4938,13 +5238,14 @@ def apply_presets_to_3mf(
         }
         new_bed_type = process_ov.get("curr_bed_type")
         new_plate_json_bed = _plate_json_map.get(new_bed_type, "") if new_bed_type else ""
-        has_any_change = bool(process_ov or expanded_filament_ov or machine_ov or strip_modifiers)
+        needs_reslice = bool(process_ov or expanded_filament_ov or strip_modifiers)
+        has_any_change = bool(needs_reslice or machine_ov)
 
         mods_by_parent_pre: Dict[str, set[str]] = {}
         if strip_modifiers and "Metadata/model_settings.config" in zin.namelist():
             try:
                 import xml.etree.ElementTree as _ET
-                ms_pre = zin.read("Metadata/model_settings.config").decode("utf-8")
+                ms_pre = _read_zip_member_capped(zin, "Metadata/model_settings.config", _MAX_ZIP_META_BYTES).decode("utf-8")
                 ms_root_pre = _ET.fromstring(ms_pre)
                 for obj_el in ms_root_pre.findall(".//object"):
                     oid = obj_el.attrib.get("id", "")
@@ -4959,17 +5260,38 @@ def apply_presets_to_3mf(
         out_p.parent.mkdir(parents=True, exist_ok=True)
         tmp_fd, tmp_name = tempfile.mkstemp(prefix=".tmp_3mf_", suffix=".3mf", dir=str(out_p.parent))
         os.close(tmp_fd)
+        updated_md5_map: Dict[str, bytes] = {}
         try:
             with zipfile.ZipFile(tmp_name, "w", zipfile.ZIP_DEFLATED) as zout:
                 for item in zin.infolist():
-                    # Strip stale pre-sliced G-code when settings/plate changed so Bambu Studio never shows outdated plate/G-code
-                    if has_any_change and (
+                    # Strip stale pre-sliced G-code ONLY when slicer/filament/geometry settings require re-slicing
+                    if needs_reslice and (
                         re.match(r"Metadata/plate_\d+\.gcode(\.md5)?$", item.filename)
                         or item.filename == "Metadata/slice_info.config"
                     ):
                         continue
 
-                    data = zin.read(item.filename)
+                    lim = _MAX_ZIP_META_BYTES if item.filename.startswith("Metadata/") else _MAX_ZIP_MEMBER_BYTES
+                    data = _read_zip_member_capped(zin, item, lim)
+
+                    if pause_layer_nums and re.match(r"^Metadata/plate_\d+\.gcode$", item.filename):
+                        gtxt = data.decode("utf-8", errors="ignore")
+                        for lv in pause_layer_nums:
+                            marker = f"M400 U1 ; (Preset) Pause at layer {lv}"
+                            if marker in gtxt:
+                                continue
+                            pat = re.compile(rf"(^(?:;\s*(?:LAYER\s*:|layer\s+num\s*=)\s*{lv}\b|;\s*CHANGE_LAYER\b[^\n]*\n;\s*Z_HEIGHT[^\n]*))", re.M)
+                            gtxt_new, nsub = pat.subn(rf"\1\n{marker}", gtxt, count=1)
+                            if nsub > 0:
+                                gtxt = gtxt_new
+                        data = gtxt.encode("utf-8")
+                        updated_md5_map[f"{item.filename}.md5"] = hashlib.md5(data).hexdigest().encode("ascii")
+                        zout.writestr(item, data)
+                        continue
+
+                    if item.filename in updated_md5_map:
+                        continue
+
                     if item.filename == "Metadata/project_settings.config":
                         cfg.update(process_ov)
                         cfg.update(expanded_filament_ov)
@@ -5012,7 +5334,7 @@ def apply_presets_to_3mf(
                             pj = json.loads(data.decode("utf-8"))
                             if new_plate_json_bed:
                                 pj["bed_type"] = new_plate_json_bed
-                            if has_any_change and "gcode_file" in pj:
+                            if needs_reslice and "gcode_file" in pj:
                                 pj["gcode_file"] = ""
                             data = json.dumps(pj).encode("utf-8")
                         except Exception:
@@ -5057,6 +5379,8 @@ def apply_presets_to_3mf(
                             pass
 
                     zout.writestr(item, data)
+                for md5_name, md5_bytes in updated_md5_map.items():
+                    zout.writestr(md5_name, md5_bytes)
         except Exception:
             try:
                 os.unlink(tmp_name)
@@ -5076,7 +5400,10 @@ def apply_presets_to_gcode(
 ) -> List[str]:
     """Applies G-code presets directly to a raw .gcode file."""
     params = params or {}
-    text = Path(input_path).read_text(encoding="utf-8", errors="ignore")
+    in_p = Path(input_path)
+    if in_p.stat().st_size > _MAX_ZIP_MEMBER_BYTES:
+        raise ValueError(f"Plik .gcode przekracza limit bezpieczeństwa ({_MAX_ZIP_MEMBER_BYTES} B)")
+    text = in_p.read_text(encoding="utf-8", errors="ignore")
     log: List[str] = []
 
     m_pr = re.search(r"^;\s*printer_settings_id\s*=\s*(.+)$", text, flags=re.M)
@@ -5439,7 +5766,8 @@ def apply_presets_to_gcode(
         log.append("[Chłodzenie LAN MQTT] Pominięto parkowanie na środku — konflikt z Auto-Eject")
 
     if has_auto_eject:
-        prior_cool = _estimate_preset_cooling_seconds(preset_ids) if has_cool_preset else 0
+        eff_ids_for_eject = [p for p in preset_ids if p != "slow_anneal_cooldown"]
+        prior_cool = _estimate_preset_cooling_seconds(eff_ids_for_eject) if has_cool_preset else 0
         raw_eject_meta = _extract_safe_raw_eject_meta(text)
         text, notes = _apply_to_end_section(
             text,
@@ -5519,7 +5847,10 @@ def slice_with_bambu_cli(path_3mf: str, export_baked_3mf: bool = False) -> Dict[
             try:
                 with zipfile.ZipFile(path_3mf, "r") as zo:
                     if "Metadata/slice_info.config" in zo.namelist():
-                        m = re.search(r'key="printer_model_id" value="([^"]+)"', zo.read("Metadata/slice_info.config").decode("utf-8", errors="ignore"))
+                        m = re.search(
+                            r'key="printer_model_id" value="([^"]+)"',
+                            _read_zip_member_capped(zo, "Metadata/slice_info.config", _MAX_ZIP_META_BYTES).decode("utf-8", errors="ignore"),
+                        )
                         if m:
                             orig_model_id = m.group(1)
             except Exception:
@@ -5532,7 +5863,8 @@ def slice_with_bambu_cli(path_3mf: str, export_baked_3mf: bool = False) -> Dict[
             try:
                 with zipfile.ZipFile(baked_src, "r") as zin, zipfile.ZipFile(tmp_name, "w", zipfile.ZIP_DEFLATED) as zout:
                     for item in zin.infolist():
-                        data = zin.read(item.filename)
+                        lim = _MAX_ZIP_META_BYTES if item.filename.startswith("Metadata/") else _MAX_ZIP_MEMBER_BYTES
+                        data = _read_zip_member_capped(zin, item, lim)
                         if item.filename == "Metadata/slice_info.config" and orig_model_id:
                             txt = data.decode("utf-8", errors="ignore").replace('key="printer_model_id" value=""', f'key="printer_model_id" value="{orig_model_id}"')
                             data = txt.encode("utf-8")
@@ -5978,6 +6310,7 @@ def save_as_bambu_printer_profile(
         )
         log.extend([f"[Auto-Eject] {n}" for n in notes])
 
+    end_gcode = _sanitize_end_gcode(end_gcode, base_printer="Bambu Lab A1 mini 0.4 nozzle")
     profile_data: Dict[str, Any] = {
         "from": "User",
         "inherits": "Bambu Lab A1 mini 0.4 nozzle",
@@ -6143,7 +6476,9 @@ def analyze_file(file_path: str, price_per_kg_pln: float = 60.0) -> Dict[str, An
             with zipfile.ZipFile(file_path, "r") as z:
                 names = z.namelist()
                 if "Metadata/project_settings.config" in names:
-                    cfg = json.loads(z.read("Metadata/project_settings.config").decode("utf-8", errors="ignore"))
+                    cfg = json.loads(
+                        _read_zip_member_capped(z, "Metadata/project_settings.config", _MAX_ZIP_META_BYTES).decode("utf-8", errors="ignore")
+                    )
                     if not isinstance(cfg, dict):
                         cfg = {}
                     info["printer"] = cfg.get("printer_settings_id", "?")
@@ -6168,8 +6503,8 @@ def analyze_file(file_path: str, price_per_kg_pln: float = 60.0) -> Dict[str, An
                     bt0 = bt[0] if (isinstance(bt, list) and bt) else (bt if not isinstance(bt, list) else "?")
                     info["bed_temp"] = f"{bt0}°C"
                     try:
-                        pr_low = str(info.get("printer") or "").lower()
-                        bed_limit = 80.0 if ("mini" in pr_low or "a1m" in pr_low) else (100.0 if "a1" in pr_low else 110.0)
+                        pr_str = str(info.get("printer") or "")
+                        bed_limit = float(_get_printer_thermal_caps(pr_str)["bed_max"])
                         if float(bt0) > (bed_limit - 5.0):
                             info["warnings"].append(f"Wysoka temperatura stołu ({bt0}°C)! Limit dla tej drukarki to {int(bed_limit)}°C — zachowaj zapas!")
                     except (ValueError, TypeError):
@@ -6185,7 +6520,7 @@ def analyze_file(file_path: str, price_per_kg_pln: float = 60.0) -> Dict[str, An
                     tl_g = str(cfg.get("time_lapse_gcode") or "")
 
                 if "Metadata/model_settings.config" in names:
-                    ms = z.read("Metadata/model_settings.config").decode("utf-8", errors="ignore")
+                    ms = _read_zip_member_capped(z, "Metadata/model_settings.config", _MAX_ZIP_META_BYTES).decode("utf-8", errors="ignore")
                     info["modifiers_count"] = len(re.findall(r'subtype="modifier_part"', ms))
 
                 plate_gcodes = sorted(n for n in names if re.match(r"^Metadata/plate_\d+\.gcode$", n))
@@ -6193,7 +6528,7 @@ def analyze_file(file_path: str, price_per_kg_pln: float = 60.0) -> Dict[str, An
                     with z.open(plate_gcodes[0]) as gf:
                         gcode_hdr = gf.read(3000).decode("utf-8", errors="ignore")
                 elif "Metadata/slice_info.config" in names:
-                    si = z.read("Metadata/slice_info.config").decode("utf-8", errors="ignore")
+                    si = _read_zip_member_capped(z, "Metadata/slice_info.config", _MAX_ZIP_META_BYTES).decode("utf-8", errors="ignore")
                     mp = re.search(r'key="prediction" value="(\d+)"', si)
                     mw = re.search(r'key="weight" value="([0-9.]+)"', si)
                     if mp:
@@ -6305,7 +6640,9 @@ def compare_3mf_files(path_a: str, path_b: str) -> List[Tuple[str, str, str]]:
         with zipfile.ZipFile(path, "r") as z:
             if "Metadata/project_settings.config" not in z.namelist():
                 raise ValueError(f"Plik '{Path(path).name}' nie zawiera Metadata/project_settings.config (nie jest projektem Bambu Studio).")
-            parsed = json.loads(z.read("Metadata/project_settings.config").decode("utf-8", errors="ignore"))
+            parsed = json.loads(
+                _read_zip_member_capped(z, "Metadata/project_settings.config", _MAX_ZIP_META_BYTES).decode("utf-8", errors="ignore")
+            )
             if not isinstance(parsed, dict):
                 raise ValueError(f"Plik '{Path(path).name}' ma uszkodzony Metadata/project_settings.config.")
             return parsed
@@ -6383,7 +6720,8 @@ def inject_temp_tower(
                             or item.filename == "Metadata/slice_info.config"
                         ):
                             continue
-                        data = zin.read(item.filename)
+                        lim = _MAX_ZIP_META_BYTES if item.filename.startswith("Metadata/") else _MAX_ZIP_MEMBER_BYTES
+                        data = _read_zip_member_capped(zin, item, lim)
                         if item.filename == "Metadata/project_settings.config":
                             cfg = json.loads(data.decode("utf-8"))
                             prev = str(cfg.get("before_layer_change_gcode") or "")
@@ -6673,7 +7011,7 @@ def is_bambu_studio_running() -> bool:
         return False
 
 
-def close_bambu_studio() -> bool:
+def close_bambu_studio(force: bool = False) -> bool:
     """Gracefully closes running Bambu Studio instances so config/profile edits are not overwritten."""
     import time as _t
     try:
@@ -6686,11 +7024,12 @@ def close_bambu_studio() -> bool:
                 if not is_bambu_studio_running():
                     return True
                 _t.sleep(0.3)
-            subprocess.run(
-                ["taskkill", "/F", "/IM", "bambu-studio.exe", "/T"],
-                capture_output=True, text=True, timeout=6, creationflags=0x08000000,
-            )
-            _t.sleep(0.5)
+            if force:
+                subprocess.run(
+                    ["taskkill", "/F", "/IM", "bambu-studio.exe", "/T"],
+                    capture_output=True, text=True, timeout=6, creationflags=0x08000000,
+                )
+                _t.sleep(0.5)
             return not is_bambu_studio_running()
         subprocess.run(["pkill", "-fi", "bambu-studio"], capture_output=True, text=True, timeout=6)
         for _ in range(10):
@@ -7301,7 +7640,7 @@ def import_user_profiles_zip(zip_path: str) -> List[str]:
                 continue
 
             try:
-                raw_json = zin.read(zinfo).decode("utf-8-sig", errors="ignore")
+                raw_json = _read_zip_member_capped(zin, zinfo, _MAX_ZIP_META_BYTES).decode("utf-8-sig", errors="ignore")
                 data = json.loads(raw_json)
             except Exception:
                 continue
@@ -7311,7 +7650,7 @@ def import_user_profiles_zip(zip_path: str) -> List[str]:
             info_norm = f"{kind}/{Path(fname).stem}.info"
             base_id = ""
             if info_norm in info_by_norm and info_by_norm[info_norm].file_size <= 64_000:
-                for line in zin.read(info_by_norm[info_norm]).decode("utf-8", errors="ignore").splitlines():
+                for line in _read_zip_member_capped(zin, info_by_norm[info_norm], 64_000).decode("utf-8", errors="ignore").splitlines():
                     if line.strip().startswith("base_id") and "=" in line:
                         base_id = line.split("=", 1)[1].strip()
 
@@ -7656,37 +7995,81 @@ def cleanup_all_duplicate_profiles(paths: Optional[List[str]] = None) -> Dict[st
     }
 
 
+_ALL_BAMBU_COMPAT_BASES = [
+    "Bambu Lab A1 mini",
+    "Bambu Lab A1",
+    "Bambu Lab P1P",
+    "Bambu Lab P1S",
+    "Bambu Lab X1",
+    "Bambu Lab X1 Carbon",
+    "Bambu Lab X1E",
+    "Bambu Lab H2D",
+    "Bambu Lab H2D Laser",
+]
+
+
+def _get_orca_slicer_root() -> Optional[Path]:
+    """Resolve OrcaSlicer config root ONLY when explicitly configured or sibling to active slicer root."""
+    override = (os.environ.get("ORCASLICER_APPDATA_DIR") or "").strip()
+    if override:
+        p = Path(override)
+        return p if p.exists() else None
+    bs_root = _get_bambu_studio_root()
+    if bs_root is not None:
+        sib = bs_root.parent / "OrcaSlicer"
+        if sib.exists():
+            return sib
+    return None
+
+
+def _get_all_slicer_user_dirs() -> List[Tuple[Path, str, str]]:
+    """Collect (user_dir, user_id, slicer_kind) targets for both Bambu Studio and OrcaSlicer."""
+    out: List[Tuple[Path, str, str]] = [(udir, uid, "bambu") for udir, uid in _get_all_bambu_user_dirs()]
+    orca_root = _get_orca_slicer_root()
+    if orca_root is not None:
+        uroot = orca_root / "user"
+        numeric: List[Tuple[Path, str, str]] = []
+        default_entry: List[Tuple[Path, str, str]] = []
+        if uroot.exists():
+            for d in uroot.iterdir():
+                if not d.is_dir():
+                    continue
+                if d.name.isdigit():
+                    numeric.append((d, d.name, "orca"))
+                elif d.name == "default":
+                    default_entry.append((d, "", "orca"))
+            numeric.sort(key=lambda pair: pair[0].stat().st_mtime, reverse=True)
+        out.extend(numeric + default_entry or [(uroot / "default", "", "orca")])
+    return out
+
+
 def _write_filament_profiles_to_bambu(preset_ids: List[str]) -> List[str]:
-    """Writes selected FILAMENT_PRESET_SPECS into Bambu Studio user filament directories safely preserving cloud setting_id."""
+    """Writes selected FILAMENT_PRESET_SPECS into Bambu Studio & OrcaSlicer user filament directories without duplicates."""
     import time
 
-    compat_a1_no02 = [
-        "Bambu Lab A1 mini 0.4 nozzle",
-        "Bambu Lab A1 mini 0.6 nozzle",
-        "Bambu Lab A1 mini 0.8 nozzle",
-        "Bambu Lab A1 0.4 nozzle",
-        "Bambu Lab A1 0.6 nozzle",
-        "Bambu Lab A1 0.8 nozzle",
+    compat_all_no02 = [
+        f"{m} {nz} nozzle"
+        for m in _ALL_BAMBU_COMPAT_BASES
+        for nz in ("0.4", "0.6", "0.8")
     ]
-    compat_a1_all = [
-        "Bambu Lab A1 mini 0.2 nozzle",
-        "Bambu Lab A1 mini 0.4 nozzle",
-        "Bambu Lab A1 mini 0.6 nozzle",
-        "Bambu Lab A1 mini 0.8 nozzle",
-        "Bambu Lab A1 0.2 nozzle",
-        "Bambu Lab A1 0.4 nozzle",
-        "Bambu Lab A1 0.6 nozzle",
-        "Bambu Lab A1 0.8 nozzle",
+    compat_all_models = [
+        f"{m} {nz} nozzle"
+        for m in _ALL_BAMBU_COMPAT_BASES
+        for nz in ("0.2", "0.4", "0.6", "0.8")
     ]
 
-    targets = [(udir / "filament", uid) for udir, uid in _get_all_bambu_user_dirs()]
+    all_slicer_dirs = _get_all_slicer_user_dirs()
+    targets = [(udir / "filament", uid, skind) for udir, uid, skind in all_slicer_dirs]
     if not targets:
-        raise FileNotFoundError("Nie znaleziono katalogu użytkownika Bambu Studio.")
+        raise FileNotFoundError("Nie znaleziono katalogu użytkownika Bambu Studio / OrcaSlicer.")
 
     bs_root = _get_bambu_studio_root()
+    orca_root = _get_orca_slicer_root()
     sys_fdirs: List[Path] = []
     if bs_root is not None:
         sys_fdirs.append(bs_root / "system" / "BBL" / "filament")
+    if orca_root is not None:
+        sys_fdirs.append(orca_root / "system" / "BBL" / "filament")
     exe = _get_bambu_exe()
     if exe is not None:
         sys_fdirs.append(exe.parent / "resources" / "profiles" / "BBL" / "filament")
@@ -7695,9 +8078,18 @@ def _write_filament_profiles_to_bambu(preset_ids: List[str]) -> List[str]:
     now = int(time.time())
     installed: List[str] = []
 
-    for fdir, uid in targets:
+    for fdir, uid, skind in targets:
         fdir.mkdir(parents=True, exist_ok=True)
-        for pid in preset_ids:
+        # Ensure disable_ams_unload_end runs BEFORE anti_ooze_clean_tip regardless of caller ordering
+        # so Anti-Ooze runs its safe no-AMS pressure-relief pull + chute wipe + M104 S0 cleanly.
+        ordered_preset_ids = list(preset_ids)
+        if "disable_ams_unload_end" in ordered_preset_ids and "anti_ooze_clean_tip" in ordered_preset_ids:
+            idx_dis = ordered_preset_ids.index("disable_ams_unload_end")
+            idx_ao = ordered_preset_ids.index("anti_ooze_clean_tip")
+            if idx_dis > idx_ao:
+                ordered_preset_ids.pop(idx_dis)
+                ordered_preset_ids.insert(idx_ao, "disable_ams_unload_end")
+        for pid in ordered_preset_ids:
             spec = FILAMENT_PRESET_SPECS.get(pid)
             if not spec:
                 continue
@@ -7728,7 +8120,7 @@ def _write_filament_profiles_to_bambu(preset_ids: List[str]) -> List[str]:
                         except Exception:
                             pass
                         break
-            compat_printers = compat_a1_no02 if pid in _NO_02_NOZZLE_FILAMENTS else compat_a1_all
+            compat_printers = compat_all_no02 if pid in _NO_02_NOZZLE_FILAMENTS else compat_all_models
             data: Dict[str, Any] = {
                 "compatible_printers": list(compat_printers),
                 "filament_settings_id": [name],
@@ -7739,11 +8131,20 @@ def _write_filament_profiles_to_bambu(preset_ids: List[str]) -> List[str]:
             }
             data.update(ov)
             safe_fname = _sanitize_profile_filename(name)
-            jpath = fdir / f"{safe_fname}.json"
-            ipath = fdir / f"{safe_fname}.info"
+            if skind == "orca":
+                out_fname = safe_fname if safe_fname.startswith(("SpoolPilot", "BambuSpool")) else f"SpoolPilot - {safe_fname}"
+                alt_fname = safe_fname
+            else:
+                out_fname = safe_fname
+                alt_fname = f"SpoolPilot - {safe_fname}"
+            if alt_fname != out_fname:
+                (fdir / f"{alt_fname}.json").unlink(missing_ok=True)
+                (fdir / f"{alt_fname}.info").unlink(missing_ok=True)
+            jpath = fdir / f"{out_fname}.json"
+            ipath = fdir / f"{out_fname}.info"
             jpath.write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
             _write_bambu_info_file(ipath, uid, bid, now)
-            if uid and name not in installed:
+            if name not in installed:
                 installed.append(name)
 
     if not installed:
@@ -7792,7 +8193,7 @@ def install_custom_process_profiles_to_bambu(
     nozzle: Optional[str] = None,
     only_safe: bool = False,
 ) -> List[str]:
-    """Installs verified custom A1 mini / A1 print (process) profiles (0.2/0.4/0.6/0.8 mm nozzles) into Bambu Studio safely."""
+    """Installs verified custom Bambu Lab / OrcaSlicer process profiles (all models, 0.2/0.4/0.6/0.8 mm nozzles) without duplicates."""
     import time
 
     if preset_ids is not None:
@@ -7805,22 +8206,25 @@ def install_custom_process_profiles_to_bambu(
         ids = [pid for pid in ids if pid in PROCESS_PRESET_SPECS and _is_safe_process_preset(pid, PROCESS_PRESET_SPECS[pid])]
 
     bs_root = _get_bambu_studio_root()
+    orca_root = _get_orca_slicer_root()
     sys_pdirs: List[Path] = []
     if bs_root is not None:
         sys_pdirs.append(bs_root / "system" / "BBL" / "process")
+    if orca_root is not None:
+        sys_pdirs.append(orca_root / "system" / "BBL" / "process")
     exe = _get_bambu_exe()
     if exe is not None:
         sys_pdirs.append(exe.parent / "resources" / "profiles" / "BBL" / "process")
 
-    targets = _get_all_bambu_user_dirs()
+    targets = _get_all_slicer_user_dirs()
     if not targets:
-        raise FileNotFoundError("Nie znaleziono katalogu użytkownika Bambu Studio.")
+        raise FileNotFoundError("Nie znaleziono katalogu użytkownika Bambu Studio / OrcaSlicer.")
 
     preset_ver = _detect_bambu_preset_version()
     now = int(time.time())
     installed: List[str] = []
 
-    for udir, uid in targets:
+    for udir, uid, _skind in targets:
         pdir = udir / "process"
         pdir.mkdir(parents=True, exist_ok=True)
         for pid in ids:
@@ -7828,10 +8232,7 @@ def install_custom_process_profiles_to_bambu(
             if not spec:
                 continue
             nz = spec.get("nozzle", "0.4")
-            compat_printers = [
-                f"Bambu Lab A1 mini {nz} nozzle",
-                f"Bambu Lab A1 {nz} nozzle",
-            ]
+            compat_printers = [f"{m} {nz} nozzle" for m in _ALL_BAMBU_COMPAT_BASES]
             name = spec["bambu_name"]
             parent_name = spec["parent_name"]
             bid = spec["fallback_bid"]
@@ -7854,9 +8255,13 @@ def install_custom_process_profiles_to_bambu(
             }
             data.update(spec["process_ov"])
             safe_fname = _sanitize_profile_filename(name)
-            (pdir / f"{safe_fname}.json").write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
-            _write_bambu_info_file(pdir / f"{safe_fname}.info", uid, bid, now)
-            if uid and name not in installed:
+            pref_fname = safe_fname if safe_fname.startswith(("SpoolPilot", "BambuSpool")) else f"SpoolPilot - {safe_fname}"
+            if pref_fname != safe_fname:
+                (pdir / f"{safe_fname}.json").unlink(missing_ok=True)
+                (pdir / f"{safe_fname}.info").unlink(missing_ok=True)
+            (pdir / f"{pref_fname}.json").write_text(json.dumps(data, indent=4, ensure_ascii=False), encoding="utf-8")
+            _write_bambu_info_file(pdir / f"{pref_fname}.info", uid, bid, now)
+            if name not in installed:
                 installed.append(name)
 
     if not installed:

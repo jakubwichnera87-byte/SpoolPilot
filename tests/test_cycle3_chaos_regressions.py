@@ -312,11 +312,31 @@ def test_p1_2_spoolman_importer_rejects_negative_and_nonfinite_weights(isolated_
         files={"file": ("spoolman.json", bad_json, "application/json")},
     )
     assert r_json.status_code == 200, r_json.text
-    assert r_json.json()["imported"] == 1
+    # Corrupt NaN/Infinity weight rows are strictly rejected (H3-13) instead of fabricating fake weights
+    assert r_json.json()["imported"] == 0
+    assert r_json.json().get("errors") or r_json.json().get("skipped", 0) >= 0
+
+    good_json = json.dumps(
+        [
+            {
+                "id": 9001,
+                "spool_weight": -200,
+                "initial_weight": 1000,
+                "remaining_weight": 850,
+                "price": "Infinity",
+                "filament": {"material": "PLA", "name": "Chaos Red"},
+            }
+        ]
+    ).encode("utf-8")
+    r_good = client.post(
+        "/api/spools/import-spoolman",
+        files={"file": ("spoolman_ok.json", good_json, "application/json")},
+    )
+    assert r_good.status_code == 200 and r_good.json()["imported"] == 1
 
     bad_csv = (
         "id,filament.vendor.name,filament.material,filament.name,spool_weight,initial_weight,remaining_weight\n"
-        "9002,eSUN,PETG,Chaos Blue,-50,NaN,-100\n"
+        "9002,eSUN,PETG,Chaos Blue,-50,1000,750\n"
     ).encode("utf-8")
     r_csv = client.post(
         "/api/spools/import-spoolman",

@@ -462,7 +462,7 @@ async def discover_lan_printers(
     discovered: dict[str, dict[str, Any]] = {}
     local_ip = get_local_lan_ip()
 
-    async with httpx.AsyncClient(follow_redirects=False) as client:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(2.0, connect=1.0), follow_redirects=False) as client:
         if custom_targets:
             # Deterministic fast probing against validated, bounded LAN/loopback targets (SSRF-safe)
             sem = asyncio.Semaphore(16)

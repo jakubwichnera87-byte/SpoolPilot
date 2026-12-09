@@ -15,6 +15,8 @@ import re
 import zipfile
 from typing import Any
 
+from .engine import _MAX_ZIP_MEMBER_BYTES, _MAX_ZIP_META_BYTES, _read_zip_member_capped
+
 TOWER_MODES: dict[str, dict[str, Any]] = {
     "pa_k": {
         "name_en": "Pressure Advance (K-Factor)",
@@ -234,6 +236,7 @@ def inject_calibration_tower(
         patched_plates = 0
         applied_total = 0
         plate_md5s: dict[str, str] = {}
+        written_md5s: set[str] = set()
         with zipfile.ZipFile(in_buf, "r") as zin:
             names = zin.namelist()
             has_cfg = "Metadata/project_settings.config" in names
@@ -242,7 +245,7 @@ def inject_calibration_tower(
             patched_plate_bytes: dict[str, bytes] = {}
             if prefer_gcode_plates:
                 for pn in plate_names:
-                    txt = zin.read(pn).decode("utf-8", errors="replace")
+                    txt = _read_zip_member_capped(zin, pn, _MAX_ZIP_META_BYTES).decode("utf-8", errors="replace")
                     new_txt, applied_cnt = _inject_tower_into_gcode_text(txt, mode_key, bands)
                     nb = new_txt.encode("utf-8")
                     patched_plate_bytes[pn] = nb
@@ -251,12 +254,14 @@ def inject_calibration_tower(
                     applied_total += applied_cnt
             with zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as zout:
                 for item in zin.infolist():
-                    data = zin.read(item.filename)
+                    lim = _MAX_ZIP_META_BYTES if item.filename.startswith("Metadata/") else _MAX_ZIP_MEMBER_BYTES
+                    data = _read_zip_member_capped(zin, item, lim)
                     if prefer_gcode_plates and item.filename in patched_plate_bytes:
                         zout.writestr(item.filename, patched_plate_bytes[item.filename])
                         continue
                     if prefer_gcode_plates and item.filename in plate_md5s:
                         zout.writestr(item.filename, plate_md5s[item.filename].encode("ascii"))
+                        written_md5s.add(item.filename)
                         continue
                     if (not prefer_gcode_plates) and item.filename == "Metadata/project_settings.config":
                         cfg = json.loads(data.decode("utf-8", errors="replace"))
@@ -282,6 +287,10 @@ def inject_calibration_tower(
                         patched_cfg = True
                         continue
                     zout.writestr(item, data)
+                if prefer_gcode_plates:
+                    for md5_name, md5_hex in plate_md5s.items():
+                        if md5_name not in written_md5s:
+                            zout.writestr(md5_name, md5_hex.encode("ascii"))
         if not patched_cfg and patched_plates == 0:
             raise ValueError("Uploaded .3mf is missing both Metadata/project_settings.config and sliced Metadata/plate_*.gcode.")
         return out_buf.getvalue(), {

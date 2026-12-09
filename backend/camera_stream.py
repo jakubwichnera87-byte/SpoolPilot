@@ -52,13 +52,40 @@ class CameraBroadcaster:
         self._frame_ip: str = ""
         self._frame_id: int = 0
         self._frame_mono: float = 0.0
-        self._frame_ev = asyncio.Event()
+        self._frame_evs: dict[int, asyncio.Event] = {}
         self._worker_task: asyncio.Task | None = None
-        self._lock = asyncio.Lock()
+        self._locks: dict[int, asyncio.Lock] = {}
         self._ip: str = ""
         self._code: str = ""
         self._protocol: str = "tls_6000"
         self._active_tls_ip: str = ""
+
+    def _get_lock(self) -> asyncio.Lock:
+        lid = id(asyncio.get_running_loop())
+        lock = self._locks.get(lid)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[lid] = lock
+        return lock
+
+    def _get_frame_ev(self) -> asyncio.Event:
+        lid = id(asyncio.get_running_loop())
+        ev = self._frame_evs.get(lid)
+        if ev is None:
+            ev = asyncio.Event()
+            self._frame_evs[lid] = ev
+        return ev
+
+    def _pulse_frame_ev(self) -> None:
+        try:
+            lid = id(asyncio.get_running_loop())
+        except RuntimeError:
+            self._frame_evs.clear()
+            return
+        ev = self._frame_evs.get(lid)
+        if ev is not None:
+            ev.set()
+        self._frame_evs[lid] = asyncio.Event()
 
     def configure(self, ip_address: str, access_code: str, protocol: str | None = None) -> None:
         target_changed = False
@@ -79,8 +106,7 @@ class CameraBroadcaster:
         elif protocol:
             self._protocol = protocol
         if target_changed:
-            self._frame_ev.set()
-            self._frame_ev = asyncio.Event()
+            self._pulse_frame_ev()
 
     def _resolve_protocol(self, ip_address: str, protocol: str | None) -> str:
         if protocol:
@@ -108,7 +134,7 @@ class CameraBroadcaster:
         ):
             return self._frame
 
-        async with self._lock:
+        async with self._get_lock():
             is_other_active_stream = bool(
                 self._viewers > 0
                 and self._worker_task is not None
@@ -148,7 +174,7 @@ class CameraBroadcaster:
                     if rem <= 0:
                         break
                     try:
-                        await asyncio.wait_for(self._frame_ev.wait(), timeout=min(rem, 2.0))
+                        await asyncio.wait_for(self._get_frame_ev().wait(), timeout=min(rem, 2.0))
                     except asyncio.TimeoutError:
                         if self._worker_task is None or self._worker_task.done() or (self._viewers <= 0 and self._active_tls_ip != ip_address):
                             break
@@ -213,7 +239,7 @@ class CameraBroadcaster:
                     break
                 if not (self._frame and self._frame_ip == ip_address and self._frame_id != last_sent_id):
                     try:
-                        await asyncio.wait_for(self._frame_ev.wait(), timeout=8.0)
+                        await asyncio.wait_for(self._get_frame_ev().wait(), timeout=8.0)
                     except asyncio.TimeoutError:
                         if self._ip != ip_address:
                             break
@@ -242,8 +268,7 @@ class CameraBroadcaster:
         self._frame_ip = frame_ip if frame_ip is not None else self._ip
         self._frame_id += 1
         self._frame_mono = time.monotonic()
-        self._frame_ev.set()
-        self._frame_ev = asyncio.Event()
+        self._pulse_frame_ev()
 
     def _ensure_worker(self) -> None:
         if self._worker_task is None or self._worker_task.done():

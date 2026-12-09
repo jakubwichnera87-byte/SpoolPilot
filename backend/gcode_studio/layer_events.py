@@ -15,10 +15,83 @@ import re
 import zipfile
 from typing import Any
 
-_FORBIDDEN_CUSTOM_RE = re.compile(r"\bM190\s+R|\bM502\b|\bM997\b|\bG28\b", re.I)
+from .engine import (
+    _MAX_ZIP_MEMBER_BYTES,
+    _MAX_ZIP_META_BYTES,
+    _get_printer_thermal_caps,
+    _read_zip_member_capped,
+)
+
+_FORBIDDEN_CUSTOM_OPS = frozenset({"G28", "G92", "M112", "M500", "M501", "M502", "M503", "M997"})
 
 
-def _event_to_gcode(action: str, param: str, label: str) -> str:
+def _get_event_caps(printer_profile: str = "") -> dict[str, float]:
+    """Return model-aware nozzle/bed/Z caps for layer event validation."""
+    low = (printer_profile or "").strip().lower()
+    if low:
+        t = _get_printer_thermal_caps(low)
+        z_max = 325.0 if "h2" in low else (256.0 if ("a1" in low and "mini" not in low and "a1m" not in low) else (180.0 if ("mini" in low or "a1m" in low) else 250.0))
+        if not any(k in low for k in ("h2", "x1", "p1", "p2", "a1", "mini", "a1m")):
+            z_max = 325.0
+        return {"nozzle_max": float(t["nozzle_max"]), "bed_max": float(t["bed_max"]), "z_max": z_max}
+    return {"nozzle_max": 300.0, "bed_max": 120.0, "z_max": 325.0}
+
+
+def _validate_custom_gcode(clean: str, caps: dict[str, float]) -> None:
+    """Strictly validate custom mid-print G-code against leading-zero obfuscation, OOB temps/Z, and unsafe opcodes."""
+    rel_xyz = False
+    for raw_ln in clean.splitlines():
+        code = raw_ln.split(";", 1)[0].strip()
+        if not code:
+            continue
+        op_matches = list(re.finditer(r"(?<![A-Z0-9_])([GM])0*(\d+(?:\.\d+)?)\b", code, re.I))
+        if not op_matches:
+            raise ValueError(f"Unsupported or malformed custom G-code command: '{code[:60]}'")
+        for m in op_matches:
+            letter = m.group(1).upper()
+            num_norm = m.group(2).split(".", 1)[0]
+            op = f"{letter}{num_norm}"
+            if op in _FORBIDDEN_CUSTOM_OPS:
+                raise ValueError(f"Blocked unsafe custom G-code command: {op}")
+            rest = code[m.end():]
+            next_op = re.search(r"(?<![A-Z0-9_])[GM]0*\d+", rest, re.I)
+            seg = rest[:next_op.start()] if next_op else rest
+            if op in ("M109", "M190") and re.search(r"(?:^|\s)R\s*-?\d", seg, re.I):
+                raise ValueError(f"Blocked blocking cooldown command ({op} R) mid-print.")
+            if op in ("M104", "M109"):
+                ms = re.search(r"(?:^|\s)S\s*(-?\d+(?:\.\d+)?)", seg, re.I)
+                if not ms:
+                    raise ValueError(f"Custom {op} must specify a valid numeric S temperature.")
+                t_val = float(ms.group(1))
+                if not math.isfinite(t_val) or t_val < 0.0 or t_val > caps["nozzle_max"]:
+                    raise ValueError(
+                        f"Custom {op} nozzle temperature {t_val:g}°C exceeds safe limit (0..{int(caps['nozzle_max'])}°C)."
+                    )
+            elif op in ("M140", "M190"):
+                ms = re.search(r"(?:^|\s)S\s*(-?\d+(?:\.\d+)?)", seg, re.I)
+                if not ms:
+                    raise ValueError(f"Custom {op} must specify a valid numeric S temperature.")
+                b_val = float(ms.group(1))
+                if not math.isfinite(b_val) or b_val < 0.0 or b_val > caps["bed_max"]:
+                    raise ValueError(
+                        f"Custom {op} bed temperature {b_val:g}°C exceeds safe limit (0..{int(caps['bed_max'])}°C)."
+                    )
+            elif op == "G91":
+                rel_xyz = True
+            elif op == "G90":
+                rel_xyz = False
+            elif op in ("G0", "G1") and not rel_xyz:
+                mz = re.search(r"(?:^|\s)Z\s*(-?\d+(?:\.\d+)?)", seg, re.I)
+                if mz:
+                    zv = float(mz.group(1))
+                    if not math.isfinite(zv) or zv < 0.0 or zv > caps["z_max"]:
+                        raise ValueError(
+                            f"Custom {op} Z={zv:g}mm is outside build volume [0..{caps['z_max']:g}mm]."
+                        )
+
+
+def _event_to_gcode(action: str, param: str, label: str, caps: dict[str, float] | None = None) -> str:
+    caps = caps or _get_event_caps("")
     act = str(action or "").strip().lower()
     lbl = re.sub(r"[\r\n;]+", " ", str(label or "")).strip()[:60]
     cmt = f" ; SpoolPilot Event: {lbl}" if lbl else " ; SpoolPilot Layer Event"
@@ -26,18 +99,33 @@ def _event_to_gcode(action: str, param: str, label: str) -> str:
     if act == "pause":
         return f"M400 U1{cmt}"
     if act == "m600_swap":
-        return f"M400 U1 ; Filament Swap{(' - ' + lbl) if lbl else ''}\nM600"
+        target_ovr: int | None = None
+        if str(param or "").strip():
+            val = float(param)
+            if not math.isfinite(val) or not (160.0 <= val <= caps["nozzle_max"]):
+                raise ValueError(f"m600_swap target temperature must be between 160 and {int(caps['nozzle_max'])} °C")
+            target_ovr = int(round(val))
+        ovr_line = f"\nM104 S{target_ovr}\nM109 S{target_ovr} ; target temperature override on resume" if target_ovr is not None else ""
+        return (
+            f"M400 U1 ; Filament Swap{(' - ' + lbl) if lbl else ''}\n"
+            f"M140 S{{bed_temperature[current_extruder]}}\n"
+            f"M600\n"
+            f"M140 S{{bed_temperature[current_extruder]}}\n"
+            f"M104 S{target_ovr if target_ovr is not None else '{nozzle_temperature[current_extruder]}'}\n"
+            f"M109 S{target_ovr if target_ovr is not None else '{nozzle_temperature[current_extruder]}'} ; restore nozzle temp after swap"
+            + ("" if not ovr_line else "")
+        )
     if act == "beep":
         return f"M1006 S1\nM1006 A52 B10 L70 C52 D10 M70 E52 F10 N70\nM1006 W{cmt}"
     if act == "nozzle_temp":
         val = float(param)
-        if not math.isfinite(val) or not (160.0 <= val <= 300.0):
-            raise ValueError("nozzle_temp must be between 160 and 300 °C")
+        if not math.isfinite(val) or not (160.0 <= val <= caps["nozzle_max"]):
+            raise ValueError(f"nozzle_temp must be between 160 and {int(caps['nozzle_max'])} °C")
         return f"M104 S{int(round(val))}{cmt}"
     if act == "bed_temp":
         val = float(param)
-        if not math.isfinite(val) or not (0.0 <= val <= 120.0):
-            raise ValueError("bed_temp must be between 0 and 120 °C")
+        if not math.isfinite(val) or not (0.0 <= val <= caps["bed_max"]):
+            raise ValueError(f"bed_temp must be between 0 and {int(caps['bed_max'])} °C")
         return f"M140 S{int(round(val))}{cmt}"
     if act == "speed_pct":
         val = float(param)
@@ -53,18 +141,18 @@ def _event_to_gcode(action: str, param: str, label: str) -> str:
         clean = "\n".join(ln.strip() for ln in str(param or "").splitlines() if ln.strip())
         if not clean:
             raise ValueError("Custom G-code event cannot be empty")
-        if _FORBIDDEN_CUSTOM_RE.search(clean):
-            raise ValueError("Blocked unsafe custom G-code (M190 R / M502 / M997 / G28 mid-print).")
+        _validate_custom_gcode(clean, caps)
         return f"{clean}{cmt}"
     raise ValueError(f"Unsupported event action: {action}")
 
 
-def normalize_layer_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def normalize_layer_events(events: list[dict[str, Any]], printer_profile: str = "") -> list[dict[str, Any]]:
     if not isinstance(events, list) or not events:
         raise ValueError("Provide at least 1 layer event.")
     if len(events) > 30:
         raise ValueError("Maximum 30 layer events per file.")
 
+    caps = _get_event_caps(printer_profile)
     norm: list[dict[str, Any]] = []
     for idx, ev in enumerate(events):
         if not isinstance(ev, dict):
@@ -83,7 +171,7 @@ def normalize_layer_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]
         action = str(ev.get("action") or "pause").strip().lower()
         param = str(ev.get("param") if ev.get("param") is not None else "")
         label = str(ev.get("label") or "").strip()[:60]
-        gcode = _event_to_gcode(action, param, label)
+        gcode = _event_to_gcode(action, param, label, caps=caps)
         norm.append(
             {
                 "trigger": trig,
@@ -98,6 +186,24 @@ def normalize_layer_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]
     return norm
 
 
+def _render_raw_event_gcode(ev: dict[str, Any], last_noz: int | None, last_bed: int | None) -> str:
+    if ev.get("action") != "m600_swap":
+        return str(ev["gcode"])
+    lbl = re.sub(r"[\r\n;]+", " ", str(ev.get("label") or "")).strip()[:60]
+    param_raw = str(ev.get("param") or "").strip()
+    target_noz = int(round(float(param_raw))) if param_raw else last_noz
+    lines = [f"M400 U1 ; Filament Swap{(' - ' + lbl) if lbl else ''}"]
+    if last_bed is not None and last_bed > 0:
+        lines.append(f"M140 S{last_bed} ; keep bed warm during filament swap")
+    lines.append("M600")
+    if last_bed is not None and last_bed > 0:
+        lines.append(f"M140 S{last_bed} ; restore bed temperature on resume")
+    if target_noz is not None and target_noz > 0:
+        lines.append(f"M104 S{target_noz} ; restore nozzle temperature on resume")
+        lines.append(f"M109 S{target_noz} ; wait for nozzle temperature on resume")
+    return "\n".join(lines)
+
+
 def _inject_events_into_gcode_text(text: str, norm: list[dict[str, Any]]) -> tuple[str, int]:
     out_lines: list[str] = []
     fired: set[int] = set()
@@ -105,6 +211,8 @@ def _inject_events_into_gcode_text(text: str, norm: list[dict[str, Any]]) -> tup
     has_seen_marker = False
     has_moved_since_marker = False
     rel_xyz = False
+    last_noz: int | None = None
+    last_bed: int | None = None
     z_cmt_re = re.compile(r"^;\s*(?:Z_HEIGHT|Z):\s*([0-9]+(?:\.[0-9]+)?)", re.I)
     z_cmd_re = re.compile(r"^G[01]\s+.*\bZ([0-9]+(?:\.[0-9]+)?)", re.I)
     l_re = re.compile(r"^;\s*(?:LAYER:|layer num/total_layer_count:)\s*(\d+)", re.I)
@@ -113,6 +221,14 @@ def _inject_events_into_gcode_text(text: str, norm: list[dict[str, Any]]) -> tup
         out_lines.append(ln)
         s = ln.strip()
         low = s.lower()
+        if not s.startswith(";"):
+            code_hdr = s.split(";", 1)[0].strip().upper()
+            mn = re.search(r"\bM10[49]\s+S(\d+(?:\.\d+)?)", code_hdr)
+            if mn and float(mn.group(1)) > 0:
+                last_noz = int(round(float(mn.group(1))))
+            mb = re.search(r"\bM1[49]0\s+S(\d+(?:\.\d+)?)", code_hdr)
+            if mb and float(mb.group(1)) > 0:
+                last_bed = int(round(float(mb.group(1))))
         if low.startswith("; layer_change") or low.startswith(";layer_change") or low.startswith("; change_layer") or low.startswith(";change_layer"):
             if not has_seen_marker or has_moved_since_marker:
                 cur_layer += 1
@@ -120,7 +236,7 @@ def _inject_events_into_gcode_text(text: str, norm: list[dict[str, Any]]) -> tup
                 has_moved_since_marker = False
                 for i, ev in enumerate(norm):
                     if i not in fired and ev["trigger"] == "layer" and int(ev["value"]) == cur_layer:
-                        out_lines.append(ev["gcode"])
+                        out_lines.append(_render_raw_event_gcode(ev, last_noz, last_bed))
                         fired.add(i)
             continue
         ml = l_re.match(s)
@@ -132,7 +248,7 @@ def _inject_events_into_gcode_text(text: str, norm: list[dict[str, Any]]) -> tup
                 has_moved_since_marker = False
             for i, ev in enumerate(norm):
                 if i not in fired and ev["trigger"] == "layer" and int(ev["value"]) == cur_layer:
-                    out_lines.append(ev["gcode"])
+                    out_lines.append(_render_raw_event_gcode(ev, last_noz, last_bed))
                     fired.add(i)
             continue
         z_val: float | None = None
@@ -155,7 +271,7 @@ def _inject_events_into_gcode_text(text: str, norm: list[dict[str, Any]]) -> tup
         if z_val is not None:
             for i, ev in enumerate(norm):
                 if i not in fired and ev["trigger"] == "z_mm" and z_val >= float(ev["value"]) - 1e-4:
-                    out_lines.append(ev["gcode"])
+                    out_lines.append(_render_raw_event_gcode(ev, last_noz, last_bed))
                     fired.add(i)
 
     return "\n".join(out_lines) + "\n", len(fired)
@@ -165,10 +281,11 @@ def inject_layer_events(
     raw_bytes: bytes,
     filename: str,
     events: list[dict[str, Any]],
+    printer_profile: str = "",
 ) -> tuple[bytes, dict[str, Any]]:
     if not raw_bytes or not raw_bytes.strip():
         raise ValueError("Uploaded file is empty.")
-    norm = normalize_layer_events(events)
+    norm = normalize_layer_events(events, printer_profile=printer_profile)
     low_name = (filename or "print.3mf").lower()
 
     if low_name.endswith(".3mf"):
@@ -191,6 +308,7 @@ def inject_layer_events(
         patched_plates = 0
         total_fired_plates = 0
         plate_md5s: dict[str, str] = {}
+        written_md5s: set[str] = set()
         with zipfile.ZipFile(in_buf, "r") as zin:
             names = zin.namelist()
             has_cfg = "Metadata/project_settings.config" in names
@@ -199,7 +317,7 @@ def inject_layer_events(
             if prefer_gcode_plates:
                 patched_plate_bytes: dict[str, bytes] = {}
                 for pn in plate_names:
-                    txt = zin.read(pn).decode("utf-8", errors="replace")
+                    txt = _read_zip_member_capped(zin, pn, _MAX_ZIP_META_BYTES).decode("utf-8", errors="replace")
                     new_txt, fired_cnt = _inject_events_into_gcode_text(txt, norm)
                     nb = new_txt.encode("utf-8")
                     patched_plate_bytes[pn] = nb
@@ -208,12 +326,14 @@ def inject_layer_events(
                     total_fired_plates += fired_cnt
             with zipfile.ZipFile(out_buf, "w", zipfile.ZIP_DEFLATED) as zout:
                 for item in zin.infolist():
-                    data = zin.read(item.filename)
+                    lim = _MAX_ZIP_META_BYTES if item.filename.startswith("Metadata/") else _MAX_ZIP_MEMBER_BYTES
+                    data = _read_zip_member_capped(zin, item, lim)
                     if prefer_gcode_plates and item.filename in patched_plate_bytes:
                         zout.writestr(item.filename, patched_plate_bytes[item.filename])
                         continue
                     if prefer_gcode_plates and item.filename in plate_md5s:
                         zout.writestr(item.filename, plate_md5s[item.filename].encode("ascii"))
+                        written_md5s.add(item.filename)
                         continue
                     if (not prefer_gcode_plates) and item.filename == "Metadata/project_settings.config":
                         cfg = json.loads(data.decode("utf-8", errors="replace"))
@@ -239,6 +359,10 @@ def inject_layer_events(
                         patched_cfg = True
                         continue
                     zout.writestr(item, data)
+                if prefer_gcode_plates:
+                    for md5_name, md5_hex in plate_md5s.items():
+                        if md5_name not in written_md5s:
+                            zout.writestr(md5_name, md5_hex.encode("ascii"))
         if not patched_cfg and patched_plates == 0:
             raise ValueError("Uploaded .3mf is missing both Metadata/project_settings.config and sliced Metadata/plate_*.gcode.")
         return out_buf.getvalue(), {

@@ -34,7 +34,7 @@ import httpx
 from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps, ImageStat, UnidentifiedImageError
 
 from .camera_stream import camera_broadcaster
-from .db import PHOTOS_DIR, ensure_dirs, get_all_settings, get_data_dir, get_db
+from .db import ensure_dirs, get_all_settings, get_data_dir, get_db
 from .notifier import emit_notification
 
 logger = logging.getLogger(__name__)
@@ -46,11 +46,97 @@ GEMINI_VISION_MODELS = (
     "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
     "gemini-3-flash-preview",
-    "gemini-2.5-flash-lite",
 )
 
 _DISCOVERED_MODELS_CACHE: dict[str, tuple[float, list[str]]] = {}
 _LAST_WORKING_MODEL: str | None = None
+_MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
+_SESSION_DISABLED_MODELS: set[str] = set()
+GEMINI_HEARTBEAT_INTERVAL_SEC: float = 750.0  # 12.5 min periodic heartbeat during normal healthy prints
+_GEMINI_429_DEFAULT_COOLDOWN_SEC: float = 1500.0  # 25 min default cooldown on HTTP 429
+_GEMINI_503_COOLDOWN_SEC: float = 300.0  # 5 min cooldown on HTTP 503
+
+
+def _parse_retry_after_seconds(raw_hdr: str | None) -> float | None:
+    if not raw_hdr:
+        return None
+    s = str(raw_hdr).strip()
+    if not s:
+        return None
+    try:
+        val = float(s)
+        if math.isfinite(val) and val > 0:
+            return min(7200.0, val)
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        dt = parsedate_to_datetime(s)
+        if dt is not None:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            delta = (dt - datetime.now(timezone.utc)).total_seconds()
+            if delta > 0:
+                return min(7200.0, delta)
+    except Exception:
+        pass
+    return None
+
+
+def is_gemini_model_on_cooldown(model_name: str, now_mono: float | None = None) -> bool:
+    if not model_name:
+        return True
+    if model_name in _SESSION_DISABLED_MODELS:
+        return True
+    now_m = time.monotonic() if now_mono is None else now_mono
+    until = _MODEL_COOLDOWN_UNTIL.get(model_name, 0.0)
+    if until > now_m:
+        return True
+    if model_name in _MODEL_COOLDOWN_UNTIL:
+        _MODEL_COOLDOWN_UNTIL.pop(model_name, None)
+    return False
+
+
+def record_gemini_model_http_error(
+    model_name: str,
+    status_code: int,
+    retry_after_header: str | None = None,
+    now_mono: float | None = None,
+) -> None:
+    global _LAST_WORKING_MODEL
+    if not model_name:
+        return
+    now_m = time.monotonic() if now_mono is None else now_mono
+    if status_code == 404:
+        _SESSION_DISABLED_MODELS.add(model_name)
+        _MODEL_COOLDOWN_UNTIL.pop(model_name, None)
+        if _LAST_WORKING_MODEL == model_name:
+            _LAST_WORKING_MODEL = None
+    elif status_code == 429:
+        ra = _parse_retry_after_seconds(retry_after_header)
+        cooldown = ra if ra is not None else _GEMINI_429_DEFAULT_COOLDOWN_SEC
+        _MODEL_COOLDOWN_UNTIL[model_name] = now_m + cooldown
+    elif status_code == 503:
+        ra = _parse_retry_after_seconds(retry_after_header)
+        cooldown = ra if ra is not None else _GEMINI_503_COOLDOWN_SEC
+        _MODEL_COOLDOWN_UNTIL[model_name] = now_m + cooldown
+
+
+def record_gemini_model_success(model_name: str) -> None:
+    if not model_name:
+        return
+    _SESSION_DISABLED_MODELS.discard(model_name)
+    _MODEL_COOLDOWN_UNTIL.pop(model_name, None)
+
+
+def clear_gemini_model_cooldowns() -> None:
+    _MODEL_COOLDOWN_UNTIL.clear()
+    _SESSION_DISABLED_MODELS.clear()
+
+
+def _format_exc_detail(exc: BaseException) -> str:
+    msg = str(exc).strip()
+    return f"{type(exc).__name__}: {msg}" if msg else type(exc).__name__
 
 
 def _rank_gemini_model_id(mid: str) -> tuple[int, tuple[int, ...], int]:
@@ -114,7 +200,28 @@ async def discover_gemini_vision_models(client: httpx.AsyncClient, api_key: str)
                 low = mid.lower()
                 if not low.startswith("gemini-"):
                     continue
-                if any(bad in low for bad in ("embedding", "aqa", "imagen", "veo", "tts", "audio", "robotics", "computer-use", "gemini-1.", "gemini-2.0", "gemini-2.5-flash-preview", "gemini-2.5-pro", "gemini-3.7-flash")):
+                if any(
+                    bad in low
+                    for bad in (
+                        "embedding",
+                        "aqa",
+                        "imagen",
+                        "image",
+                        "omni",
+                        "live",
+                        "veo",
+                        "tts",
+                        "audio",
+                        "robotics",
+                        "computer-use",
+                        "gemini-1.",
+                        "gemini-2.0",
+                        "gemini-2.5-flash-lite",
+                        "gemini-2.5-flash-preview",
+                        "gemini-2.5-pro",
+                        "gemini-3.7-flash",
+                    )
+                ):
                     continue
                 if low == "gemini-2.5-flash":
                     continue
@@ -127,14 +234,20 @@ async def discover_gemini_vision_models(client: httpx.AsyncClient, api_key: str)
     return discovered[:12]
 
 
-def get_ordered_gemini_models(extra: list[str] | None = None, prefer_extra: bool = False) -> list[str]:
+def get_ordered_gemini_models(
+    extra: list[str] | None = None,
+    prefer_extra: bool = False,
+    respect_cooldown: bool = True,
+) -> list[str]:
     out: list[str] = []
-    if _LAST_WORKING_MODEL:
+    if _LAST_WORKING_MODEL and (not respect_cooldown or not is_gemini_model_on_cooldown(_LAST_WORKING_MODEL)):
         out.append(_LAST_WORKING_MODEL)
     primary = list(extra or []) if prefer_extra else list(GEMINI_VISION_MODELS)
     secondary = list(GEMINI_VISION_MODELS) if prefer_extra else list(extra or [])
     for m in primary + secondary:
         if m and m not in out:
+            if respect_cooldown and is_gemini_model_on_cooldown(m):
+                continue
             out.append(m)
     return out
 
@@ -158,7 +271,11 @@ class AICameraGuard:
         self._prev_frame_job: str = ""
         self._consecutive_elevated: int = 0
         self._last_printer_id: int | None = None
+        self._last_subtask_id: str = ""
+        self._last_job_key: str = ""
+        self._last_gcode_state: str = ""
         self._last_gemini_error: str | None = None
+        self._last_gemini_call_mono: float = 0.0
         self._last_alert_mono: float = 0.0
         self._last_alert_job: str = ""
         self._enabled: bool = True
@@ -250,7 +367,7 @@ class AICameraGuard:
         last_err = "Could not reach Google Gemini API."
         tried: set[str] = set()
         async with httpx.AsyncClient(timeout=12.0) as client:
-            candidates = get_ordered_gemini_models()
+            candidates = get_ordered_gemini_models(respect_cooldown=False)
             for phase in range(2):
                 for model_name in candidates:
                     if model_name in tried:
@@ -261,6 +378,7 @@ class AICameraGuard:
                         resp = await client.post(url, json=payload, headers={"x-goog-api-key": clean_key})
                         last_status = resp.status_code
                         if resp.status_code == 200:
+                            record_gemini_model_success(model_name)
                             _LAST_WORKING_MODEL = model_name
                             return {
                                 "ok": True,
@@ -282,7 +400,8 @@ class AICameraGuard:
                                 "error": last_err,
                             }
                     except Exception as exc:
-                        last_err = f"{model_name}: {exc}"
+                        exc_txt = _format_exc_detail(exc)
+                        last_err = f"{model_name}: {exc_txt}"
                 if phase == 0:
                     candidates = await discover_gemini_vision_models(client, clean_key)
         return {"ok": False, "status_code": last_status or 502, "error": last_err}
@@ -294,6 +413,7 @@ class AICameraGuard:
         self._prev_frame_mono = 0.0
         self._prev_frame_job = ""
         self._consecutive_elevated = 0
+        self._last_gemini_call_mono = 0.0
         self._last_alert_mono = 0.0
         self._last_alert_job = ""
 
@@ -528,13 +648,14 @@ class AICameraGuard:
                 if auth_failed:
                     break
                 for model_name in candidates:
-                    if model_name in tried:
+                    if model_name in tried or is_gemini_model_on_cooldown(model_name):
                         continue
                     tried.add(model_name)
                     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
                     try:
                         resp = await client.post(url, json=payload, headers={"x-goog-api-key": clean_key})
                         if resp.status_code != 200:
+                            record_gemini_model_http_error(model_name, resp.status_code, (getattr(resp, "headers", None) or {}).get("Retry-After"))
                             msg = ""
                             try:
                                 msg = resp.json().get("error", {}).get("message", "")[:140]
@@ -566,6 +687,7 @@ class AICameraGuard:
                         parsed = json.loads(text)
                         if not isinstance(parsed, dict):
                             raise ValueError("Gemini Vision response was not a JSON object")
+                        record_gemini_model_success(model_name)
                         _LAST_WORKING_MODEL = model_name
                         self._last_gemini_error = None
                         spag = _finite_score(parsed.get("spaghetti_score"), 0.0)
@@ -611,8 +733,9 @@ class AICameraGuard:
                             "summary_pl": summary_txt,
                         }
                     except Exception as exc:
-                        last_err = f"{model_name}: {exc}"
-                        logger.warning("Gemini Vision %s error: %s", model_name, exc)
+                        exc_detail = _format_exc_detail(exc)
+                        last_err = f"{model_name}: {exc_detail}"
+                        logger.warning("Gemini Vision %s error: %s", model_name, exc_detail)
                         continue
                 if phase == 0 and not auth_failed:
                     candidates = await discover_gemini_vision_models(client, clean_key)
@@ -674,9 +797,24 @@ class AICameraGuard:
 
         p_keys = prow.keys()
         cur_pid = int(prow["id"]) if ("id" in p_keys and prow["id"] is not None) else None
-        if self._last_printer_id is not None and cur_pid != self._last_printer_id:
+        gstate_pre = str(hub.state.get("gcode_state") or "").upper()
+        subtask_pre = str(hub.state.get("subtask_id") or hub.state.get("task_id") or "").strip()
+        job_pre = str(hub.state.get("subtask_name") or hub.state.get("gcode_file") or "").strip()
+        job_switched = (
+            (self._last_printer_id is not None and cur_pid != self._last_printer_id)
+            or (bool(subtask_pre) and bool(self._last_subtask_id) and subtask_pre != self._last_subtask_id)
+            or (bool(job_pre) and bool(self._last_job_key) and job_pre != self._last_job_key)
+            or (self._last_gcode_state in ("FINISH", "FAILED", "IDLE") and gstate_pre in ("RUNNING", "PREPARE"))
+        )
+        if job_switched:
             self.reset_session()
         self._last_printer_id = cur_pid
+        if subtask_pre:
+            self._last_subtask_id = subtask_pre
+        if job_pre:
+            self._last_job_key = job_pre
+        if gstate_pre:
+            self._last_gcode_state = gstate_pre
 
         ip = str(prow["ip_address"] or "").strip()
         cam_url = str(prow["camera_url"] or "").strip() if "camera_url" in p_keys else ""
@@ -774,37 +912,50 @@ class AICameraGuard:
 
         gemini_key = (settings.get("gemini_api_key") or "").strip()
         if gemini_key and not is_dark_frame:
-            job_part_pl = f" Model: {job_now}." if job_now else ""
-            job_part_en = f" Job: {job_now}." if job_now else ""
-            layer_txt = (
-                f"Stan drukarki: {gstate_now}.{job_part_pl} Postęp: {pct_now}%, warstwa: {layer_num}/{tot_layers}."
-                if is_pl
-                else f"Printer status: {gstate_now}.{job_part_en} Progress: {pct_now}%, layer: {layer_num}/{tot_layers}."
+            cv_conf = float(cv_res.get("confidence") or 0.0)
+            cv_has_anomaly = (
+                str(cv_res.get("status") or "ok").lower() in ("warning", "alert")
+                or cv_conf >= max(35.0, threshold * 0.65)
+                or self._consecutive_elevated >= 1
             )
-            gem_res = await self._analyze_gemini_vision(
-                frame,
-                gemini_key,
-                layer_info=layer_txt,
-                lang=lang,
-                printer_label=printer_label,
-                prev_jpeg_bytes=prev_bytes,
-                prev_age_sec=prev_age_sec,
+            heartbeat_due = (
+                self._last_gemini_call_mono <= 0.0
+                or (now_cap_mono - self._last_gemini_call_mono) >= GEMINI_HEARTBEAT_INTERVAL_SEC
             )
-            if gem_res is not None:
-                result = gem_res
-            elif self._last_gemini_error:
-                err_low = str(self._last_gemini_error).lower()
-                if "429" in err_low or "quota" in err_low or "rate" in err_low:
-                    short_reason = "limit API" if is_pl else "API rate limit"
-                elif "401" in err_low or "403" in err_low or "api key" in err_low:
-                    short_reason = "błędny klucz API" if is_pl else "invalid API key"
-                elif "404" in err_low or "no longer available" in err_low:
-                    short_reason = "model niedostępny" if is_pl else "model unavailable"
-                else:
-                    short_reason = "offline"
-                fb_note = f"(CV v2 • Gemini: {short_reason})"
-                result["summary_pl"] = f"{result['summary_pl']} {fb_note}"
-                result["summary"] = result["summary_pl"]
+            should_call_gemini = manual_trigger or (not is_printing) or cv_has_anomaly or heartbeat_due
+            if should_call_gemini:
+                self._last_gemini_call_mono = now_cap_mono
+                job_part_pl = f" Model: {job_now}." if job_now else ""
+                job_part_en = f" Job: {job_now}." if job_now else ""
+                layer_txt = (
+                    f"Stan drukarki: {gstate_now}.{job_part_pl} Postęp: {pct_now}%, warstwa: {layer_num}/{tot_layers}."
+                    if is_pl
+                    else f"Printer status: {gstate_now}.{job_part_en} Progress: {pct_now}%, layer: {layer_num}/{tot_layers}."
+                )
+                gem_res = await self._analyze_gemini_vision(
+                    frame,
+                    gemini_key,
+                    layer_info=layer_txt,
+                    lang=lang,
+                    printer_label=printer_label,
+                    prev_jpeg_bytes=prev_bytes,
+                    prev_age_sec=prev_age_sec,
+                )
+                if gem_res is not None:
+                    result = gem_res
+                elif self._last_gemini_error:
+                    err_low = str(self._last_gemini_error).lower()
+                    if "429" in err_low or "quota" in err_low or "rate" in err_low:
+                        short_reason = "limit API" if is_pl else "API rate limit"
+                    elif "401" in err_low or "403" in err_low or "api key" in err_low:
+                        short_reason = "błędny klucz API" if is_pl else "invalid API key"
+                    elif "404" in err_low or "no longer available" in err_low:
+                        short_reason = "model niedostępny" if is_pl else "model unavailable"
+                    else:
+                        short_reason = "offline"
+                    fb_note = f"(CV v2 • Gemini: {short_reason})"
+                    result["summary_pl"] = f"{result['summary_pl']} {fb_note}"
+                    result["summary"] = result["summary_pl"]
         else:
             self._last_gemini_error = None
 

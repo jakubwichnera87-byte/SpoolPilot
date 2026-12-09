@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 from .base import BADGE_BETA, BasePrinterDriver, PrinterTelemetry, as_dict, finite_float, finite_float_or_none, safe_int
 from .filament_math import mm_to_grams
@@ -203,8 +206,8 @@ class OctoPrintDriver(BasePrinterDriver):
                         ver = vinfo.get("text") or vinfo.get("server") or ""
                         if ver:
                             res["firmware_version"] = str(ver)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("OctoPrint version probe failed: %s", exc)
         return res
 
     async def _post_job_command(self, body: dict[str, Any], label: str) -> tuple[bool, str]:

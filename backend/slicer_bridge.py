@@ -177,6 +177,7 @@ def detect_installed_slicers() -> list[dict[str, Any]]:
 
 def resolve_preferred_slicer(preferred_slicer: str = "auto", active_driver_type: str = "bambu") -> str:
     pref = str(preferred_slicer or "auto").strip().lower()
+    pref = {"orca": "orcaslicer", "prusa": "prusaslicer", "bambu": "bambu_studio"}.get(pref, pref)
     installed_map = {item["id"]: item["installed"] for item in detect_installed_slicers()}
 
     if pref in SLICER_DEFINITIONS and installed_map.get(pref):

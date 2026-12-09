@@ -429,9 +429,19 @@ def _is_safe_external_push_url(url: str, *, discord_only: bool = False) -> bool:
         return False
     if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal") or host.endswith(".localhost"):
         return False
+    def _is_blocked_ip(ip_obj: Any) -> bool:
+        return bool(
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_unspecified
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+        )
+
     try:
         ip = ipaddress.ip_address(host)
-        if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+        if _is_blocked_ip(ip):
             return False
         return True
     except ValueError:
@@ -439,7 +449,7 @@ def _is_safe_external_push_url(url: str, *, discord_only: bool = False) -> bool:
     # Catch shorthand IPv4 literals (e.g. 127.1, 0, 2130706433)
     try:
         sh_ip = ipaddress.IPv4Address(socket.inet_aton(host))
-        if sh_ip.is_loopback or sh_ip.is_link_local or sh_ip.is_unspecified or sh_ip.is_multicast:
+        if _is_blocked_ip(sh_ip):
             return False
         return True
     except OSError:
@@ -447,8 +457,8 @@ def _is_safe_external_push_url(url: str, *, discord_only: bool = False) -> bool:
     try:
         infos = socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
         for info in infos:
-            ip = ipaddress.ip_address(info[4][0])
-            if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
+            if _is_blocked_ip(ip):
                 return False
     except Exception:
         return False
@@ -526,6 +536,16 @@ def is_quiet_hours_active(settings: dict[str, Any] | None, now_dt: datetime | No
     return _is_hhmm_in_window(now_m, str(s.get("quiet_hours_start") or "22:00"), str(s.get("quiet_hours_end") or "07:00"))
 
 
+def _eu_warsaw_offset(utc_naive: datetime) -> timedelta:
+    def _last_sun(yr: int, mo: int) -> datetime:
+        d = datetime(yr, mo, 31, 1, 0)
+        return d - timedelta(days=(d.weekday() + 1) % 7)
+
+    start = _last_sun(utc_naive.year, 3)
+    end = _last_sun(utc_naive.year, 10)
+    return timedelta(hours=2) if start <= utc_naive < end else timedelta(hours=1)
+
+
 def get_effective_energy_rate(settings: dict[str, Any] | None, now_dt: datetime | None = None) -> float:
     s = settings or {}
     try:
@@ -548,17 +568,36 @@ def get_effective_energy_rate(settings: dict[str, Any] | None, now_dt: datetime 
     except (ValueError, TypeError):
         return day_rate
     dt = now_dt or datetime.now()
+    # G12w weekend cheap rate (Sat=5, Sun=6)
+    weekend_enabled = (
+        (s.get("energy_g12_weekend_enabled") or s.get("energy_weekend_cheap_enabled") or "false").strip().lower()
+        == "true"
+    )
+    if weekend_enabled and dt.weekday() >= 5:
+        return night_rate
     now_m = dt.hour * 60 + dt.minute
     start_s = str(s.get("energy_night_start") or "22:00")
     end_s = str(s.get("energy_night_end") or "06:00")
-    return night_rate if _is_hhmm_in_window(now_m, start_s, end_s) else day_rate
+    if _is_hhmm_in_window(now_m, start_s, end_s):
+        return night_rate
+    # G12 midday cheap window (typically 13:00-15:00)
+    midday_enabled = (
+        (s.get("energy_g12_midday_enabled") or s.get("energy_midday_cheap_enabled") or "false").strip().lower()
+        == "true"
+    )
+    if midday_enabled:
+        mid_start = str(s.get("energy_g12_midday_start") or s.get("energy_midday_start") or "13:00")
+        mid_end = str(s.get("energy_g12_midday_end") or s.get("energy_midday_end") or "15:00")
+        if _is_hhmm_in_window(now_m, mid_start, mid_end):
+            return night_rate
+    return day_rate
 
 
 def get_average_energy_rate(settings: dict[str, Any] | None, duration_sec: float, end_dt: datetime | None = None) -> float:
     """Average electricity rate over a print that ran for `duration_sec` and ended at `end_dt` (local time).
 
-    A print spanning the day/night tariff boundary is charged proportionally, instead of entirely at the rate that
-    happened to apply at the moment it finished."""
+    Uses timezone-aware / local-epoch elapsed seconds so spring-forward & fall-back DST boundaries are weighted
+    accurately across real elapsed minutes."""
     end_local = end_dt or datetime.now()
     try:
         dur = float(duration_sec or 0.0)
@@ -571,10 +610,35 @@ def get_average_energy_rate(settings: dict[str, Any] | None, duration_sec: float
         return get_effective_energy_rate(settings, end_local)
     total_min = min(total_min, 14 * 24 * 60)
     step = 5 if total_min > 600 else 1
+
+    if end_local.tzinfo is not None:
+        tz = end_local.tzinfo
+        end_utc = end_local.astimezone(timezone.utc)
+
+        def _sample_dt(mins_ago: int) -> datetime:
+            return (end_utc - timedelta(minutes=mins_ago)).astimezone(tz)
+    else:
+        mar_off = datetime(2026, 3, 29, 12, 0).astimezone().utcoffset()
+        jan_off = datetime(2026, 1, 15, 12, 0).astimezone().utcoffset()
+        if mar_off == jan_off == timedelta(0):
+            # Host OS has no local DST (e.g. UTC container); apply Central European (Europe/Warsaw) DST rules
+            naive_end = end_local
+            guess_utc = naive_end - timedelta(hours=2)
+            end_utc_naive = naive_end - timedelta(hours=2) if _eu_warsaw_offset(guess_utc) == timedelta(hours=2) else naive_end - timedelta(hours=1)
+
+            def _sample_dt(mins_ago: int) -> datetime:
+                u = end_utc_naive - timedelta(minutes=mins_ago)
+                return u + _eu_warsaw_offset(u)
+        else:
+            end_ts = end_local.timestamp()
+
+            def _sample_dt(mins_ago: int) -> datetime:
+                return datetime.fromtimestamp(end_ts - mins_ago * 60)
+
     samples = 0
     acc = 0.0
     for m in range(0, total_min, step):
-        acc += get_effective_energy_rate(settings, end_local - timedelta(minutes=total_min - m))
+        acc += get_effective_energy_rate(settings, _sample_dt(total_min - m))
         samples += 1
     return round(acc / samples, 4) if samples else get_effective_energy_rate(settings, end_local)
 
@@ -632,9 +696,9 @@ async def emit_notification(
         except Exception:
             pass
 
-    # 2. Native Windows 10/11 Toast notification (suppressed during quiet hours unless error/forced)
+    # 2. Native Windows 10/11 Toast notification (suppressed during quiet hours unless error/forced, never if disabled)
     win_enabled = (settings.get("notify_windows_toast") or "true").lower() == "true"
-    if (win_enabled and not quiet_muted) or force_deliver:
+    if win_enabled and (not quiet_muted or force_deliver):
         play_snd = ((settings.get("notify_sound") or "true").lower() == "true") and not quiet_muted
         asyncio.get_running_loop().run_in_executor(None, _send_windows_toast_sync, title, body, play_snd)
 
@@ -728,27 +792,31 @@ async def check_daily_maintenance_reminders(
             warn_h = 5.0
 
         cur_pr = await conn.execute(
-            "SELECT id, name, runtime_seconds, print_hours_offset FROM printers WHERE is_active = 1 ORDER BY id ASC LIMIT 1"
+            "SELECT id, name, runtime_seconds, print_hours_offset FROM printers ORDER BY id ASC"
         )
-        pr = await cur_pr.fetchone()
-        if not pr:
+        printers = await cur_pr.fetchall()
+        if not printers:
             return 0
-        pid = int(pr["id"])
-        total_h = (float(pr["runtime_seconds"] or 0.0) / 3600.0) + float(pr["print_hours_offset"] or 0.0)
-        cur_m = await conn.execute(
-            "SELECT name, interval_hours, last_performed_hours FROM maintenance_items WHERE printer_id = ? AND enabled = 1",
-            (pid,),
-        )
         is_pl = str(settings.get("language") or "en").strip().lower() == "pl"
+        multi_printer = len(printers) > 1
         due_list: list[str] = []
-        for row in await cur_m.fetchall():
-            interval_h = max(1.0, float(row["interval_hours"] or 50.0))
-            since_h = max(0.0, total_h - float(row["last_performed_hours"] or 0.0))
-            rem_h = interval_h - since_h
-            if rem_h <= 0:
-                due_list.append(f"{row['name']} ({'po terminie' if is_pl else 'overdue'})")
-            elif warn_h > 0 and rem_h <= warn_h:
-                due_list.append(f"{row['name']} ({rem_h:.1f}h)")
+        for pr in printers:
+            pid = int(pr["id"])
+            pname = str(pr["name"] or f"Printer #{pid}")
+            total_h = (float(pr["runtime_seconds"] or 0.0) / 3600.0) + float(pr["print_hours_offset"] or 0.0)
+            cur_m = await conn.execute(
+                "SELECT name, interval_hours, last_performed_hours FROM maintenance_items WHERE printer_id = ? AND enabled = 1",
+                (pid,),
+            )
+            for row in await cur_m.fetchall():
+                interval_h = max(1.0, float(row["interval_hours"] or 50.0))
+                since_h = max(0.0, total_h - float(row["last_performed_hours"] or 0.0))
+                rem_h = interval_h - since_h
+                label = f"[{pname}] {row['name']}" if multi_printer else str(row["name"])
+                if rem_h <= 0:
+                    due_list.append(f"{label} ({'po terminie' if is_pl else 'overdue'})")
+                elif warn_h > 0 and rem_h <= warn_h:
+                    due_list.append(f"{label} ({rem_h:.1f}h)")
 
         if not due_list:
             return 0

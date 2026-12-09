@@ -107,6 +107,11 @@ def build_offline_payload() -> dict:
         "wizard_melody_options": wiz.WIZARD_MELODY_OPTIONS,
         "wizard_templates": {k: asdict(v) for k, v in wiz.WIZARD_TEMPLATES.items()},
         "wizard_default": asdict(wiz.WizardConfig()),
+        "available_printers": [
+            f"{m} {nz} nozzle"
+            for m in eng._ALL_BAMBU_COMPAT_BASES
+            for nz in ("0.4", "0.2", "0.6", "0.8")
+        ],
         "gcode_reference": gref.BAMBU_GCODE_REFERENCE,
         "rtttl_presets": mcomp.RTTTL_STARTER_PRESETS,
         "tower_modes": cal_towers.TOWER_MODES,

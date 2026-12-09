@@ -31,7 +31,7 @@ MANUAL_CSS = r"""
   }
   .cover {
     min-height: 264mm;
-    background: linear-gradient(150deg, #07121c 0%, #0f1f2e 55%, #072619 100%);
+    background: linear-gradient(150deg, #07131c 0%, #0f1f2e 55%, #072619 100%);
     color: #f8fafc;
     padding: 16mm 14mm 14mm 14mm;
     border-radius: 12px;
@@ -244,14 +244,14 @@ def build_manual_html() -> str:
     <h1><span>SpoolPilot</span> v{VERSION}<br>Kompletna Instrukcja Obsługi</h1>
     <div class="cover-sub">
       Uniwersalne Centrum Dowodzenia Drukiem 3D, Magazynem Filamentów, AMS, AI Spaghetti Guard i G-code Studio.
-      Dokumentacja w 100% zweryfikowana z kodem produkcyjnym — obejmuje każdą funkcję, zakładkę, tryb połączenia i wszystkie 121 ustawień.
+      Dokumentacja w 100% zweryfikowana z kodem produkcyjnym — obejmuje każdą funkcję, zakładkę, tryb połączenia i wszystkie 131 ustawień.
     </div>
 
     <div class="cover-stats">
       <div class="cover-stat"><strong>45</strong><span>Presetów drukarek (Bambu, Klipper, Prusa, OctoPrint)</span></div>
       <div class="cover-stat"><strong>124 + 27</strong><span>Profile dysz (0.2–0.8 mm) + profile filamentów</span></div>
       <div class="cover-stat"><strong>98 + 53</strong><span>Presetów G-code Studio + poradników 3D</span></div>
-      <div class="cover-stat"><strong>121 / 121</strong><span>Ustawień (100% parytetu PC Windows ↔ Android)</span></div>
+      <div class="cover-stat"><strong>131 / 131</strong><span>Ustawień (100% parytetu PC Windows ↔ Android)</span></div>
     </div>
 
     <div class="cover-highlights">
@@ -288,11 +288,11 @@ def build_manual_html() -> str:
     <div class="toc-item"><strong>8. Hybrydowe Chłodzenie Stołu PEI (bez M190 R)</strong><span>G-code timer vs Live LAN MQTT, Tryb Hybrydowy, pasywne chłodzenie na A1 / A1 mini.</span></div>
     <div class="toc-item"><strong>9. G-code Studio: 98 Presetów, 124 Dysz i 27 Filamentów</strong><span>Pełnopredkościowy Tree Support Anti-Knock (0% zwalniania), Spiral/Slope Lift Z-Hop, dysze 0.2–0.8 mm.</span></div>
     <div class="toc-item"><strong>10. G-code Studio Power Tools (PC + Android Offline)</strong><span>Kreator + Diff, Wieże Kalibracyjne, X-Ray (10 reguł), Planer Zdarzeń, M1006/RTTTL, Makra, Ściągawka.</span></div>
-    <div class="toc-item"><strong>11. 53 Poradniki 3D, Print Doctor, Biblioteka i Slicery</strong><span>13 usterek Print Doctor, Biblioteka 3D, obserwator Pobranych, Pre-Flight .3mf, Most Slicerów.</span></div>
+    <div class="toc-item"><strong>11. 53 Poradniki 3D, Print Doctor, Biblioteka i Slicery</strong><span>12 usterek Print Doctor, Biblioteka 3D, obserwator Pobranych, Pre-Flight .3mf, Most Slicerów.</span></div>
     <div class="toc-item"><strong>12. Wyszukiwarka 3D, Kolejka, Wycena, ROI, Serwis i RPG</strong><span>6 silników 3D, zlecenia klientów, kalkulator wyceny, statystyki, mycie PEI, konserwacja, RPG.</span></div>
     <div class="toc-item"><strong>13. Smart Plugi, Powiadomienia i Flota Multi-Vendor</strong><span>Shelly/Tasmota/Tapo/Kasa/Tuya/HA, Nocne Auto-Off, Toast/ntfy/Discord, Klipper/Prusa/OctoPrint.</span></div>
     <div class="toc-item"><strong>14. Wtyczka Elgato Stream Deck SDK v2</strong><span>Instalacja 1 klikiem i opis wszystkich 6 kafelków na żywo z bezpieczną pauzą i AI Guard.</span></div>
-    <div class="toc-item"><strong>15. Kompletny Wykaz 121 Ustawień, Kopie i Aktualizator</strong><span>Wszystkie 121 ustawień PC ↔ Android, motywy Dark/OLED/Light, kopie .zip SHA-256, Stable vs Alpha.</span></div>
+    <div class="toc-item"><strong>15. Kompletny Wykaz 131 Ustawień, Kopie i Aktualizator</strong><span>Wszystkie 131 ustawień PC ↔ Android, motywy Dark/OLED/Light, kopie .zip SHA-256, Stable vs Alpha.</span></div>
     <div class="toc-item"><strong>16. FAQ, Rozwiązywanie Problemów i Skróty</strong><span>RFID na A1 mini + AMS Lite, HMS 0500_0500_0001_0007, łamanie drzew, sieć i skróty klawiszowe.</span></div>
   </div>
   <div class="callout green" style="margin-top:14px">
@@ -336,7 +336,7 @@ def build_manual_html() -> str:
   <ol>
     <li>Na PC kliknij <strong>Narzędzia ▾ → 📱 Paruj telefon</strong> w górnym pasku (lub <em>Ustawienia → Slicery i Telefon</em>). SpoolPilot wygeneruje kod QR zawierający adres LAN PC (<code>http://192.168.x.x:8090</code>), opcjonalny adres Tailscale VPN oraz bezpieczny token parowania (<code>pc_pair_token</code>) chroniący wrażliwe endpointy (kopie SQLite, klucze API, zapis ustawień).</li>
     <li>Na Androidzie otwórz <strong>☰ Więcej → 📷 Paruj PC QR</strong> (lub ikonę skanera QR) i nakieruj aparat na ekran PC (dostępny jest też tryb zdjęcia z galerii lub ręczne wpisanie linku/IP).</li>
-    <li>Telefon natychmiast pobierze pełny pakiet synchronizacji (<code>GET /api/mobile/bundle</code>): flotę drukarek, szpule, sloty AMS, historię wydruków, zlecenia, kolejkę, konserwację i wszystkie 121 ustawień.</li>
+    <li>Telefon natychmiast pobierze pełny pakiet synchronizacji (<code>GET /api/mobile/bundle</code>): flotę drukarek, szpule, sloty AMS, historię wydruków, zlecenia, kolejkę, konserwację i wszystkie 131 ustawień.</li>
   </ol>
 
   <h3>2.2 Cztery tryby sieciowe aplikacji Android</h3>
@@ -576,12 +576,12 @@ def build_manual_html() -> str:
 <!-- ==================== ROZDZIAŁ 11 ==================== -->
 <section class="chapter">
   <div class="ch-kicker">Rozdział 11 • Wiedza, Biblioteka 3D i Slicery</div>
-  <h2>53 Poradniki 3D, Print Doctor (13 Usterek), Biblioteka 3D i Most Slicerów</h2>
+  <h2>53 Poradniki 3D, Print Doctor (12 Usterek), Biblioteka 3D i Most Slicerów</h2>
 
   <h3>11.1 53 Dwujęzyczne Poradniki 3D + Print Doctor + Tabele</h3>
   <ul>
     <li><strong>53 poradniki praktyczne (PL + EN):</strong> podzielone na tematyczne grupy (kalibracja, materiały PLA/PETG/TPU/ABS/PA-CF, dysze 0.2–0.8 mm, podpory drzewiaste, AMS, suszenie, adhezja PEI, mechanika i gwinty, bezpieczeństwo). Zawierają m.in. dedykowany <strong>Poradnik #53</strong> o eliminacji łamania podpór drzewiastych bez zwalniania.</li>
-    <li><strong>Print Doctor (13 najczęstszych usterek druku):</strong> interaktywna diagnostyka objaw → przyczyna → gotowe parametry naprawy (m.in. nitkowanie, podwijanie narożników, szew Z, słaba pierwsza warstwa, zatykanie dyszy, łamanie podpór drzewiastych #13).</li>
+    <li><strong>Print Doctor (12 najczęstszych usterek druku):</strong> interaktywna diagnostyka objaw → przyczyna → gotowe parametry naprawy (m.in. łamanie podpór drzewiastych, nitkowanie, podwijanie narożników, szew Z, słaba pierwsza warstwa, zatykanie dyszy).</li>
     <li><strong>Narzędzia pomocnicze:</strong> tabela luzów pod śruby metryczne M2–M8 i wkładki termoplastyczne oraz interaktywna <strong>Porównywarka Materiałów</strong> (wytrzymałość, temperatura HDT, elastyczność, wymagania suszenia).</li>
   </ul>
 
@@ -667,22 +667,22 @@ def build_manual_html() -> str:
 
 <!-- ==================== ROZDZIAŁ 15 ==================== -->
 <section class="chapter">
-  <div class="ch-kicker">Rozdział 15 • Wszystkie 121 Ustawień, Kopie i Aktualizator</div>
-  <h2>Kompletny Wykaz 121 Ustawień (PC ↔ Android 100%), Kopie Zapasowe i Auto-Updater</h2>
+  <div class="ch-kicker">Rozdział 15 • Wszystkie 131 Ustawień, Kopie i Aktualizator</div>
+  <h2>Kompletny Wykaz 131 Ustawień (PC ↔ Android 100%), Kopie Zapasowe i Auto-Updater</h2>
   <p>Na górze Ustawień (PC i Android) znajdują się <strong>Podstawowe ustawienia codzienne</strong> (Tryb Czysty/Ekspert, Motyw, Język, Drukarka + Tryb MQTT), a pozostałe opcje zgrupowano w zwijanych akordeonach. Wpisanie dowolnego słowa (np. <code>m983</code>, <code>tuya</code>, <code>webdav</code>, <code>tara</code>) w wyszukiwarce Ustawień <strong>automatycznie rozwija pasujące akordeony i podświetla szukane pole</strong>!</p>
 
   <table class="small-table">
-    <thead><tr><th style="width:22%">Kategoria</th><th style="width:78%">Wszystkie 121 kluczy ustawień (synchronizowane PC Windows ↔ Android)</th></tr></thead>
+    <thead><tr><th style="width:22%">Kategoria</th><th style="width:78%">Wszystkie 131 kluczy ustawień (synchronizowane PC Windows ↔ Android)</th></tr></thead>
     <tbody>
       <tr><td><strong>Wygląd, Język i Tryb (7)</strong></td><td><code>language</code> (EN/PL/DE/ES/FR/CS), <code>ui_experience_mode</code> (<code>clean</code>/<code>expert</code>), <code>ui_theme</code> (<code>dark</code>/<code>oled</code>/<code>light</code>), <code>ui_density</code> (<code>comfortable</code>/<code>compact</code>), <code>temp_unit</code> (<code>C</code>/<code>F</code>), <code>gamification_enabled</code>, <code>voice_tts_enabled</code>.</td></tr>
-      <tr><td><strong>Precyzyjne Liczenie Filamentu v2 (10)</strong></td><td><code>dynamic_gcode_overhead</code>, <code>m983_flow_cal_overhead_g</code>, <code>per_print_overhead_g</code>, <code>waste_multiplier_pct</code>, <code>auto_calibrate_waste_factor</code>, <code>per_material_calibration</code>, <code>use_density_correction</code>, <code>ams_change_waste_g</code>, <code>track_manual_load_purge</code>, <code>manual_load_purge_g</code>.</td></tr>
+      <tr><td><strong>Precyzyjne Liczenie Filamentu v2 (14)</strong></td><td><code>dynamic_gcode_overhead</code>, <code>m983_flow_cal_overhead_g</code>, <code>per_print_overhead_g</code>, <code>waste_multiplier_pct</code>, <code>auto_calibrate_waste_factor</code>, <code>per_material_calibration</code>, <code>use_density_correction</code>, <code>ams_change_waste_g</code>, <code>track_manual_load_purge</code>, <code>manual_load_purge_g</code>, <code>material_waste_factors_json</code>, <code>waste_calibration_samples</code>, <code>waste_last_calibrated_at</code>, <code>waste_last_drift_g</code>.</td></tr>
       <tr><td><strong>Szpule, Suszenie i Serwis (13)</strong></td><td><code>low_spool_threshold_g</code>, <code>auto_archive_empty_g</code>, <code>default_spool_tare_g</code>, <code>default_filament_diameter_mm</code>, <code>extra_reusable_spools</code>, <code>reorder_lead_days</code>, <code>dry_days_pa_tpu</code>, <code>dry_days_petg_abs</code>, <code>dry_days_petg_tpu</code>, <code>dry_days_pla</code>, <code>prints_since_pei_wash</code>, <code>pei_wash_interval_prints</code>, <code>maintenance_warn_before_hours</code>.</td></tr>
       <tr><td><strong>Stawki, Prąd i Wycena (15)</strong></td><td><code>currency</code> (PLN/EUR/USD/GBP/CZK), <code>default_cost_per_kg</code>, <code>energy_cost_per_kwh</code>, <code>energy_night_tariff_enabled</code>, <code>energy_night_rate_kwh</code>, <code>energy_night_start</code>, <code>energy_night_end</code>, <code>printer_avg_watts</code>, <code>machine_depreciation_pln_h</code>, <code>labor_rate_pln_h</code>, <code>printer_purchase_price_pln</code>, <code>quote_default_margin_pct</code>, <code>quote_default_vat_pct</code>, <code>quote_default_waste_pct</code>, <code>quote_default_risk_pct</code>.</td></tr>
-      <tr><td><strong>Automatyka Drukarki i Chmura (11)</strong></td><td><code>active_fan_until_bed_cooled</code>, <code>bed_cooled_temp_c</code>, <code>auto_clear_finished_after_cooldown</code>, <code>blink_led_on_finish</code>, <code>auto_finish_photo</code>, <code>cloud_sync_enabled</code>, <code>cloud_sync_interval_sec</code>, <code>cloud_baseline_task_id</code>, <code>auto_create_rfid_spools</code>, <code>start_with_windows</code>, <code>close_to_tray</code>.</td></tr>
+      <tr><td><strong>Automatyka Drukarki i Chmura (11)</strong></td><td><code>active_fan_until_bed_cooled</code>, <code>bed_cooled_temp_c</code>, <code>auto_clear_finished_after_cooldown</code>, <code>blink_led_on_finish</code>, <code>auto_finish_photo</code>, <code>cloud_sync_enabled</code>, <code>cloud_sync_interval_sec</code>, <code>bambu_cloud_region</code>, <code>auto_create_rfid_spools</code>, <code>start_with_windows</code>, <code>close_to_tray</code>.</td></tr>
       <tr><td><strong>AI Spaghetti Guard i Smart Plug (15)</strong></td><td><code>ai_guard_enabled</code>, <code>ai_guard_interval_sec</code>, <code>ai_guard_sensitivity</code>, <code>ai_guard_auto_pause</code>, <code>ai_guard_auto_light</code>, <code>gemini_api_key</code>, <code>smart_plug_enabled</code>, <code>smart_plug_type</code> (7 typów), <code>smart_plug_ip</code>, <code>smart_plug_user</code>, <code>smart_plug_password</code>, <code>smart_plug_device_id</code>, <code>smart_plug_local_key</code>, <code>smart_plug_auto_off_night</code>, <code>smart_plug_off_nozzle_c</code>.</td></tr>
       <tr><td><strong>Powiadomienia i Cisza Nocna (20)</strong></td><td><code>quiet_hours_enabled</code>, <code>quiet_hours_start</code>, <code>quiet_hours_end</code>, <code>notify_windows_toast</code>, <code>notify_browser</code>, <code>notify_sound</code>, <code>notify_print_finish</code>, <code>notify_print_failed</code>, <code>notify_stage_changes</code>, <code>notify_progress_milestones</code>, <code>notify_bed_cooled</code>, <code>notify_drying_reminder</code>, <code>notify_low_spool</code>, <code>notify_maintenance_due</code>, <code>notify_ams_humidity</code>, <code>ams_humidity_alert_pct</code>, <code>notify_printer_offline</code>, <code>notify_printer_online</code>, <code>ntfy_topic</code>, <code>discord_webhook_url</code>.</td></tr>
-      <tr><td><strong>Slicery, Pobrane i Wyszukiwarka (12)</strong></td><td><code>preferred_slicer</code>, <code>export_all_slicers</code>, <code>watch_windows_downloads</code>, <code>auto_open_caught_in_studio</code>, <code>studio_inject_ams_spools</code>, <code>studio_auto_sync_spools</code>, <code>studio_sync_interval_min</code>, <code>studio_weight_in_preset_name</code>, <code>search_bilingual_enabled</code>, <code>search_default_sort</code> (<code>smart</code>/<code>popular</code>/<code>newest</code>), <code>rec_preferred_themes</code>, <code>thingiverse_api_token</code>.</td></tr>
-      <tr><td><strong>Kopie Zapasowe, CSV i Aktualizacje (18)</strong></td><td><code>backup_auto_enabled</code>, <code>backup_interval_hours</code>, <code>backup_after_print</code>, <code>backup_keep_count</code>, <code>backup_include_thumbnails</code>, <code>backup_local_dir</code>, <code>backup_sync_documents_local</code>, <code>backup_sync_gdrive_local</code>, <code>backup_sync_onedrive_local</code>, <code>backup_sync_dropbox_local</code>, <code>backup_sync_mega_local</code>, <code>dropbox_access_token</code>, <code>webdav_url</code>, <code>webdav_user</code>, <code>webdav_password</code>, <code>csv_delimiter</code> (<code>;</code>/<code>,</code>), <code>auto_check_updates</code>, <code>update_channel</code> (<code>stable</code>/<code>alpha</code>).</td></tr>
+      <tr><td><strong>Slicery, Pobrane i Wyszukiwarka (16)</strong></td><td><code>preferred_slicer</code>, <code>export_all_slicers</code>, <code>watch_windows_downloads</code>, <code>auto_open_caught_in_studio</code>, <code>studio_inject_ams_spools</code>, <code>studio_auto_sync_spools</code>, <code>studio_sync_interval_min</code>, <code>studio_weight_in_preset_name</code>, <code>last_studio_sync_at</code>, <code>last_studio_filament_sync_at</code>, <code>last_studio_sync_count</code>, <code>last_studio_filament_sync_count</code>, <code>search_bilingual_enabled</code>, <code>search_default_sort</code> (<code>smart</code>/<code>popular</code>/<code>newest</code>), <code>rec_preferred_themes</code>, <code>thingiverse_api_token</code>.</td></tr>
+      <tr><td><strong>Kopie Zapasowe, CSV i Aktualizacje (20)</strong></td><td><code>backup_auto_enabled</code>, <code>backup_interval_hours</code>, <code>backup_after_print</code>, <code>backup_keep_count</code>, <code>backup_include_thumbnails</code>, <code>backup_local_dir</code>, <code>backup_sync_documents_local</code>, <code>backup_sync_gdrive_local</code>, <code>backup_sync_onedrive_local</code>, <code>backup_sync_dropbox_local</code>, <code>backup_sync_mega_local</code>, <code>dropbox_access_token</code>, <code>webdav_url</code>, <code>webdav_user</code>, <code>webdav_password</code>, <code>last_backup_at</code>, <code>last_backup_path</code>, <code>csv_delimiter</code> (<code>;</code>/<code>,</code>), <code>auto_check_updates</code>, <code>update_channel</code> (<code>stable</code>/<code>alpha</code>).</td></tr>
     </tbody>
   </table>
 
@@ -704,7 +704,7 @@ def build_manual_html() -> str:
     <tbody>
       <tr><td><strong>Końcówka szpuli z oryginalnym Bambu RFID na A1 mini + AMS Lite — jak dokończyć innym kolorem?</strong></td><td>Użyj <strong>🥇 Spool-Finisher <code>.gcode.3mf</code></strong> (PC lub Android → <em>Zmiana koloru AMS</em>). Kliknij <strong>⚡ Auto-Import i Analizuj</strong> (pobiera ostatni pocięty plik z drukarki/Biblioteki/Pobranych) i <strong>✨ Zbuduj</strong>. Działa w 100% z RFID, AMS Lite i trybem Cloud-Safe — zero pauz i zero przekładania rolek!</td></tr>
       <tr><td><strong>Błąd <code>HMS 0500_0500_0001_0007</code> na ekranie drukarki Bambu Lab</strong></td><td>Oznacza aktywne <em>Bambu Authorization Control</em> w nowym firmware przy połączeniu z chmurą. Kliknij pigułkę trybu MQTT w nagłówku LIVE i wybierz <strong>🛡️ Cloud-Safe</strong> (lub <strong>Auto</strong>). Błędy znikną natychmiast, a LED, telemetria, kamera, FTPS, liczenie gramów, Spool-Finisher i Dryer Feed będą działać dalej w 100%! Pełny zapis MQTT wymaga włączenia <em>LAN Only + Developer Mode</em> w menu drukarki.</td></tr>
-      <tr><td><strong>Drukarka łamie lub przewraca podpory drzewiaste (szczególnie A1 / A1 mini)</strong></td><td>Użyj dowolnego ze <strong>119 nie-wazowych profili dysz SpoolPilot</strong> + jednego z <strong>27 profili filamentów ze Spiral Lift Z-Hop</strong> w G-code Studio (0% zwalniania wydruku!). Na gotowy projekt <code>.3mf</code> z MakerWorld użyj 1-klik presetu <code>tree_support_antiknock</code>. Szczegóły także w <em>Poradniku #53</em> i <em>Print Doctor #13</em>.</td></tr>
+      <tr><td><strong>Drukarka łamie lub przewraca podpory drzewiaste (szczególnie A1 / A1 mini)</strong></td><td>Użyj dowolnego ze <strong>119 nie-wazowych profili dysz SpoolPilot</strong> + jednego z <strong>27 profili filamentów ze Spiral Lift Z-Hop</strong> w G-code Studio (0% zwalniania wydruku!). Na gotowy projekt <code>.3mf</code> z MakerWorld użyj 1-klik presetu <code>tree_support_antiknock</code>. Szczegóły także w <em>Poradniku #53</em> i <em>Print Doctor</em>.</td></tr>
       <tr><td><strong>Android nie łączy się z serwerem PC po Wi-Fi lub LTE</strong></td><td>W sieci domowej sprawdź, czy PC ma otwarty port <code>8090</code> w Zaporze Windows (instalator dodaje regułę automatycznie) i zeskanuj ponownie <strong>📱 Paruj telefon</strong> (adres IP mógł się zmienić w routerze). Poza domem zainstaluj darmowy <strong>Tailscale</strong> na PC i telefonie i wpisz adres <code>http://100.x.y.z:8090</code> w Ustawieniach Androida — albo korzystaj z wbudowanego trybu 4G/5G Bambu Cloud.</td></tr>
       <tr><td><strong>Jak uzyskać dokładność wagi szpuli do ±1 g?</strong></td><td>Po zakupie nowej pełnej szpuli (1000 g) połóż ją raz na wadze kuchennej, otwórz okno Ważenia i użyj <strong>⚖️ Ważysz NOWĄ pełną szpulę? → Zapisz dokładną tarę</strong> (np. 1258 g → tara 258 g). Upewnij się też, że masz włączone <em>Precyzyjne liczenie v2</em> (dynamiczny narzut G-code, korekta gęstości, <code>stg_cur==24</code>, EMA per materiał). Przy końcu szpuli zawsze klikaj <strong>🏁 Skończyła się (0 g)</strong>, a nie zwykłe „Archiwizuj”.</td></tr>
       <tr><td><strong>Czy mogę skalibrować straty na podstawie wcześniej zużytych szpul z Archiwum?</strong></td><td>Tak — wejdź w <em>Ustawienia → Alerty, Stawki i Kalibracja → 🔬 Podgląd kalibracji z archiwalnych szpul</em>. SpoolPilot pokaże bezpieczny podgląd wyłącznie dla szpul z ≥500 g zużycia i realistyczną resztką 1–80 g (odrzucając anomalie &gt;12%), a po Twoim zatwierdzeniu zastosuje kalibrację wyłącznie na przyszłe wydruki.</td></tr>

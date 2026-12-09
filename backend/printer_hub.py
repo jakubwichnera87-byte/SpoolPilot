@@ -538,6 +538,18 @@ class ActivePrintSession:
     saw_flow_cali: bool = False
     saw_prepare_stages: bool = False
     live_ams_swaps: int = 0
+    # Optional test/caller alias + active runtime & pause duration tracking
+    started_at_mono: float | None = None
+    runtime_seconds: float = 0.0
+    paused_at_mono: float | None = None
+    total_paused_sec: float = 0.0
+    saw_pause: bool = False
+    prolonged_pause_notified: bool = False
+    seen_hms_keys: set[str] = field(default_factory=set)
+
+    def __post_init__(self) -> None:
+        if self.started_at_mono is not None and self.started_monotonic == 0.0:
+            self.started_monotonic = float(self.started_at_mono)
 
 
 class PrinterHub:
@@ -554,6 +566,10 @@ class PrinterHub:
         self._initial_state_seen: bool = False
         self._last_gcode_state: str = "OFFLINE"
         self._active_session: ActivePrintSession | None = None
+        self._printer_sessions: dict[int, ActivePrintSession] = {}
+        self._sessions: dict[int, ActivePrintSession] = self._printer_sessions
+        self._printer_states: dict[int, dict[str, Any]] = {}
+        self._hms_notified_keys: set[str] = set()
         self._deferred_finalizations: list[tuple[ActivePrintSession, str]] = []
         self._finalizing_tasks: set[asyncio.Task[Any]] = set()
         self._finalizing_print_ids: set[int] = set()
@@ -946,6 +962,31 @@ class PrinterHub:
     def _printer_label(self) -> str:
         return str(self.state.get("name") or self.state.get("model") or "3D Printer")
 
+    def get_active_session(self, printer_id: int | None = None) -> ActivePrintSession | None:
+        """Return active print session for `printer_id` (or currently active printer when None)."""
+        if printer_id is None:
+            return self._active_session
+        pid = int(printer_id)
+        if self._active_session is not None and self._active_session.printer_id == pid and not self._active_session.finalized:
+            return self._active_session
+        sess = self._printer_sessions.get(pid)
+        if sess is not None and not sess.finalized:
+            return sess
+        return None
+
+    def all_active_sessions(self) -> list[ActivePrintSession]:
+        """Return all non-finalized active print sessions across the multi-printer farm."""
+        out: list[ActivePrintSession] = []
+        seen_ids: set[int] = set()
+        if self._active_session is not None and not self._active_session.finalized:
+            out.append(self._active_session)
+            seen_ids.add(id(self._active_session))
+        for sess in self._printer_sessions.values():
+            if sess is not None and not sess.finalized and id(sess) not in seen_ids:
+                out.append(sess)
+                seen_ids.add(id(sess))
+        return out
+
     def _apply_printer_row_to_state(self, printer: Any, material_hint: str = "PLA") -> dict[str, Any]:
         keys = printer.keys() if hasattr(printer, "keys") else printer
         new_id = int(printer["id"])
@@ -959,12 +1000,23 @@ class PrinterHub:
                 try:
                     running_loop = asyncio.get_running_loop()
                     running_loop.create_task(self._flush_runtime_seconds(flush_pid, explicit_seconds=sec_to_flush))
-                except RuntimeError:
-                    pass
+                except RuntimeError as exc:
+                    logger.debug("Runtime flush loop unavailable on switch: %s", exc)
             self._last_running_tick_mono = None
 
-            # Detach Printer A's session (NEVER finalize Printer A's session under Printer B!) and clear live state
-            self._active_session = None
+            # Preserve Printer A's active session in _printer_sessions so switching printers in a farm
+            # never drops running print tracking or zeros filament deduction!
+            prev_sess = self._active_session
+            if prev_sess is not None and not prev_sess.finalized:
+                prev_pid = int(prev_sess.printer_id if prev_sess.printer_id is not None else prev_id)
+                self._printer_sessions[prev_pid] = prev_sess
+            self._printer_states[int(prev_id)] = dict(self.state)
+
+            restored_sess = self._printer_sessions.get(new_id)
+            if restored_sess is not None and not restored_sess.finalized:
+                self._active_session = restored_sess
+            else:
+                self._active_session = None
             self._initial_state_seen = False
             self._last_gcode_state = "OFFLINE"
             self._last_rfid_sig.clear()
@@ -1123,6 +1175,18 @@ class PrinterHub:
         self.state["printer_id"] = new_id
         self._runtime_printer_id = new_id
         self._refresh_active_slot_overrides_state()
+        if self._active_session is not None and not self._active_session.finalized:
+            self._sync_skipped_state(self._active_session)
+        try:
+            pei_map_raw = (self._notif_prefs or {}).get("pei_wash_by_printer_json") or ""
+            if pei_map_raw:
+                pei_map = json.loads(pei_map_raw)
+                if isinstance(pei_map, dict) and str(new_id) in pei_map:
+                    entry_pei = pei_map[str(new_id)]
+                    if isinstance(entry_pei, dict):
+                        self.state["prints_since_pei_wash"] = max(0, int(entry_pei.get("total") or 0))
+        except Exception as exc:
+            logger.debug("Could not restore per-printer PEI wash count: %s", exc)
         self.state["name"] = printer["name"] or (f"Bambu Lab {model_name}" if drv_type == "bambu" else model_name)
         self.state["brand"] = brand
         self.state["driver_type"] = drv_type
@@ -1380,41 +1444,84 @@ class PrinterHub:
         return any(k in model for k in ("x1", "p1", "p2", "h2"))
 
     def _bed_xy_bounds(self) -> tuple[float, float, float]:
-        """Returns safe (bed_min, bed_max, max_z) for the active Bambu printer."""
+        """Returns safe (bed_min, bed_max, max_z) for the active printer."""
+        drv = str(self.state.get("driver_type") or "bambu").lower()
         model = str(self.state.get("model") or "").lower()
+        if drv != "bambu":
+            bx = float(self.state.get("bed_x") or 220.0)
+            by = float(self.state.get("bed_y") or 220.0)
+            bz = float(self.state.get("bed_z") or 250.0)
+            return 15.0, max(40.0, min(bx, by) - 15.0), max(50.0, bz)
         if "h2" in model:
             return 15.0, 305.0, 325.0
         if any(k in model for k in ("x1", "p1", "p2")):
             return 15.0, 241.0, 250.0
         if "a1" in model and "mini" not in model and "a1m" not in model:
             return 15.0, 241.0, 256.0
+        if "mini" in model or "a1m" in model:
+            return 15.0, 165.0, 180.0
+        bx = float(self.state.get("bed_x") or 0.0)
+        by = float(self.state.get("bed_y") or 0.0)
+        bz = float(self.state.get("bed_z") or 0.0)
+        if bx > 40.0 and by > 40.0 and bz > 40.0:
+            return 15.0, max(40.0, min(bx, by) - 15.0), bz
         return 15.0, 165.0, 180.0
 
+    def _bed_xy_bounds_4(self) -> tuple[float, float, float, float, float]:
+        """Returns asymmetric safe (min_x, max_x, min_y, max_y, max_z) for the active printer."""
+        model = str(self.state.get("model") or "").lower()
+        drv = str(self.state.get("driver_type") or "bambu").lower()
+        if drv == "bambu" and "h2" in model:
+            return 15.0, 335.0, 15.0, 305.0, 325.0
+        bmin, bmax, max_z = self._bed_xy_bounds()
+        bx = float(self.state.get("bed_x") or 0.0)
+        by = float(self.state.get("bed_y") or 0.0)
+        if drv != "bambu" and bx > 40.0 and by > 40.0:
+            return bmin, max(40.0, bx - 15.0), bmin, max(40.0, by - 15.0), max_z
+        return bmin, bmax, bmin, bmax, max_z
+
     def _build_sweep_waypoints(self, sweep: dict[str, float]) -> list[tuple[float, float]]:
-        """Builds a smooth 9-point inset-ring XY loop over the printed model (clamped inside [bed_min..bed_max]).
+        """Builds a smooth 9-point inset-ring XY loop over the printed model (clamped inside bed bounds).
         Never includes Z coordinates so the head stays safely locked at +10 mm above the tallest layer."""
-        bed_min, bed_max, _max_z = self._bed_xy_bounds()
+        min_x, max_x, min_y, max_y, _max_z = self._bed_xy_bounds_4()
 
-        def _cl(v: float) -> float:
-            return round(max(bed_min, min(bed_max, float(v))), 1)
+        def _cl_x(v: Any, fallback: float) -> float:
+            try:
+                fv = float(v)
+                if not math.isfinite(fv):
+                    fv = fallback
+            except (TypeError, ValueError):
+                fv = fallback
+            return round(max(min_x, min(max_x, fv)), 1)
 
-        x_mid = _cl(sweep.get("xmid", (bed_min + bed_max) / 2.0))
-        y_mid = _cl(sweep.get("ymid", (bed_min + bed_max) / 2.0))
-        x_min = _cl(sweep.get("xmin", x_mid))
-        x_max = _cl(sweep.get("xmax", x_mid))
-        y_min = _cl(sweep.get("ymin", y_mid))
-        y_max = _cl(sweep.get("ymax", y_mid))
+        def _cl_y(v: Any, fallback: float) -> float:
+            try:
+                fv = float(v)
+                if not math.isfinite(fv):
+                    fv = fallback
+            except (TypeError, ValueError):
+                fv = fallback
+            return round(max(min_y, min(max_y, fv)), 1)
+
+        def_x = (min_x + max_x) / 2.0
+        def_y = (min_y + max_y) / 2.0
+        x_mid = _cl_x(sweep.get("xmid", def_x), def_x)
+        y_mid = _cl_y(sweep.get("ymid", def_y), def_y)
+        x_min = _cl_x(sweep.get("xmin", x_mid), x_mid)
+        x_max = _cl_x(sweep.get("xmax", x_mid), x_mid)
+        y_min = _cl_y(sweep.get("ymin", y_mid), y_mid)
+        y_max = _cl_y(sweep.get("ymax", y_mid), y_mid)
         if x_min > x_max:
             x_min, x_max = x_max, x_min
         if y_min > y_max:
             y_min, y_max = y_max, y_min
         # Ensure tiny parts (<16 mm wide) still get a gentle +-12 mm micro-sweep across the part & PEI bed
         if (x_max - x_min) < 16.0:
-            x_min = _cl(x_mid - 12.0)
-            x_max = _cl(x_mid + 12.0)
+            x_min = _cl_x(x_mid - 12.0, min_x)
+            x_max = _cl_x(x_mid + 12.0, max_x)
         if (y_max - y_min) < 16.0:
-            y_min = _cl(y_mid - 12.0)
-            y_max = _cl(y_mid + 12.0)
+            y_min = _cl_y(y_mid - 12.0, min_y)
+            y_max = _cl_y(y_mid + 12.0, max_y)
 
         ring = [
             (x_mid, y_min),
@@ -1437,6 +1544,7 @@ class PrinterHub:
         """Continuously glides the part-cooling fan +10 mm over the model in X/Y only (`F900`)
         until `bed_temp <= target_c`, timeout, cancel, or a new print starts. NEVER moves Z!"""
         waypoints = self._build_sweep_waypoints(sweep)
+        min_x, max_x, min_y, max_y, max_z = self._bed_xy_bounds_4()
         idx = 0
         try:
             # Hybrid Dual-Mode: if G-code timed cooling already parked the head off-bed, safely lift to ZUP FIRST,
@@ -1444,9 +1552,29 @@ class PrinterHub:
             zhover_val = sweep.get("zhover")
             zup_val = sweep.get("zup")
             if zhover_val is not None and zup_val is not None:
-                xmid_val = float(sweep.get("xmid", waypoints[0][0]))
-                ymid_val = float(sweep.get("ymid", waypoints[0][1]))
-                safe_zup = max(float(zup_val), float(zhover_val) + 5.0)
+                try:
+                    raw_xh = float(zhover_val)
+                except (TypeError, ValueError):
+                    raw_xh = 25.0
+                try:
+                    raw_zu = float(zup_val)
+                except (TypeError, ValueError):
+                    raw_zu = max_z
+                try:
+                    raw_xm = float(sweep.get("xmid", waypoints[0][0]))
+                except (TypeError, ValueError):
+                    raw_xm = waypoints[0][0]
+                try:
+                    raw_ym = float(sweep.get("ymid", waypoints[0][1]))
+                except (TypeError, ValueError):
+                    raw_ym = waypoints[0][1]
+
+                safe_zhover = max(10.0, min(max_z, raw_xh if math.isfinite(raw_xh) else 25.0))
+                safe_zup = max(safe_zhover, min(max_z, raw_zu if math.isfinite(raw_zu) else max_z))
+                if safe_zup < safe_zhover + 5.0 and safe_zhover + 5.0 <= max_z:
+                    safe_zup = safe_zhover + 5.0
+                xmid_val = max(min_x, min(max_x, raw_xm if math.isfinite(raw_xm) else waypoints[0][0]))
+                ymid_val = max(min_y, min(max_y, raw_ym if math.isfinite(raw_ym) else waypoints[0][1]))
                 self._publish_command(
                     {
                         "print": {
@@ -1456,7 +1584,7 @@ class PrinterHub:
                                 f"G90\n"
                                 f"G1 Z{safe_zup:.1f} F1200\n"
                                 f"G1 X{xmid_val:.1f} Y{ymid_val:.1f} F4500\n"
-                                f"G1 Z{float(zhover_val):.1f} F1200\n"
+                                f"G1 Z{safe_zhover:.1f} F1200\n"
                             ),
                         }
                     }
@@ -1502,10 +1630,26 @@ class PrinterHub:
             and str(self.state.get("driver_type") or "bambu").lower() == "bambu"
             and gstate not in ("RUNNING", "PREPARE", "PAUSE", "SLICING")
         ):
-            _bmin, _bmax, max_z = self._bed_xy_bounds()
-            z_up = max(15.0, min(max_z, float(sweep.get("zup", max_z))))
-            park_x = float(sweep.get("parkx", -13.0))
-            park_y = float(sweep.get("parky", 180.0))
+            _min_x, max_x, _min_y, max_y, max_z = self._bed_xy_bounds_4()
+            try:
+                raw_zup = float(sweep.get("zup", max_z))
+            except (TypeError, ValueError):
+                raw_zup = max_z
+            try:
+                raw_px = float(sweep.get("parkx", -13.0))
+            except (TypeError, ValueError):
+                raw_px = -13.0
+            try:
+                raw_py = float(sweep.get("parky", max_y))
+            except (TypeError, ValueError):
+                raw_py = max_y
+            z_up = round(max(15.0, min(max_z, raw_zup if math.isfinite(raw_zup) else max_z)), 1)
+            is_corexy = self._is_enclosed_bambu()
+            min_px = 0.0 if is_corexy else -50.0
+            max_px = max_x + 15.0
+            max_py = max_y + 20.0
+            park_x = round(max(min_px, min(max_px, raw_px if math.isfinite(raw_px) else (max_x / 2.0 if is_corexy else -13.0))), 1)
+            park_y = round(max(0.0, min(max_py, raw_py if math.isfinite(raw_py) else max_y)), 1)
             fan_off = "M106 P1 S0\nM106 P2 S0\nM106 P3 S0\n" if self._is_enclosed_bambu() else "M106 P1 S0\n"
             gcode = (
                 "M400\n"
@@ -2365,11 +2509,23 @@ class PrinterHub:
         if washed_pei:
             self.state["prints_since_pei_wash"] = 0
             now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            is_pl = self._is_pl()
             conn = await get_db()
             try:
                 await set_setting(conn, "prints_since_pei_wash", "0")
                 printer_id = self.state.get("printer_id")
+                cur_map_row = await (await conn.execute("SELECT value FROM settings WHERE key = 'pei_wash_by_printer_json' LIMIT 1")).fetchone()
+                pei_map: dict[str, Any] = {}
+                if cur_map_row and cur_map_row["value"]:
+                    try:
+                        parsed_map = json.loads(str(cur_map_row["value"]))
+                        if isinstance(parsed_map, dict):
+                            pei_map = parsed_map
+                    except Exception as exc:
+                        logger.debug("Invalid pei_wash_by_printer_json: %s", exc)
                 if printer_id:
+                    pei_map[str(int(printer_id))] = {"total": 0, "by_material": {}}
+                    await set_setting(conn, "pei_wash_by_printer_json", json.dumps(pei_map, ensure_ascii=False))
                     cur_p = await conn.execute("SELECT * FROM printers WHERE id = ?", (printer_id,))
                     pr = await cur_p.fetchone()
                     total_h = (
@@ -2378,7 +2534,7 @@ class PrinterHub:
                         else 0.0
                     )
                     cur_m = await conn.execute(
-                        "SELECT id, name FROM maintenance_items WHERE printer_id = ? AND LOWER(name) LIKE '%pei%' LIMIT 1",
+                        "SELECT id, name FROM maintenance_items WHERE printer_id = ? AND (LOWER(name) LIKE '%pei%' OR LOWER(COALESCE(key_code, '')) = 'wash_pei') LIMIT 1",
                         (printer_id,),
                     )
                     pei_item = await cur_m.fetchone()
@@ -2386,6 +2542,11 @@ class PrinterHub:
                         await conn.execute(
                             "UPDATE maintenance_items SET last_performed_at = ?, last_performed_hours = ? WHERE id = ?",
                             (now_iso, total_h, int(pei_item["id"])),
+                        )
+                        wash_note = (
+                            "Umyto płytę stołu PEI przy zdejmowaniu wydruku"
+                            if is_pl
+                            else "Washed PEI build plate after print removal"
                         )
                         await conn.execute(
                             """
@@ -2398,7 +2559,7 @@ class PrinterHub:
                                 pei_item["name"],
                                 now_iso,
                                 total_h,
-                                "Umyto płytę stołu PEI przy zdejmowaniu wydruku",
+                                wash_note,
                             ),
                         )
                 await conn.commit()
@@ -2406,6 +2567,8 @@ class PrinterHub:
                 await conn.close()
             if self._notif_prefs:
                 self._notif_prefs["prints_since_pei_wash"] = "0"
+                if printer_id and "pei_wash_by_printer_json" in locals():
+                    self._notif_prefs["pei_wash_by_printer_json"] = json.dumps(pei_map, ensure_ascii=False)
 
         await self.broadcast("state")
         await self.broadcast("refresh")
@@ -2419,7 +2582,24 @@ class PrinterHub:
 
     # --- Explicit User Printer Control Commands ---
 
-    def _publish_command(self, payload: dict[str, Any]) -> bool:
+    def is_ams_auto_unload_disabled(self) -> bool:
+        """Returns True when the user enabled the global 'Disable automatic AMS filament unloading' setting."""
+        raw = (self._notif_prefs or {}).get("disable_ams_auto_unload")
+        if raw is None:
+            return False
+        return str(raw).strip().lower() in ("true", "1", "yes", "on")
+
+    @staticmethod
+    def _is_ams_unload_payload(payload: dict[str, Any], cmd: str) -> bool:
+        if cmd == "unload_filament":
+            return True
+        if cmd == "gcode_line":
+            param = str((payload.get("print") or {}).get("param") or "")
+            if re.search(r"\bM620\s+S255\b|\bT255\b", param, flags=re.IGNORECASE):
+                return True
+        return False
+
+    def _publish_command(self, payload: dict[str, Any], *, allow_ams_unload: bool = False) -> bool:
         cl = self._mqtt_client
         serial = self.state.get("serial_number")
         if cl is None or not serial:
@@ -2429,6 +2609,12 @@ class PrinterHub:
             if isinstance(section_val, dict) and section_val.get("command"):
                 cmd = str(section_val.get("command") or "").strip().lower()
                 break
+        if not allow_ams_unload and self._is_ams_unload_payload(payload, cmd) and self.is_ams_auto_unload_disabled():
+            logger.info(
+                "AMS auto-unload disabled in settings: suppressed automatic '%s' command.",
+                cmd,
+            )
+            return False
         # Whitelisted commands (`ledctrl`, `pushall`, `get_version`, `get_accessories`) are ALWAYS allowed!
         if cmd not in BAMBU_MQTT_WHITELIST_COMMANDS and self.is_mqtt_write_restricted():
             if cmd in BAMBU_MQTT_RESTRICTED_COMMANDS or bool(cmd):
@@ -2443,6 +2629,30 @@ class PrinterHub:
         except Exception as exc:
             logger.warning("Failed to publish MQTT command: %s", exc)
             return False
+
+    async def unload_ams_filament(self, *, manual: bool = False) -> dict[str, Any]:
+        """Trigger AMS filament unload unless automatic AMS unloading is disabled in settings."""
+        prefs = await self._get_prefs()
+        disabled = str((prefs or {}).get("disable_ams_auto_unload") or "false").strip().lower() in (
+            "true",
+            "1",
+            "yes",
+            "on",
+        )
+        if not manual and disabled:
+            logger.info("AMS auto-unload disabled in settings: skipping automatic unload_filament.")
+            return {"ok": False, "skipped": True, "reason": "ams_auto_unload_disabled"}
+        ok = self._publish_command(
+            {
+                "print": {
+                    "sequence_id": self._next_seq(),
+                    "command": "unload_filament",
+                    "param": "",
+                }
+            },
+            allow_ams_unload=manual,
+        )
+        return {"ok": bool(ok), "skipped": False}
 
     async def set_chamber_light(self, on: bool) -> bool:
         if not self.supports_chamber_light():
@@ -2627,12 +2837,18 @@ class PrinterHub:
         self._active_cool_started_mono = None
         self._active_cool_sweep_cfg = None
         await self._disconnect_mqtt_async()
+        cur_loop = asyncio.get_running_loop()
         if self._task:
-            self._task.cancel()
             try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
+                task_loop = self._task.get_loop()
+            except Exception:
+                task_loop = None
+            if task_loop is cur_loop:
+                self._task.cancel()
+                try:
+                    await self._task
+                except asyncio.CancelledError:
+                    pass
         if getattr(self, "_deferred_finalizations", None):
             pending_jobs = list(self._deferred_finalizations)
             self._deferred_finalizations.clear()
@@ -2642,11 +2858,19 @@ class PrinterHub:
             await self.wait_for_finalizations(timeout=15.0)
         except Exception as exc:
             logger.debug("Shutdown wait_for_finalizations ended early: %s", exc)
-        bg_pending = [t for t in list(self._bg_tasks) if not t.done()]
-        for t in bg_pending:
-            t.cancel()
-        if bg_pending:
-            await asyncio.gather(*bg_pending, return_exceptions=True)
+        bg_same_loop = []
+        for t in list(self._bg_tasks):
+            if t.done():
+                continue
+            try:
+                t_loop = t.get_loop()
+            except Exception:
+                t_loop = None
+            if t_loop is cur_loop:
+                t.cancel()
+                bg_same_loop.append(t)
+        if bg_same_loop:
+            await asyncio.gather(*bg_same_loop, return_exceptions=True)
         self._bg_tasks.clear()
 
     @staticmethod
@@ -2657,16 +2881,16 @@ class PrinterHub:
             return
         try:
             setattr(client, "_spoolpilot_closed", True)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Could not flag MQTT client closed: %s", exc)
         try:
             client.disconnect()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("MQTT disconnect raised: %s", exc)
         try:
             client.loop_stop()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("MQTT loop_stop raised: %s", exc)
 
     async def _disconnect_mqtt_async(self, client: mqtt.Client | None = None) -> None:
         target = client
@@ -2972,8 +3196,8 @@ class PrinterHub:
         if detached_jobs or any(not t.done() for t in getattr(self, "_finalizing_tasks", ())):
             try:
                 await self.wait_for_finalizations(timeout=10.0)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Could not archive temp 3MF for print #%s: %s", sess.print_db_id, exc)
         return self.state
 
     async def _run_single_mqtt_session(
@@ -3372,18 +3596,45 @@ class PrinterHub:
 
     async def _tick_runtime_counter(self) -> None:
         mono = time.monotonic()
-        if self.state["gcode_state"] == "RUNNING":
+        gstate_cur = str(self.state.get("gcode_state") or "").upper()
+        sess = self._active_session
+        if gstate_cur == "RUNNING":
             if self.state.get("printer_id") is not None:
                 self._runtime_printer_id = int(self.state["printer_id"])
             if self._last_running_tick_mono is not None:
                 delta = mono - self._last_running_tick_mono
                 if 0 < delta < 120.0:
                     self._unflushed_runtime_sec += delta
+                    if sess is not None and not sess.finalized:
+                        sess.runtime_seconds += delta
             self._last_running_tick_mono = mono
             if self._unflushed_runtime_sec >= 60.0:
                 await self._flush_runtime_seconds()
         else:
             self._last_running_tick_mono = None
+            if gstate_cur == "PAUSE" and sess is not None and not sess.finalized:
+                if sess.paused_at_mono is None:
+                    sess.paused_at_mono = mono
+                paused_so_far = sess.total_paused_sec + max(0.0, mono - sess.paused_at_mono)
+                if paused_so_far >= 1800.0 and not sess.prolonged_pause_notified:
+                    sess.prolonged_pause_notified = True
+                    is_pl = self._is_pl()
+                    job = sess.subtask_name or ("Wydruk" if is_pl else "Print job")
+                    mins = int(paused_so_far // 60)
+                    try:
+                        await emit_notification(
+                            category="stage",
+                            severity="warning",
+                            title=(f"⏸️ Długa pauza ({mins} min) — {job}" if is_pl else f"⏸️ Prolonged Pause ({mins} min) — {job}"),
+                            body=(
+                                f"Wydruk jest wstrzymany od {mins} minut. Czas pauzy nie jest doliczany do czasu druku ani aktywnej energii."
+                                if is_pl
+                                else f"Print has been paused for {mins} minutes. Idle pause time is excluded from active print duration and extrusion energy."
+                            ),
+                            broadcast_ws_cb=self.broadcast_raw,
+                        )
+                    except Exception as exc:
+                        logger.debug("Prolonged pause notification failed: %s", exc)
             if self._unflushed_runtime_sec >= 5.0:
                 await self._flush_runtime_seconds()
 
@@ -3654,7 +3905,52 @@ class PrinterHub:
         if "big_fan2_speed" in pr:
             self.state["chamber_fan_pct"] = _fan_raw_to_pct(pr.get("big_fan2_speed"))
 
-        # HMS error codes are not handled here any more: Bambu Handy shows them with full guides.
+        if "hms" in pr:
+            raw_hms = pr.get("hms")
+            parsed_hms: list[dict[str, Any]] = []
+            if isinstance(raw_hms, list):
+                for entry in raw_hms:
+                    if not isinstance(entry, dict):
+                        continue
+                    attr_raw = entry.get("attr")
+                    code_raw = entry.get("code")
+                    try:
+                        a_int = int(attr_raw, 16) if isinstance(attr_raw, str) and attr_raw.lower().startswith("0x") else int(attr_raw or 0)
+                        c_int = int(code_raw, 16) if isinstance(code_raw, str) and code_raw.lower().startswith("0x") else int(code_raw or 0)
+                    except (TypeError, ValueError):
+                        a_int, c_int = 0, 0
+                    hms_code = f"HMS_{(a_int >> 16) & 0xFFFF:04X}_{a_int & 0xFFFF:04X}_{(c_int >> 16) & 0xFFFF:04X}_{c_int & 0xFFFF:04X}"
+                    if a_int == HMS_MQTT_VERIFY_FAILED_ATTR and c_int == HMS_MQTT_VERIFY_FAILED_CODE:
+                        continue
+                    is_spag = ((a_int >> 16) & 0xFFFF) in (0x0C00, 0x0500) or "spag" in str(entry).lower()
+                    parsed_hms.append(
+                        {
+                            "attr": a_int,
+                            "code": c_int,
+                            "hms_code": hms_code,
+                            "is_spaghetti_related": is_spag,
+                        }
+                    )
+                    if hms_code not in self._hms_notified_keys:
+                        if len(self._hms_notified_keys) > 200:
+                            self._hms_notified_keys.clear()
+                        self._hms_notified_keys.add(hms_code)
+                        is_pl_hms = self._is_pl()
+                        try:
+                            await emit_notification(
+                                category="hms",
+                                severity="error",
+                                title=(f"🚨 Alert HMS ({hms_code})" if is_pl_hms else f"🚨 HMS Printer Alert ({hms_code})"),
+                                body=(
+                                    f"Drukarka {self._printer_label()} zgłosiła kod błędu {hms_code}."
+                                    if is_pl_hms
+                                    else f"{self._printer_label()} reported firmware HMS alert {hms_code}."
+                                ),
+                                broadcast_ws_cb=self.broadcast_raw,
+                            )
+                        except Exception as exc:
+                            logger.debug("HMS notification failed: %s", exc)
+            self.state["hms_alerts"] = parsed_hms
 
         stage_changed_to: int | None = None
         if "stg_cur" in pr:
@@ -4409,8 +4705,25 @@ class PrinterHub:
         """Fields of the Bambu report that SpoolPilot did not use before. Partial reports only update what they carry."""
         info = dict(self.state.get("printer_info") or {})
         before = dict(info)
+        eff_gstate = str(pr.get("gcode_state") or self.state.get("gcode_state") or "").strip().upper()
+        stg_cur = _int_or_none(pr.get("stg_cur")) if "stg_cur" in pr else _int_or_none(self.state.get("stage_code"))
         if pr.get("nozzle_diameter") not in (None, ""):
-            info["nozzle_diameter"] = str(pr.get("nozzle_diameter")).strip()
+            raw_nozzle = str(pr.get("nozzle_diameter")).strip()
+            # A1 / A1 mini firmware intermittently emits bogus nozzle_diameter jumps (e.g. "0.8" on a 0.4 mm hotend)
+            # during PREPARE or Filament Swap stages (stg_cur in (4, 24)). Track the confirmed stable diameter in
+            # IDLE/RUNNING/non-swap states and ignore transient glitches while preserving real mismatch detection.
+            is_transient_nozzle_stage = (eff_gstate == "PREPARE") or (stg_cur in (4, 24))
+            stable_nozzle = str(info.get("stable_nozzle_diameter") or "").strip()
+            if not is_transient_nozzle_stage:
+                info["nozzle_diameter"] = raw_nozzle
+                if eff_gstate in ("IDLE", "RUNNING", "FINISH", "FAILED", "PAUSE", ""):
+                    info["stable_nozzle_diameter"] = raw_nozzle
+            elif stable_nozzle:
+                # Keep confirmed stable diameter; ignore transient PREPARE/swap spike.
+                info["nozzle_diameter"] = stable_nozzle
+            else:
+                # No stable diameter known yet — record raw value without marking it stable.
+                info["nozzle_diameter"] = raw_nozzle
         if pr.get("nozzle_type") not in (None, ""):
             info["nozzle_type"] = str(pr.get("nozzle_type")).strip()
         if "sdcard" in pr:
@@ -4512,14 +4825,18 @@ class PrinterHub:
             return
 
         conn = await get_db()
+        prev_spool_id: int | None = None
         try:
             cur_lock = await conn.execute(
-                "SELECT manual_lock FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
+                "SELECT spool_id, manual_lock FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
                 (printer_id, ams_id, slot_id),
             )
             lock_row = await cur_lock.fetchone()
-            if lock_row is not None and int(lock_row["manual_lock"] or 0) == 1:
-                return
+            if lock_row is not None:
+                if lock_row["spool_id"] is not None:
+                    prev_spool_id = int(lock_row["spool_id"])
+                if int(lock_row["manual_lock"] or 0) == 1:
+                    return
 
             spool = None
             if tray_info["tray_uuid"]:
@@ -4619,6 +4936,40 @@ class PrinterHub:
                     self._last_rfid_sig.pop(old_k, None)
             await conn.commit()
             self._last_rfid_sig[(ams_id, slot_id)] = sig
+            # Mid-print RFID spool swap in the SAME AMS slot (e.g. during runout PAUSE):
+            # record (cur_layer, (ams_id, slot_id), new_spool_id) in sess.assign_log so print
+            # finalization splits G-code layer grams automatically between the old and new spool.
+            if row_chk is not None and int(row_chk["spool_id"] or 0) == int(spool_id):
+                sess = self._active_session
+                gstate_now = str(self.state.get("gcode_state") or "").upper()
+                if (
+                    sess is not None
+                    and not getattr(sess, "finalized", True)
+                    and int(getattr(sess, "printer_id", 0) or 0) == int(printer_id)
+                    and gstate_now in ("RUNNING", "PAUSE")
+                ):
+                    pair = (int(ams_id), int(slot_id))
+                    new_sid = int(spool_id)
+                    if pair not in sess.slot_snapshot and prev_spool_id and prev_spool_id != new_sid:
+                        sess.slot_snapshot[pair] = int(prev_spool_id)
+                    prior_sid = prev_spool_id if prev_spool_id is not None else sess.slot_snapshot.get(pair)
+                    last_for_pair = None
+                    for _lay, _tp, _sid in reversed(sess.assign_log):
+                        if _tp == pair:
+                            last_for_pair = int(_sid)
+                            break
+                    effective_prev = last_for_pair if last_for_pair is not None else prior_sid
+                    if effective_prev is not None and int(effective_prev) != new_sid:
+                        cur_layer = int(self.state.get("current_layer") or sess.max_layer or 0)
+                        sess.assign_log.append((cur_layer, pair, new_sid))
+                        logger.info(
+                            "Print #%s: auto-detected mid-print RFID swap on %s at layer %s (spool #%s -> #%s)",
+                            sess.print_db_id,
+                            pair,
+                            cur_layer,
+                            effective_prev,
+                            new_sid,
+                        )
         finally:
             await conn.close()
 
@@ -4626,138 +4977,227 @@ class PrinterHub:
         self,
         conn: Any,
         breakdown: list[dict[str, Any]],
-        sess: ActivePrintSession,
-        parsed: Parsed3MF,
-        stop_layer: int | None,
-        printer_id: int | None,
-        default_cost_kg: float,
-        is_pl: bool,
+        sess: ActivePrintSession | None = None,
+        parsed: Parsed3MF | None = None,
+        stop_layer: int | None = None,
+        printer_id: int | None = None,
+        default_cost_kg: float = 60.0,
+        is_pl: bool = False,
     ) -> list[dict[str, Any]]:
         """Share a filament's grams between spools by where in the print each one fed it.
 
-        * AMS backup switch (single-filament job fed from 2+ trays in turn): each tray's spool gets the share of the
-          G-code millimetres printed while it was feeding.
-        * Spool reassigned to a slot mid-print: the spool from print start is charged up to that layer, the new
-          one after it.
-        Shares are ratios of millimetres (never "rest of the weight"), so every spool gets its part and the total
-        stays exactly the filament's grams. Without the G-code, layer counts are the fallback ratio.
+        Supports both the full 8-argument signature used by finalization and the compact
+        2-argument ``(sess, breakdown)`` form used in unit tests.
         """
-        ga = sess.gcode
-        last_layer = int(stop_layer if stop_layer is not None else (getattr(ga, "total_layers", 0) or sess.max_layer or 0))
-        if last_layer <= 0:
-            return breakdown
+        owns_conn = False
+        if isinstance(conn, ActivePrintSession):
+            # Called as _split_breakdown_by_layers(sess, breakdown)
+            sess = conn
+            if parsed is None:
+                parsed = sess.parsed_3mf if sess.parsed_3mf is not None else Parsed3MF()
+            if printer_id is None:
+                printer_id = self.state.get("printer_id")
+            conn = await get_db()
+            owns_conn = True
 
-        def share(tool: int, a: int, b: int) -> float:
-            """mm (or layer-count fallback) of `tool` in layers (a, b]."""
-            if ga is not None and ga.tool_total_mm(tool) > 0:
-                if sess.skipped_objects:
-                    hi = ga.counted_mm(tool, b, sess.skipped_objects)
-                    lo = ga.counted_mm(tool, a, sess.skipped_objects) if a >= 0 else 0.0
-                    return max(0.0, hi - lo)
-                return ga.mm_in_layers(tool, a, b)
-            return float(max(0, min(b, last_layer) - max(a, 0)))
+        try:
+            if sess is None:
+                return breakdown
+            if parsed is None:
+                parsed = sess.parsed_3mf if sess.parsed_3mf is not None else Parsed3MF()
 
-        async def spool_row(spool_id: int | None) -> Any:
-            if not spool_id:
-                return None
-            sid_i = int(spool_id)
-            if sid_i in sess.finished_swap_spools:
-                cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (sid_i,))
-            else:
-                cur = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (sid_i,))
-            return await cur.fetchone()
+            ga = sess.gcode
+            last_layer = int(stop_layer if stop_layer is not None else (getattr(ga, "total_layers", 0) or sess.max_layer or 0))
+            if last_layer <= 0:
+                return breakdown
 
-        async def spool_for_tray(pair: tuple[int, int]) -> Any:
-            sp = await spool_row(sess.slot_snapshot.get(pair))
-            if sp is None and printer_id is not None:
+            def share(tool: int, a: int, b: int) -> float:
+                """mm (or layer-count fallback) of `tool` in layers (a, b]."""
+                if ga is not None and ga.tool_total_mm(tool) > 0:
+                    if sess.skipped_objects:
+                        hi = ga.counted_mm(tool, b, sess.skipped_objects)
+                        lo = ga.counted_mm(tool, a, sess.skipped_objects) if a >= 0 else 0.0
+                        return max(0.0, hi - lo)
+                    return ga.mm_in_layers(tool, a, b)
+                return float(max(0, min(b, last_layer) - max(a, 0)))
+
+            # Preload spools & slot assignments in batches to avoid N+1 queries on high swap counts (H2-06).
+            all_sids: set[int] = set()
+            for e in breakdown:
+                if e.get("spool_id"):
+                    all_sids.add(int(e["spool_id"]))
+            for sp_id in sess.slot_snapshot.values():
+                if sp_id:
+                    all_sids.add(int(sp_id))
+            for _lay, _tp, sp_id in sess.assign_log:
+                if sp_id:
+                    all_sids.add(int(sp_id))
+
+            spool_cache: dict[int, Any] = {}
+            sid_list = sorted(all_sids)
+            for idx in range(0, len(sid_list), 500):
+                chunk = sid_list[idx : idx + 500]
+                placeholders = ",".join("?" for _ in chunk)
+                cur = await conn.execute(f"SELECT * FROM spools WHERE id IN ({placeholders})", chunk)
+                if hasattr(cur, "fetchall"):
+                    for row in await cur.fetchall():
+                        spool_cache[int(row["id"])] = row
+
+            slot_cache: dict[tuple[int, int], Any] = {}
+            if printer_id is not None:
                 cur = await conn.execute(
-                    "SELECT s.* FROM slot_assignments sa JOIN spools s ON s.id = sa.spool_id "
-                    "WHERE sa.printer_id = ? AND sa.ams_id = ? AND sa.slot_id = ? AND s.archived = 0",
-                    (printer_id, pair[0], pair[1]),
+                    "SELECT sa.ams_id, sa.slot_id, s.* FROM slot_assignments sa JOIN spools s ON s.id = sa.spool_id "
+                    "WHERE sa.printer_id = ? AND s.archived = 0",
+                    (printer_id,),
                 )
-                sp = await cur.fetchone()
-            return sp
+                if hasattr(cur, "fetchall"):
+                    for row in await cur.fetchall():
+                        slot_cache[(int(row["ams_id"]), int(row["slot_id"]))] = row
 
-        def make_entry(base: dict[str, Any], pair: tuple[int, int], sp: Any, grams: float) -> dict[str, Any]:
-            cost_kg = float(sp["cost_per_kg"]) if (sp is not None and sp["cost_per_kg"] is not None) else default_cost_kg
-            e = dict(base)
-            e.update(
-                {
-                    "ams_id": pair[0],
-                    "slot_id": pair[1],
-                    "slot_label": format_slot_label(pair[0], pair[1], self.state.get("ams_type", "ams_lite")),
-                    "grams": round(grams, 2),
-                    "spool_id": sp["id"] if sp is not None else None,
-                    "spool_name": format_spool_display_name(sp)
-                    if sp is not None
-                    else ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
-                    "filament_label": format_spool_filament_label(sp) if sp is not None else "",
-                    "cost_pln": round((grams / 1000.0) * cost_kg, 2),
-                }
-            )
-            return e
+            async def spool_row(spool_id: int | None) -> Any:
+                if not spool_id:
+                    return None
+                sid_i = int(spool_id)
+                row = spool_cache.get(sid_i)
+                if row is None:
+                    cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (sid_i,))
+                    row = await cur.fetchone()
+                    if row is not None:
+                        spool_cache[sid_i] = row
+                if row is None:
+                    return None
+                row_arch = row["archived"] if "archived" in row.keys() else 0
+                if int(row_arch or 0) != 0 and sid_i not in sess.finished_swap_spools:
+                    return None
+                return row
 
-        def split_grams(total: float, weights: list[float]) -> list[float]:
-            wsum = sum(weights)
-            if wsum <= 0:
-                return [total] + [0.0] * (len(weights) - 1)
-            parts = [round(total * w / wsum, 2) for w in weights]
-            parts[-1] = round(total - sum(parts[:-1]), 2)  # keep the exact total
-            return parts
+            async def spool_for_tray(pair: tuple[int, int]) -> Any:
+                sp = await spool_row(sess.slot_snapshot.get(pair))
+                if sp is None:
+                    sp = slot_cache.get(pair)
+                return sp
 
-        out: list[dict[str, Any]] = []
-        single_filament = len(parsed.slots) == 1
-        single_t0 = single_filament and ga is not None and ga.tools() == [0]
-        for entry in breakdown:
-            grams = float(entry.get("grams") or 0.0)
-            tool = 0 if single_t0 else (int(entry.get("_filament") or 1) - 1)
-            pair = (int(entry.get("ams_id", -1)), int(entry.get("slot_id", -1)))
-            if grams <= 0:
-                out.append(entry)
-                continue
+            def make_entry(base: dict[str, Any], pair: tuple[int, int], sp: Any, grams: float) -> dict[str, Any]:
+                cost_kg = float(sp["cost_per_kg"]) if (sp is not None and sp["cost_per_kg"] is not None) else default_cost_kg
+                e = dict(base)
+                e.update(
+                    {
+                        "ams_id": pair[0],
+                        "slot_id": pair[1],
+                        "slot_label": format_slot_label(pair[0], pair[1], self.state.get("ams_type", "ams_lite")),
+                        "grams": round(grams, 2),
+                        "spool_id": sp["id"] if sp is not None else None,
+                        "spool_name": format_spool_display_name(sp)
+                        if sp is not None
+                        else ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
+                        "filament_label": format_spool_filament_label(sp) if sp is not None else "",
+                        "cost_pln": round((grams / 1000.0) * cost_kg, 2),
+                    }
+                )
+                return e
 
-            # 1) AMS backup switch: one filament, several trays in turn.
-            log = [(lay, tp) for lay, tp in sess.tray_log if tp[0] not in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2)]
-            # Before the first layer only the last tray counts (the printer may report the previous job's tray
-            # for a moment before loading this one).
-            pre = [e for e in log if e[0] < 1]
-            log = ([(0, pre[-1][1])] if pre else []) + [e for e in log if e[0] >= 1]
-            seq: list[tuple[int, tuple[int, int]]] = []
-            for lay, tp in log:
-                if not seq or seq[-1][1] != tp:
-                    seq.append((lay, tp))
-            if single_filament and len({tp for _l, tp in seq}) >= 2:
-                bounds = [(max(0, lay - 1)) for lay, _tp in seq] + [last_layer]
-                bounds[0] = -1
-                weights = [share(tool, bounds[i], bounds[i + 1]) for i in range(len(seq))]
-                parts = split_grams(grams, weights)
-                merged: dict[tuple[int, int], float] = {}
-                for (lay, tp), g_part in zip(seq, parts):
-                    merged[tp] = merged.get(tp, 0.0) + g_part
-                for tp, g_part in merged.items():
-                    if g_part > 0:
-                        out.append(make_entry(entry, tp, await spool_for_tray(tp), g_part))
-                logger.info("Print #%s: AMS backup switch, %s g split over %s", sess.print_db_id, grams, list(merged))
-                continue
+            def split_grams(total: float, weights: list[float]) -> list[float]:
+                """Largest-remainder integer-cent distribution so sum(parts) == round(total, 2) and no negative tail."""
+                if not weights:
+                    return []
+                total_cents = max(0, int(round(float(total) * 100.0)))
+                clean_w = [max(0.0, float(w)) if math.isfinite(float(w)) else 0.0 for w in weights]
+                wsum = sum(clean_w)
+                if wsum <= 0:
+                    return [round(total_cents / 100.0, 2)] + [0.0] * (len(weights) - 1)
+                exact = [total_cents * (w / wsum) for w in clean_w]
+                floors = [int(math.floor(val + 1e-9)) for val in exact]
+                rem = total_cents - sum(floors)
+                if rem > 0:
+                    order = sorted(range(len(weights)), key=lambda i: (exact[i] - floors[i], -i), reverse=True)
+                    for idx in order[:rem]:
+                        floors[idx] += 1
+                elif rem < 0:
+                    order = sorted(range(len(weights)), key=lambda i: (exact[i] - floors[i], i))
+                    for idx in order[: (-rem)]:
+                        if floors[idx] > 0:
+                            floors[idx] -= 1
+                return [c / 100.0 for c in floors]
 
-            # 2) Spool reassigned on this tray while printing (the entry is charged to the print-start spool).
-            changes = [(lay, sp_id) for lay, tp, sp_id in sess.assign_log if tp == pair]
-            if changes and entry.get("spool_id"):
-                segs: list[tuple[int, int | None]] = [(-1, int(entry["spool_id"]))]
-                for lay, sp_id in changes:
-                    if sp_id != segs[-1][1]:
-                        segs.append((max(0, int(lay) - 1), int(sp_id)))
-                if len(segs) >= 2:
-                    bounds = [b for b, _sp in segs] + [last_layer]
-                    weights = [share(tool, bounds[i], bounds[i + 1]) for i in range(len(segs))]
-                    parts = split_grams(grams, weights)
-                    for (_b, sp_id), g_part in zip(segs, parts):
-                        if g_part > 0:
-                            out.append(make_entry(entry, pair, await spool_row(sp_id), g_part))
-                    logger.info("Print #%s: spool reassigned on %s, %s g split", sess.print_db_id, pair, grams)
+            # Build per-filament tray sequences from sess.tray_log (including external AMS slots & multi-color auto-refill).
+            assigned_pairs: set[tuple[int, int]] = {
+                (int(e.get("ams_id", -1)), int(e.get("slot_id", -1)))
+                for e in breakdown
+                if int(e.get("ams_id", -1)) >= 0 and int(e.get("slot_id", -1)) >= 0
+            }
+            single_filament = len(parsed.slots) <= 1 and len(breakdown) <= 1
+            single_t0 = len(parsed.slots) == 1 and ga is not None and ga.tools() == [0]
+
+            # Clean pre-layer-1 chatter for single-filament prints; in multi-color prints attribute unowned backup trays
+            # to the most recently active filament tray.
+            owner_logs: dict[tuple[int, int], list[tuple[int, tuple[int, int]]]] = {p: [] for p in assigned_pairs}
+            if single_filament:
+                raw_log = list(sess.tray_log)
+                pre = [e for e in raw_log if e[0] < 1]
+                clean_log = ([(0, pre[-1][1])] if pre else []) + [e for e in raw_log if e[0] >= 1]
+                if assigned_pairs:
+                    owner_logs[next(iter(assigned_pairs))] = clean_log
+            else:
+                current_owner: tuple[int, int] | None = None
+                for lay, tp in sess.tray_log:
+                    tp_pair = (int(tp[0]), int(tp[1]))
+                    if tp_pair in assigned_pairs:
+                        current_owner = tp_pair
+                        owner_logs[current_owner].append((int(lay), tp_pair))
+                    elif current_owner is not None:
+                        owner_logs[current_owner].append((int(lay), tp_pair))
+
+            out: list[dict[str, Any]] = []
+            for entry in breakdown:
+                grams = float(entry.get("grams") or 0.0)
+                tool = 0 if single_t0 else max(0, int(entry.get("_filament") or 1) - 1)
+                pair = (int(entry.get("ams_id", -1)), int(entry.get("slot_id", -1)))
+                if grams <= 0:
+                    out.append(entry)
                     continue
-            out.append(entry)
-        return out
+
+                # 1) AMS backup switch: one filament, several trays in turn (works for 1-color and multi-color).
+                log = owner_logs.get(pair, [])
+                seq: list[tuple[int, tuple[int, int]]] = []
+                for lay, tp in log:
+                    if not seq or seq[-1][1] != tp:
+                        seq.append((lay, tp))
+                if len({tp for _l, tp in seq}) >= 2:
+                    bounds = [(max(0, lay - 1)) for lay, _tp in seq] + [last_layer]
+                    bounds[0] = -1
+                    weights = [share(tool, bounds[i], bounds[i + 1]) for i in range(len(seq))]
+                    parts = split_grams(grams, weights)
+                    merged: dict[tuple[int, int], float] = {}
+                    for (_lay, tp), g_part in zip(seq, parts):
+                        merged[tp] = round(merged.get(tp, 0.0) + g_part, 2)
+                    for tp, g_part in merged.items():
+                        if g_part > 0:
+                            out.append(make_entry(entry, tp, await spool_for_tray(tp), g_part))
+                    logger.info("Print #%s: AMS backup switch, %s g split over %s", sess.print_db_id, grams, list(merged))
+                    continue
+
+                # 2) Spool reassigned on this tray while printing (prefer sess.slot_snapshot as print-start spool).
+                changes = [(lay, sp_id) for lay, tp, sp_id in sess.assign_log if tp == pair]
+                start_sp_id = sess.slot_snapshot.get(pair) or entry.get("spool_id")
+                if changes and start_sp_id:
+                    segs: list[tuple[int, int | None]] = [(-1, int(start_sp_id))]
+                    for lay, sp_id in changes:
+                        if int(sp_id) != segs[-1][1]:
+                            segs.append((max(0, int(lay) - 1), int(sp_id)))
+                    if len(segs) >= 2:
+                        bounds = [b for b, _sp in segs] + [last_layer]
+                        weights = [share(tool, bounds[i], bounds[i + 1]) for i in range(len(segs))]
+                        parts = split_grams(grams, weights)
+                        for (_b, sp_id), g_part in zip(segs, parts):
+                            if g_part > 0:
+                                out.append(make_entry(entry, pair, await spool_row(sp_id), g_part))
+                        logger.info("Print #%s: spool reassigned on %s, %s g split", sess.print_db_id, pair, grams)
+                        continue
+                out.append(entry)
+            return out
+        finally:
+            if owns_conn:
+                await conn.close()
 
     async def _after_gcode_analysis(self, sess: ActivePrintSession, parsed: Parsed3MF, persist_only: bool = False) -> None:
         """Store the slicer settings and object list with the print, then check the loaded filaments."""
@@ -4825,9 +5265,17 @@ class PrinterHub:
 
     async def _check_nozzle_mismatch(self, summary: dict[str, Any]) -> None:
         """Warn when the job was sliced for another nozzle size than the one installed (wrong flow / failed print)."""
+        pinfo = self.state.get("printer_info") or {}
+        stable_raw = str(pinfo.get("stable_nozzle_diameter") or "").strip()
+        gstate_now = str(self.state.get("gcode_state") or "").strip().upper()
+        stg_now = _int_or_none(self.state.get("stage_code"))
+        if not stable_raw and (gstate_now == "PREPARE" or stg_now in (4, 24)):
+            # Do not raise a false alarm on unconfirmed transient A1/A1 mini PREPARE / Filament Swap readings.
+            return
+        fitted_raw = stable_raw or str(pinfo.get("nozzle_diameter") or "").strip()
         try:
             sliced = float(str(summary.get("nozzle") or "0").replace(",", "."))
-            fitted = float(str((self.state.get("printer_info") or {}).get("nozzle_diameter") or "0").replace(",", "."))
+            fitted = float(fitted_raw.replace(",", ".") or "0")
         except ValueError:
             return
         if sliced <= 0 or fitted <= 0 or abs(sliced - fitted) < 0.01:
@@ -5065,7 +5513,7 @@ class PrinterHub:
                     f"({ev['label_pl']}). Zalecane suszenie: {ev['recommended_temp_c']}°C przez {ev['recommended_hours']:.0f} godz."
                     if is_pl
                     else f"Printing '{job_title}' with {spool['brand']} {spool['material']} {spool['color_name']} "
-                    f"({ev['label_pl']}). Recommended drying: {ev['recommended_temp_c']}°C for {ev['recommended_hours']:.0f}h."
+                    f"({ev.get('label_en') or ev.get('label') or ''}). Recommended drying: {ev['recommended_temp_c']}°C for {ev['recommended_hours']:.0f}h."
                 ),
                 broadcast_ws_cb=self.broadcast_raw,
             )
@@ -5106,6 +5554,11 @@ class PrinterHub:
             else None
         )
         finalizing_ids: set[int] = set(getattr(self, "_finalizing_print_ids", set()) or ())
+        if live_db_id is not None:
+            finalizing_ids.add(live_db_id)
+        for _ps in (getattr(self, "_printer_sessions", None) or {}).values():
+            if _ps is not None and not _ps.finalized and getattr(_ps, "print_db_id", None):
+                finalizing_ids.add(int(_ps.print_db_id))
         for _df_sess, _ in getattr(self, "_deferred_finalizations", ()) or ():
             if getattr(_df_sess, "print_db_id", None):
                 finalizing_ids.add(int(_df_sess.print_db_id))
@@ -5192,6 +5645,16 @@ class PrinterHub:
                 await self._start_print_session(attaching_mid_print=(not self._initial_state_seen))
             else:
                 await self._update_active_session_metrics()
+            if self._active_session is not None and not self._active_session.finalized:
+                if new_state == "PAUSE":
+                    self._active_session.saw_pause = True
+                    if self._active_session.paused_at_mono is None:
+                        self._active_session.paused_at_mono = time.monotonic()
+                elif prev_state == "PAUSE" and self._active_session.paused_at_mono is not None:
+                    self._active_session.total_paused_sec += max(
+                        0.0, time.monotonic() - float(self._active_session.paused_at_mono)
+                    )
+                    self._active_session.paused_at_mono = None
             if new_state == "PAUSE" and prev_state != "PAUSE" and self._initial_state_seen:
                 prefs = await self._get_prefs()
                 is_pl = self._is_pl()
@@ -5219,17 +5682,22 @@ class PrinterHub:
                 if not self._initial_state_seen:
                     await self._reconcile_orphaned_printing_rows(new_state)
             elif not self._initial_state_seen:
-                if new_state in ("FINISH", "FAILED") and await self._has_orphan_print_for_current_job():
+                if new_state in ("FINISH", "FAILED", "IDLE") and await self._has_orphan_print_for_current_job():
                     # The print ended while SpoolPilot was not watching (PC restart, app closed, other printer
-                    # active). Attach to its open record and run the normal finalization so grams ARE deducted,
-                    # instead of only flipping the status (which left grams_deducted = 0 forever).
+                    # active, or post-outage reconnect after FINISH->IDLE). Attach to its open record and run
+                    # normal finalization so grams ARE deducted, instead of zeroing out filament_grams = 0.0.
                     await self._start_print_session(attaching_mid_print=True)
                     sess_late = self._active_session
                     if sess_late is not None and not sess_late.finalized:
                         sess_late.late_finalize = True
                         if new_state == "FINISH":
                             sess_late.max_progress = max(sess_late.max_progress, 100)
-                        late_outcome = "completed" if (new_state == "FINISH" or (new_state == "IDLE" and sess_late.max_progress >= 99)) else "failed"
+                        at_final_layer = sess_late.total_layers > 0 and sess_late.max_layer >= sess_late.total_layers
+                        late_outcome = (
+                            "completed"
+                            if (new_state == "FINISH" or (new_state == "IDLE" and (sess_late.max_progress >= 99 or at_final_layer)))
+                            else "failed"
+                        )
                         logger.info("Late-finalizing print '%s' that ended while offline (%s).", sess_late.subtask_name, late_outcome)
                         await self._queue_finalize_print_session(late_outcome)
                 await self._reconcile_orphaned_printing_rows(new_state)
@@ -5510,6 +5978,8 @@ class PrinterHub:
             sess.ams_mapping = list(self.state["ams_mapping"])
             sess.mapping_from_command = bool(self._ams_mapping_from_command)
         self._active_session = sess
+        if printer_id is not None:
+            self._printer_sessions[int(printer_id)] = sess
         if restored_skipped:
             self._sync_skipped_state(sess)
         self._bed_cooldown_armed = False
@@ -5557,7 +6027,10 @@ class PrinterHub:
                 await asyncio.sleep(4.0)
             if not during_finalize and sess.finalized and sess.parsed_3mf is not None:
                 return
-            if self._active_session is not sess and not sess.finalized:
+            is_tracked = (self._active_session is sess) or (
+                sess.printer_id is not None and self._printer_sessions.get(int(sess.printer_id)) is sess
+            )
+            if not is_tracked and not sess.finalized:
                 return
             target_pid = sess.printer_id if sess.printer_id is not None else self.state.get("printer_id")
             conn = await get_db()
@@ -5598,11 +6071,14 @@ class PrinterHub:
                 except OSError:
                     pass
                 return
-            if self._active_session is not sess and not sess.finalized:
+            is_tracked_dl = (self._active_session is sess) or (
+                sess.printer_id is not None and self._printer_sessions.get(int(sess.printer_id)) is sess
+            )
+            if not is_tracked_dl and not sess.finalized:
                 try:
                     dl_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.debug("Cleanup temp 3MF failed: %s", exc)
                 return
             sess.path_3mf = dl_path
             sess.parsed_3mf = parsed
@@ -5663,9 +6139,16 @@ class PrinterHub:
         sess = self._active_session
         if sess is None or sess.finalized:
             return None
+        if getattr(sess, "paused_at_mono", None) is not None:
+            sess.total_paused_sec += max(0.0, time.monotonic() - float(sess.paused_at_mono))
+            sess.paused_at_mono = None
         await self._update_active_session_metrics()
         sess.finalized = True
         self._active_session = None
+        sess_pid = getattr(sess, "printer_id", None)
+        pr_sessions = getattr(self, "_printer_sessions", None)
+        if sess_pid is not None and isinstance(pr_sessions, dict) and pr_sessions.get(int(sess_pid)) is sess:
+            pr_sessions.pop(int(sess_pid), None)
         # Snapshot printer-specific live state while still on Print #1 so concurrent Print #2 or printer switch never leaks into Print #1
         sess._detached_camera_protocol = (self.state.get("printer_spec") or {}).get("camera_protocol", "tls_6000")
         sess._detached_ams_trays = dict(self.state.get("ams_trays") or {})
@@ -5729,13 +6212,16 @@ class PrinterHub:
 
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.strftime("%Y-%m-%d %H:%M:%S")
-        mono_dur = max(1, int(time.monotonic() - sess.started_monotonic))
+        paused_sec = float(getattr(sess, "total_paused_sec", 0.0) or 0.0)
+        mono_dur = max(1, int(time.monotonic() - sess.started_monotonic - paused_sec))
         dt_start = parse_iso(sess.started_at_iso)
         if dt_start is not None:
-            wall_dur = int((now_dt - dt_start).total_seconds())
+            wall_dur = int((now_dt - dt_start).total_seconds() - paused_sec)
             duration_sec = max(mono_dur, wall_dur) if wall_dur > 0 else mono_dur
         else:
             duration_sec = mono_dur
+        if getattr(sess, "saw_pause", False) and float(getattr(sess, "runtime_seconds", 0.0) or 0.0) > 0.0:
+            duration_sec = max(1, int(round(float(sess.runtime_seconds))))
         printer_id = sess.printer_id if sess.printer_id is not None else self.state.get("printer_id")
         data_dir = get_data_dir()
 
@@ -5771,8 +6257,8 @@ class PrinterHub:
                 shutil.move(str(sess.path_3mf), str(arch_dest))
                 saved_3mf_path = str(arch_dest)
                 sess.path_3mf = None
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Could not archive temp 3MF for print #%s: %s", sess.print_db_id, exc)
 
         # Capture finish camera snapshot if enabled (works across Bambu TLS/RTSPS & Moonraker/PrusaLink/OctoPrint HTTP!)
         finish_photo: str | None = None
@@ -5833,10 +6319,13 @@ class PrinterHub:
             existing_pr_row = await cur_pr_row.fetchone()
             if existing_pr_row and existing_pr_row["started_at"] and dt_start is None:
                 dt_db_start = parse_iso(existing_pr_row["started_at"])
-                if dt_db_start is not None:
-                    duration_sec = max(duration_sec, int((now_dt - dt_db_start).total_seconds()))
+                if dt_db_start is not None and not (getattr(sess, "saw_pause", False) and float(getattr(sess, "runtime_seconds", 0.0) or 0.0) > 0.0):
+                    duration_sec = max(duration_sec, int((now_dt - dt_db_start).total_seconds() - paused_sec))
             prev_dur = int(existing_pr_row["duration_seconds"] or 0) if existing_pr_row else 0
-            eff_dur = max(prev_dur, duration_sec)
+            if getattr(sess, "saw_pause", False) and float(getattr(sess, "runtime_seconds", 0.0) or 0.0) > 0.0:
+                eff_dur = duration_sec
+            else:
+                eff_dur = max(prev_dur, duration_sec)
             e_kwh = round((eff_dur / 3600.0) * (avg_watts / 1000.0), 3)
             energy_rate = get_average_energy_rate(settings, eff_dur)
             e_pln = round(e_kwh * energy_rate, 2)
@@ -5862,7 +6351,12 @@ class PrinterHub:
                 parsed = sess.parsed_3mf
                 ga = sess.gcode
                 stop_layer: int | None = None if outcome == "completed" else int(sess.max_layer or 0)
-                started_extruding = (outcome == "completed") or (sess.max_layer >= 1) or (sess.max_progress > 2)
+                started_extruding = (
+                    (outcome == "completed")
+                    or (sess.max_layer >= 1)
+                    or (float(sess.max_filament_mm or 0.0) > 0.0)
+                    or (float(sess.max_filament_g or 0.0) > 0.0)
+                )
                 if not started_extruding:
                     slot_grams = {s.slot_id: 0.0 for s in parsed.slots}
                 elif ga is not None:
@@ -6238,15 +6732,15 @@ class PrinterHub:
                                     """,
                                     (g_used, g_used, now_iso, sp_id),
                                 )
-                            await conn.execute(
-                                """
-                                INSERT INTO spool_usage_logs (
-                                    spool_id, print_id, printer_id, print_title,
-                                    grams_used, cost_pln, status, source, created_at
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'lan', ?)
-                                """,
-                                (sp_id, sess.print_db_id, printer_id, final_title, g_used, entry["cost_pln"], outcome, now_iso),
-                            )
+                                await conn.execute(
+                                    """
+                                    INSERT INTO spool_usage_logs (
+                                        spool_id, print_id, printer_id, print_title,
+                                        grams_used, cost_pln, status, source, created_at
+                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'lan', ?)
+                                    """,
+                                    (sp_id, sess.print_db_id, printer_id, final_title, g_used, entry["cost_pln"], outcome, now_iso),
+                                )
                             if low_thresh_g > 0 or auto_arch_g > 0:
                                 cur_sp = await conn.execute(
                                     "SELECT brand, material, color_name, label_weight, weight_used FROM spools WHERE id = ?",
@@ -6306,7 +6800,10 @@ class PrinterHub:
                             cur_sp_m = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(msid),))
                         spool = await cur_sp_m.fetchone()
                     if spool is None and sess.mid_print_swaps:
-                        last_sw_id = sess.mid_print_swaps[-1].get("new_spool_id")
+                        last_sw_id = next(
+                            (sw.get("new_spool_id") for sw in reversed(sess.mid_print_swaps) if sw.get("new_spool_id") is not None),
+                            None,
+                        )
                         if last_sw_id is not None:
                             cur_sw_n = await conn.execute("SELECT * FROM spools WHERE id = ?", (int(last_sw_id),))
                             spool = await cur_sw_n.fetchone()
@@ -6344,7 +6841,7 @@ class PrinterHub:
                     )
                 else:
                     g_used = raw_single_g
-                if g_used <= 0.0 and ((sess.max_layer >= 1) or (sess.max_progress > 2) or (sess.max_used_so_far_g > 0.0)):
+                if g_used <= 0.0 and ((sess.max_layer >= 1) or (float(sess.max_filament_mm or 0.0) > 0.0) or (sess.max_used_so_far_g > 0.0)):
                     # Cancelled/aborted print without FTPS .3mf or hardware mm telemetry: deduct tracked used_so_far (or overhead on early cancel)
                     tracked_g = max(0.0, float(sess.max_used_so_far_g or 0.0))
                     if tracked_g > 0.0:
@@ -6361,29 +6858,52 @@ class PrinterHub:
                     )
 
                     deduct_entries: list[tuple[Any, float, float]] = []
-                    last_swap = sess.mid_print_swaps[-1] if sess.mid_print_swaps else None
-                    if spool is not None:
-                        sp_id = int(spool["id"])
-                        sw_old = int(last_swap["old_spool_id"]) if (last_swap and last_swap.get("old_spool_id")) else None
-                        sw_new = int(last_swap["new_spool_id"]) if (last_swap and last_swap.get("new_spool_id")) else None
-                        if last_swap and sw_old and sw_new and sw_old != sw_new and sp_id in (sw_old, sw_new):
-                            swap_pct = max(0.0, min(99.0, float(last_swap.get("progress_pct") or 0.0)))
-                            denom_pct = 100.0 if outcome == "completed" else max(swap_pct, float(sess.max_progress or 0.0), 1.0)
-                            old_g = round(g_used * min(1.0, swap_pct / denom_pct), 2)
-                            new_g = round(max(0.0, g_used - old_g), 2)
-                            cur_old_sw = await conn.execute("SELECT * FROM spools WHERE id = ?", (sw_old,))
-                            row_old_sw = await cur_old_sw.fetchone()
-                            cur_new_sw = await conn.execute("SELECT * FROM spools WHERE id = ?", (sw_new,))
-                            row_new_sw = await cur_new_sw.fetchone()
-                            if old_g > 0 and row_old_sw is not None:
-                                ck_o = float(row_old_sw["cost_per_kg"]) if row_old_sw["cost_per_kg"] is not None else default_cost_kg
-                                deduct_entries.append((row_old_sw, old_g, round((old_g / 1000.0) * ck_o, 2)))
-                            if new_g > 0 and row_new_sw is not None:
-                                ck_n = float(row_new_sw["cost_per_kg"]) if row_new_sw["cost_per_kg"] is not None else default_cost_kg
-                                deduct_entries.append((row_new_sw, new_g, round((new_g / 1000.0) * ck_n, 2)))
-                        if not deduct_entries:
-                            ck_s = float(spool["cost_per_kg"]) if spool["cost_per_kg"] is not None else default_cost_kg
-                            deduct_entries.append((spool, g_used, round((g_used / 1000.0) * ck_s, 2)))
+                    valid_swaps = [
+                        sw for sw in (sess.mid_print_swaps or [])
+                        if sw.get("old_spool_id") and sw.get("new_spool_id")
+                    ]
+                    if spool is not None and valid_swaps:
+                        max_sw_pct = max(max(0.0, min(99.0, float(sw.get("progress_pct") or 0.0))) for sw in valid_swaps)
+                        denom_pct = 100.0 if outcome == "completed" else max(max_sw_pct, float(sess.max_progress or 0.0), 1.0)
+                        segs: list[tuple[float, int]] = []
+                        first_old = int(valid_swaps[0]["old_spool_id"])
+                        segs.append((0.0, first_old))
+                        prev_p = 0.0
+                        for sw in valid_swaps:
+                            p_sw = max(prev_p, min(denom_pct, max(0.0, min(99.0, float(sw.get("progress_pct") or 0.0)))))
+                            segs.append((p_sw, int(sw["new_spool_id"])))
+                            prev_p = p_sw
+                        weights_sw: list[float] = []
+                        for idx_sw in range(len(segs)):
+                            b_lo = segs[idx_sw][0]
+                            b_hi = segs[idx_sw + 1][0] if idx_sw + 1 < len(segs) else denom_pct
+                            weights_sw.append(max(0.0, b_hi - b_lo))
+                        wsum_sw = sum(weights_sw)
+                        if wsum_sw > 0:
+                            total_c_sw = max(0, int(round(g_used * 100.0)))
+                            exact_sw = [total_c_sw * (w / wsum_sw) for w in weights_sw]
+                            floors_sw = [int(math.floor(val + 1e-9)) for val in exact_sw]
+                            rem_sw = total_c_sw - sum(floors_sw)
+                            if rem_sw > 0:
+                                for idx_r in sorted(range(len(weights_sw)), key=lambda i: (exact_sw[i] - floors_sw[i], -i), reverse=True)[:rem_sw]:
+                                    floors_sw[idx_r] += 1
+                            by_sid_g: dict[int, float] = {}
+                            for (_bp, seg_sid), c_part in zip(segs, floors_sw):
+                                if c_part > 0:
+                                    by_sid_g[seg_sid] = round(by_sid_g.get(seg_sid, 0.0) + c_part / 100.0, 2)
+                            if by_sid_g:
+                                sid_keys = list(by_sid_g.keys())
+                                ph = ",".join("?" for _ in sid_keys)
+                                cur_sw_rows = await conn.execute(f"SELECT * FROM spools WHERE id IN ({ph})", sid_keys)
+                                sw_row_map = {int(r["id"]): r for r in await cur_sw_rows.fetchall()}
+                                for seg_sid, seg_g in by_sid_g.items():
+                                    row_sw = sw_row_map.get(seg_sid)
+                                    if row_sw is not None and seg_g > 0:
+                                        ck_sw = float(row_sw["cost_per_kg"]) if row_sw["cost_per_kg"] is not None else default_cost_kg
+                                        deduct_entries.append((row_sw, seg_g, round((seg_g / 1000.0) * ck_sw, 2)))
+                    if spool is not None and not deduct_entries:
+                        ck_s = float(spool["cost_per_kg"]) if spool["cost_per_kg"] is not None else default_cost_kg
+                        deduct_entries.append((spool, g_used, round((g_used / 1000.0) * ck_s, 2)))
 
                     if deduct_entries:
                         total_cost = round(sum(c for _, _, c in deduct_entries), 2)
@@ -6480,25 +7000,25 @@ class PrinterHub:
                                     """,
                                     (target_g, target_g, now_iso, target_sid),
                                 )
-                            await conn.execute(
-                                """
-                                INSERT INTO spool_usage_logs (
-                                    spool_id, print_id, printer_id, print_title,
-                                    grams_used, cost_pln, status, source, created_at
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                                """,
-                                (
-                                    target_sid,
-                                    sess.print_db_id,
-                                    printer_id,
-                                    final_title,
-                                    target_g,
-                                    share_cost,
-                                    outcome,
-                                    drv_type,
-                                    now_iso,
-                                ),
-                            )
+                                await conn.execute(
+                                    """
+                                    INSERT INTO spool_usage_logs (
+                                        spool_id, print_id, printer_id, print_title,
+                                        grams_used, cost_pln, status, source, created_at
+                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    """,
+                                    (
+                                        target_sid,
+                                        sess.print_db_id,
+                                        printer_id,
+                                        final_title,
+                                        target_g,
+                                        share_cost,
+                                        outcome,
+                                        drv_type,
+                                        now_iso,
+                                    ),
+                                )
                             if (low_thresh_g > 0 or auto_arch_g > 0) and target_sid not in sess.finished_swap_spools:
                                 cur_sp = await conn.execute(
                                     "SELECT brand, material, color_name, label_weight, weight_used FROM spools WHERE id = ?",
@@ -6567,6 +7087,29 @@ class PrinterHub:
                 new_pei = max(0, int(_safe_float_pref(settings, "prints_since_pei_wash", 0.0))) + 1
                 await set_setting(conn, "prints_since_pei_wash", str(new_pei))
                 self.state["prints_since_pei_wash"] = new_pei
+                if printer_id is not None:
+                    try:
+                        pei_map = json.loads(settings.get("pei_wash_by_printer_json") or "{}")
+                        if not isinstance(pei_map, dict):
+                            pei_map = {}
+                    except Exception:
+                        pei_map = {}
+                    p_key = str(int(printer_id))
+                    pei_map[p_key] = int(pei_map.get(p_key, 0) or 0) + 1
+                    await set_setting(conn, "pei_wash_by_printer_json", json.dumps(pei_map))
+                pei_thresh = max(1, int(_safe_float_pref(settings, "pei_wash_interval_prints", 10.0)))
+                if new_pei >= pei_thresh:
+                    await emit_notification(
+                        category="maintenance",
+                        severity="warning",
+                        title=("🧼 Czas umyć płytę PEI" if is_pl else "🧼 Time to wash the PEI plate"),
+                        body=(
+                            f"Wykonano już {new_pei} wydruków od ostatniego mycia płyty PEI (próg: {pei_thresh})."
+                            if is_pl
+                            else f"{new_pei} prints completed since the last PEI plate wash (threshold: {pei_thresh})."
+                        ),
+                        broadcast_ws_cb=self.broadcast_raw,
+                    )
 
             await conn.commit()
         except Exception as fin_exc:

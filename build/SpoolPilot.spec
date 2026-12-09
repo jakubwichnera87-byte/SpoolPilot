@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+import glob
 import os
 
 ROOT_DIR = os.path.abspath(os.path.join(SPECPATH, '..'))
@@ -14,13 +15,35 @@ for _pdf_name in ('SpoolPilot_Instrukcja_PC_Windows.pdf', 'SpoolPilot_Manual_PC_
 _build_info_path = os.path.join(ROOT_DIR, 'build_info.json')
 if os.path.isfile(_build_info_path):
     datas_list.append((_build_info_path, '.'))
-for _cand_apk in ('SpoolPilot-alpha.apk', 'SpoolPilot-v8.2.0.apk', 'SpoolPilot-v8.1.1.apk', 'SpoolPilot-v8.1.0.apk', 'SpoolPilot-v8.0.0.apk'):
-    _apk_path = os.path.join(ROOT_DIR, 'dist', _cand_apk)
+
+_dist_dir = os.path.join(ROOT_DIR, 'dist')
+_apk_candidates = [
+    os.path.join(_dist_dir, _n)
+    for _n in (
+        'SpoolPilot-v8.4.7.apk',
+        'SpoolPilot-alpha.apk',
+        'SpoolPilot-v8.2.0.apk',
+        'SpoolPilot-v8.1.1.apk',
+        'SpoolPilot-v8.1.0.apk',
+        'SpoolPilot-v8.0.0.apk',
+    )
+] + sorted(glob.glob(os.path.join(_dist_dir, 'SpoolPilot-*.apk')), reverse=True)
+for _apk_path in _apk_candidates:
     if os.path.isfile(_apk_path):
         datas_list.append((_apk_path, 'dist'))
         break
-for _cand_sd in ('SpoolPilot-StreamDeck-alpha.streamDeckPlugin', 'SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin', 'SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin', 'SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin'):
-    sd_plugin_pkg = os.path.join(ROOT_DIR, 'dist', _cand_sd)
+
+_sd_candidates = [
+    os.path.join(_dist_dir, _n)
+    for _n in (
+        'SpoolPilot-StreamDeck-v8.4.7.streamDeckPlugin',
+        'SpoolPilot-StreamDeck-alpha.streamDeckPlugin',
+        'SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin',
+        'SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin',
+        'SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin',
+    )
+] + sorted(glob.glob(os.path.join(_dist_dir, 'SpoolPilot-StreamDeck-*.streamDeckPlugin')), reverse=True)
+for sd_plugin_pkg in _sd_candidates:
     if os.path.isfile(sd_plugin_pkg):
         datas_list.append((sd_plugin_pkg, 'dist'))
         break

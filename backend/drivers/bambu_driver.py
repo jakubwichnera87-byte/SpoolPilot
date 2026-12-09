@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import ssl
 from typing import TYPE_CHECKING, Any
+
+logger = logging.getLogger(__name__)
 
 from ..bambu_hardware import get_printer_spec
 from ..camera_stream import camera_broadcaster
@@ -125,8 +128,8 @@ class BambuPrinterDriver(BasePrinterDriver):
             result_box["done"] = True
             try:
                 _c.disconnect()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Bambu probe disconnect failed: %s", exc)
 
         client.on_connect = on_connect
         try:
@@ -149,12 +152,12 @@ class BambuPrinterDriver(BasePrinterDriver):
         finally:
             try:
                 client.disconnect()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Bambu probe cleanup disconnect failed: %s", exc)
             try:
                 client.loop_stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Bambu probe cleanup loop_stop failed: %s", exc)
 
         if not result_box["done"]:
             return False, f"Timed out connecting to {self.host}:{self.port or 8883} (is LAN Live / Developer Mode reachable?)"

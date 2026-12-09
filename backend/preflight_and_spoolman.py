@@ -496,9 +496,31 @@ def run_preflight_check_3mf_bytes(
 # --- 1-Click Spoolman Importer (Live API URL + JSON + CSV) ---
 
 
-def _parse_spoolman_item(raw: dict[str, Any]) -> dict[str, Any] | None:
+def _decode_spoolman_bytes(content: bytes) -> str:
+    if not content:
+        return ""
+    if content[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return content.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
+    if b"\x00" in content[:200]:
+        for enc in ("utf-16-le", "utf-16-be"):
+            try:
+                return content.decode(enc)
+            except UnicodeDecodeError:
+                pass
+    for enc in ("utf-8-sig", "cp1250", "latin-1"):
+        try:
+            return content.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return content.decode("utf-8", errors="replace")
+
+
+def _parse_spoolman_item_detailed(raw: Any) -> tuple[dict[str, Any] | None, str | None]:
     if not isinstance(raw, dict):
-        return None
+        return None, "Row is not an object"
     fil = raw.get("filament") if isinstance(raw.get("filament"), dict) else {}
     vendor_obj = fil.get("vendor") if isinstance(fil.get("vendor"), dict) else {}
 
@@ -506,7 +528,7 @@ def _parse_spoolman_item(raw: dict[str, Any]) -> dict[str, Any] | None:
     try:
         sm_id = int(sm_id_raw) if sm_id_raw not in (None, "") else None
     except (ValueError, TypeError):
-        sm_id = None
+        return None, f"Invalid spool id: {sm_id_raw!r}"
 
     brand = str(
         vendor_obj.get("name")
@@ -516,12 +538,18 @@ def _parse_spoolman_item(raw: dict[str, Any]) -> dict[str, Any] | None:
         or "Generic"
     ).strip() or "Generic"
 
-    material = str(
+    has_explicit_mat_key = any(k in raw for k in ("material", "filament.material")) or ("material" in fil)
+    raw_material = (
         fil.get("material")
         or raw.get("filament.material")
         or raw.get("material")
-        or "PLA"
-    ).strip() or "PLA"
+        or ""
+    )
+    material = str(raw_material or "").strip()
+    if has_explicit_mat_key and not material:
+        return None, "Missing filament material"
+    if not material:
+        material = "PLA"
 
     fil_name = str(
         fil.get("name")
@@ -540,28 +568,40 @@ def _parse_spoolman_item(raw: dict[str, Any]) -> dict[str, Any] | None:
     ).strip()
     rgba = normalize_rgba(raw_color)
 
-    def _f(v: Any, default: float | None = None) -> float | None:
-        if v is None or v == "" or isinstance(v, bool):
-            return default
+    def _f_strict(v: Any) -> tuple[bool, float | None]:
+        """Returns (provided_nonempty, parsed_finite_float_or_None)."""
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return False, None
+        if isinstance(v, bool):
+            return True, None
         try:
             fv = float(str(v).replace(",", ".").strip())
-            return fv if math.isfinite(fv) else default
+            return True, (fv if math.isfinite(fv) else None)
         except (ValueError, TypeError):
-            return default
+            return True, None
 
-    initial_w = (
-        _f(raw.get("initial_weight"))
-        or _f(fil.get("weight"))
-        or _f(raw.get("filament.weight"))
-        or 1000.0
-    )
-    if initial_w < 50.0 or initial_w > 50000.0:
-        initial_w = 1000.0
+    # Validate weight fields strictly when explicitly present so corrupt rows are reported, not fabricated!
+    init_provided = False
+    init_parsed: float | None = None
+    for cand in (raw.get("initial_weight"), fil.get("weight"), raw.get("filament.weight")):
+        prov, val = _f_strict(cand)
+        if prov:
+            init_provided = True
+            init_parsed = val
+            break
+    if init_provided and (init_parsed is None or init_parsed < 50.0 or init_parsed > 50000.0):
+        return None, "Invalid initial_weight (must be 50-50000 g)"
+    initial_w = init_parsed if init_parsed is not None else 1000.0
 
-    rem_w = _f(raw.get("remaining_weight"))
-    used_w_direct = _f(raw.get("used_weight"))
+    rem_prov, rem_w = _f_strict(raw.get("remaining_weight"))
+    if rem_prov and (rem_w is None or rem_w < 0.0 or rem_w > 50000.0):
+        return None, "Invalid remaining_weight (must be >= 0 g)"
+
+    used_prov, used_w_direct = _f_strict(raw.get("used_weight"))
+    if used_prov and (used_w_direct is None or used_w_direct < 0.0 or used_w_direct > 50000.0):
+        return None, "Invalid used_weight (must be >= 0 g)"
+
     if rem_w is not None:
-        rem_w = max(0.0, min(50000.0, rem_w))
         if rem_w > initial_w:
             initial_w = rem_w
         used_w = round(max(0.0, initial_w - rem_w), 2)
@@ -569,6 +609,10 @@ def _parse_spoolman_item(raw: dict[str, Any]) -> dict[str, Any] | None:
         used_w = round(max(0.0, min(initial_w, used_w_direct)), 2)
     else:
         used_w = 0.0
+
+    def _f(v: Any, default: float | None = None) -> float | None:
+        _, fv = _f_strict(v)
+        return fv if fv is not None else default
 
     tare_candidates = (
         _f(raw.get("spool_weight")),
@@ -612,11 +656,17 @@ def _parse_spoolman_item(raw: dict[str, Any]) -> dict[str, Any] | None:
         "cost_per_kg": cost_per_kg,
         "notes": comment,
         "archived": archived,
-    }
+    }, None
 
 
-def parse_spoolman_json_bytes(content: bytes) -> list[dict[str, Any]]:
-    data = json.loads(content.decode("utf-8-sig"))
+def _parse_spoolman_item(raw: dict[str, Any]) -> dict[str, Any] | None:
+    item, _err = _parse_spoolman_item_detailed(raw)
+    return item
+
+
+def parse_spoolman_json_bytes_with_errors(content: bytes) -> tuple[list[dict[str, Any]], list[str]]:
+    text = _decode_spoolman_bytes(content)
+    data = json.loads(text)
     if isinstance(data, list):
         items = data
     elif isinstance(data, dict):
@@ -625,27 +675,43 @@ def parse_spoolman_json_bytes(content: bytes) -> list[dict[str, Any]]:
         raise ValueError("Expected JSON array or object of Spoolman spools.")
     if not isinstance(items, list):
         raise ValueError("Expected JSON array of Spoolman spools.")
-    out = []
-    for item in items:
-        parsed = _parse_spoolman_item(item)
+    out: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for idx, item in enumerate(items, start=1):
+        parsed, err = _parse_spoolman_item_detailed(item)
         if parsed is not None:
             out.append(parsed)
+        elif err:
+            errors.append(f"Row {idx}: {err}")
+    return out, errors
+
+
+def parse_spoolman_json_bytes(content: bytes) -> list[dict[str, Any]]:
+    out, _ = parse_spoolman_json_bytes_with_errors(content)
     return out
 
 
-def parse_spoolman_csv_bytes(content: bytes) -> list[dict[str, Any]]:
-    text = content.decode("utf-8-sig")
+def parse_spoolman_csv_bytes_with_errors(content: bytes) -> tuple[list[dict[str, Any]], list[str]]:
+    text = _decode_spoolman_bytes(content)
     sample = text[:2048]
     delim = ";" if sample.count(";") > sample.count(",") else ","
     reader = csv.DictReader(io.StringIO(text), delimiter=delim)
-    out = []
-    for row in reader:
+    out: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for row_num, row in enumerate(reader, start=2):
         clean_row = {str(k or "").strip(): (v.strip() if isinstance(v, str) else v) for k, v in row.items() if k is not None}
         if not any(v not in (None, "") for v in clean_row.values()):
             continue
-        parsed = _parse_spoolman_item(clean_row)
+        parsed, err = _parse_spoolman_item_detailed(clean_row)
         if parsed is not None:
             out.append(parsed)
+        elif err:
+            errors.append(f"Row {row_num}: {err}")
+    return out, errors
+
+
+def parse_spoolman_csv_bytes(content: bytes) -> list[dict[str, Any]]:
+    out, _ = parse_spoolman_csv_bytes_with_errors(content)
     return out
 
 

@@ -73,8 +73,8 @@ class ImplicitBambuFTPS(FTP_TLS):
                     self.sock.close()
                 else:
                     sock.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("FTPS socket close failed: %s", exc)
             self.sock = None
             raise
 
@@ -90,8 +90,8 @@ class ImplicitBambuFTPS(FTP_TLS):
             except Exception:
                 try:
                     conn.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("FTPS data connection close failed: %s", exc)
                 raise
         return conn, size
 
@@ -183,8 +183,8 @@ def _download_3mf_sync(
             ftp.set_pasv(True)
             try:
                 ftp.voidcmd("TYPE I")
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("FTPS TYPE I command failed: %s", exc)
 
             had_data_error = False
             # 1. Direct path probes (fast SIZE check first)
@@ -200,8 +200,8 @@ def _download_3mf_sync(
                     except ftplib.error_perm as sz_err:
                         if str(sz_err).startswith("550"):
                             continue
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("FTPS SIZE probe failed for %s: %s", remote_path, exc)
 
                     local_path = dest_dir / _safe_local_filename(name)
                     tmp_path = dest_dir / f".tmp_{uuid.uuid4().hex[:8]}_{local_path.name}"
@@ -331,8 +331,8 @@ def _close_ftp_safely(ftp: ImplicitBambuFTPS | None, had_error: bool = False) ->
     if had_error:
         try:
             ftp.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("FTPS close failed after error: %s", exc)
         return
     try:
         if getattr(ftp, "sock", None) is not None:
@@ -341,8 +341,8 @@ def _close_ftp_safely(ftp: ImplicitBambuFTPS | None, had_error: bool = False) ->
     except Exception:
         try:
             ftp.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("FTPS close failed after quit timeout: %s", exc)
 
 
 def _list_sdcard_sync(ip_address: str, access_code: str, folder: str = "all") -> list[dict[str, Any]]:
@@ -365,8 +365,8 @@ def _list_sdcard_sync(ip_address: str, access_code: str, folder: str = "all") ->
             ftp.set_pasv(True)
             try:
                 ftp.voidcmd("TYPE I")
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("FTPS TYPE I command failed: %s", exc)
 
             items: list[dict[str, Any]] = []
             listed_any = False
@@ -447,8 +447,8 @@ def _download_arbitrary_sync(ip_address: str, access_code: str, remote_path: str
             ftp.set_pasv(True)
             try:
                 ftp.voidcmd("TYPE I")
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("FTPS TYPE I command failed: %s", exc)
             with dest_file.open("wb") as wf:
                 ftp.retrbinary(f"RETR {remote_path}", wf.write, blocksize=65536)
             if dest_file.is_file() and dest_file.stat().st_size > 0:

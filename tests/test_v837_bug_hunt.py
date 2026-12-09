@@ -173,8 +173,22 @@ def test_prepare_ignores_previous_jobs_progress(isolated_client) -> None:
 def test_hms_codes_are_left_to_bambu_handy(isolated_client) -> None:
     client, main_mod = isolated_client
     hub = main_mod.hub
-    client.portal.call(hub._handle_mqtt_payload, {"print": {"hms": [{"attr": 0x07002000, "code": 0x00020001}]}})
-    assert hub.state.get("hms_alerts", []) == []  # feature removed in v8.3.14 (Bambu Handy shows HMS guides)
+    prev_hms = list(hub.state.get("hms_alerts") or [])
+    prev_keys = set(getattr(hub, "_hms_notified_keys", set()))
+    prev_restricted = getattr(hub, "_mqtt_write_restricted", False)
+    prev_verify_seen = getattr(hub, "_mqtt_verify_failed_seen", False)
+    try:
+        client.portal.call(hub._handle_mqtt_payload, {"print": {"hms": [{"attr": 0x07002000, "code": 0x00020001}]}})
+        alerts = hub.state.get("hms_alerts", [])
+        assert len(alerts) == 1 and alerts[0]["hms_code"] == "HMS_0700_2000_0002_0001"
+        # Auth-control noise HMS_0500_0500_0001_0007 is suppressed from hms_alerts
+        client.portal.call(hub._handle_mqtt_payload, {"print": {"hms": [{"attr": 0x05000500, "code": 0x00010007}]}})
+        assert hub.state.get("hms_alerts", []) == []
+    finally:
+        hub.state["hms_alerts"] = prev_hms
+        if hasattr(hub, "_hms_notified_keys"):
+            hub._hms_notified_keys = prev_keys
+        client.portal.call(hub.clear_mqtt_write_blocked)
 
 
 def test_active_printer_cannot_be_deleted_mid_print(isolated_client) -> None:

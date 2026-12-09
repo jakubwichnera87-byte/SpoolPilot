@@ -241,7 +241,9 @@ class Rfc6455WebSocketClient extends EventEmitter {
       if (this.socket && !this.socket.destroyed) {
         this.socket.destroy();
       }
-    } catch (_) {}
+    } catch (err) {
+      console.debug("[StreamDeck] socket destroy skipped:", err?.message || err);
+    }
     this.emit("close");
   }
 }
@@ -527,7 +529,9 @@ class SpoolPilotStreamDeckPlugin {
       try {
         const msg = JSON.parse(rawTxt);
         this.handleStreamDeckMessage(msg);
-      } catch (_) {}
+      } catch (err) {
+        console.warn("[StreamDeck] invalid host WS message:", err?.message || err);
+      }
     });
     ws.on("error", () => {});
     ws.on("close", () => {
@@ -550,7 +554,9 @@ class SpoolPilotStreamDeckPlugin {
       if (r1.ok && r1.data && typeof r1.data === "object") {
         return normalizeBackendPayload(r1.data, baseUrl);
       }
-    } catch (_) {}
+    } catch (err) {
+      console.debug("[StreamDeck] status endpoint fallback:", err?.message || err);
+    }
     const r2 = await httpJsonRequest("GET", `${baseUrl}/api/dashboard`, null, 3200);
     if (r2.ok && r2.data && typeof r2.data === "object") {
       return normalizeBackendPayload(r2.data, baseUrl);
@@ -584,7 +590,9 @@ class SpoolPilotStreamDeckPlugin {
           this._connectBackendWebSocket(cand);
           return true;
         }
-      } catch (_) {}
+      } catch (err) {
+        console.debug("[StreamDeck] backend candidate unreachable:", cand, err?.message || err);
+      }
     }
 
     if (mySeq !== this._pollSeq || this.stopped) return false;
@@ -610,7 +618,9 @@ class SpoolPilotStreamDeckPlugin {
         this.pollTimer = null;
         try {
           await this.pollBackendOnce();
-        } catch (_) {}
+        } catch (err) {
+          console.warn("[StreamDeck] pollBackendOnce error:", err?.message || err);
+        }
         scheduleNext();
       }, this.pollIntervalMs);
     };
@@ -627,7 +637,9 @@ class SpoolPilotStreamDeckPlugin {
     if (this.backendWs) {
       try {
         this.backendWs.close();
-      } catch (_) {}
+      } catch (err) {
+        console.debug("[StreamDeck] previous backendWs close:", err?.message || err);
+      }
     }
     this.backendWsUrl = wsTarget;
     const ws = new Rfc6455WebSocketClient(wsTarget);
@@ -638,7 +650,9 @@ class SpoolPilotStreamDeckPlugin {
       try {
         const msg = JSON.parse(txt);
         this.applyBackendWsEvent(msg);
-      } catch (_) {}
+      } catch (err) {
+        console.warn("[StreamDeck] backend WS parse error:", err?.message || err);
+      }
     });
 
     ws.on("close", () => {
@@ -856,7 +870,9 @@ class SpoolPilotStreamDeckPlugin {
         let snap = null;
         try {
           snap = await this._fetchStatusFromCandidate(testUrl);
-        } catch (_) {}
+        } catch (err) {
+          console.warn("[StreamDeck] testConnection failed:", err?.message || err);
+        }
         if (snap) {
           this.globalSettings.serverUrl = testUrl;
           this.globalSettings.serverUrlCustomized = true;
@@ -1025,7 +1041,9 @@ class SpoolPilotStreamDeckPlugin {
         this.sendToHost({ event: "showOk", context });
         return true;
       }
-    } catch (_) {}
+    } catch (err) {
+      console.warn("[StreamDeck] LED toggle failed:", err?.message || err);
+    }
     this.sendToHost({ event: "showAlert", context });
     return false;
   }
@@ -1057,7 +1075,9 @@ class SpoolPilotStreamDeckPlugin {
         }
         return true;
       }
-    } catch (_) {}
+    } catch (err) {
+      console.warn("[StreamDeck] AI Guard inspect failed:", err?.message || err);
+    }
     this.inspectingAi = false;
     this.renderAllInstances([ACTION_UUIDS.AIGUARD]);
     this.sendToHost({ event: "showAlert", context });
@@ -1138,7 +1158,9 @@ class SpoolPilotStreamDeckPlugin {
         }, 350);
         return true;
       }
-    } catch (_) {}
+    } catch (err) {
+      console.warn("[StreamDeck] Safe pause/resume failed:", err?.message || err);
+    }
     this._clearPauseHold(context);
     this.sendToHost({ event: "showAlert", context });
     this.renderInstance(context, { holdProgress: 0 });

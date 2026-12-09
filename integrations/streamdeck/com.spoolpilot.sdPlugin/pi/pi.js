@@ -156,7 +156,9 @@ window.connectElgatoStreamDeckSocket = function (
     const parsedAction = typeof inActionInfo === "string" ? JSON.parse(inActionInfo) : inActionInfo;
     actionUUID = parsedAction?.action || "";
     actionSettings = parsedAction?.payload?.settings || {};
-  } catch (_) {}
+  } catch (err) {
+    console.warn("[StreamDeck PI] Failed parsing actionInfo:", err?.message || err);
+  }
 
   updateContextVisibility();
   populateFormFields();
@@ -185,7 +187,9 @@ window.connectElgatoStreamDeckSocket = function (
       } else if (msg.event === "sendToPropertyInspector") {
         applyPluginLiveStatus(msg.payload);
       }
-    } catch (_) {}
+    } catch (err) {
+      console.warn("[StreamDeck PI] Invalid WS message:", err?.message || err);
+    }
   };
 };
 

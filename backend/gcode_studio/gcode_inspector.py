@@ -12,13 +12,32 @@ import re
 import zipfile
 from typing import Any
 
+from .engine import _MAX_ZIP_META_BYTES, _get_printer_thermal_caps, _read_zip_member_capped
+
 PRINTER_VOLUMES: dict[str, tuple[float, float, float]] = {
     "a1_mini": (180.0, 180.0, 180.0),
+    "a1m": (180.0, 180.0, 180.0),
     "a1": (256.0, 256.0, 256.0),
+    "p1p": (256.0, 256.0, 250.0),
+    "p1s": (256.0, 256.0, 250.0),
+    "x1": (256.0, 256.0, 250.0),
+    "x1c": (256.0, 256.0, 250.0),
+    "x1e": (256.0, 256.0, 250.0),
     "p1_x1": (256.0, 256.0, 256.0),
     "h2d": (350.0, 320.0, 325.0),
+    "h2d_laser": (350.0, 320.0, 325.0),
     "large_350": (350.0, 350.0, 350.0),
 }
+
+
+def _inspector_thermal_limits(printer_profile: str) -> tuple[float, float]:
+    key = str(printer_profile or "a1").strip().lower()
+    if key == "large_350":
+        return 350.0, 120.0
+    if key == "p1_x1":
+        return 300.0, 110.0
+    caps = _get_printer_thermal_caps(key.replace("_", " "))
+    return float(caps["nozzle_max"]), float(caps["bed_max"])
 
 _RE_Z_COMMENT = re.compile(r"^;\s*(?:Z_HEIGHT|Z):\s*([0-9]+(?:\.[0-9]+)?)", re.I)
 _RE_LAYER_NUM = re.compile(r"^;\s*LAYER:\s*(\d+)", re.I)
@@ -48,7 +67,7 @@ def _extract_gcode_text(raw_bytes: bytes, filename: str) -> tuple[str, str]:
                 raise ValueError("No sliced .gcode found inside .3mf (export a sliced .gcode.3mf from Bambu Studio / OrcaSlicer).")
             gcodes.sort()
             chosen = gcodes[0]
-            txt = zf.read(chosen).decode("utf-8", errors="replace")
+            txt = _read_zip_member_capped(zf, chosen, _MAX_ZIP_META_BYTES).decode("utf-8", errors="replace")
             if not txt.strip():
                 raise ValueError("Sliced .gcode inside .3mf is empty.")
             return txt, chosen
@@ -66,6 +85,7 @@ def inspect_gcode_layers(
     """Inspect full G-code for per-layer profiles, events, and 10 hardware safety checks."""
     text, source_name = _extract_gcode_text(raw_bytes, filename)
     vol_x, vol_y, vol_z = PRINTER_VOLUMES.get(str(printer_profile or "a1").lower(), (256.0, 256.0, 256.0))
+    noz_limit, bed_limit = _inspector_thermal_limits(printer_profile)
 
     cur_layer = 0
     cur_z = 0.0
@@ -78,6 +98,7 @@ def inspect_gcode_layers(
     relative_xyz = False
     cur_e = 0.0
     in_ams_macro = False
+    in_end_gcode = False
 
     max_noz = 0.0
     max_bed = 0.0
@@ -127,6 +148,10 @@ def inspect_gcode_layers(
 
         if s.startswith(";"):
             low_c = s.lower()
+            if "machine_end_gcode_start" in low_c:
+                in_end_gcode = True
+            elif "config_block_start" in low_c or "executable_block_end" in low_c:
+                break
             if low_c.startswith("; layer_change") or low_c.startswith(";layer_change") or low_c.startswith("; change_layer") or low_c.startswith(";change_layer"):
                 if not has_seen_layer_marker or has_moved_since_layer_marker:
                     if cur_layer > 0 or cur_z > 0:
@@ -174,8 +199,10 @@ def inspect_gcode_layers(
         if up.startswith("M82"):
             relative_e = False
             continue
-        if up.startswith("G92") and "E0" in up:
-            cur_e = 0.0
+        if up.startswith("G92") and (len(up) == 3 or up[3].isspace()):
+            mg92_e = re.search(r"\bE(-?[0-9]+(?:\.[0-9]+)?)", up)
+            if mg92_e:
+                cur_e = float(mg92_e.group(1))
             continue
 
         # Rule 1: Bambu HMS M190 R trap
@@ -244,16 +271,16 @@ def inspect_gcode_layers(
             for ax, val_s in _RE_AXIS.findall(args):
                 v = float(val_s)
                 if ax == "X":
-                    if cur_layer >= 1 and not relative_xyz:
+                    if cur_layer >= 1 and not relative_xyz and not in_end_gcode and not in_ams_macro:
                         min_x = min(min_x, v)
                         max_x = max(max_x, v)
-                        if (v < -5.0 or v > vol_x + 12.0) and len(out_of_bounds_lines) < 5:
+                        if (v < -2.0 or v > vol_x + 2.0) and len(out_of_bounds_lines) < 5:
                             out_of_bounds_lines.append(line_no)
                 elif ax == "Y":
-                    if cur_layer >= 1 and not relative_xyz:
+                    if cur_layer >= 1 and not relative_xyz and not in_end_gcode and not in_ams_macro:
                         min_y = min(min_y, v)
                         max_y = max(max_y, v)
-                        if (v < -15.0 or v > vol_y + 15.0) and len(out_of_bounds_lines) < 5:
+                        if (v < -2.0 or v > vol_y + 2.0) and len(out_of_bounds_lines) < 5:
                             out_of_bounds_lines.append(line_no)
                 elif ax == "Z":
                     if relative_xyz:
@@ -262,7 +289,7 @@ def inspect_gcode_layers(
                         cur_z = v
                     if cur_z > max_z:
                         max_z = cur_z
-                    if cur_z > vol_z + 5.0 and len(out_of_bounds_lines) < 5:
+                    if cur_z > vol_z + 0.5 and len(out_of_bounds_lines) < 5:
                         out_of_bounds_lines.append(line_no)
                 elif ax == "F":
                     if v > max_f:
@@ -334,9 +361,9 @@ def inspect_gcode_layers(
         },
         {
             "id": "thermal_limits",
-            "status": "fail" if (max_noz > 300.0 or max_bed > 120.0) else "ok",
-            "title_en": "Thermal Safety Limits (≤300°C / ≤120°C)",
-            "title_pl": "Bezpieczne limity temperatur (≤300°C / ≤120°C)",
+            "status": "fail" if (max_noz > noz_limit or max_bed > bed_limit) else "ok",
+            "title_en": f"Thermal Safety Limits (≤{int(noz_limit)}°C / ≤{int(bed_limit)}°C)",
+            "title_pl": f"Bezpieczne limity temperatur (≤{int(noz_limit)}°C / ≤{int(bed_limit)}°C)",
             "detail_en": f"Peak Nozzle: {max_noz:.0f}°C, Peak Bed: {max_bed:.0f}°C",
             "detail_pl": f"Maks. dysza: {max_noz:.0f}°C, Maks. stół: {max_bed:.0f}°C",
         },

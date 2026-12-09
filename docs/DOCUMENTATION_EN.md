@@ -2,7 +2,7 @@
 
 > **Stable Release:** `v8.4.7` • **Windows PC (x64)** + **Android Companion (`versionCode 187`)** + **Elgato Stream Deck SDK v2**
 >
-> 100% code-verified documentation — covering every single feature, tab, power topology, MQTT mode, and **all 121 settings** with 100% 1:1 parity between the English ([DOCUMENTATION_EN.md](DOCUMENTATION_EN.md)) and Polish ([DOKUMENTACJA_PL.md](DOKUMENTACJA_PL.md)) editions.
+> 100% code-verified documentation — covering every single feature, tab, power topology, MQTT mode, and **all 131 settings** with 100% 1:1 parity between the English ([DOCUMENTATION_EN.md](DOCUMENTATION_EN.md)) and Polish ([DOKUMENTACJA_PL.md](DOKUMENTACJA_PL.md)) editions.
 >
 > **Offline PDF Editions (bundled directly inside the PC app):**
 > - English PDF: [SpoolPilot_Manual_PC_Windows_EN.pdf](SpoolPilot_Manual_PC_Windows_EN.pdf) (`/docs/manual.pdf?lang=en` or `/docs/manual_en.pdf`)
@@ -18,8 +18,8 @@
 | **G-code Studio — Nozzle Profiles** | **124** (`0.2 mm`: 30, `0.4 mm`: 31, `0.6 mm`: 33, `0.8 mm`: 30; **119** non-vase with full-speed Anti-Knock) |
 | **G-code Studio — Filament Profiles** | **27** (all with Spiral Lift / Slope Lift Z-Hop, 0% slowdown) |
 | **G-code Studio — Presets & Tools** | **98** presets, **5** Wizard templates, **12** M1006 melodies + RTTTL, **10** X-Ray rules, **4** service macros, **25** cheat-sheet commands |
-| **Knowledge Base** | **53** bilingual 3D guides + **13** Print Doctor defects |
-| **Settings (PC ↔ Android)** | **121** user-editable keys in `PATCH /api/settings` (100% PC ↔ Android parity) |
+| **Knowledge Base** | **53** bilingual 3D guides + **12** Print Doctor defects |
+| **Settings (PC ↔ Android)** | **131** user-editable keys in `PATCH /api/settings` (100% PC ↔ Android parity) |
 | **Widgets & Integrations** | **4** native Android widgets + **6** Elgato Stream Deck SDK v2 keys + **7** Smart Plug types |
 
 ---
@@ -36,11 +36,11 @@
 8. [Hybrid PEI Bed Cooling (Zero M190 R Errors) & A1 / A1 mini](#8-hybrid-pei-bed-cooling-zero-m190-r-errors--a1--a1-mini)
 9. [G-code Studio: 98 Presets, 124 Nozzle Profiles & 27 Filaments (Anti-Knock)](#9-g-code-studio-98-presets-124-nozzle-profiles--27-filaments-anti-knock)
 10. [G-code Studio Power Tools (PC + Android Offline)](#10-g-code-studio-power-tools-pc--android-offline)
-11. [53 3D Guides, Print Doctor (13 Defects), 3D Library & Slicer Bridge](#11-53-3d-guides-print-doctor-13-defects-3d-library--slicer-bridge)
+11. [53 3D Guides, Print Doctor (12 Defects), 3D Library & Slicer Bridge](#11-53-3d-guides-print-doctor-12-defects-3d-library--slicer-bridge)
 12. [3D Search, Queue, Orders, Quoting, Statistics, PEI Maintenance & RPG](#12-3d-search-queue-orders-quoting-statistics-pei-maintenance--rpg)
 13. [Smart Plugs, Notifications, Quiet Hours & Multi-Vendor Fleet](#13-smart-plugs-notifications-quiet-hours--multi-vendor-fleet)
 14. [Elgato Stream Deck SDK v2 Plugin (6 Live Hardware Keys)](#14-elgato-stream-deck-sdk-v2-plugin-6-live-hardware-keys)
-15. [Complete Reference of All 121 Settings, Backups & Auto-Updater](#15-complete-reference-of-all-121-settings-backups--auto-updater)
+15. [Complete Reference of All 131 Settings, Backups & Auto-Updater](#15-complete-reference-of-all-131-settings-backups--auto-updater)
 16. [FAQ, Troubleshooting & Keyboard Shortcuts](#16-faq-troubleshooting--keyboard-shortcuts)
 
 ---
@@ -72,7 +72,7 @@ SpoolPilot uses a **Local-First** architecture: its backend server (FastAPI + Py
 
 1. On PC, click **Tools ▾ → 📱 Pair Phone** in the top bar (or *Settings → Slicers & Phone*). SpoolPilot generates a QR code containing your PC LAN URL (`http://192.168.x.x:8090`), optional Tailscale VPN address, and a secure pairing token (`pc_pair_token`) protecting sensitive endpoints (SQLite backups, API keys, settings writes).
 2. On Android, open **☰ More → 📷 Pair PC QR** (or the QR scanner icon) and scan the PC screen (gallery photo import and manual IP/URL entry are also supported).
-3. Your phone immediately downloads the full sync bundle (`GET /api/mobile/bundle`): printer fleet, spools, AMS slots, print history, customer orders, print queue, maintenance tasks, and all 121 settings.
+3. Your phone immediately downloads the full sync bundle (`GET /api/mobile/bundle`): printer fleet, spools, AMS slots, print history, customer orders, print queue, maintenance tasks, and all 131 settings.
 
 ### 2.2 Four Android Network Modes
 
@@ -267,12 +267,12 @@ Every advanced Power Tool works both on PC and 100% offline on Android (exportin
 
 ---
 
-## 11. 53 3D Guides, Print Doctor (13 Defects), 3D Library & Slicer Bridge
+## 11. 53 3D Guides, Print Doctor (12 Defects), 3D Library & Slicer Bridge
 
 ### 11.1 53 Bilingual 3D Guides + Print Doctor + Reference Tables
 
 - **53 practical guides (EN + PL):** grouped by topic (calibration, PLA/PETG/TPU/ABS/PA-CF materials, 0.2–0.8 mm nozzles, tree supports, AMS, drying, PEI adhesion, threads & hardware, safety). Includes dedicated **Guide #53** on eliminating snapped tree supports without slowing down.
-- **Print Doctor (13 common defects):** interactive symptom → root cause → exact fix parameters (stringing, corner warping, Z-seam, weak first layer, nozzle clogs, snapped tree supports #13, and more).
+- **Print Doctor (12 common defects):** interactive symptom → root cause → exact fix parameters (snapped tree supports, stringing, corner warping, Z-seam, weak first layer, nozzle clogs, and more).
 - **Workshop Reference Tools:** metric M2–M8 bolt & heat-set insert clearance table plus an interactive **Material Comparator** (strength, HDT heat resistance, flexibility, drying intervals).
 
 ### 11.2 3D Library, Downloads Watcher, Pre-Flight Check & Slicer Bridge
@@ -331,21 +331,21 @@ Download `SpoolPilot-StreamDeck-v8.4.7.streamDeckPlugin` from GitHub Releases an
 
 ---
 
-## 15. Complete Reference of All 121 Settings, Backups & Auto-Updater
+## 15. Complete Reference of All 131 Settings, Backups & Auto-Updater
 
 The top of Settings (both PC and Android) surfaces your **Everyday Essentials** (Clean/Expert Mode, Theme, Language, Printer + MQTT Mode), while advanced options sit neatly in collapsible accordions. Typing any keyword (e.g., `m983`, `tuya`, `webdav`, `tare`) into the Settings search bar **automatically expands matching accordions and highlights the target control**.
 
-| Category | All 121 User-Editable Settings Keys (100% Synced PC Windows ↔ Android) |
+| Category | All 131 User-Editable Settings Keys (100% Synced PC Windows ↔ Android) |
 | --- | --- |
 | **Appearance, Language & Mode (7)** | `language` (EN/PL/DE/ES/FR/CS), `ui_experience_mode` (`clean`/`expert`), `ui_theme` (`dark`/`oled`/`light`), `ui_density` (`comfortable`/`compact`), `temp_unit` (`C`/`F`), `gamification_enabled`, `voice_tts_enabled` |
-| **Precision Filament Accounting v2 (10)** | `dynamic_gcode_overhead`, `m983_flow_cal_overhead_g`, `per_print_overhead_g`, `waste_multiplier_pct`, `auto_calibrate_waste_factor`, `per_material_calibration`, `use_density_correction`, `ams_change_waste_g`, `track_manual_load_purge`, `manual_load_purge_g` |
+| **Precision Filament Accounting v2 (14)** | `dynamic_gcode_overhead`, `m983_flow_cal_overhead_g`, `per_print_overhead_g`, `waste_multiplier_pct`, `auto_calibrate_waste_factor`, `per_material_calibration`, `use_density_correction`, `ams_change_waste_g`, `track_manual_load_purge`, `manual_load_purge_g`, `material_waste_factors_json`, `waste_calibration_samples`, `waste_last_calibrated_at`, `waste_last_drift_g` |
 | **Spools, Drying & Maintenance (13)** | `low_spool_threshold_g`, `auto_archive_empty_g`, `default_spool_tare_g`, `default_filament_diameter_mm`, `extra_reusable_spools`, `reorder_lead_days`, `dry_days_pa_tpu`, `dry_days_petg_abs`, `dry_days_petg_tpu`, `dry_days_pla`, `prints_since_pei_wash`, `pei_wash_interval_prints`, `maintenance_warn_before_hours` |
 | **Rates, Power & Quoting (15)** | `currency` (PLN/EUR/USD/GBP/CZK), `default_cost_per_kg`, `energy_cost_per_kwh`, `energy_night_tariff_enabled`, `energy_night_rate_kwh`, `energy_night_start`, `energy_night_end`, `printer_avg_watts`, `machine_depreciation_pln_h`, `labor_rate_pln_h`, `printer_purchase_price_pln`, `quote_default_margin_pct`, `quote_default_vat_pct`, `quote_default_waste_pct`, `quote_default_risk_pct` |
-| **Printer Automation & Cloud (11)** | `active_fan_until_bed_cooled`, `bed_cooled_temp_c`, `auto_clear_finished_after_cooldown`, `blink_led_on_finish`, `auto_finish_photo`, `cloud_sync_enabled`, `cloud_sync_interval_sec`, `cloud_baseline_task_id`, `auto_create_rfid_spools`, `start_with_windows`, `close_to_tray` |
+| **Printer Automation & Cloud (11)** | `active_fan_until_bed_cooled`, `bed_cooled_temp_c`, `auto_clear_finished_after_cooldown`, `blink_led_on_finish`, `auto_finish_photo`, `cloud_sync_enabled`, `cloud_sync_interval_sec`, `bambu_cloud_region`, `auto_create_rfid_spools`, `start_with_windows`, `close_to_tray` |
 | **AI Spaghetti Guard & Smart Plug (15)** | `ai_guard_enabled`, `ai_guard_interval_sec`, `ai_guard_sensitivity`, `ai_guard_auto_pause`, `ai_guard_auto_light`, `gemini_api_key`, `smart_plug_enabled`, `smart_plug_type` (7 types), `smart_plug_ip`, `smart_plug_user`, `smart_plug_password`, `smart_plug_device_id`, `smart_plug_local_key`, `smart_plug_auto_off_night`, `smart_plug_off_nozzle_c` |
 | **Notifications & Quiet Hours (20)** | `quiet_hours_enabled`, `quiet_hours_start`, `quiet_hours_end`, `notify_windows_toast`, `notify_browser`, `notify_sound`, `notify_print_finish`, `notify_print_failed`, `notify_stage_changes`, `notify_progress_milestones`, `notify_bed_cooled`, `notify_drying_reminder`, `notify_low_spool`, `notify_maintenance_due`, `notify_ams_humidity`, `ams_humidity_alert_pct`, `notify_printer_offline`, `notify_printer_online`, `ntfy_topic`, `discord_webhook_url` |
-| **Slicers, Downloads & 3D Search (12)** | `preferred_slicer`, `export_all_slicers`, `watch_windows_downloads`, `auto_open_caught_in_studio`, `studio_inject_ams_spools`, `studio_auto_sync_spools`, `studio_sync_interval_min`, `studio_weight_in_preset_name`, `search_bilingual_enabled`, `search_default_sort` (`smart`/`popular`/`newest`), `rec_preferred_themes`, `thingiverse_api_token` |
-| **Backups, CSV & Updates (18)** | `backup_auto_enabled`, `backup_interval_hours`, `backup_after_print`, `backup_keep_count`, `backup_include_thumbnails`, `backup_local_dir`, `backup_sync_documents_local`, `backup_sync_gdrive_local`, `backup_sync_onedrive_local`, `backup_sync_dropbox_local`, `backup_sync_mega_local`, `dropbox_access_token`, `webdav_url`, `webdav_user`, `webdav_password`, `csv_delimiter` (`;`/`,`), `auto_check_updates`, `update_channel` (`stable`/`alpha`) |
+| **Slicers, Downloads & 3D Search (16)** | `preferred_slicer`, `export_all_slicers`, `watch_windows_downloads`, `auto_open_caught_in_studio`, `studio_inject_ams_spools`, `studio_auto_sync_spools`, `studio_sync_interval_min`, `studio_weight_in_preset_name`, `last_studio_sync_at`, `last_studio_filament_sync_at`, `last_studio_sync_count`, `last_studio_filament_sync_count`, `search_bilingual_enabled`, `search_default_sort` (`smart`/`popular`/`newest`), `rec_preferred_themes`, `thingiverse_api_token` |
+| **Backups, CSV & Updates (20)** | `backup_auto_enabled`, `backup_interval_hours`, `backup_after_print`, `backup_keep_count`, `backup_include_thumbnails`, `backup_local_dir`, `backup_sync_documents_local`, `backup_sync_gdrive_local`, `backup_sync_onedrive_local`, `backup_sync_dropbox_local`, `backup_sync_mega_local`, `dropbox_access_token`, `webdav_url`, `webdav_user`, `webdav_password`, `last_backup_at`, `last_backup_path`, `csv_delimiter` (`;`/`,`), `auto_check_updates`, `update_channel` (`stable`/`alpha`) |
 
 ### 15.1 Verified `.zip` SHA-256 Backups & Auto-Updater (Stable vs Alpha)
 
@@ -360,7 +360,7 @@ The top of Settings (both PC and Android) surfaces your **Everyday Essentials** 
 | --- | --- |
 | **Ending a genuine Bambu RFID spool on A1 mini + AMS Lite — how to continue with another color?** | Use **🥇 Spool-Finisher `.gcode.3mf`** (PC or Android → *AMS Color Swap*). Click **⚡ Auto-Import & Analyze** (pulls your latest sliced file from Printer FTPS / 3D Library / Downloads) and click **✨ Build**. Works 100% with RFID, AMS Lite, and Cloud-Safe — zero pauses and zero spool swapping! |
 | **Error `HMS 0500_0500_0001_0007` on the Bambu Lab screen** | Caused by active *Bambu Authorization Control* on recent firmware while cloud-connected. Click the MQTT mode pill in the LIVE header and pick **🛡️ Cloud-Safe** (or **Auto**). Popups vanish immediately while LED, telemetry, camera, FTPS, gram accounting, Spool-Finisher, and Dryer Feed all keep working 100%! Full MQTT writes require enabling *LAN Only + Developer Mode* on the printer. |
-| **Printer snaps or knocks over tree supports (especially A1 / A1 mini)** | Use any of SpoolPilot's **119 non-vase nozzle profiles** + any of the **27 Spiral Lift Z-Hop filament profiles** in G-code Studio (0% print slowdown!). For an existing MakerWorld `.3mf`, apply the 1-click preset `tree_support_antiknock`. See also *Guide #53* and *Print Doctor #13*. |
+| **Printer snaps or knocks over tree supports (especially A1 / A1 mini)** | Use any of SpoolPilot's **119 non-vase nozzle profiles** + any of the **27 Spiral Lift Z-Hop filament profiles** in G-code Studio (0% print slowdown!). For an existing MakerWorld `.3mf`, apply the 1-click preset `tree_support_antiknock`. See also *Guide #53* and *Print Doctor*. |
 | **Android cannot reach the PC server over Wi-Fi or LTE** | On home Wi-Fi, make sure port `8090` is allowed in Windows Firewall (added automatically by the installer) and re-scan **📱 Pair Phone** (your router may have assigned a new LAN IP). Away from home, install free **Tailscale** on PC and phone and enter `http://100.x.y.z:8090` in Android Settings — or use the built-in 4G/5G Bambu Cloud mode. |
 | **How do I get ±1 g kitchen-scale spool accuracy?** | When opening a brand-new full spool (1000 g), weigh it once on a kitchen scale, open the Weigh modal, and click **⚖️ Weighing a NEW full spool? → Save Exact Tare** (e.g., 1258 g → 258 g tare). Keep *Precision Accounting v2* enabled (dynamic G-code overhead, density correction, `stg_cur==24`, per-material EMA). Always finish empty spools with **🏁 Physically Empty (0 g)** rather than plain "Archive". |
 | **Can I calibrate waste factors from previously finished spools in my Archive?** | Yes — go to *Settings → Alerts, Rates & Calibration → 🔬 Preview Calibration from Archived Spools*. SpoolPilot shows a read-only preview strictly for eligible spools (≥500 g consumed & realistic 1–80 g residual, rejecting >12% outliers) and applies it strictly to future prints only after you confirm. |

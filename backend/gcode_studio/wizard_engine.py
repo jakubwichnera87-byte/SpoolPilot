@@ -22,8 +22,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .engine import (
+    _ALL_BAMBU_COMPAT_BASES,
+    _MAX_ZIP_MEMBER_BYTES,
+    _MAX_ZIP_META_BYTES,
     BAMBU_EXE,
     ULTRA_START_GCODE_NO_AMS,
+    _get_orca_slicer_root,
+    _read_zip_member_capped,
     _apply_anti_ooze_clean_tip,
     _apply_auto_eject,
     _apply_bed_heat_soak,
@@ -47,6 +52,7 @@ from .engine import (
     _apply_short_prime_line,
     _apply_skip_nozzle_wipe,
     _apply_unified_post_cooling,
+    _sanitize_end_gcode,
     _bed_cool_seconds_for_target,
     _detect_bambu_preset_version,
     _get_active_bambu_user_dir,
@@ -275,6 +281,9 @@ def _find_system_machine_dirs() -> List[Path]:
     bs_root = _get_bambu_studio_root()
     if bs_root is not None:
         dirs.append(bs_root / "system" / "BBL" / "machine")
+    orca_root = _get_orca_slicer_root()
+    if orca_root is not None:
+        dirs.append(orca_root / "system" / "BBL" / "machine")
     if not (os.environ.get("BAMBUSPOOL_STUDIO_APPDATA_DIR") or "").strip():
         exe = _get_bambu_exe()
         if exe is not None:
@@ -283,22 +292,23 @@ def _find_system_machine_dirs() -> List[Path]:
 
 
 def list_available_printers() -> List[str]:
-    """Lists installed Bambu Studio A1 mini / A1 machine presets."""
+    """Lists installed Bambu Studio / OrcaSlicer machine presets across ALL supported Bambu Lab printer models."""
     sys_dirs = _find_system_machine_dirs()
     found: List[str] = []
     preferred = [
-        "Bambu Lab A1 mini 0.4 nozzle",
-        "Bambu Lab A1 mini 0.2 nozzle",
-        "Bambu Lab A1 mini 0.6 nozzle",
-        "Bambu Lab A1 mini 0.8 nozzle",
-        "Bambu Lab A1 0.4 nozzle",
-        "Bambu Lab A1 0.2 nozzle",
-        "Bambu Lab A1 0.6 nozzle",
-        "Bambu Lab A1 0.8 nozzle",
+        f"{m} {nz} nozzle"
+        for m in _ALL_BAMBU_COMPAT_BASES
+        for nz in ("0.4", "0.2", "0.6", "0.8")
     ]
     for name in preferred:
         if any((d / f"{name}.json").is_file() for d in sys_dirs):
-            found.append(name)
+            if name not in found:
+                found.append(name)
+    for d in sys_dirs:
+        for p in sorted(d.glob("Bambu Lab * nozzle.json")):
+            stem = p.stem
+            if stem not in found:
+                found.append(stem)
     return found or ["Bambu Lab A1 mini 0.4 nozzle"]
 
 
@@ -355,7 +365,11 @@ def load_printer_templates(base_printer: str) -> Dict[str, Any]:
 
     # Fallback if nozzle variant inherits templates from 0.4 nozzle of the SAME printer family
     if not start_g:
-        fallback = "Bambu Lab A1 0.4 nozzle" if ("A1 " in safe_printer and "mini" not in safe_printer) else "Bambu Lab A1 mini 0.4 nozzle"
+        fallback = "Bambu Lab A1 mini 0.4 nozzle"
+        for base_m in sorted(_ALL_BAMBU_COMPAT_BASES, key=len, reverse=True):
+            if base_m.lower() in safe_printer.lower():
+                fallback = f"{base_m} 0.4 nozzle"
+                break
         if fallback != safe_printer:
             fb = load_printer_templates(fallback)
             start_g = start_g or fb["machine_start_gcode"]
@@ -418,7 +432,11 @@ def _apply_exact_pei_offset(start_gcode: str, offset_str: str, build_plate: str 
     return start_gcode + f"\n; (Wizard) Custom Z-offset\nG29.1 Z{{{formatted}}}\n"
 
 
-def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
+def build_wizard_gcodes(
+    cfg: WizardConfig,
+    *,
+    disable_ams_auto_unload: bool | None = None,
+) -> Dict[str, Any]:
     """
     Generates Start, End, Before-Layer, and Timelapse G-code + live safety report
     + estimated seconds saved per print.
@@ -427,6 +445,7 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
     orig_start = tpl["machine_start_gcode"]
     orig_end = tpl["machine_end_gcode"]
     orig_tl = tpl["time_lapse_gcode"]
+    eff_ams_unload_end = False if disable_ams_auto_unload is True else bool(cfg.ams_unload_end)
 
     start_g = orig_start
     end_g = orig_end
@@ -569,7 +588,7 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         end_g = scale_m1006_volume(end_g, evol)
         changes.append(f"Głośność melodii końcowej: {evol}%")
 
-    if not cfg.ams_unload_end:
+    if not eff_ams_unload_end:
         end_g, _ = _apply_disable_ams_unload_end(end_g)
         saved_sec += 25
         changes.append("Bez cofania filamentu do AMS")
@@ -616,8 +635,6 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
                         t_cool = 39
                 if cfg.wait_bed_cool_sec and int(cfg.wait_bed_cool_sec) > 0:
                     exp_sec = max(15, min(1800, int(cfg.wait_bed_cool_sec)))
-            if cfg.slow_anneal_cooldown:
-                prior_cool_sec = max(prior_cool_sec, 180)
             if exp_sec is not None:
                 prior_cool_sec = max(prior_cool_sec, exp_sec)
             elif t_cool is not None:
@@ -670,6 +687,8 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         )
         changes.extend(ej_notes)
 
+    end_g = _sanitize_end_gcode(end_g, base_printer=cfg.base_printer)
+
     # --- Z-HOP / EXTRUDER MACHINE OVERRIDES ---
     machine_overrides, zhop_changes = _build_wizard_machine_overrides(cfg)
     changes.extend(zhop_changes)
@@ -695,7 +714,7 @@ def build_wizard_gcodes(cfg: WizardConfig) -> Dict[str, Any]:
         safety_warnings.append("Wykryto M190 R (wywołuje błąd HMS limitu stołu na A1 mini!)")
     if not cfg.ams_load:
         safety_warnings.append("UWAGA: Ładowanie AMS jest wyłączone!")
-    if not cfg.ams_unload_end:
+    if not eff_ams_unload_end:
         safety_warnings.append("Uwaga: Filament zostanie w głowicy po wydruku (przed zmianą użyj Unload)")
     if cfg.auto_eject:
         safety_warnings.append("Uwaga: Auto-Eject tylko dla małych modeli na Textured PEI!")
@@ -1214,7 +1233,8 @@ def test_wizard_in_cli(
                 for item in zin.infolist():
                     if re.match(r"Metadata/plate_\d+\.gcode(\.md5)?$", item.filename):
                         continue
-                    data = zin.read(item.filename)
+                    lim = _MAX_ZIP_META_BYTES if item.filename.startswith("Metadata/") else _MAX_ZIP_MEMBER_BYTES
+                    data = _read_zip_member_capped(zin, item, lim)
                     if item.filename == "Metadata/project_settings.config":
                         d = json.loads(data.decode("utf-8"))
                         d["machine_start_gcode"] = built["machine_start_gcode"]

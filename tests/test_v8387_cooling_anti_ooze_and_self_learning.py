@@ -61,13 +61,13 @@ def test_anti_ooze_fast_6s_freeze_no_m109_s140_and_tall_collision_guard():
     assert "M400 P6000" in out_m
     assert "M106 P1 S0 ; part fan off immediately" in out_m
     assert out_m.index("M621 S255") < out_m.index("M104 S0 ; nozzle heater completely off immediately")
-    assert out_m.index("M106 P1 S255") < out_m.index("M400 P6000") < out_m.index("M106 P1 S0") < out_m.index("G1 X0 F30000")
+    assert out_m.index("M106 P1 S255") < out_m.index("M400 P6000") < out_m.index("M106 P1 S0") < out_m.index("G1 X0 F18000")
 
     # Tall (>175mm) or by-object prints MUST lift to Z180 FIRST and SKIP inward X0 wiper snaps completely
     assert '{if print_sequence == "by object" || max_layer_z > 175.0}' in out_m
     assert '{if max_layer_z <= 175.0 && print_sequence != "by object"}' in out_m
     guard_block = out_m.split('{if max_layer_z <= 175.0 && print_sequence != "by object"}', 1)[1].split("{endif}", 1)[0]
-    assert "G1 X0 F30000" in guard_block
+    assert "G1 X0 F18000" in guard_block
     assert "G1 X-13.5 F3000" in guard_block
     assert notes_m
 
@@ -77,7 +77,7 @@ def test_anti_ooze_fast_6s_freeze_no_m109_s140_and_tall_collision_guard():
     assert '{if print_sequence == "by object" || max_layer_z > 251.0}' in out_a1
     assert '{if max_layer_z <= 251.0 && print_sequence != "by object"}' in out_a1
     assert "G1 Z256 F1200" in out_a1
-    assert "G1 X-28.5 F30000" in out_a1
+    assert "G1 X-28.5 F18000" in out_a1
 
 
 def test_post_print_cooling_direct_center_airflow_no_minus_14mm_offset():

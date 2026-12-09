@@ -154,8 +154,9 @@ if "BAMBUSPOOL_DATA_DIR" not in os.environ and "SPOOLPILOT_DATA_DIR" not in os.e
     )
     os.environ["BAMBUSPOOL_DATA_DIR"] = str(_existing_portable if _existing_portable else (APP_HOME / "data"))
 
+import backend.db as _db_mod  # noqa: E402
 from backend.backup_sync import reveal_path_in_windows_explorer  # noqa: E402
-from backend.db import LOGS_DIR, ensure_dirs, get_data_dir, get_db_path  # noqa: E402
+from backend.db import ensure_dirs, get_data_dir, get_db_path  # noqa: E402
 from backend.main import app as fastapi_app  # noqa: E402
 from backend.slicer_bridge import open_in_slicer  # noqa: E402
 
@@ -164,9 +165,18 @@ APP_URL = f"http://127.0.0.1:{PORT}"
 MINI_HUD_URL = f"http://127.0.0.1:{PORT}/mini-hud"
 
 
+def _get_logs_dir() -> Path:
+    fn = getattr(_db_mod, "get_logs_dir", None)
+    if callable(fn):
+        return Path(fn())
+    return get_data_dir() / "logs"
+
+
 def setup_logging() -> None:
     ensure_dirs()
-    log_file = LOGS_DIR / "bambuspool_desktop.log"
+    logs_dir = _get_logs_dir()
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    log_file = logs_dir / "bambuspool_desktop.log"
     handler = RotatingFileHandler(log_file, maxBytes=5 * 1024 * 1024, backupCount=2, encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
     root = logging.getLogger()
@@ -509,8 +519,8 @@ class DesktopController:
                             or (run_data_hash and run_data_hash != own_data_hash)
                         ):
                             same_build = False
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.debug("Updater build-info probe skipped: %s", exc)
             if same_build:
                 logging.info("Matching SpoolPilot v%s backend already running on port %d — attaching UI.", APP_VERSION, self.port)
                 return
@@ -612,8 +622,8 @@ class DesktopController:
                         active_drv = str(row[0]).strip().lower() or "bambu"
                 finally:
                     conn.close()
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.debug("Failed reading desktop DB prefs: %s", exc)
         return prefs, active_drv
 
     def reveal_in_explorer(self, raw_path: str) -> dict[str, Any]:
@@ -624,8 +634,8 @@ class DesktopController:
         def _bg() -> None:
             try:
                 httpx.post(f"{self.app_url}/api/cloud/sync", timeout=20.0)
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.warning("Background cloud sync request failed: %s", exc)
         threading.Thread(target=_bg, daemon=True).start()
 
     def open_studio(self, *_args) -> None:
@@ -652,8 +662,8 @@ class DesktopController:
                 try:
                     # Wait up to 16s so PrinterHub.stop() can finish flushing runtime + pending print finalizations!
                     self._server_thread.join(timeout=16.0)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.debug("Updater build-info probe skipped: %s", exc)
 
     def quit_app(self, *_args, from_closing: bool = False) -> None:
         if self.quitting:
@@ -724,8 +734,8 @@ class DesktopController:
                                 if is_pl
                                 else f"SpoolPilot: Ready | Bed {bed:.0f}°C Nozzle {noz:.0f}°C"
                             )[:120]
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.debug("Tray live update poll error: %s", exc)
             time.sleep(8.0)
 
     def _detect_saved_lang(self) -> str:

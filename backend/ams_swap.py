@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -29,6 +30,15 @@ import zipfile
 import zlib
 from pathlib import Path
 from typing import Any
+
+from backend.bambu_hardware import get_printer_spec
+from backend.drivers.filament_math import grams_to_mm
+from backend.threemf import _read_zip_member_capped
+
+logger = logging.getLogger(__name__)
+_MAX_SLICE_XML_BYTES = 8 * 1024 * 1024
+_MAX_GCODE_BYTES = 32 * 1024 * 1024
+_MAX_ARCHIVE_MEMBER_BYTES = 32 * 1024 * 1024
 
 # Default filament densities (g/cm^3) for 1.75 mm filament when G-code doesn't specify density
 _MATERIAL_DENSITY_G_CM3: dict[str, float] = {
@@ -98,7 +108,10 @@ def _extract_slicer_slot_grams(
     if "Metadata/slice_info.config" not in zf.namelist():
         return None, "PLA", "#FFFFFF"
     try:
-        raw = zf.read("Metadata/slice_info.config").decode("utf-8", errors="ignore")
+        raw_bytes = _read_zip_member_capped(zf, "Metadata/slice_info.config", _MAX_SLICE_XML_BYTES)
+        if not raw_bytes:
+            return None, "PLA", "#FFFFFF"
+        raw = raw_bytes.decode("utf-8", errors="ignore")
         root = ET.fromstring(raw)
         target_id = str(int(source_tool_idx) + 1)
         plates = root.findall(".//plate")
@@ -122,8 +135,8 @@ def _extract_slicer_slot_grams(
                     mat = (fil.get("type") or "PLA").strip() or "PLA"
                     col = (fil.get("color") or "#FFFFFF").strip() or "#FFFFFF"
                     return (ug if math.isfinite(ug) and ug > 0 else None), mat, col
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("slice_info extraction skipped: %s", exc)
     return None, "PLA", "#FFFFFF"
 
 
@@ -181,9 +194,11 @@ def _scan_gcode_layers(
         m_g92 = _G92_E_RE.match(code)
         if m_g92:
             try:
-                cur_e = float(m_g92.group(1))
-            except ValueError:
-                pass
+                g92_e = float(m_g92.group(1))
+                if math.isfinite(g92_e):
+                    cur_e = g92_e
+            except ValueError as exc:
+                logger.debug("Ignoring invalid G92 E value: %s", exc)
             continue
         m_tool = _TOOL_RE.match(code)
         if m_tool:
@@ -201,20 +216,22 @@ def _scan_gcode_layers(
                     zv = float(m_z.group(1))
                     if math.isfinite(zv) and 0 <= zv <= 500:
                         cur_z = zv
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    logger.debug("Ignoring invalid Z token: %s", exc)
             m_e = _E_PARAM_RE.search(args)
             if m_e:
                 try:
                     ev = float(m_e.group(1))
                 except ValueError:
                     continue
+                if not math.isfinite(ev):
+                    continue
                 if abs_extrusion:
                     delta = ev - cur_e
                     cur_e = ev
                 else:
                     delta = ev
-                if delta > 0 and delta < 500:  # ignore bogus spikes
+                if math.isfinite(delta) and delta > 0 and delta < 500:  # ignore bogus spikes
                     raw_mm_total += delta
                     if cur_tool == source_tool_idx:
                         raw_mm_source += delta
@@ -277,7 +294,14 @@ def analyze_3mf_for_spool_finisher(
                     resolved_plate_idx = int(m_pl.group(1))
             slicer_g, src_mat, src_col = _extract_slicer_slot_grams(zf, source_tool_idx, plate_index=resolved_plate_idx)
             density = _density_for_material(src_mat)
-            gcode_text = zf.read(plate_member).decode("utf-8", errors="replace")
+            raw_gcode = _read_zip_member_capped(zf, plate_member, _MAX_GCODE_BYTES)
+            if raw_gcode is None:
+                return {
+                    "ok": False,
+                    "status": "file_too_large",
+                    "error": f"Plate G-code '{plate_member}' exceeds maximum safe size limit.",
+                }
+            gcode_text = raw_gcode.decode("utf-8", errors="replace")
             lines = gcode_text.splitlines()
             scan = _scan_gcode_layers(lines, source_tool_idx, density, slicer_g)
     except (zipfile.BadZipFile, zlib.error, RuntimeError, EOFError, OSError):
@@ -394,16 +418,31 @@ def _build_bambu_ams_swap_block(
     restore_abs_e: bool,
     printer_model: str = "A1",
     restore_cur_e: float = 0.0,
+    switch_z: float = 0.0,
 ) -> list[str]:
     """Generate a safe Bambu Lab AMS filament-change G-code block for mid-print cutover."""
     t_idx = max(0, min(15, int(target_tool_idx)))
     s_idx = max(0, min(15, int(source_tool_idx)))
-    temp_c = max(170, min(320, int(target_nozzle_temp or 220)))
+    spec = get_printer_spec(printer_model)
+    max_noz_c = int(spec.get("max_nozzle_c") or 300)
+    bed_z = float(spec.get("bed_z") or 256.0)
+    temp_c = max(170, min(max_noz_c, int(target_nozzle_temp or 220)))
     purge_mm = max(15.0, min(120.0, float(flush_mm or 45.0)))
     model_up = str(printer_model or "A1").upper()
     is_a1_mini = "MINI" in model_up or "A1M" in model_up
-    park_x = -13.5 if is_a1_mini else (-2.0 if "A1" in model_up else 60.0)
-    park_y = 0.0 if "A1" in model_up else 260.0
+    is_h2 = "H2" in model_up
+    if is_a1_mini:
+        park_x, park_y = -13.5, 0.0
+    elif "A1" in model_up:
+        park_x, park_y = -2.0, 0.0
+    elif is_h2:
+        park_x, park_y = 175.0, 325.0
+    else:
+        park_x, park_y = 60.0, 260.0
+
+    z_hop = 1.5
+    if switch_z > 0.0 and bed_z > 0.0:
+        z_hop = max(0.0, min(1.5, round(bed_z - float(switch_z), 2)))
 
     restore_e_lines = (
         [
@@ -417,14 +456,22 @@ def _build_bambu_ams_swap_block(
         ]
     )
 
+    z_hop_lines = (
+        [
+            "G91 ; relative positioning for safe Z-hop",
+            f"G1 Z{z_hop:g} F1200",
+            "G90 ; back to absolute positioning",
+        ]
+        if z_hop >= 0.2
+        else ["G90 ; absolute positioning (near Z ceiling, skip Z-hop)"]
+    )
+
     lines = [
         f";===== SpoolPilot Spool-Finisher AMS Swap: T{s_idx} -> T{t_idx} at layer {switch_layer} =====",
         "M400 ; finish prior moves before swap",
         "M83 ; relative extrusion during filament swap",
         "G1 E-1.8 F3600 ; retract to prevent ooze",
-        "G91 ; relative positioning for safe Z-hop",
-        "G1 Z1.5 F1200",
-        "G90 ; back to absolute positioning",
+        *z_hop_lines,
         f"G1 X{park_x:g} Y{park_y:g} F12000 ; park near purge chute / wiper",
         f"M104 S{temp_c} ; set target filament nozzle temperature",
         f"M620 S{t_idx}A ; begin AMS filament change to slot {t_idx + 1}",
@@ -450,6 +497,7 @@ def _update_slice_info_xml(
     target_material: str,
     target_color_hex: str,
     plate_index: int | None = None,
+    diameter_mm: float = 1.75,
 ) -> bytes:
     """Update Metadata/slice_info.config so the target plate's slots appear with their split gram usage."""
     try:
@@ -503,7 +551,8 @@ def _update_slice_info_xml(
             new_fil.set("tray_info_idx", "")
             new_fil.set("type", clean_mat)
             new_fil.set("color", clean_hex)
-            new_fil.set("used_m", f"{target_used_g / 3.0:.2f}")
+            used_m = grams_to_mm(max(0.1, float(target_used_g)), clean_mat, diameter_mm) / 1000.0
+            new_fil.set("used_m", f"{used_m:.2f}")
             new_fil.set("used_g", f"{max(0.1, target_used_g):.2f}")
 
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
@@ -563,6 +612,7 @@ def build_3mf_spool_finisher(
             restore_abs_e=restore_abs_e,
             printer_model=printer_model,
             restore_cur_e=restore_cur_e,
+            switch_z=float(plan.get("switch_z") or 0.0),
         )
         if switch_cur_tool == source_tool_idx
         else [
@@ -573,7 +623,10 @@ def build_3mf_spool_finisher(
     out_buf = io.BytesIO()
     md5_member = plate_member + ".md5"
     with zipfile.ZipFile(io.BytesIO(content), "r") as zin:
-        gcode_lines = zin.read(plate_member).decode("utf-8", errors="replace").splitlines()
+        raw_plate = _read_zip_member_capped(zin, plate_member, _MAX_GCODE_BYTES)
+        if raw_plate is None:
+            raise ValueError(f"Plate G-code '{plate_member}' exceeds maximum safe size limit.")
+        gcode_lines = raw_plate.decode("utf-8", errors="replace").splitlines()
         before = gcode_lines[:switch_line_idx]
         after_raw = gcode_lines[switch_line_idx:]
 
@@ -607,8 +660,11 @@ def build_3mf_spool_finisher(
                     zout.writestr(item, new_md5_hex)
                     has_md5_entry = True
                 elif item.filename == "Metadata/slice_info.config":
+                    raw_slice = _read_zip_member_capped(zin, item.filename, _MAX_SLICE_XML_BYTES)
+                    if raw_slice is None:
+                        raise ValueError("Metadata/slice_info.config exceeds maximum safe size limit.")
                     updated_xml = _update_slice_info_xml(
-                        zin.read(item.filename),
+                        raw_slice,
                         source_tool_idx=source_tool_idx,
                         target_tool_idx=target_tool_idx,
                         source_used_g=float(plan["source_used_before_switch_g"]),
@@ -619,7 +675,10 @@ def build_3mf_spool_finisher(
                     )
                     zout.writestr(item, updated_xml)
                 else:
-                    zout.writestr(item, zin.read(item.filename))
+                    member_bytes = _read_zip_member_capped(zin, item.filename, _MAX_ARCHIVE_MEMBER_BYTES)
+                    if member_bytes is None:
+                        raise ValueError(f"Archive entry '{item.filename}' exceeds maximum safe size limit.")
+                    zout.writestr(item, member_bytes)
             if not has_md5_entry:
                 zout.writestr(md5_member, new_md5_hex)
 
@@ -822,8 +881,8 @@ def parse_ams_tool_index(val: Any, default: int = 0) -> int:
             slot_id = int(parts[1].strip())
             if ams_id >= 0 and slot_id >= 0:
                 return max(0, min(15, ams_id * 4 + slot_id))
-        except (ValueError, TypeError):
-            pass
+        except (ValueError, TypeError) as exc:
+            logger.debug("Invalid parse_ams_tool_index colon value %r: %s", s, exc)
     try:
         return max(0, min(15, int(float(s))))
     except (ValueError, TypeError):
@@ -855,8 +914,8 @@ def inspect_sliced_3mf_quick(path: Path) -> dict[str, Any] | None:
             total_g = 0.0
             if "Metadata/slice_info.config" in names:
                 try:
-                    raw_xml = zf.read("Metadata/slice_info.config")
-                    if len(raw_xml) <= 2 * 1024 * 1024:
+                    raw_xml = _read_zip_member_capped(zf, "Metadata/slice_info.config", 2 * 1024 * 1024)
+                    if raw_xml:
                         root = ET.fromstring(raw_xml.decode("utf-8", errors="ignore"))
                         plates = root.findall(".//plate")
                         target_plate = plates[0] if plates else None
@@ -887,8 +946,8 @@ def inspect_sliced_3mf_quick(path: Path) -> dict[str, Any] | None:
                                     "color": str(fil.get("color") or "#888888"),
                                     "used_g": round(ug, 2),
                                 })
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("inspect_sliced_3mf_quick slice_info parse skipped: %s", exc)
             return {
                 "plate_member": plate_member,
                 "plate_count": len(gcode_members),
