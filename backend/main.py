@@ -29,8 +29,6 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from .ai_guard import ai_camera_guard
-from .label_scanner import scan_spool_label_with_gemini
 from .lan_discovery import discover_lan_printers
 from .preflight_and_spoolman import (
     fetch_spoolman_live_spools,
@@ -38,13 +36,10 @@ from .preflight_and_spoolman import (
     parse_spoolman_csv_bytes_with_errors,
     parse_spoolman_json_bytes,
     parse_spoolman_json_bytes_with_errors,
-    run_preflight_check_3mf,
-    run_preflight_check_3mf_bytes,
 )
 from .updater import (
     _is_temp_data_dir,
     check_for_updates,
-    download_streamdeck_update,
     get_installed_build_info,
     get_updater_status,
     install_windows_update,
@@ -53,8 +48,6 @@ from .updater import (
 from .backup_sync import (
     _is_isolated_temp_runtime,
     detect_cloud_and_local_targets,
-    export_csv_to_disk,
-    generate_csv_bytes,
     get_allowed_reveal_roots,
     get_default_exports_dir,
     is_path_within_allowed_roots,
@@ -101,16 +94,6 @@ from .bambu_hardware import (
     format_slot_label,
     get_default_maintenance_items,
     get_printer_spec,
-)
-from .bambu_studio import (
-    analyze_uploaded_3mf_bytes,
-    detect_bambu_studio_user_targets,
-    export_spools_to_bambu_studio_presets,
-    find_bambu_studio_exe,
-    get_bambu_studio_overview,
-    launch_bambu_studio,
-    launch_bambu_studio_smart_plate,
-    match_bambu_studio_calibrations_to_spools,
 )
 from .burn_rate import enrich_spools_with_burn_rate
 from .camera_stream import camera_broadcaster
@@ -161,19 +144,8 @@ from .inspiration_hub import (
     evaluate_print_challenges,
     get_trending_and_curated_feed,
 )
-from .mesh_engine import (
-    SUPPORTED_3D_EXTS,
-    evaluate_a1_mini_fit,
-    extract_preview_triangles_json,
-    ingest_3d_file_or_zip,
-    zip_contains_3d_models,
-)
 from .model_hub import (
     SORT_MODES_28,
-    download_and_open_makerworld_instance,
-    download_and_open_printables_file,
-    download_direct_3d_url,
-    import_from_any_3d_url,
     inspect_github_3d_repo,
     inspect_makerworld_design,
     inspect_printables_model,
@@ -197,18 +169,14 @@ from .printer_presets import (
     get_printer_preset_by_id,
     get_printer_preset_by_model,
 )
-from .qr_nfc_pricing import (
+from .net_utils import (
     FX_RATES_FROM_PLN,
-    calculate_print_quote,
     convert_pln,
     get_local_lan_ip,
     get_tailscale_ip,
     make_qr_data_uri,
     make_qr_png_bytes,
     render_mobile_pair_landing_page,
-    render_printable_qr_labels_html,
-    render_printable_quote_sheet_html,
-    render_quick_spool_nfc_page,
 )
 from .recommendation_engine import (
     EXPANDED_BLUEPRINTS,
@@ -217,135 +185,24 @@ from .recommendation_engine import (
     evaluate_rpg_gamification,
     get_personalized_recommendations,
 )
-from .slicer_bridge import (
-    cleanup_duplicate_slicer_presets,
-    detect_installed_slicers,
-    export_spools_to_all_slicers,
-    open_in_slicer,
-    resolve_preferred_slicer,
-)
-from .smart_plug import smart_plug_manager
 
 logger = logging.getLogger(__name__)
 
 FRONTEND_DIR = BASE_DIR / "frontend"
 hub = PrinterHub()
-_studio_sync_locks: dict[int, asyncio.Lock] = {}
 
 
-def _get_studio_sync_lock() -> asyncio.Lock:
-    loop_id = id(asyncio.get_running_loop())
-    lk = _studio_sync_locks.get(loop_id)
-    if lk is None:
-        lk = asyncio.Lock()
-        _studio_sync_locks[loop_id] = lk
-    return lk
 
 
-async def _run_studio_filament_sync(force: bool = False) -> dict[str, Any]:
-    """Synchronizes active SpoolPilot spools into:
-    1) Bambu Studio / OrcaSlicer / PrusaSlicer / Creality Print local user filament presets, AND
-    2) Official Bambu Cloud Filament Manager (`PUT/POST /v1/design-user-service/my/filament/v2`) for AMS Lite & Bambu Handy!
-    """
-    async with _get_studio_sync_lock():
-        conn = await get_db()
-        try:
-            all_spools, _, settings = await _load_serialized_spools(conn)
-            auto_on = _bool_set(settings, "studio_auto_sync_spools", True)
-            cloud_on = _bool_set(settings, "cloud_sync_enabled", True)
-            uid = settings.get("bambu_cloud_uid")
-            inc_grams = False
-            export_all = _bool_set(settings, "export_all_slicers", True)
-            has_cloud_tok = bool((settings.get("bambu_cloud_token") or "").strip()) and (cloud_on or force)
-            # Slicer preset export (local files) and the Bambu Cloud Filament Manager weights are independent:
-            # turning the presets off must not stop the weights shown in Handy / Studio.
-            presets_on = force or auto_on
-            if not presets_on and not has_cloud_tok:
-                return {"ok": False, "skipped": True}
-            cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-            pr = await cur_p.fetchone()
-            active_spec = _serialize_printer_row(pr)["spec"] if pr else get_printer_spec("A1 Mini")
-        finally:
-            await conn.close()
-
-        loop = asyncio.get_running_loop()
-        res: dict[str, Any] = {"ok": False, "skipped": True, "reason": "presets_off", "exported_count": 0}
-        if presets_on:
-            try:
-                res = await loop.run_in_executor(
-                    None,
-                    lambda: export_spools_to_bambu_studio_presets(
-                        all_spools,
-                        bambu_uid=uid,
-                        printer_spec=active_spec,
-                        include_grams_in_name=inc_grams,
-                    ),
-                )
-            except Exception as exc:
-                logger.warning("Local Bambu Studio preset export error: %s", exc)
-                res = {"ok": False, "error": str(exc), "exported_count": 0}
-
-            if export_all:
-                try:
-                    installed_ids = [
-                        s["id"]
-                        for s in detect_installed_slicers()
-                        if s["id"] != "bambu_studio" and (s["installed"] or s["config_dir"])
-                    ]
-                    if installed_ids:
-                        multi_res = await loop.run_in_executor(
-                            None,
-                            lambda: export_spools_to_all_slicers(
-                                all_spools,
-                                bambu_uid=uid,
-                                include_remaining_in_name=inc_grams,
-                                target_slicers=installed_ids,
-                                printer_spec=active_spec,
-                            ),
-                        )
-                        res["multi_slicer"] = multi_res
-                except Exception as exc:
-                    logger.debug("Multi-slicer preset export skipped: %s", exc)
-
-        cloud_fm_res: dict[str, Any] = {"ok": False, "skipped": True, "reason": "no_token"}
-        if has_cloud_tok:
-            try:
-                cloud_fm_res = await sync_cloud_filament_manager(force=force)
-            except Exception as exc:
-                logger.debug("Cloud Filament Manager sync error inside Studio sync: %s", exc)
-                cloud_fm_res = {"ok": False, "error": str(exc)}
-        res["cloud_filament_manager"] = cloud_fm_res
-
-        if res.get("ok") or cloud_fm_res.get("ok"):
-            conn2 = await get_db()
-            try:
-                synced_at = str(res.get("synced_at") or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
-                cnt_str = str(int(res.get("exported_count") or 0))
-                await set_setting(conn2, "last_studio_sync_at", synced_at)
-                await set_setting(conn2, "last_studio_filament_sync_at", synced_at)
-                await set_setting(conn2, "last_studio_sync_count", cnt_str)
-                await set_setting(conn2, "last_studio_filament_sync_count", cnt_str)
-                await conn2.commit()
-            finally:
-                await conn2.close()
-        return res
 
 
-def _trigger_studio_filament_autosync() -> None:
-    try:
-        asyncio.get_running_loop()
-        _track_bg_task(_run_studio_filament_sync(force=False), name="studio-filament-autosync")
-    except RuntimeError:
-        pass
 
 
-hub.on_spools_updated_cb = lambda: _run_studio_filament_sync(force=False)
 
 
 async def _cloud_and_reminders_loop(stop_ev: asyncio.Event) -> None:
     await asyncio.sleep(8.0)
     last_reminder_check = 0.0
-    last_studio_sync_mono = 0.0
     last_cloud_fm_mono = 0.0
     last_bkp_fail_mono = 0.0
     while not stop_ev.is_set():
@@ -357,8 +214,6 @@ async def _cloud_and_reminders_loop(stop_ev: asyncio.Event) -> None:
                 enabled = (settings.get("cloud_sync_enabled") or "true").lower() == "true"
                 interval = max(20, _int_set(settings, "cloud_sync_interval_sec", 60))
                 has_token = bool(settings.get("bambu_cloud_token"))
-                studio_auto = (settings.get("studio_auto_sync_spools") or "true").lower() == "true"
-                studio_interval_sec = max(60.0, _float_set(settings, "studio_sync_interval_min", 15.0) * 60.0)
                 backup_auto = (settings.get("backup_auto_enabled") or "true").lower() == "true"
                 backup_interval_h = max(1.0, _float_set(settings, "backup_interval_hours", 24.0))
                 last_bkp_iso = settings.get("last_backup_at") or ""
@@ -368,26 +223,10 @@ async def _cloud_and_reminders_loop(stop_ev: asyncio.Event) -> None:
             if enabled and has_token:
                 await sync_cloud_tasks(
                     broadcast_cb=lambda: hub.broadcast("refresh"),
-                    on_spools_deducted_cb=lambda: _run_studio_filament_sync(force=False),
                 )
 
             now_m = asyncio.get_running_loop().time()
-            ran_full_studio_sync = False
-            if (studio_auto or (enabled and has_token)) and (
-                last_studio_sync_mono == 0.0 or (now_m - last_studio_sync_mono >= studio_interval_sec)
-            ):
-                last_studio_sync_mono = now_m
-                last_cloud_fm_mono = now_m
-                ran_full_studio_sync = True
-                try:
-                    st_res = await _run_studio_filament_sync(force=False)
-                    if (st_res.get("cloud_filament_manager") or {}).get("imported", 0) > 0:
-                        await hub.broadcast("refresh")
-                except Exception as exc:
-                    logger.debug("Periodic Studio filament sync error: %s", exc)
-
-            # Fast 3-minute Bambu Handy / Cloud Filament Manager sync independent of heavy local slicer file export
-            if (not ran_full_studio_sync) and enabled and has_token and (now_m - last_cloud_fm_mono >= 180.0):
+            if enabled and has_token and (last_cloud_fm_mono == 0.0 or now_m - last_cloud_fm_mono >= 180.0):
                 last_cloud_fm_mono = now_m
                 try:
                     fm_res = await sync_cloud_filament_manager(force=False)
@@ -423,196 +262,8 @@ async def _cloud_and_reminders_loop(stop_ev: asyncio.Event) -> None:
             pass
 
 
-_seen_win_downloads: set[tuple[str, int]] = set()
-_win_downloads_primed: bool = False
 
 
-def _record_seen_win_download(sig: tuple[str, int]) -> None:
-    if len(_seen_win_downloads) >= 5000:
-        _seen_win_downloads.clear()
-    _seen_win_downloads.add(sig)
-
-
-async def _upsert_ingested_to_library(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not items:
-        return []
-    saved: list[dict[str, Any]] = []
-    conn = await get_db()
-    try:
-        for it in items:
-            await conn.execute(
-                """
-                INSERT INTO model_library (
-                    title, platform, source_url, file_path, filename, file_ext, size_bytes,
-                    thumbnail_url, dim_x_mm, dim_y_mm, dim_z_mm, volume_cm3, triangles,
-                    fits_a1_mini, estimated_grams, estimated_seconds, filament_type
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(file_path) DO UPDATE SET
-                    title = excluded.title,
-                    size_bytes = excluded.size_bytes,
-                    thumbnail_url = COALESCE(NULLIF(excluded.thumbnail_url, ''), model_library.thumbnail_url),
-                    dim_x_mm = excluded.dim_x_mm,
-                    dim_y_mm = excluded.dim_y_mm,
-                    dim_z_mm = excluded.dim_z_mm,
-                    volume_cm3 = excluded.volume_cm3,
-                    triangles = excluded.triangles,
-                    fits_a1_mini = excluded.fits_a1_mini,
-                    estimated_grams = excluded.estimated_grams,
-                    estimated_seconds = excluded.estimated_seconds
-                """,
-                (
-                    it["title"],
-                    it.get("platform") or "local",
-                    it.get("source_url") or "",
-                    it["file_path"],
-                    it["filename"],
-                    it["file_ext"],
-                    int(it.get("size_bytes") or 0),
-                    it.get("thumbnail_url") or "",
-                    float(it.get("dim_x_mm") or 0.0),
-                    float(it.get("dim_y_mm") or 0.0),
-                    float(it.get("dim_z_mm") or 0.0),
-                    float(it.get("volume_cm3") or 0.0),
-                    int(it.get("triangles") or 0),
-                    it.get("fits_a1_mini") or "ok",
-                    float(it.get("estimated_grams") or 0.0),
-                    int(it.get("estimated_seconds") or 0),
-                    it.get("filament_type") or "PLA",
-                ),
-            )
-            cur = await conn.execute("SELECT * FROM model_library WHERE file_path = ?", (it["file_path"],))
-            row = await cur.fetchone()
-            if row:
-                saved.append(dict(row))
-        await conn.commit()
-    finally:
-        await conn.close()
-    return saved
-
-
-def _bambu_studio_is_running() -> bool:
-    """True when bambu-studio.exe is running (Windows only; elsewhere False = previous behaviour)."""
-    if os.name != "nt":
-        return False
-    try:
-        import subprocess
-
-        out = subprocess.run(
-            ["tasklist", "/FI", "IMAGENAME eq bambu-studio.exe", "/NH"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        ).stdout
-        return "bambu-studio.exe" in (out or "").lower()
-    except Exception:
-        return False
-
-
-def _downloaded_by_browser(path: Path) -> bool:
-    """Windows browsers tag downloads with a Zone.Identifier stream ("Mark of the Web"); files that Bambu Studio
-    writes itself (MakerWorld "Open in Bambu Studio" saves into Downloads) don't have it."""
-    if os.name != "nt":
-        return True
-    try:
-        with open(f"{path}:Zone.Identifier", "rb"):
-            return True
-    except OSError:
-        return False
-
-
-async def _poll_windows_downloads_watcher() -> None:
-    global _win_downloads_primed
-    dl_dir = Path.home() / "Downloads"
-    if _is_isolated_temp_runtime() and not _is_temp_data_dir(dl_dir):
-        return
-    if not dl_dir.is_dir():
-        return
-
-    conn = await get_db()
-    try:
-        settings = await get_all_settings(conn)
-        watch_on = (settings.get("watch_windows_downloads") or "true").lower() == "true"
-        auto_open = (settings.get("auto_open_caught_in_studio") or "false").lower() == "true"
-        inject = (settings.get("studio_inject_ams_spools") or "true").lower() == "true"
-        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-        p_spec = _serialize_printer_row(pr)["spec"] if pr else get_printer_spec("A1 Mini")
-        _, ab_sp = await _build_slots_view(conn, pr, default_cost_kg, settings)
-        cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
-        active_spools = [_serialize_spool(r, default_cost_kg, ab_sp, settings) for r in await cur_s.fetchall() if ab_sp.get(int(r["id"]))]
-    finally:
-        await conn.close()
-
-    if not watch_on:
-        return
-
-    loop = asyncio.get_running_loop()
-    candidates: list[tuple[Path, tuple[str, int]]] = []
-    for f in dl_dir.iterdir():
-        try:
-            if not f.is_file():
-                continue
-            ext = f.suffix.lower()
-            if ext.endswith((".crdownload", ".part", ".tmp")):
-                continue
-            if ext not in SUPPORTED_3D_EXTS and ext != ".zip":
-                continue
-            st = f.stat()
-            sig = (str(f), int(st.st_size))
-            if not _win_downloads_primed:
-                _record_seen_win_download(sig)
-                continue
-            if sig in _seen_win_downloads:
-                continue
-            # Ensure file finished writing (older than 1.5s)
-            if (datetime.now().timestamp() - st.st_mtime) < 1.5:
-                continue
-            if ext == ".zip" and not await loop.run_in_executor(None, zip_contains_3d_models, f):
-                _record_seen_win_download(sig)
-                continue
-            candidates.append((f, sig))
-        except Exception:
-            continue
-
-    _win_downloads_primed = True
-
-    is_pl_dl = str(settings.get("language") or "en").strip().lower() == "pl"
-    for cand, sig in candidates[:4]:
-        _record_seen_win_download(sig)
-        ingested = await loop.run_in_executor(
-            None,
-            lambda p=cand: ingest_3d_file_or_zip(p, platform="downloads", source_url="", preferred_title=p.stem.replace("_", " ")),
-        )
-        if not ingested:
-            continue
-        saved = await _upsert_ingested_to_library(ingested)
-        first = saved[0]
-        await emit_notification(
-            category="model_caught",
-            severity="info",
-            title=(
-                f"📥 Przechwycono model 3D: {first['title']}"
-                if is_pl_dl
-                else f"📥 3D Model Captured: {first['title']}"
-            ),
-            body=(
-                f"Dodano {len(saved)} plik(i) z folderu Pobrane ({first['dim_x_mm']}×{first['dim_y_mm']}×{first['dim_z_mm']} mm, ~{first['estimated_grams']} g)."
-                if is_pl_dl
-                else f"Added {len(saved)} file(s) from Downloads ({first['dim_x_mm']}×{first['dim_y_mm']}×{first['dim_z_mm']} mm, ~{first['estimated_grams']} g)."
-            ),
-            broadcast_ws_cb=hub.broadcast_raw,
-        )
-        await hub.broadcast_raw({"type": "library_caught", "items": saved})
-        if auto_open and await loop.run_in_executor(None, _bambu_studio_is_running):
-            # MakerWorld "Open in Bambu Studio" makes Studio save the .3mf into Downloads and open it itself.
-            # Opening the same file again launched a second import and Studio reported an error.
-            if not await loop.run_in_executor(None, _downloaded_by_browser, cand):
-                logger.info("Downloads watcher: %s was saved by Bambu Studio itself, not opening it again", cand.name)
-                continue
-        if auto_open:
-            launch_bambu_studio_smart_plate([x["file_path"] for x in saved[:6]], active_spools, inject_spools=inject, printer_spec=p_spec)
 
 
 async def _read_upload_capped(
@@ -650,54 +301,6 @@ def _track_bg_task(coro: Any, name: str) -> asyncio.Task[Any]:
     return t
 
 
-async def _ai_guard_and_plug_loop(stop_ev: asyncio.Event) -> None:
-    await asyncio.sleep(6.0)
-    last_ai_mono = 0.0
-    was_running = False
-    while not stop_ev.is_set():
-        try:
-            await _poll_windows_downloads_watcher()
-            await smart_plug_manager.poll_status()
-            await smart_plug_manager.check_night_auto_off(hub)
-
-            gstate = (hub.state.get("gcode_state") or "").upper()
-            if gstate == "RUNNING" and not was_running:
-                ai_camera_guard.reset_session()
-            was_running = gstate == "RUNNING"
-
-            conn = await get_db()
-            try:
-                completed_dryers = await _auto_complete_expired_dryers(conn)
-                ai_enabled = (await get_setting(conn, "ai_guard_enabled", "true") or "true").lower() == "true"
-                ai_interval = max(45.0, float(await get_setting(conn, "ai_guard_interval_sec", "150") or 150.0))
-            finally:
-                await conn.close()
-            if completed_dryers > 0:
-                await hub.broadcast("refresh")
-
-            is_hub_online = bool(
-                hub.state.get("printer_online")
-                or hub.state.get("connected")
-                or hub.state.get("lan_connected")
-                or hub.state.get("cloud_mqtt_connected")
-            )
-            now_m = asyncio.get_running_loop().time()
-            if (
-                ai_enabled
-                and is_hub_online
-                and gstate == "RUNNING"
-                and int(hub.state.get("current_layer") or 0) >= 2
-                and (now_m - last_ai_mono >= ai_interval)
-            ):
-                last_ai_mono = now_m
-                await ai_camera_guard.inspect_now(hub, manual_trigger=False)
-        except Exception as exc:
-            logger.debug("AI/Plug background loop error: %s", exc)
-
-        try:
-            await asyncio.wait_for(stop_ev.wait(), timeout=12.0)
-        except asyncio.TimeoutError:
-            pass
 
 
 @asynccontextmanager
@@ -709,47 +312,29 @@ async def lifespan(_app: FastAPI):
     try:
         cur = await conn.execute("SELECT COUNT(*) AS cnt FROM color_catalog")
         cc_cnt = int((await cur.fetchone())["cnt"] or 0)
-        init_ai_en = (await get_setting(conn, "ai_guard_enabled", "true") or "true").strip().lower() == "true"
-        init_lang = (await get_setting(conn, "language", "en") or "en").strip().lower()
-        init_uid = (await get_setting(conn, "bambu_cloud_uid", "") or "").strip() or None
     finally:
         await conn.close()
-    ai_camera_guard.set_enabled(init_ai_en, init_lang)
 
     if cc_cnt == 0 and (DEFAULT_BAMBUDDY_DATA_DIR / "bambuddy.db").is_file():
         logger.info("Importing / enriching catalogs, maintenance, and metadata from Bambuddy...")
         await import_from_bambuddy()
 
-    if not os.environ.get("PYTEST_CURRENT_TEST") and not _is_isolated_temp_runtime():
-        async def _startup_cleanup_duplicates() -> None:
-            try:
-                loop = asyncio.get_running_loop()
-                res = await loop.run_in_executor(None, lambda: cleanup_duplicate_slicer_presets(bambu_uid=init_uid))
-                removed = int(res.get("removed_files") or 0)
-                if removed > 0:
-                    logger.info("Cleaned up %d legacy duplicate slicer preset files on startup.", removed)
-            except Exception as exc:
-                logger.debug("Startup duplicate slicer preset cleanup skipped: %s", exc)
-        _track_bg_task(_startup_cleanup_duplicates(), name="startup-slicer-dedup")
-
     stop_ev = asyncio.Event()
     await hub.start()
     sync_task = asyncio.create_task(_cloud_and_reminders_loop(stop_ev), name="cloud-sync-loop")
-    guard_task = asyncio.create_task(_ai_guard_and_plug_loop(stop_ev), name="ai-plug-loop")
     try:
         yield
     finally:
         stop_ev.set()
         sync_task.cancel()
-        guard_task.cancel()
         bg_snapshot = [t for t in list(_BACKGROUND_TASKS) if not t.done()]
         for bt in bg_snapshot:
             bt.cancel()
-        await asyncio.gather(sync_task, guard_task, *bg_snapshot, return_exceptions=True)
+        await asyncio.gather(sync_task, *bg_snapshot, return_exceptions=True)
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="8.4.8", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.0.0", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -2867,7 +2452,7 @@ async def websocket_endpoint(ws: WebSocket):
     try:
         await ws.send_text(
             json.dumps(
-                {"type": "state", "printer": hub.state, "ai_guard": ai_camera_guard.last_result},
+                {"type": "state", "printer": hub.state},
                 ensure_ascii=False,
             )
         )
@@ -2879,41 +2464,6 @@ async def websocket_endpoint(ws: WebSocket):
         hub.unregister_ws(ws)
 
 
-@app.get("/api/ams/humidity-history")
-async def get_ams_humidity_history(ams_id: int | None = None, limit: int = 48):
-    lim = max(1, min(200, int(limit or 48)))
-    conn = await get_db()
-    try:
-        if ams_id is not None:
-            cur = await conn.execute(
-                "SELECT ams_id, humidity_pct, humidity_idx, temp_c, recorded_at FROM ams_humidity_history WHERE ams_id = ? ORDER BY id DESC LIMIT ?",
-                (int(ams_id), lim),
-            )
-        else:
-            cur = await conn.execute(
-                "SELECT ams_id, humidity_pct, humidity_idx, temp_c, recorded_at FROM ams_humidity_history ORDER BY id DESC LIMIT ?",
-                (lim * 4,),
-            )
-        rows = await cur.fetchall()
-    finally:
-        await conn.close()
-
-    units: dict[str, list[dict[str, Any]]] = {}
-    for r in rows:
-        ak = str(int(r["ams_id"] or 0))
-        lst = units.setdefault(ak, [])
-        if len(lst) < lim:
-            lst.append(
-                {
-                    "humidity_pct": round(float(r["humidity_pct"]), 1) if r["humidity_pct"] is not None else None,
-                    "humidity_idx": int(r["humidity_idx"]) if r["humidity_idx"] is not None else None,
-                    "temp_c": round(float(r["temp_c"]), 1) if r["temp_c"] is not None else None,
-                    "recorded_at": r["recorded_at"],
-                }
-            )
-    for ak in list(units.keys()):
-        units[ak] = list(reversed(units[ak]))
-    return {"ok": True, "units": units}
 
 
 @app.get("/api/dashboard")
@@ -2931,10 +2481,7 @@ async def get_dashboard(request: Request, lang: str = ""):
 
         slots, assignments_by_spool = await _build_slots_view(conn, printer_row, default_cost_kg, settings)
 
-        cur_q_res = await conn.execute(
-            "SELECT spool_id, COALESCE(SUM(estimated_grams), 0) AS rg, COUNT(*) AS cnt FROM print_queue WHERE status = 'queued' AND spool_id IS NOT NULL GROUP BY spool_id"
-        )
-        reserved_by_spool = {int(r["spool_id"]): (float(r["rg"] or 0.0), int(r["cnt"] or 0)) for r in await cur_q_res.fetchall()}
+        reserved_by_spool: dict[int, tuple[float, int]] = {}
 
         cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
         spools = []
@@ -2954,10 +2501,8 @@ async def get_dashboard(request: Request, lang: str = ""):
             if sl["spool"] and sl["spool"]["id"] in spools_by_id:
                 sl["spool"] = spools_by_id[sl["spool"]["id"]]
 
-        cur_lib_cnt = await conn.execute("SELECT COUNT(*) AS cnt FROM model_library")
-        library_count = int((await cur_lib_cnt.fetchone())["cnt"] or 0)
-        cur_q_tot = await conn.execute("SELECT COUNT(*) AS cnt FROM print_queue WHERE status = 'queued'")
-        queue_count = int((await cur_q_tot.fetchone())["cnt"] or 0)
+        library_count = 0
+        queue_count = 0
         cur_bm_cnt = await conn.execute("SELECT COUNT(*) AS cnt FROM saved_models")
         bookmarks_count = int((await cur_bm_cnt.fetchone())["cnt"] or 0)
 
@@ -3001,8 +2546,7 @@ async def get_dashboard(request: Request, lang: str = ""):
             "SELECT id, title, status, filament_grams, filament_type, duration_seconds, slot_breakdown_json, is_favorite, started_at, completed_at, created_at FROM prints ORDER BY id DESC LIMIT 5000"
         )
         taste_prints = [dict(r) for r in await cur_taste_pr.fetchall()]
-        cur_ord_dash = await conn.execute("SELECT profit_pln FROM client_orders")
-        dash_orders = [dict(r) for r in await cur_ord_dash.fetchall()]
+        dash_orders: list[dict[str, Any]] = []
         cur_dis = await conn.execute("SELECT model_key FROM dismissed_recommendations")
         dis_keys = {str(r["model_key"]) for r in await cur_dis.fetchall()}
         gamif_on = _bool_set(settings, "gamification_enabled", True)
@@ -3024,11 +2568,7 @@ async def get_dashboard(request: Request, lang: str = ""):
         cur_unread = await conn.execute("SELECT COUNT(*) AS cnt FROM notifications WHERE is_read = 0")
         unread_count = int((await cur_unread.fetchone())["cnt"] or 0)
 
-        cur_ai_logs = await conn.execute("SELECT * FROM ai_guard_logs ORDER BY id DESC LIMIT 8")
-        ai_guard_logs_recent = [
-            {**dict(r), "photo_url": f"/photos/{r['photo_file']}" if r["photo_file"] else None}
-            for r in await cur_ai_logs.fetchall()
-        ]
+
 
         is_pair_auth = await _request_has_pair_auth(request)
         printers_list = await _load_all_printers_serialized(conn)
@@ -3053,25 +2593,6 @@ async def get_dashboard(request: Request, lang: str = ""):
         fil_cost = round(float(st["total_cost_pln"] or 0.0), 2)
         en_cost = round(float(st["total_energy_pln"] or 0.0), 2)
 
-        ai_en_dash = _bool_set(settings, "ai_guard_enabled", True)
-        if ai_camera_guard._enabled != ai_en_dash:
-            ai_camera_guard.set_enabled(ai_en_dash, ui_lang)
-
-        ams_hum_history: dict[str, list[float]] = {}
-        try:
-            cur_hum = await conn.execute(
-                "SELECT ams_id, humidity_pct FROM ams_humidity_history WHERE humidity_pct IS NOT NULL ORDER BY id DESC LIMIT 120"
-            )
-            tmp_hum: dict[str, list[float]] = {}
-            for hr in await cur_hum.fetchall():
-                ak = str(int(hr["ams_id"] or 0))
-                lst = tmp_hum.setdefault(ak, [])
-                if len(lst) < 24:
-                    lst.append(round(float(hr["humidity_pct"]), 1))
-            for ak, lst in tmp_hum.items():
-                ams_hum_history[ak] = list(reversed(lst))
-        except Exception:
-            ams_hum_history = {}
 
         cur_arch_cnt = await conn.execute("SELECT COUNT(*) AS cnt FROM spools WHERE archived = 1")
         archived_spools_count = int((await cur_arch_cnt.fetchone())["cnt"] or 0)
@@ -3085,14 +2606,10 @@ async def get_dashboard(request: Request, lang: str = ""):
             "printers_list": printers_list,
             "hardware_catalog": _hardware_catalog_dict(),
             "slots": slots,
-            "ams_humidity_history": ams_hum_history,
             "spools": spools,
             "filament_shopping_list": filament_shopping_list,
             "drying_alerts": drying_alerts,
             "unread_notifications": unread_count,
-            "ai_guard": ai_camera_guard.last_result,
-            "ai_guard_logs": ai_guard_logs_recent,
-            "smart_plug": smart_plug_manager.state,
             "lan_base_url": f"http://{get_local_lan_ip()}:{_resolve_server_port(request)}",
             "library_count": library_count,
             "queue_count": queue_count,
@@ -3385,39 +2902,6 @@ async def set_printer_mqtt_cloud_safe(payload: MqttCloudSafeRequest):
     return {"ok": True, **caps}
 
 
-@app.post("/api/printer/bambu-connect-open")
-async def open_file_in_bambu_connect(payload: BambuConnectOpenRequest, request: Request):
-    """Validate a local SpoolPilot-managed .3mf/.gcode file and return official bambu-connect:// handoff URL
-    (optionally launching Bambu Connect on the local Windows desktop via os.startfile)."""
-    raw_in = str(payload.file_path or "").strip()
-    if not raw_in or ".." in Path(raw_in).parts:
-        raise HTTPException(status_code=400, detail="Invalid file path.")
-    data_root = get_data_dir().resolve()
-    cand = Path(raw_in)
-    if not cand.is_absolute():
-        cand = (data_root / cand).resolve()
-    else:
-        cand = cand.resolve()
-    if not cand.is_relative_to(data_root) or not cand.is_file():
-        raise HTTPException(status_code=404, detail="File not found inside SpoolPilot data directory.")
-    if cand.suffix.lower() not in (".3mf", ".gcode"):
-        raise HTTPException(status_code=400, detail="Only .3mf and .gcode files can be sent to Bambu Connect.")
-    url = build_bambu_connect_url(cand, payload.name or cand.name)
-    launched = False
-    if payload.launch_local and _is_local_request(request) and hasattr(os, "startfile") and not _is_isolated_temp_runtime():
-        try:
-            os.startfile(url)  # type: ignore[attr-defined]
-            launched = True
-        except OSError as exc:
-            logger.warning("Bambu Connect local launch failed: %s", exc)
-    is_local = _is_local_request(request)
-    return {
-        "ok": True,
-        "bambu_connect_url": url if is_local else f"bambuconnect://import/{cand.name}",
-        "local_file_path": str(cand) if is_local else cand.name,
-        "filename": cand.name,
-        "launched_local": launched,
-    }
 
 
 @app.post("/api/printer/light")
@@ -4278,20 +3762,10 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
                 return None
             return round(((cur_v - prev_v) / prev_v) * 100.0, 1)
 
-        # Business ROI summary
-        printer_cost_an = _float_set(settings_an, "printer_purchase_price_pln", 899.0)
-        cur_ord_an = await conn.execute(
-            """
-            SELECT COUNT(*) AS cnt,
-                   COALESCE(SUM(price_charged_pln), 0) AS rev,
-                   COALESCE(SUM(profit_pln), 0) AS prof,
-                   COALESCE(SUM(CASE WHEN status IN ('rozliczone', 'oplacone') THEN profit_pln ELSE 0 END), 0) AS paid_prof
-            FROM client_orders
-            """
-        )
-        ord_st = await cur_ord_an.fetchone()
-        ord_prof = round(float(ord_st["prof"] or 0.0), 2) if ord_st else 0.0
-        payoff_pct = round(max(0.0, min(999.0, (ord_prof / max(1.0, printer_cost_an)) * 100.0)), 1)
+        ord_st = None
+        ord_prof = 0.0
+        payoff_pct = 0.0
+        printer_cost_an = 0.0
 
         return {
             "period_days": days,
@@ -4521,49 +3995,8 @@ async def add_catalog_color(payload: CatalogColorCreateIn):
 # --- SD Card & Timelapse Browser + Backup ---
 
 
-@app.get("/api/sdcard/files")
-async def get_sdcard_files(folder: str = "all"):
-    clean_folder = (folder or "all").strip()
-    if clean_folder not in ALLOWED_LIST_FOLDERS:
-        raise HTTPException(status_code=400, detail="Invalid SD card folder")
-    ip, code, _ = await _get_active_printer_creds()
-    if not ip or not code:
-        raise HTTPException(status_code=400, detail="No printer configured")
-    try:
-        files = await list_sdcard_files(ip, code, folder=clean_folder)
-    except SDCardUnreachableError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Printer SD card is unreachable (check the printer IP, LAN access code and that the printer is on).",
-        ) from exc
-    return {"files": files}
 
 
-@app.get("/api/sdcard/download")
-async def download_from_sdcard(path: str):
-    import re as _re
-
-    safe_remote = sanitize_sdcard_remote_path(path)
-    if not safe_remote:
-        raise HTTPException(status_code=400, detail="Invalid file path")
-    safe_name = _re.sub(r"[^A-Za-z0-9._ -]", "_", Path(safe_remote).name).lstrip(".")
-    if not safe_name or safe_name in (".", ".."):
-        raise HTTPException(status_code=400, detail="Invalid file name")
-    ensure_dirs()
-    tmp_root = (get_data_dir() / "temp").resolve()
-    tmp_root.mkdir(parents=True, exist_ok=True)
-    dest = (tmp_root / f"sd_{uuid.uuid4().hex[:8]}_{safe_name}").resolve()
-    if tmp_root not in dest.parents:
-        raise HTTPException(status_code=400, detail="Invalid destination path")
-    ip, code, _ = await _get_active_printer_creds()
-    if not ip or not code:
-        raise HTTPException(status_code=400, detail="No printer configured")
-    ok = await download_sdcard_file(ip, code, safe_remote, dest)
-    if not ok or not dest.is_file():
-        dest.unlink(missing_ok=True)
-        raise HTTPException(status_code=404, detail="Failed to download the file from the printer SD card")
-    from starlette.background import BackgroundTask
-    return FileResponse(dest, filename=safe_name, background=BackgroundTask(lambda p=dest: p.unlink(missing_ok=True)))
 
 
 @app.get("/api/backup/download")
@@ -4682,29 +4115,6 @@ async def trigger_backup_now(payload: BackupRunPayload | None = None):
     return res
 
 
-@app.post("/api/backups/export-csv")
-async def trigger_export_csv_to_disk(payload: CsvExportDiskPayload | None = None):
-    kind = (payload.kind if payload else "all") or "all"
-    if kind not in ("all", "prints", "spools", "orders"):
-        raise HTTPException(status_code=400, detail="Invalid CSV export type (allowed: all, prints, spools, orders).")
-    conn = await get_db()
-    try:
-        settings = await get_all_settings(conn)
-    finally:
-        await conn.close()
-    delim = (payload.delimiter if (payload and payload.delimiter) else settings.get("csv_delimiter")) or ";"
-    tdir = payload.target_dir if payload else None
-    if tdir and str(tdir).strip():
-        allowed_roots = get_allowed_reveal_roots(settings)
-        cand_p = Path(str(tdir).strip())
-        if not is_path_within_allowed_roots(cand_p, allowed_roots):
-            raise HTTPException(status_code=403, detail="The CSV target folder is outside the allowed SpoolPilot folders.")
-
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(
-        None,
-        lambda: export_csv_to_disk(get_db_path(), kind=kind, target_dir=tdir, delimiter=delim),
-    )
 
 
 @app.get("/api/backup/export-json")
@@ -4801,22 +4211,9 @@ async def restore_database_backup(request: Request, path: str | None = None, for
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error") or "Database import/restore failed.")
 
-    conn_post = await get_db()
-    try:
-        post_ai_en = (await get_setting(conn_post, "ai_guard_enabled", "true") or "true").strip().lower() == "true"
-        post_lang = (await get_setting(conn_post, "language", "en") or "en").strip().lower()
-    finally:
-        await conn_post.close()
-    ai_camera_guard.set_enabled(post_ai_en, post_lang)
-
     await hub.reload_active_printer_meta()
     await hub.refresh_prefs()
     await hub.force_reconnect()
-    try:
-        await smart_plug_manager.poll_status()
-    except Exception:
-        pass
-    _trigger_studio_filament_autosync()
     await hub.broadcast("refresh")
     return res
 
@@ -5152,7 +4549,6 @@ async def create_spool(payload: SpoolCreate):
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         row = await cur2.fetchone()
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
         return _serialize_spool(row, default_cost_kg, None, settings)
     finally:
@@ -5323,7 +4719,6 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
                 "UPDATE printers SET mounted_spool_id = NULL, updated_at = datetime('now') WHERE mounted_spool_id = ?",
                 (spool_id,),
             )
-            await conn.execute("UPDATE print_queue SET spool_id = NULL WHERE spool_id = ?", (spool_id,))
             if cloud_sid:
                 await conn.execute(
                     "INSERT OR IGNORE INTO deleted_cloud_spools (cloud_spool_id) VALUES (?)",
@@ -5346,7 +4741,6 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
             await hub.reload_active_printer_meta()
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
         return _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
     finally:
@@ -5462,7 +4856,6 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
         await conn.commit()
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
         out_sp = _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
         if waste_cal is not None:
@@ -5719,13 +5112,11 @@ async def _finish_spool_impl(
             "UPDATE printers SET mounted_spool_id = NULL, updated_at = datetime('now') WHERE mounted_spool_id = ?",
             (spool_id,),
         )
-        await conn.execute("UPDATE print_queue SET spool_id = NULL WHERE spool_id = ?", (spool_id,))
         await conn.commit()
 
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         out_sp = _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
         await hub.reload_active_printer_meta()
-        _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
         return {
             "ok": True,
@@ -5829,7 +5220,6 @@ async def undo_finish_spool(spool_id: int, payload: SpoolUndoFinishRequest | Non
     finally:
         await conn.close()
     await hub.reload_active_printer_meta()
-    _trigger_studio_filament_autosync()
     await hub.broadcast("refresh")
     return {"ok": True, "spool_id": spool_id, "spool": out_sp}
 
@@ -5931,7 +5321,6 @@ async def record_spool_drying(spool_id: int, payload: SpoolDryRequest):
 
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
         return _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
     finally:
@@ -6386,7 +5775,6 @@ async def delete_spool(spool_id: int, permanent: bool = False):
             )
         await conn.execute("DELETE FROM slot_assignments WHERE spool_id = ?", (spool_id,))
         await conn.execute("UPDATE printers SET mounted_spool_id = NULL, updated_at = datetime('now') WHERE mounted_spool_id = ?", (spool_id,))
-        await conn.execute("UPDATE print_queue SET spool_id = NULL WHERE spool_id = ?", (spool_id,))
         if permanent:
             await conn.execute("DELETE FROM spools WHERE id = ?", (spool_id,))
         else:
@@ -6406,7 +5794,6 @@ async def delete_spool(spool_id: int, permanent: bool = False):
     finally:
         await conn.close()
     await hub.reload_active_printer_meta()
-    _trigger_studio_filament_autosync()
     await hub.broadcast("refresh")
     return {"ok": True, "archived": not bool(permanent), "deleted_permanently": bool(permanent)}
 
@@ -6639,36 +6026,12 @@ async def unassign_slot(payload: SlotUnassignRequest):
 # --- Prints History, Favorites, .3mf Download & CSV Export ---
 
 
-async def _http_csv_download(kind: str, download_filename: str) -> Response:
-    conn = await get_db()
-    try:
-        delim = (await get_setting(conn, "csv_delimiter", ";")) or ";"
-    finally:
-        await conn.close()
-    loop = asyncio.get_running_loop()
-    _, raw_bytes, _ = await loop.run_in_executor(
-        None, lambda: generate_csv_bytes(get_db_path(), kind=kind, delimiter=delim)
-    )
-    return Response(
-        content=raw_bytes,
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{download_filename}"'},
-    )
 
 
-@app.get("/api/prints/export/csv")
-async def export_prints_csv():
-    return await _http_csv_download("prints", "wydruki_historia.csv")
 
 
-@app.get("/api/spools/export/csv")
-async def export_spools_csv():
-    return await _http_csv_download("spools", "magazyn_szpul.csv")
 
 
-@app.get("/api/orders/export/csv")
-async def export_orders_csv():
-    return await _http_csv_download("orders", "zlecenia_i_roi.csv")
 
 
 @app.get("/api/prints")
@@ -6956,8 +6319,6 @@ async def create_manual_print(payload: ManualPrintCreateRequest):
     finally:
         await conn.close()
     await hub.broadcast("refresh")
-    if payload.deduct_spool and payload.spool_id and payload.filament_grams > 0:
-        _trigger_studio_filament_autosync()
     return {"ok": True, "id": serialized["id"], "print": serialized}
 
 
@@ -7196,7 +6557,6 @@ async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintR
         final_row = await cur_final.fetchone()
         spools_lookup = await _load_spools_lookup(conn)
         actual_deducted_g = round(sum(float(g_d) for _, g_d, _ in deducted_entries), 2)
-        _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
         return {
             "ok": True,
@@ -7624,7 +6984,6 @@ async def shopping_item_to_stock(item_id: int):
         await conn.commit()
     finally:
         await conn.close()
-    _trigger_studio_filament_autosync()
     await hub.broadcast("refresh")
     return {"ok": True, "spool_ids": new_ids, "refill_added": rq, "with_spool_added": sq}
 
@@ -7834,8 +7193,6 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
         spools_lookup = await _load_spools_lookup(conn)
     finally:
         await conn.close()
-    if changed:
-        _trigger_studio_filament_autosync()
     await hub.broadcast("refresh")
     return {"ok": True, "spool_changes": changed, "previous": old_by_spool, "print": _serialize_print(final_row, spools_lookup)}
 
@@ -7947,8 +7304,6 @@ async def delete_print(print_id: int, restore_grams: bool = False):
                 )
         await conn.commit()
         _remove_print_owned_files(int(print_id), row_ct["archive_3mf_path"])
-        if restored_any:
-            _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
         return {"ok": True}
     except HTTPException:
@@ -8037,7 +7392,6 @@ async def trigger_cloud_sync():
     res = await sync_cloud_tasks(
         broadcast_cb=lambda: hub.broadcast("refresh"),
         full_history=False,
-        on_spools_deducted_cb=lambda: _run_studio_filament_sync(force=False),
     )
     # Manual Cloud Sync ALWAYS also synchronizes Bambu Handy / Studio Cloud Filament Manager spools
     # (even when no new print was deducted during this sync!).
@@ -8060,7 +7414,6 @@ async def trigger_full_cloud_history_import():
     return await sync_cloud_tasks(
         broadcast_cb=lambda: hub.broadcast("refresh"),
         full_history=True,
-        on_spools_deducted_cb=lambda: _run_studio_filament_sync(force=False),
     )
 
 
@@ -8089,184 +7442,18 @@ class SlicerExportRequest(BaseModel):
     slicers: list[str] | None = None
 
 
-@app.get("/api/slicers/overview")
-async def slicers_overview():
-    conn = await get_db()
-    try:
-        settings = await get_all_settings(conn)
-        cur_p = await conn.execute("SELECT driver_type FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-    finally:
-        await conn.close()
-    drv = normalize_driver_type(pr["driver_type"] if (pr and "driver_type" in pr.keys()) else "bambu")
-    pref = settings.get("preferred_slicer") or "auto"
-    installed = detect_installed_slicers()
-    resolved = resolve_preferred_slicer(pref, drv)
-    return {
-        "ok": True,
-        "preferred_slicer": pref,
-        "resolved_slicer": resolved,
-        "active_driver_type": drv,
-        "slicers": installed,
-    }
 
 
-@app.post("/api/slicers/open")
-async def api_open_in_universal_slicer(payload: StudioOpenRequest):
-    conn = await get_db()
-    try:
-        _, ams_spools, settings = await _load_serialized_spools(conn)
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-    finally:
-        await conn.close()
-    p_ser = _serialize_printer_row(pr)
-    chosen = payload.slicer_id or settings.get("preferred_slicer") or "auto"
-    paths = [payload.project_path] if payload.project_path else []
-    res = await asyncio.get_running_loop().run_in_executor(
-        None,
-        lambda: open_in_slicer(
-            paths,
-            slicer_id=chosen,
-            active_driver_type=p_ser["driver_type"],
-            active_spools=ams_spools,
-            inject_spools=_bool_set(settings, "studio_inject_ams_spools", True),
-            printer_spec=p_ser["spec"],
-        ),
-    )
-    if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to launch desktop slicer.")
-    return res
 
 
-@app.post("/api/slicers/export-spools")
-async def api_export_spools_to_slicers(payload: SlicerExportRequest | None = None):
-    conn = await get_db()
-    try:
-        all_spools, _, settings = await _load_serialized_spools(conn)
-        uid = settings.get("bambu_cloud_uid")
-        has_cloud_tok = bool((settings.get("bambu_cloud_token") or "").strip())
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-        active_spec = _serialize_printer_row(pr)["spec"] if pr else get_printer_spec("A1 Mini")
-    finally:
-        await conn.close()
-    targets = payload.slicers if (payload and payload.slicers) else None
-    res = await asyncio.get_running_loop().run_in_executor(
-        None,
-        lambda: export_spools_to_all_slicers(
-            all_spools,
-            bambu_uid=uid,
-            include_remaining_in_name=False,
-            target_slicers=targets,
-            printer_spec=active_spec,
-        ),
-    )
-    if has_cloud_tok and isinstance(res, dict):
-        try:
-            res["cloud_filament_manager"] = await sync_cloud_filament_manager(force=True)
-            if (res["cloud_filament_manager"] or {}).get("imported", 0) > 0:
-                await hub.broadcast("refresh")
-        except Exception as exc:
-            res["cloud_filament_manager"] = {"ok": False, "error": str(exc)}
-    return res
 
 
-@app.get("/api/studio/overview")
-async def studio_overview():
-    conn = await get_db()
-    try:
-        settings = await get_all_settings(conn)
-        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        energy_rate = _float_set(settings, "energy_cost_per_kwh", 1.15)
-        avg_watts = _float_set(settings, "printer_avg_watts", 95.0)
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-        _, assignments_by_spool = await _build_slots_view(
-            conn, pr, default_cost_kg, settings
-        )
-        cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
-        spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur_s.fetchall()]
-    finally:
-        await conn.close()
-
-    return await asyncio.get_running_loop().run_in_executor(
-        None,
-        get_bambu_studio_overview,
-        spools,
-        default_cost_kg,
-        energy_rate,
-        avg_watts,
-    )
 
 
-@app.get("/api/studio/sync-status")
-async def studio_filament_sync_status():
-    conn = await get_db()
-    try:
-        settings = await get_all_settings(conn)
-    finally:
-        await conn.close()
-    exe = find_bambu_studio_exe()
-    uid = settings.get("bambu_cloud_uid")
-    targets = detect_bambu_studio_user_targets(bambu_uid=uid)
-    last_at = settings.get("last_studio_sync_at") or settings.get("last_studio_filament_sync_at") or ""
-    last_cnt = _int_set(settings, "last_studio_sync_count", _int_set(settings, "last_studio_filament_sync_count", 0))
-    return {
-        "ok": True,
-        "installed": exe is not None,
-        "exe_path": str(exe) if exe else None,
-        "studio_auto_sync_spools": _bool_set(settings, "studio_auto_sync_spools", True),
-        "studio_sync_interval_min": _int_set(settings, "studio_sync_interval_min", 15),
-        "studio_weight_in_preset_name": False,
-        "last_studio_sync_at": last_at,
-        "last_studio_filament_sync_at": last_at,
-        "last_studio_sync_count": last_cnt,
-        "last_studio_filament_sync_count": last_cnt,
-        "target_folders": [str(f_dir) for _, f_dir, _ in targets],
-        "cloud_filament_manager": get_last_filament_manager_sync_info(),
-    }
 
 
-@app.post("/api/studio/open")
-async def studio_open(payload: StudioOpenRequest):
-    return await api_open_in_universal_slicer(payload)
 
 
-@app.post("/api/studio/analyze-3mf")
-async def studio_analyze_3mf(file: UploadFile = File(...)):
-    content = await _read_upload_capped(
-        file,
-        120 * 1024 * 1024,
-        status_code=413,
-        detail="The .3mf file exceeds the 120 MB limit",
-    )
-    if not content or len(content) < 64:
-        raise HTTPException(status_code=400, detail="Empty or corrupted .3mf file")
-    conn = await get_db()
-    try:
-        spools, _, settings = await _load_serialized_spools(conn)
-        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        energy_rate = _float_set(settings, "energy_cost_per_kwh", 1.15)
-        avg_watts = _float_set(settings, "printer_avg_watts", 95.0)
-    finally:
-        await conn.close()
-
-    try:
-        return await asyncio.get_running_loop().run_in_executor(
-            None,
-            analyze_uploaded_3mf_bytes,
-            content,
-            file.filename or "projekt.3mf",
-            spools,
-            default_cost_kg,
-            energy_rate,
-            avg_watts,
-        )
-    except ValueError as vexc:
-        raise HTTPException(status_code=400, detail=str(vexc)) from vexc
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Failed to parse the .3mf file: {exc}") from exc
 
 
 # --- Standalone Mobile APK Sync & Installers Download Routes ---
@@ -8452,7 +7639,6 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
         try:
             await sync_cloud_tasks(
                 broadcast_cb=lambda: hub.broadcast("refresh"),
-                on_spools_deducted_cb=lambda: _run_studio_filament_sync(force=False),
             )
             cloud_synced_before_batch = True
         except Exception as exc:
@@ -8952,58 +8138,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     if op_id:
                         unapplied_op_ids.append(op_id)
                     continue
-            elif op.kind == "queue_del" and op.queue_id:
-                await delete_from_print_queue(int(op.queue_id))
-                applied += 1
-            elif op.kind == "queue_add" and isinstance(op.queue_data, dict):
-                qdata = dict(op.queue_data)
-                if eff_spool_id and eff_spool_id > 0:
-                    qdata["spool_id"] = int(eff_spool_id)
-                elif qdata.get("spool_id") is not None:
-                    try:
-                        nested_sid = int(qdata["spool_id"])
-                        mapped_sid = temp_id_map.get(nested_sid, nested_sid)
-                        if mapped_sid < 0:
-                            if op_id:
-                                unapplied_op_ids.append(op_id)
-                            continue
-                        qdata["spool_id"] = int(mapped_sid)
-                    except (TypeError, ValueError):
-                        pass
-                await add_to_print_queue(QueueAddPayload(**{k: v for k, v in qdata.items() if k in QueueAddPayload.model_fields}))
-                applied += 1
-            elif op.kind == "queue_patch" and op.queue_id and isinstance(op.queue_data, dict):
-                qdata = dict(op.queue_data)
-                if eff_spool_id and eff_spool_id > 0:
-                    qdata["spool_id"] = int(eff_spool_id)
-                elif qdata.get("spool_id") is not None:
-                    try:
-                        nested_sid = int(qdata["spool_id"])
-                        mapped_sid = temp_id_map.get(nested_sid, nested_sid)
-                        if mapped_sid < 0:
-                            if op_id:
-                                unapplied_op_ids.append(op_id)
-                            continue
-                        qdata["spool_id"] = int(mapped_sid)
-                    except (TypeError, ValueError):
-                        pass
-                await patch_print_queue_item(int(op.queue_id), QueuePatchPayload(**{k: v for k, v in qdata.items() if k in QueuePatchPayload.model_fields}))
-                applied += 1
-            elif op.kind == "queue_move" and op.queue_id and op.direction:
-                await move_print_queue_item(int(op.queue_id), QueueMovePayload(direction=str(op.direction)))
-                applied += 1
-            elif op.kind == "queue_complete" and op.queue_id:
-                await complete_print_queue_item(
-                    int(op.queue_id),
-                    QueueCompletePayload(
-                        deduct_spool=True if op.complete is None else bool(op.complete),
-                        actual_grams=op.deduct_grams,
-                    ),
-                )
-                applied += 1
-            elif op.kind == "queue_clear":
-                await clear_print_queue(QueueClearPayload(mode=str(op.mode or "all")))
-                applied += 1
+
             elif op.kind == "drying_clear":
                 await clear_drying_logs(DryingLogsClearRequest(spool_id=int(eff_spool_id) if (eff_spool_id and eff_spool_id > 0) else None))
                 applied += 1
@@ -9206,12 +8341,9 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
             prints = [_serialize_print(r, spools_lookup_mob) for r in await cur_pr.fetchall()]
             drying_logs = await _load_all_drying_logs(conn, limit=50000)
             spool_usage_logs = await _load_spool_usage_logs(conn, spool_id=None, limit=50000)
-            cur_q = await conn.execute("SELECT * FROM print_queue ORDER BY status DESC, priority DESC, id DESC")
-            queue_items = [dict(r) for r in await cur_q.fetchall()]
-            cur_lib = await conn.execute("SELECT * FROM model_library ORDER BY id DESC")
-            lib_items = [dict(r) for r in await cur_lib.fetchall()]
-            cur_ord = await conn.execute("SELECT * FROM client_orders ORDER BY id DESC")
-            ord_items = [dict(r) for r in await cur_ord.fetchall()]
+            queue_items: list[dict[str, Any]] = []
+            lib_items: list[dict[str, Any]] = []
+            ord_items: list[dict[str, Any]] = []
             cur_bm = await conn.execute("SELECT * FROM saved_models ORDER BY id DESC")
             bookmarks_items = [_serialize_saved_bookmark(r) for r in await cur_bm.fetchall()]
         else:
@@ -9221,12 +8353,9 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
             prints = [_serialize_print(r, spools_lookup_mob) for r in await cur_pr.fetchall()]
             drying_logs = await _load_all_drying_logs(conn, limit=150)
             spool_usage_logs = await _load_spool_usage_logs(conn, spool_id=None, limit=600)
-            cur_q = await conn.execute("SELECT * FROM print_queue ORDER BY status DESC, priority DESC, id DESC LIMIT 50")
-            queue_items = [dict(r) for r in await cur_q.fetchall()]
-            cur_lib = await conn.execute("SELECT * FROM model_library ORDER BY id DESC LIMIT 40")
-            lib_items = [dict(r) for r in await cur_lib.fetchall()]
-            cur_ord = await conn.execute("SELECT * FROM client_orders ORDER BY id DESC LIMIT 40")
-            ord_items = [dict(r) for r in await cur_ord.fetchall()]
+            queue_items = []
+            lib_items = []
+            ord_items = []
             cur_bm = await conn.execute("SELECT * FROM saved_models ORDER BY id DESC LIMIT 120")
             bookmarks_items = [_serialize_saved_bookmark(r) for r in await cur_bm.fetchall()]
         cur_sa_all = await conn.execute("SELECT printer_id, ams_id, slot_id, spool_id, manual_lock FROM slot_assignments ORDER BY printer_id, ams_id, slot_id")
@@ -9270,15 +8399,11 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
             elif pid in raw_printers_by_id:
                 p_slots, _ = await _build_slots_view(conn, raw_printers_by_id[pid], default_cost_kg, settings)
                 p_item["slots"] = p_slots
-        lib_enriched = [_enrich_library_item(li, active_spools, settings, printer_spec=active_printer_cfg["spec"]) for li in lib_items]
+        lib_enriched: list[dict[str, Any]] = []
         gamif_on = _bool_set(settings, "gamification_enabled", True)
         ui_lang = (lang or settings.get("language") or "en").strip()
         active_print_filament = _compute_active_print_filament(hub.state, slots, active_spools, prints, lang=ui_lang, settings=settings)
-        cur_ai_logs = await conn.execute("SELECT * FROM ai_guard_logs ORDER BY id DESC LIMIT 6")
-        ai_guard_logs_recent = [
-            {**dict(r), "photo_url": f"/photos/{r['photo_file']}" if r["photo_file"] else None}
-            for r in await cur_ai_logs.fetchall()
-        ]
+
         cur_dis = await conn.execute("SELECT model_key FROM dismissed_recommendations")
         dis_keys = {str(r["model_key"]) for r in await cur_dis.fetchall()}
         cur_del_cs = await conn.execute("SELECT cloud_spool_id FROM deleted_cloud_spools")
@@ -9328,8 +8453,6 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
             "deleted_cloud_task_ids": deleted_cloud_task_ids,
             "printer": active_printer_cfg,
             "active_print_filament": active_print_filament,
-            "ai_guard": ai_camera_guard.last_result,
-            "ai_guard_logs": ai_guard_logs_recent,
             "printer_config": active_printer_cfg,
             "printers_list": printers_list,
             "hardware_catalog": _hardware_catalog_dict(),
@@ -9530,19 +8653,6 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
         await conn.close()
 
 
-def _resolve_dist_artifact(*filenames: str) -> Path:
-    import os
-
-    candidates: list[Path] = []
-    env_dist = (os.environ.get("SPOOLPILOT_DIST_DIR") or os.environ.get("BAMBUSPOOL_DIST_DIR") or "").strip()
-    for fname in filenames:
-        if env_dist:
-            candidates.append(Path(env_dist) / fname)
-        candidates.append(BASE_DIR / "dist" / fname)
-    for c in candidates:
-        if c.is_file():
-            return c
-    return candidates[0]
 
 
 async def _ensure_mobile_pair_token(conn: Any, rotate: bool = False) -> str:
@@ -9630,8 +8740,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.4.8.apk", "SpoolPilot-v8.4.7.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    apk_url = f"{urls['lan_url']}/download/apk"
+    apk_url = "https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest"
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
         "ok": True,
@@ -9640,7 +8749,7 @@ async def get_mobile_pair_info(request: Request):
         "spools_count": sp_cnt,
         **urls,
         "qr_data_uri": make_qr_data_uri(urls["pair_url"]),
-        "apk_ready": apk_path.is_file(),
+        "apk_ready": False,
         "apk_url": apk_url,
         "apk_qr_data_uri": make_qr_data_uri(apk_url),
     }
@@ -9730,65 +8839,10 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
     }
 
 
-@app.get("/api/downloads/info")
-async def get_downloads_info(request: Request):
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.4.8.apk", "SpoolPilot-v8.4.7.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.4.8.exe", "SpoolPilot_Setup_v8.4.7.exe", "SpoolPilot_Setup_v8.3.72.exe", "SpoolPilot_Setup_v8.3.71.exe", "SpoolPilot_Setup_v8.3.70.exe", "SpoolPilot_Setup_v8.3.69.exe", "SpoolPilot_Setup_v8.3.68.exe", "SpoolPilot_Setup_v8.3.67.exe", "SpoolPilot_Setup_v8.3.66.exe", "SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
-    exe_path = _resolve_dist_artifact("SpoolPilot/SpoolPilot.exe", "BambuSpool/BambuSpool.exe")
-    sd_path = _resolve_dist_artifact("SpoolPilot-StreamDeck-v8.4.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.4.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.72.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.71.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.70.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.69.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.68.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.67.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.66.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.65.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.64.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.63.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.62.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.61.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.46.streamDeckPlugin", "SpoolPilot-StreamDeck-alpha.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.45.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.44.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.43.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.42.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.41.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.40.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.39.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.38.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.37.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.36.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.35.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.34.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.33.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.32.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.31.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.30.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.29.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.28.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.26.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.25.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.24.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.23.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.22.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.21.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.20.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.19.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.18.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.17.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.16.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.15.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.14.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.13.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.12.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.11.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.10.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.9.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.8.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.7.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.6.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.5.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.4.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.3.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.2.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.3.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.2.0.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.1.streamDeckPlugin", "SpoolPilot-StreamDeck-v8.1.0.streamDeckPlugin")
-
-    conn = await get_db()
-    try:
-        pair_token = await _ensure_mobile_pair_token(conn, rotate=False) if _pairing_allowed(request) else ""
-    finally:
-        await conn.close()
-
-    port = _resolve_server_port(request)
-    pair_urls = _build_mobile_pair_urls(port, pair_token)
-    apk_url = f"{pair_urls['lan_url']}/download/apk"
-    return {
-        "version": app.version,
-        "apk_ready": apk_path.is_file(),
-        "apk_size_mb": round(apk_path.stat().st_size / (1024 * 1024), 2) if apk_path.is_file() else 0,
-        "apk_url": apk_url,
-        "apk_qr_data_uri": make_qr_data_uri(apk_url),
-        "pair_url": pair_urls["pair_url"],
-        "pair_deep_link": pair_urls["pair_deep_link"],
-        "pair_qr_data_uri": make_qr_data_uri(pair_urls["pair_url"]),
-        "lan_url": pair_urls["lan_url"],
-        "tailscale_url": pair_urls["tailscale_url"],
-        "streamdeck_ready": sd_path.is_file(),
-        "setup_ready": setup_path.is_file(),
-        "setup_size_mb": round(setup_path.stat().st_size / (1024 * 1024), 2) if setup_path.is_file() else 0,
-        "exe_ready": exe_path.is_file(),
-        "exe_path": str(exe_path) if exe_path.is_file() else None,
-        "setup_path": str(setup_path) if setup_path.is_file() else None,
-        "apk_path": str(apk_path) if apk_path.is_file() else None,
-    }
 
 
-@app.get("/download/apk")
-async def download_android_apk():
-    apk_path = _resolve_dist_artifact("SpoolPilot-v8.4.8.apk", "SpoolPilot-v8.4.7.apk", "SpoolPilot-v8.3.72.apk", "SpoolPilot-v8.3.71.apk", "SpoolPilot-v8.3.70.apk", "SpoolPilot-v8.3.69.apk", "SpoolPilot-v8.3.68.apk", "SpoolPilot-v8.3.67.apk", "SpoolPilot-v8.3.66.apk", "SpoolPilot-v8.3.65.apk", "SpoolPilot-v8.3.64.apk", "SpoolPilot-v8.3.63.apk", "SpoolPilot-v8.3.62.apk", "SpoolPilot-v8.3.61.apk", "SpoolPilot-v8.3.56.apk", "SpoolPilot-v8.3.55.apk", "SpoolPilot-v8.3.54.apk", "SpoolPilot-v8.3.53.apk", "SpoolPilot-v8.3.52.apk", "SpoolPilot-v8.3.51.apk", "SpoolPilot-v8.3.50.apk", "SpoolPilot-v8.3.49.apk", "SpoolPilot-v8.3.48.apk", "SpoolPilot-v8.3.47.apk", "SpoolPilot-v8.3.46.apk", "SpoolPilot-alpha.apk", "SpoolPilot-v8.3.45.apk", "SpoolPilot-v8.3.44.apk", "SpoolPilot-v8.3.43.apk", "SpoolPilot-v8.3.42.apk", "SpoolPilot-v8.3.41.apk", "SpoolPilot-v8.3.40.apk", "SpoolPilot-v8.3.39.apk", "SpoolPilot-v8.3.38.apk", "SpoolPilot-v8.3.37.apk", "SpoolPilot-v8.3.36.apk", "SpoolPilot-v8.3.35.apk", "SpoolPilot-v8.3.34.apk", "SpoolPilot-v8.3.33.apk", "SpoolPilot-v8.3.32.apk", "SpoolPilot-v8.3.31.apk", "SpoolPilot-v8.3.30.apk", "SpoolPilot-v8.3.29.apk", "SpoolPilot-v8.3.28.apk", "SpoolPilot-v8.3.26.apk", "SpoolPilot-v8.3.25.apk", "SpoolPilot-v8.3.24.apk", "SpoolPilot-v8.3.23.apk", "SpoolPilot-v8.3.22.apk", "SpoolPilot-v8.3.21.apk", "SpoolPilot-v8.3.20.apk", "SpoolPilot-v8.3.19.apk", "SpoolPilot-v8.3.18.apk", "SpoolPilot-v8.3.17.apk", "SpoolPilot-v8.3.16.apk", "SpoolPilot-v8.3.15.apk", "SpoolPilot-v8.3.14.apk", "SpoolPilot-v8.3.13.apk", "SpoolPilot-v8.3.12.apk", "SpoolPilot-v8.3.11.apk", "SpoolPilot-v8.3.10.apk", "SpoolPilot-v8.3.9.apk", "SpoolPilot-v8.3.8.apk", "SpoolPilot-v8.3.7.apk", "SpoolPilot-v8.3.6.apk", "SpoolPilot-v8.3.5.apk", "SpoolPilot-v8.3.4.apk", "SpoolPilot-v8.3.3.apk", "SpoolPilot-v8.3.2.apk", "SpoolPilot-v8.3.1.apk", "SpoolPilot-v8.3.0.apk", "SpoolPilot-v8.2.0.apk", "SpoolPilot-v8.1.1.apk", "SpoolPilot-v8.1.0.apk", "SpoolPilot-v8.0.0.apk", "BambuSpool-Android.apk")
-    if not apk_path.is_file():
-        raise HTTPException(status_code=404, detail="Android APK has not been built yet.")
-    return FileResponse(
-        apk_path,
-        filename="SpoolPilot-v8.4.8.apk",
-        media_type="application/vnd.android.package-archive",
-    )
 
 
-@app.get("/download/setup")
-async def download_windows_setup():
-    setup_path = _resolve_dist_artifact("SpoolPilot_Setup_v8.4.8.exe", "SpoolPilot_Setup_v8.4.7.exe", "SpoolPilot_Setup_v8.3.72.exe", "SpoolPilot_Setup_v8.3.71.exe", "SpoolPilot_Setup_v8.3.70.exe", "SpoolPilot_Setup_v8.3.69.exe", "SpoolPilot_Setup_v8.3.68.exe", "SpoolPilot_Setup_v8.3.67.exe", "SpoolPilot_Setup_v8.3.66.exe", "SpoolPilot_Setup_v8.3.65.exe", "SpoolPilot_Setup_v8.3.64.exe", "SpoolPilot_Setup_v8.3.63.exe", "SpoolPilot_Setup_v8.3.62.exe", "SpoolPilot_Setup_v8.3.61.exe", "SpoolPilot_Setup_v8.3.56.exe", "SpoolPilot_Setup_v8.3.55.exe", "SpoolPilot_Setup_v8.3.54.exe", "SpoolPilot_Setup_v8.3.53.exe", "SpoolPilot_Setup_v8.3.52.exe", "SpoolPilot_Setup_v8.3.51.exe", "SpoolPilot_Setup_v8.3.50.exe", "SpoolPilot_Setup_v8.3.49.exe", "SpoolPilot_Setup_v8.3.48.exe", "SpoolPilot_Setup_v8.3.47.exe", "SpoolPilot_Setup_v8.3.46.exe", "SpoolPilot_Setup_alpha.exe", "SpoolPilot_Setup_v8.3.45.exe", "SpoolPilot_Setup_v8.3.44.exe", "SpoolPilot_Setup_v8.3.43.exe", "SpoolPilot_Setup_v8.3.42.exe", "SpoolPilot_Setup_v8.3.41.exe", "SpoolPilot_Setup_v8.3.40.exe", "SpoolPilot_Setup_v8.3.39.exe", "SpoolPilot_Setup_v8.3.38.exe", "SpoolPilot_Setup_v8.3.37.exe", "SpoolPilot_Setup_v8.3.36.exe", "SpoolPilot_Setup_v8.3.35.exe", "SpoolPilot_Setup_v8.3.34.exe", "SpoolPilot_Setup_v8.3.33.exe", "SpoolPilot_Setup_v8.3.32.exe", "SpoolPilot_Setup_v8.3.31.exe", "SpoolPilot_Setup_v8.3.30.exe", "SpoolPilot_Setup_v8.3.29.exe", "SpoolPilot_Setup_v8.3.28.exe", "SpoolPilot_Setup_v8.3.26.exe", "SpoolPilot_Setup_v8.3.25.exe", "SpoolPilot_Setup_v8.3.24.exe", "SpoolPilot_Setup_v8.3.23.exe", "SpoolPilot_Setup_v8.3.22.exe", "SpoolPilot_Setup_v8.3.21.exe", "SpoolPilot_Setup_v8.3.20.exe", "SpoolPilot_Setup_v8.3.19.exe", "SpoolPilot_Setup_v8.3.18.exe", "SpoolPilot_Setup_v8.3.17.exe", "SpoolPilot_Setup_v8.3.16.exe", "SpoolPilot_Setup_v8.3.15.exe", "SpoolPilot_Setup_v8.3.14.exe", "SpoolPilot_Setup_v8.3.13.exe", "SpoolPilot_Setup_v8.3.12.exe", "SpoolPilot_Setup_v8.3.11.exe", "SpoolPilot_Setup_v8.3.10.exe", "SpoolPilot_Setup_v8.3.9.exe", "SpoolPilot_Setup_v8.3.8.exe", "SpoolPilot_Setup_v8.3.7.exe", "SpoolPilot_Setup_v8.3.6.exe", "SpoolPilot_Setup_v8.3.5.exe", "SpoolPilot_Setup_v8.3.4.exe", "SpoolPilot_Setup_v8.3.3.exe", "SpoolPilot_Setup_v8.3.2.exe", "SpoolPilot_Setup_v8.3.1.exe", "SpoolPilot_Setup_v8.3.0.exe", "SpoolPilot_Setup_v8.2.0.exe", "SpoolPilot_Setup_v8.1.1.exe", "SpoolPilot_Setup_v8.1.0.exe", "SpoolPilot_Setup_v8.0.0.exe", "BambuSpool-Setup.exe")
-    if not setup_path.is_file():
-        raise HTTPException(status_code=404, detail="Windows Setup installer has not been built yet.")
-    return FileResponse(
-        setup_path,
-        filename="SpoolPilot_Setup_v8.4.8.exe",
-        media_type="application/octet-stream",
-    )
 
 
 @app.post("/api/cloud/refresh-access-code")
@@ -10061,14 +9115,8 @@ async def _set_printer_mounted_spool(printer_id: int | None, spool_id: int | Non
     return {"ok": True, "printer_id": printer_id, "mounted_spool_id": clean_sid}
 
 
-@app.post("/api/printers/{printer_id}/mount-spool")
-async def mount_printer_spool_by_id(printer_id: int, payload: MountSpoolPayload):
-    return await _set_printer_mounted_spool(printer_id, payload.spool_id)
 
 
-@app.post("/api/printer/mount-spool")
-async def mount_active_printer_spool(payload: MountSpoolPayload):
-    return await _set_printer_mounted_spool(payload.printer_id, payload.spool_id)
 
 
 @app.get("/api/printers")
@@ -10824,20 +9872,7 @@ async def patch_settings(payload: dict[str, Any], request: Request):
     is_pair_auth = await _request_has_pair_auth(request)
     pair_auth_only_keys = {
         "backup_local_dir",
-        "webdav_url",
-        "webdav_user",
-        "webdav_password",
-        "dropbox_access_token",
-        "discord_webhook_url",
         "ntfy_topic",
-        "smart_plug_enabled",
-        "smart_plug_type",
-        "smart_plug_ip",
-        "smart_plug_user",
-        "smart_plug_password",
-        "smart_plug_device_id",
-        "smart_plug_local_key",
-        "gemini_api_key",
         "thingiverse_api_token",
         "start_with_windows",
         "close_to_tray",
@@ -10846,29 +9881,14 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "language",
         "auto_check_updates",
         "update_channel",
-        "preferred_slicer",
-        "export_all_slicers",
         "default_cost_per_kg",
         "energy_cost_per_kwh",
-        "energy_night_rate_kwh",
-        "energy_night_tariff_enabled",
-        "energy_night_start",
-        "energy_night_end",
-        "energy_g12_midday_enabled",
-        "energy_g12_midday_start",
-        "energy_g12_midday_end",
-        "energy_g12_weekend_enabled",
         "bambu_cloud_region",
         "printer_avg_watts",
-        "machine_depreciation_pln_h",
-        "labor_rate_pln_h",
-        "printer_purchase_price_pln",
-        "voice_tts_enabled",
         "auto_finish_photo",
         "auto_clear_finished_after_cooldown",
         "blink_led_on_finish",
         "active_fan_until_bed_cooled",
-        "disable_ams_auto_unload",
         "prints_since_pei_wash",
         "low_spool_threshold_g",
         "notify_low_spool",
@@ -10883,12 +9903,6 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "waste_multiplier_pct",
         "auto_calibrate_waste_factor",
         "extra_reusable_spools",
-        "watch_windows_downloads",
-        "auto_open_caught_in_studio",
-        "studio_inject_ams_spools",
-        "studio_auto_sync_spools",
-        "studio_sync_interval_min",
-        "studio_weight_in_preset_name",
         "backup_auto_enabled",
         "backup_interval_hours",
         "backup_after_print",
@@ -10900,11 +9914,6 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "backup_sync_onedrive_local",
         "backup_sync_dropbox_local",
         "backup_sync_mega_local",
-        "dropbox_access_token",
-        "webdav_url",
-        "webdav_user",
-        "webdav_password",
-        "csv_delimiter",
         "search_bilingual_enabled",
         "search_default_sort",
         "rec_preferred_themes",
@@ -10916,21 +9925,6 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "cloud_sync_interval_sec",
         "auto_create_rfid_spools",
         "cloud_baseline_task_id",
-        "ai_guard_enabled",
-        "ai_guard_interval_sec",
-        "ai_guard_sensitivity",
-        "ai_guard_auto_pause",
-        "ai_guard_auto_light",
-        "gemini_api_key",
-        "smart_plug_enabled",
-        "smart_plug_type",
-        "smart_plug_ip",
-        "smart_plug_user",
-        "smart_plug_password",
-        "smart_plug_device_id",
-        "smart_plug_local_key",
-        "smart_plug_auto_off_night",
-        "smart_plug_off_nozzle_c",
         "quiet_hours_enabled",
         "quiet_hours_start",
         "quiet_hours_end",
@@ -10952,17 +9946,10 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "dry_days_pla",
         "dry_days_petg_tpu",
         "ntfy_topic",
-        "discord_webhook_url",
         "start_with_windows",
         "close_to_tray",
         "pei_wash_interval_prints",
         "maintenance_warn_before_hours",
-        "ams_humidity_alert_pct",
-        "notify_ams_humidity",
-        "quote_default_margin_pct",
-        "quote_default_vat_pct",
-        "quote_default_waste_pct",
-        "quote_default_risk_pct",
         "default_spool_tare_g",
         "default_filament_diameter_mm",
         "auto_archive_empty_g",
@@ -10972,91 +9959,57 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "ui_experience_mode",
     }
     secret_non_empty_keys = {
-        "gemini_api_key",
-        "smart_plug_password",
-        "smart_plug_local_key",
-        "dropbox_access_token",
-        "webdav_password",
         "thingiverse_api_token",
     }
     numeric_setting_bounds: dict[str, tuple[float, float, bool]] = {
         "default_cost_per_kg": (0.0, 100000.0, False),
         "energy_cost_per_kwh": (0.0, 1000.0, False),
-        "energy_night_rate_kwh": (0.0, 1000.0, False),
         "printer_avg_watts": (0.0, 50000.0, False),
-        "machine_depreciation_pln_h": (0.0, 10000.0, False),
-        "labor_rate_pln_h": (0.0, 10000.0, False),
-        "printer_purchase_price_pln": (0.0, 10000000.0, False),
         "low_spool_threshold_g": (0.0, 50000.0, False),
         "per_print_overhead_g": (0.0, 25.0, False),
         "m983_flow_cal_overhead_g": (0.0, 5.0, False),
         "manual_load_purge_g": (0.0, 10.0, False),
         "ams_change_waste_g": (0.0, 3.0, False),
         "waste_multiplier_pct": (0.0, 15.0, False),
-        "smart_plug_off_nozzle_c": (0.0, 500.0, False),
         "bed_cooled_temp_c": (0.0, 200.0, False),
         "prints_since_pei_wash": (0.0, 100000.0, True),
         "extra_reusable_spools": (0.0, 99.0, True),
-        "studio_sync_interval_min": (1.0, 10080.0, True),
         "backup_interval_hours": (1.0, 8760.0, True),
         "backup_keep_count": (1.0, 1000.0, True),
         "reorder_lead_days": (0.0, 365.0, True),
         "cloud_sync_interval_sec": (5.0, 86400.0, True),
-        "ai_guard_interval_sec": (5.0, 3600.0, True),
-        "ai_guard_sensitivity": (0.0, 100.0, False),
         "dry_days_pa_tpu": (0.0, 3650.0, True),
         "dry_days_petg_abs": (0.0, 3650.0, True),
         "dry_days_pla": (0.0, 3650.0, True),
         "dry_days_petg_tpu": (0.0, 3650.0, True),
         "pei_wash_interval_prints": (0.0, 1000.0, True),
         "maintenance_warn_before_hours": (0.0, 500.0, False),
-        "ams_humidity_alert_pct": (10.0, 95.0, True),
-        "quote_default_margin_pct": (0.0, 500.0, False),
-        "quote_default_vat_pct": (0.0, 100.0, False),
-        "quote_default_waste_pct": (0.0, 100.0, False),
-        "quote_default_risk_pct": (0.0, 100.0, False),
         "default_spool_tare_g": (0.0, 2000.0, False),
         "default_filament_diameter_mm": (1.0, 3.5, False),
         "auto_archive_empty_g": (0.0, 100.0, False),
     }
     enum_setting_values: dict[str, set[str]] = {
-        "language": {"en", "pl", "de", "es", "fr", "cs"},
+        "language": {"en", "pl"},
         "temp_unit": {"C", "F"},
         "ui_theme": {"dark", "oled", "light"},
         "ui_density": {"comfortable", "compact"},
         "ui_experience_mode": {"clean", "expert"},
-        "csv_delimiter": {";", ",", "\t"},
-        "smart_plug_type": {"shelly", "tasmota", "tapo", "kasa", "tuya", "ha", "webhook"},
-        "preferred_slicer": {"auto", "bambu", "orca", "prusa", "bambu_studio", "orcaslicer", "prusaslicer", "creality_print"},
         "update_channel": {"stable", "alpha"},
         "search_default_sort": {"smart", "popular", "newest"},
         "bambu_cloud_region": {"global", "cn"},
     }
     bool_setting_keys = {
         "auto_check_updates",
-        "export_all_slicers",
-        "energy_night_tariff_enabled",
-        "energy_g12_midday_enabled",
-        "energy_midday_cheap_enabled",
-        "energy_g12_weekend_enabled",
-        "energy_weekend_cheap_enabled",
-        "voice_tts_enabled",
         "auto_finish_photo",
         "auto_clear_finished_after_cooldown",
         "blink_led_on_finish",
         "active_fan_until_bed_cooled",
-        "disable_ams_auto_unload",
         "notify_low_spool",
         "dynamic_gcode_overhead",
         "track_manual_load_purge",
         "use_density_correction",
         "per_material_calibration",
         "auto_calibrate_waste_factor",
-        "watch_windows_downloads",
-        "auto_open_caught_in_studio",
-        "studio_inject_ams_spools",
-        "studio_auto_sync_spools",
-        "studio_weight_in_preset_name",
         "backup_auto_enabled",
         "backup_after_print",
         "backup_include_thumbnails",
@@ -11069,11 +10022,6 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "gamification_enabled",
         "cloud_sync_enabled",
         "auto_create_rfid_spools",
-        "ai_guard_enabled",
-        "ai_guard_auto_pause",
-        "ai_guard_auto_light",
-        "smart_plug_enabled",
-        "smart_plug_auto_off_night",
         "quiet_hours_enabled",
         "notify_windows_toast",
         "notify_browser",
@@ -11089,30 +10037,14 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "notify_printer_online",
         "start_with_windows",
         "close_to_tray",
-        "notify_ams_humidity",
     }
     hhmm_setting_keys = {
-        "energy_night_start",
-        "energy_night_end",
-        "energy_midday_start",
-        "energy_midday_end",
-        "energy_g12_midday_start",
-        "energy_g12_midday_end",
         "quiet_hours_start",
         "quiet_hours_end",
     }
 
-    _setting_aliases = {
-        "energy_midday_cheap_enabled": "energy_g12_midday_enabled",
-        "energy_midday_start": "energy_g12_midday_start",
-        "energy_midday_end": "energy_g12_midday_end",
-        "energy_weekend_cheap_enabled": "energy_g12_weekend_enabled",
-    }
     validated_updates: list[tuple[str, str]] = []
-    studio_keys_touched = False
-    ai_guard_toggled: bool | None = None
-    for raw_k, v in payload.items():
-        k = _setting_aliases.get(raw_k, raw_k)
+    for k, v in payload.items():
         if k not in allowed or v is None:
             continue
         if k in pair_auth_only_keys and not is_pair_auth:
@@ -11183,17 +10115,12 @@ async def patch_settings(payload: dict[str, Any], request: Request):
                 b_val = bool(v)
             else:
                 raise HTTPException(status_code=422, detail=f"Setting '{k}' must be a boolean.")
-            val_str = "true" if b_val else "false"
-            validated_updates.append((k, val_str))
-            if k == "ai_guard_enabled":
-                ai_guard_toggled = b_val
-            if k == "studio_auto_sync_spools":
-                studio_keys_touched = True
+            validated_updates.append((k, "true" if b_val else "false"))
             continue
 
         if k in enum_setting_values:
             raw_ev = str(v).strip()
-            norm_ev = raw_ev.upper() if k == "temp_unit" else (raw_ev if k == "csv_delimiter" else raw_ev.lower())
+            norm_ev = raw_ev.upper() if k == "temp_unit" else raw_ev.lower()
             if norm_ev not in enum_setting_values[k]:
                 raise HTTPException(
                     status_code=422,
@@ -11209,58 +10136,23 @@ async def patch_settings(payload: dict[str, Any], request: Request):
             validated_updates.append((k, raw_t))
             continue
 
-        if k == "discord_webhook_url":
-            raw_wh = str(v).strip()
-            if raw_wh and not raw_wh.lower().startswith(("https://", "http://")):
-                raise HTTPException(status_code=422, detail="Setting 'discord_webhook_url' must start with https:// or http://.")
-            validated_updates.append((k, raw_wh))
-            continue
-
         if isinstance(v, bool):
-            val_str = "true" if v else "false"
-            validated_updates.append((k, val_str))
-            if k == "ai_guard_enabled":
-                ai_guard_toggled = v
+            validated_updates.append((k, "true" if v else "false"))
         else:
-            val_str = str(v).strip() if k == "gemini_api_key" else str(v)
-            validated_updates.append((k, val_str))
-            if k == "ai_guard_enabled":
-                ai_guard_toggled = val_str.strip().lower() in ("true", "1", "yes", "on")
-        if k == "studio_auto_sync_spools":
-            studio_keys_touched = True
+            validated_updates.append((k, str(v)))
 
-    if payload.get("clear_gemini_api_key") is True and not is_pair_auth:
-        raise HTTPException(
-            status_code=403,
-            detail="Clearing 'gemini_api_key' requires local PC access or a paired mobile token.",
-        )
-
-    ui_lang = "en"
     conn = await get_db()
     try:
-        if payload.get("clear_gemini_api_key") is True:
-            await set_setting(conn, "gemini_api_key", "")
         for k, val_str in validated_updates:
             await set_setting(conn, k, val_str)
-        ui_lang = (await get_setting(conn, "language", "en") or "en").strip().lower()
         await conn.commit()
     finally:
         await conn.close()
-    if ai_guard_toggled is not None:
-        ai_res = ai_camera_guard.set_enabled(ai_guard_toggled, ui_lang)
-        try:
-            await hub.broadcast_raw({"type": "ai_guard_update", "ai_guard": ai_res})
-        except Exception:
-            pass
     await hub.refresh_prefs()
-    await smart_plug_manager.poll_status()
-    if studio_keys_touched:
-        _trigger_studio_filament_autosync()
     if "start_with_windows" in payload:
         _apply_windows_autostart_pref(str(payload.get("start_with_windows")).strip().lower() in ("true", "1", "yes", "on"))
     await hub.broadcast("refresh")
     return {"ok": True}
-
 
 @app.post("/api/import/bambuddy")
 async def trigger_bambuddy_import():
@@ -11276,202 +10168,12 @@ class GeminiKeyTestPayload(BaseModel):
     api_key: str | None = None
 
 
-@app.post("/api/ai-guard/test-key")
-async def test_gemini_vision_key(payload: GeminiKeyTestPayload | None = None):
-    raw_key = (payload.api_key or "").strip() if payload and payload.api_key else ""
-    if not raw_key:
-        conn = await get_db()
-        try:
-            raw_key = (await get_setting(conn, "gemini_api_key", "") or "").strip()
-        finally:
-            await conn.close()
-    return await ai_camera_guard.test_gemini_api_key(raw_key)
 
 
-@app.post("/api/ai-guard/check-now")
-@app.post("/api/ai-guard/inspect")
-async def trigger_ai_guard_check():
-    return await ai_camera_guard.inspect_now(hub, manual_trigger=True)
 
 
-@app.get("/api/streamdeck/status")
-async def get_streamdeck_status(request: Request):
-    """Lightweight live snapshot for Elgato Stream Deck (Keypad + Stream Deck+ Encoders)."""
-    conn = await get_db()
-    try:
-        settings = await get_all_settings(conn)
-        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        low_thr = _float_set(settings, "low_spool_threshold_g", 100.0)
-        ui_lang = (settings.get("language") or "en").strip()
-
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        printer_row = await cur_p.fetchone()
-        slots, assignments_by_spool = await _build_slots_view(conn, printer_row, default_cost_kg, settings)
-
-        cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
-        spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur_s.fetchall()]
-    finally:
-        await conn.close()
-
-    spools_by_id = {int(s["id"]): s for s in spools}
-    for sl in slots:
-        if sl.get("spool") and int(sl["spool"]["id"]) in spools_by_id:
-            sl["spool"] = spools_by_id[int(sl["spool"]["id"])]
-
-    active_fil = _compute_active_print_filament(hub.state, slots, spools, None, lang=ui_lang, settings=settings)
-
-    def _pack_spool(sp: dict[str, Any] | None, label_fallback: str = "Empty") -> dict[str, Any] | None:
-        if not sp:
-            return None
-        rem_g = round(float(sp.get("remaining_g") or 0.0), 1)
-        lbl_w = max(1.0, float(sp.get("label_weight") or 1000.0))
-        return {
-            "id": int(sp["id"]),
-            "brand": sp.get("brand") or "",
-            "material": sp.get("material") or "PLA",
-            "subtype": sp.get("subtype") or "",
-            "color_name": sp.get("color_name") or label_fallback,
-            "hex": sp.get("hex") or "#00AE42",
-            "remaining_g": rem_g,
-            "label_weight": round(lbl_w, 1),
-            "pct_remaining": max(0, min(100, int(round((rem_g / lbl_w) * 100.0)))),
-            "low_spool": rem_g < low_thr,
-        }
-
-    mounted_id = hub.state.get("mounted_spool_id") or (printer_row["mounted_spool_id"] if (printer_row and "mounted_spool_id" in printer_row.keys()) else None)
-    active_sp_dict = spools_by_id.get(int(active_fil["spool_id"])) if (active_fil and active_fil.get("spool_id")) else None
-    if active_sp_dict is None and mounted_id:
-        active_sp_dict = spools_by_id.get(int(mounted_id))
-    if active_sp_dict is None:
-        ext_sl = next((sl for sl in slots if sl.get("spool")), None)
-        if ext_sl:
-            active_sp_dict = ext_sl["spool"]
-
-    ams_slots_out: list[dict[str, Any]] = []
-    non_ext_slots = [sl for sl in slots if not sl.get("is_external")]
-    for idx in range(4):
-        sl = non_ext_slots[idx] if idx < len(non_ext_slots) else None
-        hw = (sl or {}).get("hardware") or {}
-        sp_packed = _pack_spool(sl.get("spool") if sl else None, f"AMS {idx + 1}")
-        if sp_packed is None and hw.get("tray_type"):
-            raw_rem = hw.get("remain") if hw.get("remain") is not None else hw.get("remain_pct")
-            try:
-                rem_pct = int(raw_rem) if (raw_rem is not None and int(raw_rem) >= 0) else 50
-            except (TypeError, ValueError):
-                rem_pct = 50
-            rem_pct = max(0, min(100, rem_pct))
-            try:
-                tray_w = float(hw.get("tray_weight") or 1000.0)
-                if not math.isfinite(tray_w) or tray_w <= 0:
-                    tray_w = 1000.0
-            except (TypeError, ValueError):
-                tray_w = 1000.0
-            est_rem_g = round((rem_pct / 100.0) * tray_w, 0)
-            sp_packed = {
-                "id": None,
-                "brand": "AMS RFID",
-                "material": str(hw.get("tray_type") or "PLA"),
-                "subtype": "",
-                "color_name": f"Slot {idx + 1}",
-                "hex": str(hw.get("hex") or "#38BDF8"),
-                "remaining_g": est_rem_g,
-                "label_weight": round(tray_w, 1),
-                "pct_remaining": rem_pct,
-                "low_spool": est_rem_g < low_thr,
-            }
-        ams_slots_out.append(
-            {
-                "index": idx + 1,
-                "slot_key": f"ams_{idx + 1}",
-                "title": (sl.get("title") if sl else None) or f"AMS {idx + 1}",
-                "is_active": bool(sl.get("is_active_extruder")) if sl else False,
-                "spool": sp_packed,
-            }
-        )
-
-    ai_enabled_now = _bool_set(settings, "ai_guard_enabled", True)
-    ai_raw = ai_camera_guard.last_result or {}
-    if not ai_enabled_now:
-        ai_status_sd = "disabled"
-        anom = 0.0
-    else:
-        ai_status_sd = str(ai_raw.get("status") or "idle").lower()
-        anom = round(
-            max(
-                float(ai_raw.get("anomaly_score") or 0.0),
-                float(ai_raw.get("spaghetti_score") or 0.0),
-                float(ai_raw.get("blob_score") or 0.0),
-            ),
-            1,
-        )
-    base_url = str(request.base_url).rstrip("/")
-    is_sd_online = bool(
-        hub.state.get("printer_online")
-        or hub.state.get("connected")
-        or hub.state.get("lan_connected")
-        or hub.state.get("cloud_mqtt_connected")
-    )
-    return {
-        "ok": True,
-        "version": app.version,
-        "dashboard_url": base_url,
-        "low_spool_threshold_g": low_thr,
-        "printer": {
-            "name": hub.state.get("name") or (printer_row["name"] if printer_row else "SpoolPilot"),
-            "model": hub.state.get("model") or (printer_row["model"] if printer_row else "3D Printer"),
-            "driver_type": hub.state.get("driver_type") or "bambu",
-            "online": is_sd_online,
-            "printer_online": is_sd_online,
-            "broker_connected": bool(hub.state.get("broker_connected")),
-            "connection_mode": str(hub.state.get("connection_mode") or "disconnected"),
-            "last_seen": hub.state.get("last_seen") or hub.state.get("last_message_at"),
-            "online_since": hub.state.get("online_since"),
-            "offline_since": hub.state.get("offline_since"),
-            "gcode_state": str(hub.state.get("gcode_state") or "OFFLINE").upper(),
-            "progress_pct": int(hub.state.get("progress_pct") or 0),
-            "remaining_minutes": int(hub.state.get("remaining_minutes") or 0),
-            "current_layer": int(hub.state.get("current_layer") or 0),
-            "total_layers": int(hub.state.get("total_layers") or 0),
-            "job_name": hub.state.get("subtask_name") or hub.state.get("gcode_file") or "",
-            "nozzle_temp": round(float(hub.state.get("nozzle_temp") or 0.0), 1),
-            "nozzle_target": round(float(hub.state.get("nozzle_target") or 0.0), 1),
-            "bed_temp": round(float(hub.state.get("bed_temp") or 0.0), 1),
-            "bed_target": round(float(hub.state.get("bed_target") or 0.0), 1),
-            "chamber_light": bool(hub.state.get("chamber_light")),
-            "filament_used_g": round(float(hub.state.get("filament_used_g") or 0.0), 1),
-        },
-        "active_spool": {
-            "slot_key": "active",
-            "title": (active_fil.get("slot_label") if active_fil else None) or "Active Spool",
-            "spool": _pack_spool(active_sp_dict, "Mounted"),
-        },
-        "ams_slots": ams_slots_out,
-        "ai_guard": {
-            "enabled": ai_enabled_now,
-            "status": ai_status_sd,
-            "anomaly_score": anom,
-            "spaghetti_score": round(float(ai_raw.get("spaghetti_score") or 0.0), 1) if ai_enabled_now else 0.0,
-            "blob_score": round(float(ai_raw.get("blob_score") or 0.0), 1) if ai_enabled_now else 0.0,
-            "confidence": round(float(ai_raw.get("confidence") or 0.0), 1) if ai_enabled_now else 0.0,
-            "engine": str(ai_raw.get("engine") or "cv_v2") if ai_enabled_now else "off",
-            "checked_at": ai_raw.get("checked_at") if ai_enabled_now else None,
-            "summary": (ai_raw.get("summary") or ai_raw.get("summary_pl") or "") if ai_enabled_now else "AI Spaghetti Guard is OFF.",
-        },
-    }
 
 
-@app.get("/api/ai-guard/logs")
-async def list_ai_guard_logs():
-    conn = await get_db()
-    try:
-        cur = await conn.execute("SELECT * FROM ai_guard_logs ORDER BY id DESC LIMIT 30")
-        rows = [
-            {**dict(r), "photo_url": f"/photos/{r['photo_file']}" if r["photo_file"] else None}
-            for r in await cur.fetchall()
-        ]
-        return {"items": rows, "latest": ai_camera_guard.last_result}
-    finally:
-        await conn.close()
 
 
 class SmartPlugPowerPayload(BaseModel):
@@ -11482,81 +10184,18 @@ class SmartPlugAutoOffPayload(BaseModel):
     armed: bool
 
 
-@app.get("/api/smart-plug/status")
-async def get_smart_plug_status():
-    return await smart_plug_manager.poll_status()
 
 
-@app.post("/api/smart-plug/power")
-async def set_smart_plug_power(payload: SmartPlugPowerPayload):
-    res = await smart_plug_manager.switch_power(payload.on)
-    if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Smart plug communication error")
-    return res
 
 
-@app.post("/api/smart-plug/auto-off")
-async def set_smart_plug_auto_off(payload: SmartPlugAutoOffPayload):
-    return await smart_plug_manager.set_auto_off_armed(payload.armed)
 
 
-@app.get("/spools/labels", response_class=HTMLResponse)
-async def printable_qr_labels_page(request: Request, lang: str = ""):
-    conn = await get_db()
-    try:
-        settings = await get_all_settings(conn)
-        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        cur = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
-        spools = [_serialize_spool(r, default_cost_kg, None, settings) for r in await cur.fetchall()]
-        ui_lang = (lang or settings.get("language") or "en").strip()
-    finally:
-        await conn.close()
-    port = _resolve_server_port(request)
-    host_url = f"http://{get_local_lan_ip()}:{port}"
-    return HTMLResponse(render_printable_qr_labels_html(spools, host_url, lang=ui_lang))
 
 
-@app.get("/s/{spool_id}", response_class=HTMLResponse)
-async def quick_spool_nfc_qr_page(spool_id: int, lang: str = ""):
-    conn = await get_db()
-    try:
-        settings = await get_all_settings(conn)
-        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
-        row = await cur.fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Spool not found")
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-        slots, assignments_by_spool = await _build_slots_view(conn, pr, default_cost_kg, settings)
-        spool = _serialize_spool(row, default_cost_kg, assignments_by_spool, settings)
-        ui_lang = (lang or settings.get("language") or "en").strip()
-    finally:
-        await conn.close()
-    return HTMLResponse(render_quick_spool_nfc_page(spool, slots=slots, lang=ui_lang))
 
 
-@app.get("/api/spools/{spool_id}/qr")
-async def get_spool_qr_info(spool_id: int, request: Request):
-    port = _resolve_server_port(request)
-    lan_url = f"http://{get_local_lan_ip()}:{port}/s/{spool_id}"
-    return {
-        "spool_id": spool_id,
-        "quick_url": lan_url,
-        "nfc_deep_link": f"spoolpilot://spool/{spool_id}",
-        "qr_data_uri": make_qr_data_uri(lan_url),
-    }
 
 
-@app.get("/api/spools/{spool_id}/qr.png")
-async def get_spool_qr_png(spool_id: int, request: Request):
-    port = _resolve_server_port(request)
-    lan_url = f"http://{get_local_lan_ip()}:{port}/s/{spool_id}"
-    return Response(
-        content=make_qr_png_bytes(lan_url),
-        media_type="image/png",
-        headers={"Cache-Control": "no-store"},
-    )
 
 
 class QuoteCalcRequest(BaseModel):
@@ -11609,63 +10248,6 @@ class QuoteCalcRequest(BaseModel):
         return float(_check_finite_float(v, 0.0, 10000.0, "prep_minutes"))
 
 
-@app.post("/api/pricing/calculate")
-async def api_calculate_quote(payload: QuoteCalcRequest):
-    conn = await get_db()
-    try:
-        settings = await get_all_settings(conn)
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-    finally:
-        await conn.close()
-    active_spec = _serialize_printer_row(pr)["spec"] if pr else get_printer_spec("A1 Mini")
-    pr_watts = float(pr["avg_watts"]) if (pr and "avg_watts" in pr.keys() and pr["avg_watts"] and float(pr["avg_watts"]) > 0) else 0.0
-    eff_watts = (
-        float(payload.avg_watts)
-        if payload.avg_watts is not None
-        else (pr_watts or _float_set(settings, "printer_avg_watts", float(active_spec.get("avg_watts") or 95.0)))
-    )
-    fil_rate = (
-        float(payload.filament_cost_per_kg)
-        if payload.filament_cost_per_kg is not None
-        else _float_set(settings, "default_cost_per_kg", 60.0)
-    )
-    eff_grams = payload.grams if payload.grams is not None else (payload.filament_grams if payload.filament_grams is not None else 25.0)
-    eff_secs = payload.print_seconds if payload.print_seconds is not None else (payload.duration_seconds if payload.duration_seconds is not None else 3600)
-    eff_rate = (
-        float(payload.energy_rate_kwh)
-        if payload.energy_rate_kwh is not None
-        else (get_average_energy_rate(settings, eff_secs) if eff_secs > 0 else get_effective_energy_rate(settings))
-    )
-    eff_depr = (
-        float(payload.depreciation_pln_h)
-        if payload.depreciation_pln_h is not None
-        else _float_set(settings, "machine_depreciation_pln_h", 1.50)
-    )
-    eff_labor = (
-        float(payload.labor_rate_pln_h)
-        if payload.labor_rate_pln_h is not None
-        else _float_set(settings, "labor_rate_pln_h", 40.0)
-    )
-    return calculate_print_quote(
-        title=payload.title,
-        grams=eff_grams,
-        print_seconds=eff_secs,
-        filament_cost_per_kg=fil_rate,
-        waste_pct=payload.waste_pct,
-        energy_rate_kwh=eff_rate,
-        avg_watts=eff_watts,
-        depreciation_pln_h=eff_depr,
-        prep_minutes=payload.prep_minutes,
-        labor_rate_pln_h=eff_labor,
-        failure_risk_pct=payload.failure_risk_pct,
-        friend_markup_pct=payload.friend_markup_pct,
-        client_markup_pct=payload.client_markup_pct,
-        quantity=payload.quantity,
-        vat_pct=payload.vat_pct,
-        lang=settings.get("language") or "en",
-        currency=settings.get("currency") or "PLN",
-    )
 
 
 @app.get("/api/models/search")
@@ -11982,10 +10564,7 @@ async def _load_serialized_spools(
     cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
     pr = await cur_p.fetchone()
     _, assignments_by_spool = await _build_slots_view(conn, pr, default_cost_kg, settings)
-    cur_q = await conn.execute(
-        "SELECT spool_id, COALESCE(SUM(estimated_grams), 0) AS rg FROM print_queue WHERE status = 'queued' AND spool_id IS NOT NULL GROUP BY spool_id"
-    )
-    res_map = {int(r["spool_id"]): float(r["rg"] or 0.0) for r in await cur_q.fetchall()}
+    res_map: dict[int, float] = {}
     sql_spools = "SELECT * FROM spools ORDER BY id ASC" if include_archived else "SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC"
     cur_s = await conn.execute(sql_spools)
     all_spools = []
@@ -12009,22 +10588,6 @@ class MakerWorldOpenPayload(BaseModel):
     title: str = ""
 
 
-@app.post("/api/models/makerworld/open")
-async def api_open_makerworld_in_studio(payload: MakerWorldOpenPayload):
-    conn = await get_db()
-    try:
-        _, ams_spools, settings = await _load_serialized_spools(conn)
-        token = settings.get("bambu_cloud_token")
-    finally:
-        await conn.close()
-    res = await download_and_open_makerworld_instance(
-        payload.instance_id, token, payload.open_studio, active_spools=ams_spools, design_title=payload.title
-    )
-    if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "MakerWorld download failed")
-    saved = await _upsert_ingested_to_library(res.get("ingested_items") or [])
-    await hub.broadcast("refresh")
-    return {**res, "library_items": saved}
 
 
 @app.get("/api/models/printables/{model_id}")
@@ -12047,22 +10610,6 @@ class PrintablesOpenPayload(BaseModel):
     inject_spools: bool | None = None
 
 
-@app.post("/api/models/printables/open")
-async def api_open_printables_in_studio(payload: PrintablesOpenPayload):
-    conn = await get_db()
-    try:
-        _, ams_spools, settings = await _load_serialized_spools(conn)
-        inj = payload.inject_spools if payload.inject_spools is not None else _bool_set(settings, "studio_inject_ams_spools", True)
-    finally:
-        await conn.close()
-    res = await download_and_open_printables_file(
-        payload.model_id, payload.file_id, payload.filename, payload.open_studio, inject_spools=inj, active_spools=ams_spools
-    )
-    if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Printables download failed")
-    saved = await _upsert_ingested_to_library(res.get("ingested_items") or [])
-    await hub.broadcast("refresh")
-    return {**res, "library_items": saved}
 
 
 @app.get("/api/models/github/{owner}/{repo}")
@@ -12086,28 +10633,6 @@ class DirectDownloadOpenPayload(BaseModel):
     inject_spools: bool | None = None
 
 
-@app.post("/api/models/direct/open")
-async def api_open_direct_3d_url(payload: DirectDownloadOpenPayload):
-    conn = await get_db()
-    try:
-        _, ams_spools, settings = await _load_serialized_spools(conn)
-        inj = payload.inject_spools if payload.inject_spools is not None else _bool_set(settings, "studio_inject_ams_spools", True)
-    finally:
-        await conn.close()
-    res = await download_direct_3d_url(
-        payload.url,
-        filename_hint=payload.filename,
-        platform=payload.platform,
-        source_page=payload.source_page,
-        open_studio=payload.open_studio,
-        inject_spools=inj,
-        active_spools=ams_spools,
-    )
-    if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to download the 3D file")
-    saved = await _upsert_ingested_to_library(res.get("ingested_items") or [])
-    await hub.broadcast("refresh")
-    return {**res, "library_items": saved}
 
 
 class ImportAnyUrlPayload(BaseModel):
@@ -12116,247 +10641,16 @@ class ImportAnyUrlPayload(BaseModel):
     inject_spools: bool | None = None
 
 
-@app.post("/api/library/import-url")
-async def api_import_any_3d_url(payload: ImportAnyUrlPayload):
-    conn = await get_db()
-    try:
-        all_spools, ams_spools, settings = await _load_serialized_spools(conn)
-        token = settings.get("bambu_cloud_token")
-        inj = payload.inject_spools if payload.inject_spools is not None else _bool_set(settings, "studio_inject_ams_spools", True)
-    finally:
-        await conn.close()
-    try:
-        res = await import_from_any_3d_url(
-            payload.url, token, all_spools, open_studio=payload.open_studio, inject_spools=inj
-        )
-    except HTTPException:
-        raise
-    except (httpx.HTTPStatusError, httpx.HTTPError, ValueError) as exc:
-        raise _map_upstream_model_error(exc, "3D URL import") from exc
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"3D URL import error: {exc}") from exc
-    if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to import the 3D link")
-    saved = await _upsert_ingested_to_library(res.get("ingested_items") or [])
-    await hub.broadcast("refresh")
-    return {**res, "library_items": saved}
 
 
-@app.post("/api/library/upload")
-async def api_upload_into_library(file: UploadFile = File(...), open_studio: bool = False):
-    ensure_dirs()
-    safe_name = Path(file.filename or "model.stl").name
-    ext = Path(safe_name).suffix.lower()
-    if ext not in SUPPORTED_3D_EXTS and ext != ".zip":
-        raise HTTPException(status_code=400, detail="Supported formats: .stl, .3mf, .step, .stp, .obj and .zip packages")
-    tmp_root = get_data_dir() / "temp"
-    tmp_root.mkdir(parents=True, exist_ok=True)
-    tmp_dst = tmp_root / f"in_{uuid.uuid4().hex[:8]}_{safe_name}"
-    max_upload_bytes = 150 * 1024 * 1024
-    total_written = 0
-    try:
-        with tmp_dst.open("wb") as out_f:
-            while True:
-                chunk = await file.read(65536)
-                if not chunk:
-                    break
-                total_written += len(chunk)
-                if total_written > max_upload_bytes:
-                    raise HTTPException(status_code=413, detail="Uploaded file exceeds the 150 MB limit.")
-                out_f.write(chunk)
-        if total_written == 0:
-            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
-        loop = asyncio.get_running_loop()
-        ingested = await loop.run_in_executor(
-            None,
-            lambda: ingest_3d_file_or_zip(tmp_dst, platform="local", preferred_title=Path(safe_name).stem.replace("_", " ")),
-        )
-    finally:
-        tmp_dst.unlink(missing_ok=True)
-    if not ingested:
-        raise HTTPException(status_code=400, detail="No 3D meshes found inside the uploaded file.")
-    saved = await _upsert_ingested_to_library(ingested)
-
-    if open_studio and saved:
-        conn = await get_db()
-        try:
-            _, ams_spools, settings = await _load_serialized_spools(conn)
-            inj = _bool_set(settings, "studio_inject_ams_spools", True)
-            pref_slicer = (settings.get("preferred_slicer") or "auto").strip().lower()
-        finally:
-            await conn.close()
-        if pref_slicer in ("auto", "bambu", "bambu_studio"):
-            launch_bambu_studio_smart_plate([x["file_path"] for x in saved[:6]], ams_spools, inject_spools=inj)
-        else:
-            open_in_slicer(
-                [x["file_path"] for x in saved[:6]],
-                slicer_id=pref_slicer,
-                active_spools=ams_spools,
-                inject_spools=inj,
-            )
-
-    await hub.broadcast("refresh")
-    return {"ok": True, "items": saved}
 
 
-@app.post("/api/library/scan-downloads")
-async def api_scan_windows_downloads():
-    dl_dir = Path.home() / "Downloads"
-    if not dl_dir.is_dir():
-        return {"ok": False, "imported": 0}
-    loop = asyncio.get_running_loop()
-    found_files: list[Path] = []
-    def _safe_dl_mtime(p: Path) -> float:
-        try:
-            return p.stat().st_mtime if p.is_file() else 0.0
-        except OSError:
-            return 0.0
-    for f in sorted(dl_dir.iterdir(), key=_safe_dl_mtime, reverse=True):
-        try:
-            if not f.is_file():
-                continue
-        except OSError:
-            continue
-        ext = f.suffix.lower()
-        if ext in SUPPORTED_3D_EXTS:
-            found_files.append(f)
-        elif ext == ".zip" and await loop.run_in_executor(None, zip_contains_3d_models, f):
-            found_files.append(f)
-        if len(found_files) >= 18:
-            break
-
-    all_ingested: list[dict[str, Any]] = []
-    for f in found_files:
-        items = await loop.run_in_executor(
-            None,
-            lambda p=f: ingest_3d_file_or_zip(p, platform="downloads", preferred_title=p.stem.replace("_", " ")),
-        )
-        all_ingested.extend(items)
-
-    saved = await _upsert_ingested_to_library(all_ingested)
-    await hub.broadcast("refresh")
-    return {"ok": True, "imported": len(saved), "items": saved}
 
 
-def _enrich_library_item(
-    row: dict[str, Any],
-    spools: list[dict[str, Any]],
-    settings: dict[str, Any],
-    printer_spec: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    spec = printer_spec or get_printer_spec("A1 Mini")
-    model_name = str(spec.get("model") or "A1 Mini")
-    bx = int(spec.get("bed_x") or 180)
-    by = int(spec.get("bed_y") or 180)
-    bz = int(spec.get("bed_z") or 180)
-    vol_str = f"{bx}³ mm" if (bx == by == bz) else f"{bx}×{by}×{bz} mm"
-
-    grams = float(row.get("estimated_grams") or 0.0)
-    secs = int(row.get("estimated_seconds") or 0)
-    mat = (row.get("filament_type") or "PLA").upper().strip().partition(" ")[0]
-    best_sp = next(
-        (s for s in spools if s["material"].upper() == mat and s.get("assigned_slots")),
-        next((s for s in spools if s["material"].upper() == mat), spools[0] if spools else None),
-    )
-    fil_rate = float(best_sp["effective_cost_per_kg"]) if best_sp else _float_set(settings, "default_cost_per_kg", 60.0)
-    avail_g = float(best_sp.get("free_after_queue_g", best_sp["remaining_g"])) if best_sp else 0.0
-    enough = bool(best_sp and avail_g >= grams)
-    dr = (best_sp.get("drying") or {}) if best_sp else {}
-    wet = bool(dr.get("needs_drying") or dr.get("is_due"))
-
-    quote = calculate_print_quote(
-        title=row["title"],
-        grams=max(1.0, grams),
-        print_seconds=max(300, secs),
-        filament_cost_per_kg=fil_rate,
-        energy_rate_kwh=_float_set(settings, "energy_cost_per_kwh", 1.15),
-        avg_watts=_float_set(settings, "printer_avg_watts", float(spec.get("avg_watts") or 95.0)),
-        depreciation_pln_h=_float_set(settings, "machine_depreciation_pln_h", 1.50),
-        labor_rate_pln_h=_float_set(settings, "labor_rate_pln_h", 40.0),
-    )
-
-    dx = float(row.get("dim_x_mm") or 0.0)
-    dy = float(row.get("dim_y_mm") or 0.0)
-    dz = float(row.get("dim_z_mm") or 0.0)
-    if dx > 0.01 or dy > 0.01 or dz > 0.01:
-        fit = evaluate_a1_mini_fit(dx, dy, dz, bed_x=float(bx), bed_y=float(by), bed_z=float(bz))
-    else:
-        fit = row.get("fits_a1_mini") or "ok"
-
-    is_pl = str(settings.get("language") or "en").strip().lower().startswith("pl")
-    if fit == "ok":
-        fit_label = f"✅ Mieści się na {model_name} ({vol_str})" if is_pl else f"✅ Fits on {model_name} ({vol_str})"
-    elif fit == "rotate45":
-        fit_label = f"🔄 Mieści się na {model_name} po obrocie 45°" if is_pl else f"🔄 Fits on {model_name} rotated 45°"
-    elif fit.startswith("scale:"):
-        fit_label = (
-            f"⚠️ Wymaga skalowania do {fit.split(':')[1]}% ({model_name})"
-            if is_pl
-            else f"⚠️ Needs scaling to {fit.split(':')[1]}% ({model_name})"
-        )
-    else:
-        fit_label = "📐 Model CAD / 3MF" if is_pl else "📐 CAD / 3MF Model"
-
-    if best_sp:
-        matched_lbl = (
-            f"{best_sp['material']} {best_sp['color_name']} ({avail_g:.0f}g wolne)"
-            if is_pl
-            else f"{best_sp['material']} {best_sp['color_name']} ({avail_g:.0f}g free)"
-        )
-    else:
-        matched_lbl = "Brak szpuli" if is_pl else "No spool"
-
-    return {
-        **row,
-        "fits_a1_mini": fit,
-        "bed_dims_mm": [bx, by, bz],
-        "size_mb": round(float(row.get("size_bytes") or 0) / (1024 * 1024), 2),
-        "fit_label": fit_label,
-        "fit_label_pl": fit_label,
-        "matched_spool_id": best_sp["id"] if best_sp else None,
-        "matched_spool_label": matched_lbl,
-        "enough_filament": enough,
-        "drying_warning": wet,
-        "friend_price_pln": quote["friend_total_pln"],
-        "client_price_pln": quote["client_total_pln"],
-    }
 
 
-@app.get("/api/library")
-async def api_list_model_library(search: str = ""):
-    conn = await get_db()
-    try:
-        all_spools, _, settings = await _load_serialized_spools(conn)
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-        active_spec = _serialize_printer_row(pr)["spec"] if pr else get_printer_spec("A1 Mini")
-        if search.strip():
-            q = f"%{search.strip().lower()}%"
-            cur = await conn.execute(
-                "SELECT * FROM model_library WHERE LOWER(title) LIKE ? OR LOWER(filename) LIKE ? OR LOWER(platform) LIKE ? ORDER BY id DESC LIMIT 150",
-                (q, q, q),
-            )
-        else:
-            cur = await conn.execute("SELECT * FROM model_library ORDER BY id DESC LIMIT 150")
-        rows = [dict(r) for r in await cur.fetchall()]
-    finally:
-        await conn.close()
-    return {"items": [_enrich_library_item(r, all_spools, settings, printer_spec=active_spec) for r in rows]}
 
 
-@app.get("/api/library/{model_id}/mesh")
-async def api_get_library_mesh_preview(model_id: int):
-    conn = await get_db()
-    try:
-        cur = await conn.execute("SELECT file_path, title FROM model_library WHERE id = ?", (model_id,))
-        row = await cur.fetchone()
-    finally:
-        await conn.close()
-    if not row or not Path(row["file_path"]).is_file():
-        raise HTTPException(status_code=404, detail="The model file no longer exists on disk")
-    loop = asyncio.get_running_loop()
-    data = await loop.run_in_executor(None, extract_preview_triangles_json, Path(row["file_path"]))
-    return {**data, "title": row["title"]}
 
 
 class OpenPlatePayload(BaseModel):
@@ -12377,283 +10671,20 @@ class PlateFillerPayload(BaseModel):
         return float(_check_finite_float(v, 0.1, 10000.0, "max_grams"))
 
 
-@app.post("/api/library/plate-filler-suggestions")
-async def api_library_plate_filler_suggestions(payload: PlateFillerPayload):
-    """🧩 Build-Plate Corner Filler: suggests lightweight (<15g) models of the same filament for free plate space!"""
-    conn = await get_db()
-    try:
-        all_spools, _, settings = await _load_serialized_spools(conn)
-        ui_lang = settings.get("language") or "en"
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-        active_spec = _serialize_printer_row(pr)["spec"] if pr else get_printer_spec("A1 Mini")
-        bx = float(active_spec.get("bed_x") or 180.0)
-        by = float(active_spec.get("bed_y") or 180.0)
-        bed_area = bx * by
-
-        selected_rows: list[dict[str, Any]] = []
-        if payload.model_ids:
-            ph = ",".join("?" for _ in payload.model_ids)
-            cur_sel = await conn.execute(f"SELECT * FROM model_library WHERE id IN ({ph})", payload.model_ids)
-            selected_rows = [dict(r) for r in await cur_sel.fetchall()]
-
-        used_area = sum(max(25.0, float(r.get("dim_x_mm") or 45.0)) * max(25.0, float(r.get("dim_y_mm") or 45.0)) * 1.15 for r in selected_rows)
-        free_area_mm2 = round(max(0.0, bed_area - used_area), 0)
-        free_pct = int(round((free_area_mm2 / max(1.0, bed_area)) * 100))
-
-        target_mat = (payload.filament_type or "").strip().upper()
-        if not target_mat and selected_rows:
-            target_mat = str(selected_rows[0].get("filament_type") or "PLA").upper().strip().partition(" ")[0]
-        if not target_mat:
-            mounted = [s for s in all_spools if s.get("assigned_slots")]
-            target_mat = str((mounted[0] if mounted else (all_spools[0] if all_spools else {"material": "PLA"}))["material"]).upper().strip().partition(" ")[0]
-
-        max_g = max(2.0, float(payload.max_grams or 15.0))
-        cur_cand = await conn.execute("SELECT * FROM model_library ORDER BY id DESC LIMIT 200")
-        excl = set(payload.model_ids or [])
-        local_fillers: list[dict[str, Any]] = []
-        for r in await cur_cand.fetchall():
-            rd = dict(r)
-            if int(rd["id"]) in excl:
-                continue
-            eg = float(rd.get("estimated_grams") or 0.0)
-            dx = float(rd.get("dim_x_mm") or 0.0)
-            dy = float(rd.get("dim_y_mm") or 0.0)
-            is_small = (0 < eg <= max_g) or (eg == 0 and 0 < dx <= 70 and 0 < dy <= 70)
-            if not is_small:
-                continue
-            if free_area_mm2 > 0 and dx > 0 and dy > 0 and (dx * dy) > free_area_mm2:
-                continue
-            enriched = _enrich_library_item(rd, all_spools, settings, printer_spec=active_spec)
-            rmat = str(rd.get("filament_type") or "PLA").upper().strip().partition(" ")[0]
-            enriched["same_material"] = rmat == target_mat
-            local_fillers.append(enriched)
-
-        local_fillers.sort(key=lambda x: (1 if x["same_material"] else 0, -float(x.get("estimated_grams") or 5.0)), reverse=True)
-
-        # Also provide curated <15g blueprint ideas of matching material when library has spare space
-        bps = get_blueprints_localized(ui_lang)
-        quick_bps = [
-            bp for bp in bps
-            if bp["grams"] <= max_g and bp["mat"].upper().strip().partition(" ")[0] == target_mat
-        ][:8]
-        if len(quick_bps) < 6:
-            quick_bps.extend([bp for bp in bps if bp["grams"] <= max_g and bp not in quick_bps][: 8 - len(quick_bps)])
-    finally:
-        await conn.close()
-
-    return {
-        "ok": True,
-        "filament_type": target_mat,
-        "max_grams": max_g,
-        "bed_dims_mm": [int(bx), int(by)],
-        "free_area_pct": free_pct,
-        "library_fillers": local_fillers[:12],
-        "curated_quick_fillers": quick_bps[:8],
-    }
 
 
-@app.post("/api/library/open-plate")
-async def api_open_multi_model_plate(payload: OpenPlatePayload):
-    conn = await get_db()
-    try:
-        _, ams_spools, settings = await _load_serialized_spools(conn)
-        pref_slicer = (settings.get("preferred_slicer") or "auto").strip().lower()
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-        active_spec = _serialize_printer_row(pr)["spec"] if pr else get_printer_spec("A1 Mini")
-        paths: list[str] = list(payload.file_paths)
-        if payload.model_ids:
-            placeholders = ",".join("?" for _ in payload.model_ids)
-            cur = await conn.execute(f"SELECT id, file_path FROM model_library WHERE id IN ({placeholders})", payload.model_ids)
-            for r in await cur.fetchall():
-                paths.append(r["file_path"])
-            await conn.execute(
-                f"UPDATE model_library SET opened_in_studio_count = opened_in_studio_count + 1 WHERE id IN ({placeholders})",
-                payload.model_ids,
-            )
-            await conn.commit()
-    finally:
-        await conn.close()
-
-    if pref_slicer in ("auto", "bambu", "bambu_studio"):
-        res = launch_bambu_studio_smart_plate(
-            paths,
-            ams_spools,
-            inject_spools=payload.inject_spools,
-            plate_name=payload.plate_name,
-            printer_spec=active_spec,
-        )
-    else:
-        valid_paths = [p for p in paths if p]
-        if not valid_paths:
-            raise HTTPException(status_code=400, detail="No model files provided to open")
-        res = open_in_slicer(
-            valid_paths,
-            slicer_id=pref_slicer,
-            active_spools=ams_spools,
-            inject_spools=payload.inject_spools,
-            printer_spec=active_spec,
-        )
-    if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to open the plate in Bambu Studio")
-    return res
 
 
-@app.delete("/api/library/{model_id}")
-async def api_delete_library_model(model_id: int):
-    conn = await get_db()
-    try:
-        cur = await conn.execute("SELECT file_path FROM model_library WHERE id = ?", (model_id,))
-        row = await cur.fetchone()
-        if row and row["file_path"]:
-            p = Path(row["file_path"])
-            lib_root = (get_data_dir() / "library").resolve()
-            if p.is_file() and lib_root in p.resolve().parents:
-                p.unlink(missing_ok=True)
-        await conn.execute("DELETE FROM model_library WHERE id = ?", (model_id,))
-        await conn.commit()
-    finally:
-        await conn.close()
-    await hub.broadcast("refresh")
-    return {"ok": True}
 
 
-@app.post("/api/studio/export-spools")
-async def api_export_spools_to_studio():
-    return await _run_studio_filament_sync(force=True)
 
 
-@app.post("/api/studio/import-calibrations")
-async def api_import_bambu_studio_calibrations():
-    conn = await get_db()
-    try:
-        all_spools, _, _ = await _load_serialized_spools(conn)
-    finally:
-        await conn.close()
-
-    scan_res = await asyncio.get_running_loop().run_in_executor(
-        None,
-        lambda: match_bambu_studio_calibrations_to_spools(all_spools),
-    )
-    matched = scan_res.get("matched") or []
-    updated_spools: list[dict[str, Any]] = []
-    if matched:
-        conn2 = await get_db()
-        try:
-            for item in matched:
-                sid = int(item["spool_id"])
-                sets: list[str] = []
-                vals: list[Any] = []
-                if "flow_ratio" in item and item["flow_ratio"] is not None:
-                    sets.append("flow_ratio = ?")
-                    vals.append(float(item["flow_ratio"]))
-                if "pa_k" in item and item["pa_k"] is not None:
-                    sets.append("pa_k = ?")
-                    vals.append(float(item["pa_k"]))
-                if sets:
-                    sets.append("updated_at = datetime('now')")
-                    vals.append(sid)
-                    await conn2.execute(f"UPDATE spools SET {', '.join(sets)} WHERE id = ?", tuple(vals))
-                    updated_spools.append(item)
-            await conn2.commit()
-        finally:
-            await conn2.close()
-        _trigger_studio_filament_autosync()
-        await hub.broadcast("refresh")
-
-    return {
-        "ok": True,
-        "total_calibrations_scanned": int(scan_res.get("total_calibrations_scanned") or 0),
-        "updated_count": len(updated_spools),
-        "updated_spools": updated_spools,
-    }
 
 
-@app.post("/api/studio/cleanup-duplicates")
-async def api_cleanup_duplicate_slicer_presets():
-    conn = await get_db()
-    try:
-        uid = (await get_setting(conn, "bambu_cloud_uid", "") or "").strip() or None
-    finally:
-        await conn.close()
-    return await asyncio.get_running_loop().run_in_executor(
-        None,
-        lambda: cleanup_duplicate_slicer_presets(bambu_uid=uid),
-    )
 
 
-@app.post("/api/prints/{print_id}/reopen-studio")
-async def api_reopen_historical_print_in_studio(print_id: int):
-    conn = await get_db()
-    try:
-        all_spools, ams_spools, settings = await _load_serialized_spools(conn)
-        token = settings.get("bambu_cloud_token")
-        cur = await conn.execute("SELECT title, archive_3mf_path, makerworld_url FROM prints WHERE id = ?", (print_id,))
-        row = await cur.fetchone()
-    finally:
-        await conn.close()
-    if not row:
-        raise HTTPException(status_code=404, detail="Print not found")
-    if row["archive_3mf_path"] and Path(row["archive_3mf_path"]).is_file():
-        pref_slicer = (settings.get("preferred_slicer") or "auto").strip().lower()
-        if pref_slicer in ("auto", "bambu", "bambu_studio"):
-            res = launch_bambu_studio_smart_plate([row["archive_3mf_path"]], ams_spools, inject_spools=False)
-        else:
-            res = open_in_slicer(
-                [row["archive_3mf_path"]],
-                slicer_id=pref_slicer,
-                active_spools=ams_spools,
-                inject_spools=False,
-            )
-        if not res.get("ok"):
-            raise HTTPException(status_code=400, detail=res.get("error") or "Failed to open archived print in slicer.")
-        return res
-    if row["makerworld_url"]:
-        res = await import_from_any_3d_url(row["makerworld_url"], token, all_spools, open_studio=True, inject_spools=False)
-        if res.get("ok"):
-            await _upsert_ingested_to_library(res.get("ingested_items") or [])
-            return res
-    raise HTTPException(status_code=400, detail="This historical print has no local .3mf archive and no MakerWorld link.")
 
 
-@app.get("/api/bookmarklet/add", response_class=HTMLResponse)
-async def api_browser_bookmarklet_catch(url: str = "", title: str = "Model z przeglądarki"):
-    conn = await get_db()
-    try:
-        all_spools, _, settings = await _load_serialized_spools(conn)
-        token = settings.get("bambu_cloud_token")
-    finally:
-        await conn.close()
-
-    safe_title = (title or "").strip()[:120] or "Model 3D"
-    msg = html.escape("Dodano link do Kolejki SpoolPilot!", quote=True)
-    try:
-        res = await import_from_any_3d_url(url, token, all_spools, open_studio=True, inject_spools=True)
-        if res.get("ok"):
-            await _upsert_ingested_to_library(res.get("ingested_items") or [])
-            esc_fn = html.escape(str(res.get("filename") or safe_title), quote=True)
-            msg = f"🚀 Pobrano „{esc_fn}” i otwarto w Bambu Studio!"
-        else:
-            raise ValueError(str(res.get("error") or "Import failed"))
-    except Exception as exc:
-        conn2 = await get_db()
-        try:
-            await conn2.execute(
-                "INSERT INTO print_queue (title, platform, external_url, status) VALUES (?, 'web', ?, 'queued')",
-                (safe_title, url),
-            )
-            await conn2.commit()
-        finally:
-            await conn2.close()
-        esc_title = html.escape(safe_title, quote=True)
-        esc_err = html.escape(str(exc), quote=True)
-        msg = f"📋 Dodano „{esc_title}” do Kolejki SpoolPilot ({esc_err})"
-    await hub.broadcast("refresh")
-    return HTMLResponse(
-        f"""<!DOCTYPE html><html lang="pl"><body style="background:#0a0e13;color:#eef2f7;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center">
-        <div><h2>🟢 SpoolPilot</h2><p>{msg}</p><script>setTimeout(()=>window.close(),1800);</script></div></body></html>"""
-    )
 
 
 class QueueAddPayload(BaseModel):
@@ -12683,144 +10714,10 @@ class QueueAddPayload(BaseModel):
         return float(_check_finite_float(v, 0.0, 1000000.0, "quoted_price_pln"))
 
 
-@app.get("/api/queue")
-async def get_print_queue():
-    conn = await get_db()
-    try:
-        all_spools, _, _ = await _load_serialized_spools(conn)
-        sp_map = {s["id"]: s for s in all_spools}
-        cur = await conn.execute("SELECT * FROM print_queue ORDER BY status DESC, priority DESC, id DESC")
-        items = []
-        for r in await cur.fetchall():
-            d = dict(r)
-            sp = sp_map.get(d.get("spool_id")) if d.get("spool_id") else None
-            d["spool_label"] = f"#{sp['id']} {sp['material']} {sp['color_name']} ({sp['remaining_g']:.0f}g)" if sp else ""
-            dr = (sp.get("drying") or {}) if sp else {}
-            d["spool_drying_due"] = bool(dr.get("needs_drying") or dr.get("is_due"))
-            items.append(d)
-        return {"items": items}
-    finally:
-        await conn.close()
 
 
-@app.post("/api/queue")
-async def add_to_print_queue(payload: QueueAddPayload):
-    conn = await get_db()
-    try:
-        if not (payload.title or "").strip():
-            raise HTTPException(status_code=422, detail="Queue item title must not be empty")
-        spool_id = payload.spool_id
-        if spool_id is not None:
-            cur_chk = await conn.execute("SELECT id FROM spools WHERE id = ? AND archived = 0", (spool_id,))
-            if not await cur_chk.fetchone():
-                spool_id = None  # unknown / archived spool: fall back to auto-match instead of reserving grams on a ghost
-        if spool_id is None:
-            all_spools, _, _ = await _load_serialized_spools(conn)
-            want = ((payload.filament_type or "PLA").upper().split() or ["PLA"])[0]
-            match = next((s for s in all_spools if s["material"].upper() == want and s.get("assigned_slots")), None)
-            if match:
-                spool_id = match["id"]
-        cur = await conn.execute(
-            """
-            INSERT INTO print_queue (
-                title, platform, external_url, file_path, thumbnail_url,
-                estimated_grams, estimated_seconds, filament_type,
-                spool_id, library_model_id, client_name, quoted_price_pln, night_auto_off, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                payload.title.strip(),
-                payload.platform,
-                payload.external_url,
-                payload.file_path,
-                payload.thumbnail_url,
-                payload.estimated_grams,
-                payload.estimated_seconds,
-                payload.filament_type,
-                spool_id,
-                payload.library_model_id,
-                payload.client_name.strip(),
-                payload.quoted_price_pln,
-                1 if payload.night_auto_off else 0,
-                payload.notes,
-            ),
-        )
-        new_id = int(cur.lastrowid)
-        await conn.commit()
-    finally:
-        await conn.close()
-    await hub.broadcast("refresh")
-    return {"ok": True, "id": new_id}
 
 
-@app.post("/api/queue/{item_id}/launch")
-async def launch_queue_item_ecosystem(item_id: int):
-    """Launches a queued job into Slicer / Bambu Studio AND automatically arms Night Auto-Off + AI Guard if requested!"""
-    conn = await get_db()
-    try:
-        all_spools, ams_spools, settings = await _load_serialized_spools(conn)
-        token = settings.get("bambu_cloud_token")
-        inj = _bool_set(settings, "studio_inject_ams_spools", True)
-        pref_slicer = settings.get("preferred_slicer") or "auto"
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-        p_ser = _serialize_printer_row(pr)
-        active_spec = p_ser["spec"]
-        cur = await conn.execute("SELECT * FROM print_queue WHERE id = ?", (item_id,))
-        row = await cur.fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Queue item not found")
-        item = dict(row)
-    finally:
-        await conn.close()
-
-    use_bambu_direct = (pref_slicer == "bambu_studio") or (pref_slicer == "auto" and p_ser["driver_type"] == "bambu")
-    if item.get("file_path") and Path(item["file_path"]).is_file():
-        if use_bambu_direct:
-            res = launch_bambu_studio_smart_plate([item["file_path"]], ams_spools, inject_spools=inj, printer_spec=active_spec)
-        else:
-            res = open_in_slicer(
-                [item["file_path"]],
-                slicer_id=pref_slicer,
-                active_driver_type=p_ser["driver_type"],
-                active_spools=ams_spools,
-                inject_spools=inj,
-                printer_spec=active_spec,
-            )
-    elif item.get("external_url"):
-        try:
-            res = await import_from_any_3d_url(item["external_url"], token, all_spools, open_studio=True, inject_spools=inj)
-        except (httpx.HTTPStatusError, httpx.HTTPError, ValueError) as exc:
-            raise _map_upstream_model_error(exc, "Queue URL launch") from exc
-        if res.get("ok"):
-            await _upsert_ingested_to_library(res.get("ingested_items") or [])
-    else:
-        if use_bambu_direct:
-            res = launch_bambu_studio(None)
-        else:
-            res = open_in_slicer(
-                [],
-                slicer_id=pref_slicer,
-                active_driver_type=p_ser["driver_type"],
-                active_spools=ams_spools,
-                inject_spools=inj,
-                printer_spec=active_spec,
-            )
-
-    if not res or not res.get("ok"):
-        raise HTTPException(status_code=400, detail=(res or {}).get("error") or "Failed to launch item in slicer")
-
-    if item.get("night_auto_off"):
-        await smart_plug_manager.set_auto_off_armed(True)
-
-    conn2 = await get_db()
-    try:
-        await conn2.execute("UPDATE print_queue SET status = 'launched' WHERE id = ?", (item_id,))
-        await conn2.commit()
-    finally:
-        await conn2.close()
-    await hub.broadcast("refresh")
-    return {"ok": True, "night_auto_off_armed": bool(item.get("night_auto_off")), "studio": res}
 
 
 class QueuePatchPayload(BaseModel):
@@ -12873,163 +10770,14 @@ class QueueClearPayload(BaseModel):
     mode: str = "all"  # "all" | "done"
 
 
-@app.patch("/api/queue/{item_id}")
-async def patch_print_queue_item(item_id: int, payload: QueuePatchPayload):
-    conn = await get_db()
-    try:
-        cur = await conn.execute("SELECT * FROM print_queue WHERE id = ?", (item_id,))
-        row = await cur.fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Queue item not found")
-        new_title = payload.title.strip() if (payload.title and payload.title.strip()) else row["title"]
-        new_grams = float(payload.estimated_grams) if payload.estimated_grams is not None else float(row["estimated_grams"] or 0.0)
-        new_secs = max(0, int(payload.estimated_seconds)) if payload.estimated_seconds is not None else int(row["estimated_seconds"] or 0)
-        new_ftype = payload.filament_type.strip() if (payload.filament_type and payload.filament_type.strip()) else row["filament_type"]
-        if payload.clear_spool:
-            new_spool = None
-        elif payload.spool_id is not None:
-            new_spool = int(payload.spool_id) if int(payload.spool_id) > 0 else None
-        else:
-            new_spool = row["spool_id"]
-        new_client = payload.client_name.strip() if payload.client_name is not None else (row["client_name"] or "")
-        new_price = float(payload.quoted_price_pln) if payload.quoted_price_pln is not None else float(row["quoted_price_pln"] or 0.0)
-        new_night = (1 if payload.night_auto_off else 0) if payload.night_auto_off is not None else int(row["night_auto_off"] or 0)
-        new_notes = payload.notes if payload.notes is not None else (row["notes"] or "")
-        new_prio = int(payload.priority) if payload.priority is not None else int(row["priority"] or 0)
-        new_stat = payload.status.strip() if (payload.status and payload.status.strip()) else row["status"]
-        await conn.execute(
-            """
-            UPDATE print_queue
-            SET title = ?, estimated_grams = ?, estimated_seconds = ?, filament_type = ?,
-                spool_id = ?, client_name = ?, quoted_price_pln = ?, night_auto_off = ?,
-                notes = ?, priority = ?, status = ?
-            WHERE id = ?
-            """,
-            (new_title, new_grams, new_secs, new_ftype, new_spool, new_client, new_price, new_night, new_notes, new_prio, new_stat, item_id),
-        )
-        await conn.commit()
-    finally:
-        await conn.close()
-    await hub.broadcast("refresh")
-    return {"ok": True, "id": item_id}
 
 
-@app.post("/api/queue/{item_id}/move")
-async def move_print_queue_item(item_id: int, payload: QueueMovePayload):
-    direction = (payload.direction or "up").strip().lower()
-    if direction not in ("up", "down"):
-        raise HTTPException(status_code=422, detail="direction must be 'up' or 'down'")
-    conn = await get_db()
-    try:
-        cur_t = await conn.execute("SELECT id, status FROM print_queue WHERE id = ?", (item_id,))
-        target = await cur_t.fetchone()
-        if not target:
-            raise HTTPException(status_code=404, detail="Queue item not found")
-        st = target["status"] or "queued"
-        cur_all = await conn.execute(
-            "SELECT id FROM print_queue WHERE status = ? ORDER BY priority DESC, id DESC",
-            (st,),
-        )
-        ordered_ids = [int(r["id"]) for r in await cur_all.fetchall()]
-        if item_id in ordered_ids and len(ordered_ids) >= 2:
-            idx = ordered_ids.index(item_id)
-            swap_idx = idx - 1 if direction == "up" else idx + 1
-            if 0 <= swap_idx < len(ordered_ids):
-                ordered_ids[idx], ordered_ids[swap_idx] = ordered_ids[swap_idx], ordered_ids[idx]
-                total_n = len(ordered_ids)
-                for pos, qid in enumerate(ordered_ids):
-                    await conn.execute("UPDATE print_queue SET priority = ? WHERE id = ?", ((total_n - pos) * 10, qid))
-                await conn.commit()
-    finally:
-        await conn.close()
-    await hub.broadcast("refresh")
-    return {"ok": True, "id": item_id, "direction": direction}
 
 
-@app.post("/api/queue/{item_id}/complete")
-async def complete_print_queue_item(item_id: int, payload: QueueCompletePayload | None = None):
-    eff = payload or QueueCompletePayload()
-    conn = await get_db()
-    try:
-        await conn.execute("BEGIN IMMEDIATE")
-        cur = await conn.execute("SELECT * FROM print_queue WHERE id = ?", (item_id,))
-        row = await cur.fetchone()
-        if not row:
-            await conn.rollback()
-            raise HTTPException(status_code=404, detail="Queue item not found")
-        if str(row["status"] or "").lower() == "done":
-            await conn.rollback()
-            raise HTTPException(status_code=409, detail="Queue item already completed")
-        item = dict(row)
-        if eff.delete_from_queue:
-            cur_claim = await conn.execute("DELETE FROM print_queue WHERE id = ? AND COALESCE(status, '') != 'done'", (item_id,))
-        else:
-            cur_claim = await conn.execute("UPDATE print_queue SET status = 'done' WHERE id = ? AND COALESCE(status, '') != 'done'", (item_id,))
-        if (cur_claim.rowcount or 0) != 1:
-            await conn.rollback()
-            raise HTTPException(status_code=409, detail="Queue item already completed")
-        grams = float(eff.actual_grams) if eff.actual_grams is not None else float(item.get("estimated_grams") or 0.0)
-        mins = (
-            float(eff.actual_minutes)
-            if eff.actual_minutes is not None
-            else round(float(item.get("estimated_seconds") or 0) / 60.0, 1)
-        )
-        created_print = await _insert_manual_print_record(
-            conn,
-            ManualPrintCreateRequest(
-                title=str(item.get("title") or "Queued Print"),
-                spool_id=int(item["spool_id"]) if item.get("spool_id") else None,
-                filament_grams=grams,
-                duration_minutes=mins,
-                status="completed",
-                filament_type=str(item.get("filament_type") or "PLA"),
-                notes=str(item.get("notes") or ""),
-                deduct_spool=bool(eff.deduct_spool),
-            ),
-            commit=False,
-        )
-        await conn.commit()
-    except Exception:
-        try:
-            await conn.rollback()
-        except Exception:
-            pass
-        raise
-    finally:
-        await conn.close()
-    await hub.broadcast("refresh")
-    if eff.deduct_spool and item.get("spool_id") and grams > 0:
-        _trigger_studio_filament_autosync()
-    return {"ok": True, "print_id": created_print["id"], "print": created_print}
 
 
-@app.post("/api/queue/clear")
-async def clear_print_queue(payload: QueueClearPayload | None = None):
-    mode = ((payload.mode if payload else "all") or "all").strip().lower()
-    conn = await get_db()
-    try:
-        if mode == "done":
-            cur = await conn.execute("DELETE FROM print_queue WHERE status IN ('done', 'launched')")
-        else:
-            cur = await conn.execute("DELETE FROM print_queue")
-        deleted = int(cur.rowcount or 0)
-        await conn.commit()
-    finally:
-        await conn.close()
-    await hub.broadcast("refresh")
-    return {"ok": True, "deleted": deleted}
 
 
-@app.delete("/api/queue/{item_id}")
-async def delete_from_print_queue(item_id: int):
-    conn = await get_db()
-    try:
-        await conn.execute("DELETE FROM print_queue WHERE id = ?", (item_id,))
-        await conn.commit()
-    finally:
-        await conn.close()
-    await hub.broadcast("refresh")
-    return {"ok": True}
 
 
 
@@ -13038,160 +10786,12 @@ async def delete_from_print_queue(item_id: int):
 # --- v5.0 Ultimate: Always-on-Top Mini-HUD, Workshop Presets, Client Orders & Printer ROI, PDF Quote Sheet ---
 
 
-@app.get("/mini-hud", response_class=HTMLResponse)
-async def desktop_mini_hud_page():
-    return HTMLResponse(
-        """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8" />
-<title>SpoolPilot Mini-HUD</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
-  body { background: #0b1017; color: #eef2f7; font-family: Segoe UI, sans-serif; padding: 11px 13px; font-variant-numeric: tabular-nums; overflow: hidden; }
-  .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .badge { font-size: 0.68rem; padding: 2px 8px; border-radius: 99px; font-weight: 700; background: rgba(0,174,66,0.2); color: #4ade80; border: 1px solid rgba(0,174,66,0.35); }
-  .badge.warn { background: rgba(245,158,11,0.2); color: #fcd34d; border-color: rgba(245,158,11,0.4); }
-  .badge.err { background: rgba(239,68,68,0.22); color: #fca5a5; border-color: rgba(239,68,68,0.5); }
-  .job { font-size: 0.83rem; font-weight: 700; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 6px; }
-  .bar { height: 8px; background: #1a2433; border-radius: 99px; overflow: hidden; margin: 7px 0; }
-  .bar > div { height: 100%; background: linear-gradient(90deg, #00ae42, #4ade80); transition: width .3s; }
-  .row { display: flex; justify-content: space-between; align-items: center; font-size: 0.76rem; color: #cbd5e1; gap: 6px; }
-  .spool-strip { margin-top: 7px; padding: 5px 8px; border-radius: 8px; background: #131b26; border: 1px solid #233043; font-size: 0.73rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.55); flex-shrink: 0; }
-  .ai-row { margin-top: 6px; display: flex; justify-content: space-between; align-items: center; font-size: 0.72rem; color: #94a3b8; }
-</style>
-</head>
-<body>
-  <div class="top">
-    <strong style="font-size:0.88rem" id="pname">🟢 SpoolPilot HUD</strong>
-    <span class="badge" id="st">Connecting…</span>
-  </div>
-  <div class="job" id="job">Waiting for print job</div>
-  <div class="bar"><div id="fill" style="width:0%"></div></div>
-  <div class="row">
-    <span><strong id="pct" style="color:#4ade80;font-size:0.98rem">0%</strong> • <span id="laylbl">Layer</span> <span id="lay">0/0</span></span>
-    <span id="eta">ETA —</span>
-  </div>
-  <div class="spool-strip">
-    <span class="dot" id="spdot" style="background:#00ae42"></span>
-    <span id="sptxt" style="overflow:hidden;text-overflow:ellipsis">🧵 SpoolPilot Ready</span>
-  </div>
-  <div class="row" style="margin-top:6px">
-    <span>🔥 <strong id="noz">0.0</strong>°C &nbsp;•&nbsp; 🛏️ <strong id="bed">0.0</strong>°C</span>
-    <span id="ai" class="badge">🤖 AI Guard: OK</span>
-  </div>
-<script>
-  let curLang = "en";
-  const STAGE_EN_MAP = {
-    "-1": "Idle", "0": "Printing", "1": "Auto bed leveling", "2": "Heating build plate",
-    "3": "Vibration resonance check", "4": "Changing filament", "5": "Cleaning nozzle",
-    "6": "Filament sensor alert", "7": "Heating nozzle", "8": "Flow calibration",
-    "13": "Homing toolhead", "14": "Wiping nozzle tip", "17": "Paused",
-    "22": "Unloading filament", "24": "Loading filament", "255": "Ready"
-  };
-  function apply(p, ai, fil, lang) {
-    if (lang) curLang = String(lang);
-    if (ai) {
-      const aiEl = document.getElementById("ai");
-      const stAi = String(ai.status || "").toLowerCase();
-      if (ai.enabled === false || stAi === "disabled") {
-        aiEl.textContent = "🤖 AI Guard: OFF";
-        aiEl.className = "badge";
-      } else {
-        aiEl.textContent = stAi === "alert" ? "🚨 AI ALERT!" : (stAi === "warning" ? "⚠️ AI Watch" : "🤖 AI Guard: OK");
-        aiEl.className = "badge" + (stAi === "alert" ? " err" : (stAi === "warning" ? " warn" : ""));
-      }
-    }
-    if (!p) return;
-    const isPl = String(curLang || "en").toLowerCase().startsWith("pl");
-    document.getElementById("laylbl").textContent = isPl ? "Warstwa" : "Layer";
-    const isOnline = Boolean(
-      p.printer_online !== undefined ? p.printer_online : (p.connected || p.lan_connected || p.cloud_mqtt_connected)
-    );
-    const curState = isOnline ? (p.gcode_state || "IDLE").toUpperCase() : "OFFLINE";
-    document.getElementById("pname").textContent = (isOnline ? "🟢 " : "🔴 ") + (p.model || "Printer") + (isOnline ? " Online" : " Offline");
-    const stEl = document.getElementById("st");
-    stEl.textContent = !isOnline ? (isPl ? "Offline" : "Offline") : (isPl ? (p.state_pl || curState) : curState);
-    stEl.className = "badge" + (curState === "FAILED" || curState === "OFFLINE" ? " err" : (curState === "PAUSE" ? " warn" : ""));
-    const lastSeenRaw = p.last_seen || p.last_message_at || "";
-    const lastSeenHHMM = lastSeenRaw ? (() => {
-      const d = new Date(String(lastSeenRaw).includes("T") ? lastSeenRaw : String(lastSeenRaw).replace(" ", "T") + "Z");
-      return isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
-    })() : "";
-    const enStage = !isOnline
-      ? (lastSeenHHMM ? ("Printer offline • last seen " + lastSeenHHMM) : "Printer offline (powered off or unreachable)")
-      : ((p.stage_code !== undefined && p.stage_code !== null && STAGE_EN_MAP[String(p.stage_code)])
-          ? STAGE_EN_MAP[String(p.stage_code)]
-          : "Ready for next print");
-    const plStage = !isOnline
-      ? (lastSeenHHMM ? ("Drukarka offline • ostatnio " + lastSeenHHMM) : "Drukarka offline (wyłączona lub brak sieci)")
-      : (p.stage_pl || "Gotowa na wydruk");
-    document.getElementById("job").textContent = !isOnline ? (isPl ? plStage : enStage) : (p.subtask_name || (isPl ? plStage : enStage));
-    document.getElementById("pct").textContent = isOnline ? ((p.progress_pct || 0) + "%") : "OFF";
-    document.getElementById("fill").style.width = (isOnline ? (p.progress_pct || 0) : 0) + "%";
-    document.getElementById("lay").textContent = isOnline ? ((p.current_layer || 0) + "/" + (p.total_layers || 0)) : "—";
-    const fin0 = fil || p.active_print_filament || {};
-    const finMs = isOnline ? (fin0.finish_epoch ? fin0.finish_epoch * 1000 : (p.remaining_minutes > 0 ? Date.now() + p.remaining_minutes * 60000 : 0)) : 0;
-    const finTxt = finMs ? new Date(finMs).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) : "";
-    const bedCoolThr = Number((window.__spHudBedCoolThr || 35));
-    document.getElementById("eta").textContent = !isOnline
-      ? (isPl ? "🔴 Offline" : "🔴 Offline")
-      : (p.remaining_minutes > 0 ? ("ETA ~" + p.remaining_minutes + " min" + (finTxt ? " → " + finTxt : "")) : (curState === "FINISH" && p.bed_temp > bedCoolThr ? (isPl ? "❄️ Studzenie stołu" : "❄️ Cooling Bed") : "ETA —"));
-    document.getElementById("noz").textContent = isOnline ? Number(p.nozzle_temp || 0).toFixed(1) : "—";
-    document.getElementById("bed").textContent = isOnline ? Number(p.bed_temp || 0).toFixed(1) : "—";
-    const f = fil || p.active_print_filament;
-    if (f) {
-      document.getElementById("spdot").style.background = f.hex || "#00ae42";
-      document.getElementById("sptxt").textContent = f.estimated_total_g > 0
-        ? (f.slot_label + " • " + f.spool_label + " (" + Math.round(f.spool_before_g) + "g → now ~" + Math.round(f.spool_live_g) + "g → after " + Math.round(f.spool_after_g) + "g; " + Math.round(f.to_use_g) + "g to go)")
-        : (f.slot_label + " • " + f.spool_label + " (" + f.remaining_now_g + "g)");
-    }
-  }
-  function refreshHud() {
-    fetch("/api/dashboard").then(r => r.json()).then(d => {
-      if (d.settings && d.settings.language) curLang = d.settings.language;
-      if (d.settings && d.settings.bed_cooled_temp_c != null) window.__spHudBedCoolThr = Number(d.settings.bed_cooled_temp_c) || 35;
-      apply(d.printer, d.ai_guard, d.active_print_filament, curLang);
-    }).catch(()=>{});
-  }
-  function connect() {
-    refreshHud();
-    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
-    ws.onmessage = e => {
-      try {
-        const m = JSON.parse(e.data);
-        if (m.type === "refresh" || m.type === "slots_updated") {
-          refreshHud();
-        } else if (m.type === "ai_guard_update" || m.type === "ai_guard_alert") {
-          apply(m.printer || null, m.ai_guard || m.alert || null, null, curLang);
-        } else if (m.printer) {
-          apply(m.printer, m.ai_guard || null, m.printer.active_print_filament, curLang);
-        } else {
-          refreshHud();
-        }
-      } catch(_){}
-    };
-    ws.onclose = () => setTimeout(connect, 3500);
-  }
-  connect();
-  setInterval(refreshHud, 15000);
-</script>
-</body>
-</html>"""
-    )
 
 
 class WorkshopPresetPayload(BaseModel):
     preset: str
 
 
-@app.post("/api/printer/workshop")
-async def run_workshop_preset(payload: WorkshopPresetPayload):
-    res = await hub.send_workshop_preset(payload.preset)
-    if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Workshop command failed")
-    return res
 
 
 class ClientOrderCreatePayload(BaseModel):
@@ -13222,205 +10822,14 @@ class ClientOrderPatchPayload(BaseModel):
     status: str
 
 
-@app.get("/api/orders")
-async def list_client_orders():
-    conn = await get_db()
-    try:
-        settings = await get_all_settings(conn)
-        printer_cost = _float_set(settings, "printer_purchase_price_pln", 899.0)
-        cur = await conn.execute("SELECT * FROM client_orders ORDER BY id DESC LIMIT 120")
-        items = [dict(r) for r in await cur.fetchall()]
-
-        cur_sum = await conn.execute(
-            """
-            SELECT
-                COALESCE(SUM(price_charged_pln), 0) AS rev,
-                COALESCE(SUM(profit_pln), 0) AS prof,
-                COALESCE(SUM(CASE WHEN status IN ('rozliczone', 'oplacone') THEN profit_pln ELSE 0 END), 0) AS paid_prof
-            FROM client_orders
-            """
-        )
-        st = await cur_sum.fetchone()
-        tot_prof = round(float(st["prof"] or 0.0), 2)
-        paid_prof = round(float(st["paid_prof"] or 0.0), 2)
-        roi_pct = round((paid_prof / printer_cost) * 100.0, 1) if printer_cost > 0.0 else 0.0
-        return {
-            "items": items,
-            "roi": {
-                "printer_price_pln": printer_cost,
-                "total_revenue_pln": round(float(st["rev"] or 0.0), 2),
-                "total_profit_pln": tot_prof,
-                "paid_profit_pln": paid_prof,
-                "roi_pct": roi_pct,
-                "remaining_to_payoff_pln": round(max(0.0, printer_cost - paid_prof), 2),
-            },
-        }
-    finally:
-        await conn.close()
 
 
-@app.post("/api/orders")
-async def create_client_order(payload: ClientOrderCreatePayload, request: Request):
-    profit = round(float(payload.price_charged_pln) - float(payload.cost_self_pln), 2)
-    status_aliases = {
-        "quoted": "wycenione",
-        "printing": "w_druku",
-        "ready": "gotowe",
-        "paid": "rozliczone",
-        "wycenione": "wycenione",
-        "w_druku": "w_druku",
-        "gotowe": "gotowe",
-        "oplacone": "rozliczone",
-        "rozliczone": "rozliczone",
-    }
-    norm_status = status_aliases.get(str(payload.status or "").strip().lower(), "wycenione")
-    eff_op_id = (payload.op_id or request.headers.get("x-sync-op-id") or "").strip()
-    conn = await get_db()
-    try:
-        if eff_op_id:
-            await conn.execute("BEGIN IMMEDIATE")
-            cur_op = await conn.execute("SELECT op_id FROM processed_sync_ops WHERE op_id = ? LIMIT 1", (eff_op_id,))
-            if await cur_op.fetchone():
-                await conn.rollback()
-                return {"ok": True, "deduplicated": True, "op_id": eff_op_id, "status": norm_status, "profit_pln": profit}
-        cur = await conn.execute(
-            """
-            INSERT INTO client_orders (
-                client_name, title, quantity, grams_total, print_seconds,
-                cost_self_pln, price_charged_pln, profit_pln, spool_id, status, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                payload.client_name.strip() or "Client",
-                payload.title.strip(),
-                max(1, payload.quantity),
-                payload.grams_total,
-                payload.print_seconds,
-                round(payload.cost_self_pln, 2),
-                round(payload.price_charged_pln, 2),
-                profit,
-                payload.spool_id,
-                norm_status,
-                payload.notes,
-            ),
-        )
-        new_id = int(cur.lastrowid)
-        if eff_op_id:
-            await conn.execute("INSERT OR IGNORE INTO processed_sync_ops (op_id) VALUES (?)", (eff_op_id,))
-        await conn.commit()
-    finally:
-        await conn.close()
-    await hub.broadcast("refresh")
-    return {"ok": True, "id": new_id, "status": norm_status, "profit_pln": profit}
 
 
-@app.patch("/api/orders/{order_id}")
-async def update_client_order_status(order_id: int, payload: ClientOrderPatchPayload):
-    status_aliases = {
-        "quoted": "wycenione",
-        "printing": "w_druku",
-        "ready": "gotowe",
-        "paid": "rozliczone",
-        "oplacone": "rozliczone",
-    }
-    norm_status = status_aliases.get((payload.status or "").strip().lower(), payload.status)
-    if norm_status not in ("wycenione", "w_druku", "gotowe", "rozliczone"):
-        raise HTTPException(status_code=400, detail="Invalid order status")
-    conn = await get_db()
-    try:
-        cur = await conn.execute("UPDATE client_orders SET status = ? WHERE id = ?", (norm_status, order_id))
-        if (cur.rowcount or 0) == 0:
-            raise HTTPException(status_code=404, detail="Order not found")
-        await conn.commit()
-    finally:
-        await conn.close()
-    await hub.broadcast("refresh")
-    return {"ok": True}
 
 
-@app.delete("/api/orders/{order_id}")
-async def delete_client_order(order_id: int):
-    conn = await get_db()
-    try:
-        cur = await conn.execute("DELETE FROM client_orders WHERE id = ?", (order_id,))
-        if (cur.rowcount or 0) == 0:
-            raise HTTPException(status_code=404, detail="Order not found")
-        await conn.commit()
-    finally:
-        await conn.close()
-    await hub.broadcast("refresh")
-    return {"ok": True}
 
 
-@app.get("/quote/sheet", response_class=HTMLResponse)
-async def printable_quote_pdf_sheet(
-    title: str = "",
-    client: str = "",
-    grams: float = 50.0,
-    minutes: float = 90.0,
-    qty: int = 1,
-    mode: str = "client",
-    margin: float = 120.0,
-    vat: float = 0.0,
-    fil_rate: float | None = None,
-    waste: float | None = None,
-    prep: float | None = None,
-    risk: float | None = None,
-    currency: str = "",
-    lang: str = "",
-):
-    conn = await get_db()
-    try:
-        settings = await get_all_settings(conn)
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-    finally:
-        await conn.close()
-    eff_lang = (lang or settings.get("language") or "en").strip()
-    eff_cur = (currency or settings.get("currency") or "PLN").strip().upper() or "PLN"
-    is_pl = eff_lang.lower().startswith("pl")
-    eff_title = title.strip() or ("Wydruk 3D" if is_pl else "3D Print")
-    eff_client = client.strip() or ("Klient" if is_pl else "Client")
-    active_spec = _serialize_printer_row(pr)["spec"] if pr else get_printer_spec("A1 Mini")
-    printer_full_name = (pr["name"] if (pr and pr["name"]) else active_spec.get("full_name")) or "3D Printer"
-    pr_watts = float(pr["avg_watts"]) if (pr and "avg_watts" in pr.keys() and pr["avg_watts"] and float(pr["avg_watts"]) > 0) else 0.0
-    eff_watts = pr_watts or _float_set(settings, "printer_avg_watts", float(active_spec.get("avg_watts") or 95.0))
-    is_friend_mode = str(mode or "client").strip().lower() == "friend"
-    eff_minutes = float(minutes) if math.isfinite(float(minutes)) else 90.0
-    eff_minutes = min(525_600.0, max(0.0, eff_minutes))
-    eff_grams = float(grams) if math.isfinite(float(grams)) else 50.0
-    eff_grams = min(1_000_000.0, max(0.0, eff_grams))
-    q_secs = int(round(eff_minutes * 60.0))
-    eff_en_rate = get_average_energy_rate(settings, q_secs) if q_secs > 0 else get_effective_energy_rate(settings)
-    q = calculate_print_quote(
-        title=eff_title,
-        grams=eff_grams,
-        print_seconds=q_secs,
-        filament_cost_per_kg=float(fil_rate) if (fil_rate is not None and math.isfinite(float(fil_rate))) else _float_set(settings, "default_cost_per_kg", 60.0),
-        waste_pct=float(waste) if (waste is not None and math.isfinite(float(waste))) else 8.0,
-        energy_rate_kwh=eff_en_rate,
-        avg_watts=eff_watts,
-        depreciation_pln_h=_float_set(settings, "machine_depreciation_pln_h", 1.50),
-        prep_minutes=float(prep) if prep is not None else 10.0,
-        labor_rate_pln_h=_float_set(settings, "labor_rate_pln_h", 40.0),
-        failure_risk_pct=float(risk) if risk is not None else 10.0,
-        friend_markup_pct=margin if is_friend_mode else 15.0,
-        client_markup_pct=margin,
-        quantity=qty,
-        vat_pct=vat,
-        lang=eff_lang,
-        currency=eff_cur,
-    )
-    return HTMLResponse(
-        render_printable_quote_sheet_html(
-            q,
-            client_name=eff_client,
-            mode=mode,
-            printer_name=printer_full_name,
-            lang=eff_lang,
-            currency=eff_cur,
-        )
-    )
 
 
 
@@ -13454,8 +10863,7 @@ async def api_discover_trending_and_challenges(category: str = "hot", lang: str 
         motogodziny = _compute_printer_total_hours(pr)
         cur_prints = await conn.execute("SELECT * FROM prints ORDER BY id DESC LIMIT 400")
         prints = [_serialize_print(r) for r in await cur_prints.fetchall()]
-        cur_ord = await conn.execute("SELECT * FROM client_orders ORDER BY id DESC LIMIT 120")
-        orders = [dict(r) for r in await cur_ord.fetchall()]
+        orders: list[dict[str, Any]] = []
     finally:
         await conn.close()
     return await get_trending_and_curated_feed(
@@ -13579,12 +10987,10 @@ async def api_get_personalized_recommendations(
 
         cur_prints = await conn.execute("SELECT * FROM prints ORDER BY id DESC LIMIT 400")
         prints = [_serialize_print(r) for r in await cur_prints.fetchall()]
-        cur_ord = await conn.execute("SELECT * FROM client_orders ORDER BY id DESC LIMIT 120")
-        orders = [dict(r) for r in await cur_ord.fetchall()]
+        orders: list[dict[str, Any]] = []
         cur_bm = await conn.execute("SELECT * FROM saved_models ORDER BY id DESC LIMIT 200")
         bookmarks = [_serialize_saved_bookmark(r) for r in await cur_bm.fetchall()]
-        cur_lib = await conn.execute("SELECT id, title, platform, file_ext FROM model_library ORDER BY id DESC LIMIT 150")
-        lib_items = [dict(r) for r in await cur_lib.fetchall()]
+        lib_items: list[dict[str, Any]] = []
         cur_dis = await conn.execute("SELECT model_key FROM dismissed_recommendations")
         dismissed_keys = {str(r["model_key"]) for r in await cur_dis.fetchall()}
     finally:
@@ -13805,29 +11211,6 @@ async def api_updater_install_windows(request: Request, payload: UpdaterInstallR
     return res
 
 
-@app.post("/api/updater/download-streamdeck")
-async def api_updater_download_streamdeck(request: Request, payload: UpdaterInstallRequest | None = None):
-    if not _pairing_allowed(request):
-        raise HTTPException(status_code=403, detail="Stream Deck plugin downloads are restricted to local PC access.")
-    req = payload or UpdaterInstallRequest()
-    if req.channel is not None:
-        active_channel = normalize_channel(req.channel)
-    else:
-        conn = await get_db()
-        try:
-            active_channel = normalize_channel(await get_setting(conn, "update_channel", "stable"))
-        finally:
-            await conn.close()
-    res = await download_streamdeck_update(
-        current_version=app.version,
-        force_download_url=None,
-        channel=active_channel,
-    )
-    if not res.get("ok"):
-        err_s = str(res.get("error") or "").lower()
-        code = 400 if res.get("blocked") else (429 if ("403" in err_s or "429" in err_s or "rate" in err_s) else 502)
-        raise HTTPException(status_code=code, detail=res.get("error") or "Stream Deck plugin download failed.")
-    return res
 
 
 @app.get("/api/updater/downloads/{filename}")
@@ -13845,122 +11228,11 @@ async def api_updater_serve_download(filename: str):
 # --- v8.2.0 AI Spool Label & Barcode Scanner Route ---
 
 
-@app.post("/api/spools/scan-label")
-async def api_scan_spool_label(
-    file: UploadFile = File(...),
-    barcode_hint: str = Form(""),
-):
-    content = await _read_upload_capped(
-        file,
-        15 * 1024 * 1024,
-        status_code=400,
-        detail="Image too large (max 15 MB).",
-    )
-    mime = (file.content_type or "image/jpeg").lower()
-    if mime not in ("image/jpeg", "image/png", "image/webp"):
-        ext = Path(file.filename or "").suffix.lower()
-        mime = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
-
-    conn = await get_db()
-    try:
-        api_key = (await get_setting(conn, "gemini_api_key", "") or "").strip()
-        cur_c = await conn.execute("SELECT manufacturer, material, color_name, hex_color FROM color_catalog")
-        color_cat = [dict(r) for r in await cur_c.fetchall()]
-        cur_t = await conn.execute("SELECT name, core_weight FROM spool_catalog")
-        tare_cat = [dict(r) for r in await cur_t.fetchall()]
-    finally:
-        await conn.close()
-
-    res = await scan_spool_label_with_gemini(
-        image_bytes=content,
-        mime_type=mime,
-        api_key=api_key,
-        color_catalog=color_cat,
-        spool_catalog=tare_cat,
-        barcode_hint=barcode_hint,
-    )
-    return res
 
 
 # --- v8.2.0 Multi-Color `.3mf` Pre-Flight Spool Check Route ---
 
 
-@app.post("/api/preflight/check-3mf")
-async def api_preflight_check_3mf(
-    file: UploadFile | None = File(None),
-    library_model_id: int | None = Form(None),
-    plate_index: int | None = Form(None),
-):
-    conn = await get_db()
-    try:
-        await _auto_complete_expired_dryers(conn)
-        settings = await get_all_settings(conn)
-        default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        cur_p = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
-        pr = await cur_p.fetchone()
-        slots_view, assignments_by_spool = await _build_slots_view(conn, pr, default_cost_kg, settings)
-        cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
-        spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur_s.fetchall()]
-        mounted_id = int(pr["mounted_spool_id"]) if (pr and "mounted_spool_id" in pr.keys() and pr["mounted_spool_id"]) else None
-
-        lib_path: Path | None = None
-        lib_filename = "project.3mf"
-        if library_model_id is not None:
-            cur_m = await conn.execute("SELECT filename, file_path FROM model_library WHERE id = ?", (int(library_model_id),))
-            mrow = await cur_m.fetchone()
-            if not mrow or not mrow["file_path"]:
-                raise HTTPException(status_code=404, detail="Library model not found.")
-            lib_path = Path(mrow["file_path"])
-            lib_filename = str(mrow["filename"] or lib_path.name)
-            if not lib_path.is_file():
-                raise HTTPException(status_code=404, detail="Library .3mf file missing on disk.")
-    finally:
-        await conn.close()
-
-    preflight_overhead_g = max(0.0, _float_set(settings, "per_print_overhead_g", 1.5))
-    preflight_waste_pct = max(0.0, _float_set(settings, "waste_multiplier_pct", 2.0))
-
-    try:
-        loop = asyncio.get_running_loop()
-        if lib_path is not None:
-            return await loop.run_in_executor(
-                None,
-                run_preflight_check_3mf,
-                lib_path,
-                lib_filename,
-                slots_view,
-                spools,
-                mounted_id,
-                plate_index,
-                preflight_overhead_g,
-                preflight_waste_pct,
-            )
-        if file is None:
-            raise HTTPException(status_code=400, detail="Upload a sliced .3mf file or specify library_model_id.")
-        content = await _read_upload_capped(
-            file,
-            120 * 1024 * 1024,
-            status_code=400,
-            detail=".3mf file too large (max 120 MB).",
-        )
-        return await loop.run_in_executor(
-            None,
-            run_preflight_check_3mf_bytes,
-            content,
-            file.filename or "project.3mf",
-            slots_view,
-            spools,
-            mounted_id,
-            plate_index,
-            preflight_overhead_g,
-            preflight_waste_pct,
-        )
-    except HTTPException:
-        raise
-    except ValueError as vexc:
-        raise HTTPException(status_code=400, detail=str(vexc)) from vexc
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Failed to run .3mf pre-flight check: {exc}") from exc
 
 
 # --- v8.2.0 1-Click Spoolman Importer Route (Live URL + JSON + CSV) ---
@@ -14101,7 +11373,6 @@ async def api_import_spoolman(
         await conn.close()
 
     if imported_spools:
-        _trigger_studio_filament_autosync()
         await hub.broadcast("refresh")
 
     return {
@@ -14231,98 +11502,6 @@ def _iter_recent_3mf_in_dir(root: Path, *, max_depth: int = 1, max_scan: int = 4
     return [p for _, p in found[:max_scan]]
 
 
-def _discover_spool_finisher_candidates(limit: int = 24) -> list[dict[str, Any]]:
-    """Scan active print FTPS cache, 3D Library, Downloads, and Bambu/OrcaSlicer folders for sliced `.gcode.3mf` files."""
-    from .ams_swap import inspect_sliced_3mf_quick
-
-    data_dir = get_data_dir()
-    isolated = _is_isolated_temp_runtime()
-    raw_entries: list[tuple[str, Path, bool]] = []
-
-    # 1. Currently printing job cached via FTPS
-    sess = getattr(hub, "_active_session", None)
-    active_p = getattr(sess, "path_3mf", None) if sess is not None else None
-    if isinstance(active_p, Path) and active_p.is_file():
-        raw_entries.append(("active_print", active_p, True))
-
-    # 2. Printer FTPS cache & temp downloads
-    for sub in ("gcode_cache", "temp"):
-        for p in _iter_recent_3mf_in_dir(data_dir / sub, max_depth=1, max_scan=16):
-            raw_entries.append(("printer_cache", p, False))
-
-    # 3. SpoolPilot 3D Library (includes Downloads Watcher captures & manual uploads)
-    for p in _iter_recent_3mf_in_dir(data_dir / "library", max_depth=2, max_scan=30):
-        raw_entries.append(("library", p, False))
-
-    # 4. Windows/User Downloads folder (protected in isolated temp runtime unless Home is inside temp)
-    dl_dir = Path.home() / "Downloads"
-    if dl_dir.is_dir() and (not isolated or _is_temp_data_dir(dl_dir)):
-        for p in _iter_recent_3mf_in_dir(dl_dir, max_depth=0, max_scan=20):
-            raw_entries.append(("downloads", p, False))
-
-    # 5. Bambu Studio / OrcaSlicer local cache folders (only on non-isolated runtime)
-    if not isolated:
-        slicer_roots: list[Path] = []
-        appdata = os.environ.get("APPDATA")
-        localapp = os.environ.get("LOCALAPPDATA")
-        tmp_env = os.environ.get("TEMP") or os.environ.get("TMP")
-        if tmp_env:
-            slicer_roots.append(Path(tmp_env) / "bambustudio_model")
-            slicer_roots.append(Path(tmp_env) / "orcaslicer_model")
-        if appdata:
-            slicer_roots.append(Path(appdata) / "BambuStudio" / "cam")
-            slicer_roots.append(Path(appdata) / "BambuStudio" / "cache")
-            slicer_roots.append(Path(appdata) / "OrcaSlicer" / "cache")
-        if localapp:
-            slicer_roots.append(Path(localapp) / "BambuStudio" / "cache")
-        for sroot in slicer_roots:
-            if sroot.is_dir():
-                for p in _iter_recent_3mf_in_dir(sroot, max_depth=1, max_scan=12):
-                    raw_entries.append(("slicer_cache", p, False))
-
-    seen_dedup: set[tuple[int, str]] = set()
-    seen_paths: set[str] = set()
-    results: list[dict[str, Any]] = []
-
-    for source, path_obj, is_active in raw_entries:
-        try:
-            resolved = path_obj.resolve()
-        except OSError:
-            continue
-        rkey = str(resolved).lower()
-        if rkey in seen_paths:
-            continue
-        seen_paths.add(rkey)
-        meta = inspect_sliced_3mf_quick(resolved)
-        if not meta:
-            continue
-        dedup_key = (int(meta["size_bytes"]), resolved.name.lower())
-        if dedup_key in seen_dedup:
-            continue
-        seen_dedup.add(dedup_key)
-
-        tok = _register_sf_candidate_token(resolved, source)
-        lbl_pl, lbl_en = _SF_SOURCE_LABELS.get(source, ("📁 Lokalny", "📁 Local"))
-        mtime_f = float(meta["mtime"])
-        mtime_iso = datetime.fromtimestamp(mtime_f, tz=timezone.utc).isoformat()
-        results.append({
-            "token": tok,
-            "filename": resolved.name,
-            "source": source,
-            "source_label_pl": lbl_pl,
-            "source_label_en": lbl_en,
-            "is_active_job": bool(is_active),
-            "size_bytes": int(meta["size_bytes"]),
-            "mtime": mtime_f,
-            "mtime_iso": mtime_iso,
-            "plate_member": meta["plate_member"],
-            "plate_count": int(meta["plate_count"]),
-            "total_grams": float(meta["total_grams"]),
-            "slots": meta["slots"],
-        })
-
-    results.sort(key=lambda item: (not item["is_active_job"], -float(item["mtime"])))
-    return results[:max(1, min(50, int(limit)))]
 
 
 def _resolve_sf_candidate_token(token: str) -> tuple[Path, str] | None:
@@ -14390,297 +11569,12 @@ async def _load_spool_finisher_input(
     return raw, cand_path.name, source_origin, tok
 
 
-@app.get("/api/ams/spool-finisher/candidates")
-async def api_ams_spool_finisher_candidates(limit: int = 24):
-    cands = await asyncio.to_thread(_discover_spool_finisher_candidates, limit)
-    ip, code, _ = await _get_active_printer_creds()
-    return {
-        "ok": True,
-        "count": len(cands),
-        "candidates": cands,
-        "active_print_subtask": str(hub.state.get("subtask_name") or ""),
-        "active_print_gcode_file": str(hub.state.get("gcode_file") or ""),
-        "printer_ftps_available": bool(ip and code),
-    }
 
 
-@app.post("/api/ams/spool-finisher/import-from-printer")
-async def api_ams_spool_finisher_import_from_printer(payload: dict[str, Any] | None = None):
-    """Pull the active or newest sliced `.gcode.3mf` directly from the printer microSD card via FTPS."""
-    from .ams_swap import inspect_sliced_3mf_quick
-
-    ip, code, _ = await _get_active_printer_creds()
-    if not ip or not code:
-        raise HTTPException(status_code=400, detail="No printer IP or LAN access code configured.")
-
-    ensure_dirs()
-    cache_dir = get_data_dir() / "gcode_cache"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    req_remote = str((payload or {}).get("remote_path") or "").strip()
-    dl_path: Path | None = None
-
-    if req_remote:
-        safe_remote = sanitize_sdcard_remote_path(req_remote)
-        if not safe_remote or not safe_remote.lower().endswith(".3mf"):
-            raise HTTPException(status_code=400, detail="Invalid remote .3mf path on printer SD card.")
-        safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(safe_remote).name).lstrip(".") or "printer_job.gcode.3mf"
-        dest = (cache_dir / safe_name).resolve()
-        if cache_dir.resolve() not in dest.parents:
-            raise HTTPException(status_code=400, detail="Invalid destination filename.")
-        ok = await download_sdcard_file(ip, code, safe_remote, dest)
-        if ok and dest.is_file():
-            dl_path = dest
-    else:
-        subtask = str(hub.state.get("subtask_name") or "").strip()
-        gcode_file = str(hub.state.get("gcode_file") or "").strip()
-        if subtask or gcode_file:
-            dl_path = await download_print_3mf(
-                ip_address=ip,
-                access_code=code,
-                subtask_name=subtask,
-                gcode_file=gcode_file,
-                dest_dir=cache_dir,
-            )
-        if dl_path is None or not dl_path.is_file():
-            try:
-                sd_files = await list_sdcard_files(ip, code, folder="all")
-            except SDCardUnreachableError as exc:
-                raise HTTPException(
-                    status_code=503,
-                    detail="Printer SD card is unreachable via FTPS (check printer power, IP and LAN access code).",
-                ) from exc
-            sliced_entries = [
-                f for f in sd_files
-                if str(f.get("name") or "").lower().endswith(".3mf")
-                and not str(f.get("name") or "").lower().endswith("_spoolfinisher.gcode.3mf")
-            ]
-            if not sliced_entries:
-                raise HTTPException(status_code=404, detail="No .gcode.3mf files found on printer SD card.")
-            sliced_entries.sort(
-                key=lambda f: (
-                    not str(f.get("name") or "").lower().endswith(".gcode.3mf"),
-                    -int(f.get("mtime_ts") or 0),
-                    -int(f.get("size") or 0),
-                )
-            )
-            chosen = sliced_entries[0]
-            safe_remote = sanitize_sdcard_remote_path(str(chosen.get("path") or ""))
-            if not safe_remote:
-                raise HTTPException(status_code=404, detail="Could not resolve remote SD path.")
-            safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", Path(safe_remote).name).lstrip(".") or "printer_latest.gcode.3mf"
-            dest = (cache_dir / safe_name).resolve()
-            if cache_dir.resolve() in dest.parents:
-                ok = await download_sdcard_file(ip, code, safe_remote, dest)
-                if ok and dest.is_file():
-                    dl_path = dest
-
-    if dl_path is None or not dl_path.is_file():
-        raise HTTPException(status_code=404, detail="Failed to download a sliced .gcode.3mf from the printer SD card.")
-
-    meta = await asyncio.to_thread(inspect_sliced_3mf_quick, dl_path)
-    if not meta:
-        dl_path.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail="Downloaded .3mf from printer does not contain sliced plate G-code.")
-
-    tok = _register_sf_candidate_token(dl_path, "printer_cache")
-    lbl_pl, lbl_en = _SF_SOURCE_LABELS["printer_cache"]
-    return {
-        "ok": True,
-        "candidate": {
-            "token": tok,
-            "filename": dl_path.name,
-            "source": "printer_cache",
-            "source_label_pl": lbl_pl,
-            "source_label_en": lbl_en,
-            "is_active_job": False,
-            "size_bytes": int(meta["size_bytes"]),
-            "mtime": float(meta["mtime"]),
-            "mtime_iso": datetime.fromtimestamp(float(meta["mtime"]), tz=timezone.utc).isoformat(),
-            "plate_member": meta["plate_member"],
-            "plate_count": int(meta["plate_count"]),
-            "total_grams": float(meta["total_grams"]),
-            "slots": meta["slots"],
-        },
-    }
 
 
-@app.post("/api/ams/spool-finisher/analyze")
-async def api_ams_spool_finisher_analyze(
-    file: UploadFile | None = File(None),
-    source_token: str | None = Form(None),
-    auto_latest: bool = Form(False),
-    source_spool_id: int | None = Form(None),
-    remaining_g: float | None = Form(None),
-    source_slot_idx: str = Form("0"),
-    safety_margin_g: float = Form(6.0),
-):
-    from .ams_swap import analyze_3mf_for_spool_finisher, parse_ams_tool_index
-
-    raw, src_filename, source_origin, used_token = await _load_spool_finisher_input(file, source_token, auto_latest)
-    parsed_src_slot = parse_ams_tool_index(source_slot_idx, 0)
-
-    eff_rem_g = float(remaining_g) if remaining_g is not None else None
-    source_spool_info: dict[str, Any] | None = None
-    if source_spool_id is not None:
-        conn = await get_db()
-        try:
-            cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (int(source_spool_id),))
-            sp = await cur.fetchone()
-            if not sp:
-                raise HTTPException(status_code=404, detail="Source spool not found.")
-            rem_calc = max(0.0, float(sp["label_weight"] or 1000.0) - float(sp["weight_used"] or 0.0))
-            if eff_rem_g is None:
-                eff_rem_g = rem_calc
-            source_spool_info = {
-                "id": int(sp["id"]),
-                "brand": sp["brand"],
-                "material": sp["material"],
-                "color_name": sp["color_name"],
-                "remaining_g": round(rem_calc, 1),
-            }
-        finally:
-            await conn.close()
-
-    if eff_rem_g is None:
-        raise HTTPException(status_code=400, detail="Provide either source_spool_id or remaining_g.")
-
-    res = await asyncio.to_thread(
-        analyze_3mf_for_spool_finisher,
-        raw,
-        src_filename,
-        eff_rem_g,
-        float(safety_margin_g),
-        parsed_src_slot,
-    )
-    res["source_origin"] = source_origin
-    if used_token:
-        res["source_token"] = used_token
-    if source_spool_info:
-        res["source_spool"] = source_spool_info
-    return res
 
 
-@app.post("/api/ams/spool-finisher/build")
-async def api_ams_spool_finisher_build(
-    request: Request,
-    file: UploadFile | None = File(None),
-    source_token: str | None = Form(None),
-    auto_latest: bool = Form(False),
-    source_spool_id: int | None = Form(None),
-    target_spool_id: int | None = Form(None),
-    remaining_g: float | None = Form(None),
-    source_slot_idx: str = Form("0"),
-    target_slot_idx: str = Form("1"),
-    safety_margin_g: float = Form(6.0),
-    flush_mm: float = Form(45.0),
-    auto_import_library: bool = Form(True),
-):
-    from .ams_swap import build_3mf_spool_finisher, parse_ams_tool_index
-
-    raw, src_filename, source_origin, used_token = await _load_spool_finisher_input(file, source_token, auto_latest)
-    parsed_src_slot = parse_ams_tool_index(source_slot_idx, 0)
-    parsed_tgt_slot = parse_ams_tool_index(target_slot_idx, 1)
-
-    eff_rem_g = float(remaining_g) if remaining_g is not None else None
-    target_color_hex = "#3B82F6"
-    target_material = "PLA"
-    target_nozzle_temp = 220
-    printer_model = "A1"
-
-    conn = await get_db()
-    try:
-        pr = await _get_active_printer_row(conn)
-        if pr:
-            printer_model = str(pr["model"] or "A1")
-        if source_spool_id is not None and eff_rem_g is None:
-            cur = await conn.execute("SELECT label_weight, weight_used FROM spools WHERE id = ?", (int(source_spool_id),))
-            sp = await cur.fetchone()
-            if not sp:
-                raise HTTPException(status_code=404, detail="Source spool not found.")
-            eff_rem_g = max(0.0, float(sp["label_weight"] or 1000.0) - float(sp["weight_used"] or 0.0))
-        if target_spool_id is not None:
-            cur_t = await conn.execute(
-                "SELECT material, rgba, nozzle_temp, nozzle_temp_min, nozzle_temp_max FROM spools WHERE id = ?",
-                (int(target_spool_id),),
-            )
-            sp_t = await cur_t.fetchone()
-            if sp_t:
-                target_material = str(sp_t["material"] or "PLA")
-                rgba = str(sp_t["rgba"] or "3B82F6FF").strip().lstrip("#")
-                target_color_hex = "#" + rgba[:6].upper() if len(rgba) >= 6 else "#3B82F6"
-                t_opt = sp_t["nozzle_temp"]
-                if t_opt:
-                    target_nozzle_temp = int(t_opt)
-                elif sp_t["nozzle_temp_min"] and sp_t["nozzle_temp_max"]:
-                    target_nozzle_temp = int((int(sp_t["nozzle_temp_min"]) + int(sp_t["nozzle_temp_max"])) / 2)
-    finally:
-        await conn.close()
-
-    if eff_rem_g is None:
-        raise HTTPException(status_code=400, detail="Provide either source_spool_id or remaining_g.")
-
-    try:
-        out_bytes, plan = await asyncio.to_thread(
-            build_3mf_spool_finisher,
-            raw,
-            src_filename,
-            parsed_tgt_slot,
-            float(eff_rem_g),
-            float(safety_margin_g),
-            parsed_src_slot,
-            target_color_hex,
-            target_material,
-            int(target_nozzle_temp),
-            float(flush_mm),
-            printer_model,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(src_filename or "plate").name)
-    stem = re.sub(r"(\.gcode)?\.3mf$", "", stem, flags=re.IGNORECASE).strip("_") or "plate"
-    out_name = f"{stem}_SpoolFinisher.gcode.3mf"
-    dl_dir = get_data_dir() / "downloads"
-    dl_dir.mkdir(parents=True, exist_ok=True)
-    out_path = dl_dir / out_name
-    out_path.write_bytes(out_bytes)
-
-    library_item_id: int | None = None
-    library_imported = False
-    if auto_import_library:
-        try:
-            ingested = await asyncio.to_thread(
-                ingest_3d_file_or_zip,
-                out_path,
-                "spool_finisher",
-                "",
-                f"{stem.replace('_', ' ')} (Spool-Finisher)",
-                True,
-            )
-            if ingested:
-                saved = await _upsert_ingested_to_library(ingested)
-                if saved:
-                    library_imported = True
-                    library_item_id = int(saved[0]["id"])
-                    await hub.broadcast_raw({"type": "library_caught", "items": saved})
-        except Exception as exc:
-            logger.debug("Spool-Finisher auto-import to library skipped: %s", exc)
-
-    is_local = _is_local_request(request)
-    return {
-        "ok": True,
-        "output_filename": out_name,
-        "source_filename": src_filename,
-        "source_origin": source_origin,
-        "source_token": used_token,
-        "download_url": f"/api/ams/spool-finisher/download/{out_name}",
-        "local_file_path": str(out_path.resolve()) if is_local else out_name,
-        "bambu_connect_url": build_bambu_connect_url(out_path, out_name) if is_local else f"bambuconnect://import/{out_name}",
-        "size_bytes": len(out_bytes),
-        "library_imported": library_imported,
-        "library_item_id": library_item_id,
-        **plan,
-    }
 
 
 class SpoolFinisherAnalyzeAutoPayload(BaseModel):
@@ -14715,348 +11609,18 @@ class SpoolFinisherBuildAutoPayload(BaseModel):
         return _check_finite_float(v, 0.0, 50000.0, "value")
 
 
-@app.post("/api/ams/spool-finisher/analyze-auto")
-async def api_ams_spool_finisher_analyze_auto(payload: SpoolFinisherAnalyzeAutoPayload):
-    """JSON endpoint for Android Companion & automations to analyze an auto-discovered `.gcode.3mf` without multipart upload."""
-    return await api_ams_spool_finisher_analyze(
-        file=None,
-        source_token=(payload.source_token or "") or None,
-        auto_latest=bool(payload.auto_latest),
-        source_spool_id=payload.source_spool_id,
-        remaining_g=payload.remaining_g,
-        source_slot_idx=str(payload.source_slot_idx),
-        safety_margin_g=float(payload.safety_margin_g),
-    )
 
 
-@app.post("/api/ams/spool-finisher/build-auto")
-async def api_ams_spool_finisher_build_auto(request: Request, payload: SpoolFinisherBuildAutoPayload):
-    """JSON endpoint for Android Companion & automations to build Spool-Finisher `.gcode.3mf` from an auto-discovered candidate."""
-    return await api_ams_spool_finisher_build(
-        request=request,
-        file=None,
-        source_token=(payload.source_token or "") or None,
-        auto_latest=bool(payload.auto_latest),
-        source_spool_id=payload.source_spool_id,
-        target_spool_id=payload.target_spool_id,
-        remaining_g=payload.remaining_g,
-        source_slot_idx=str(payload.source_slot_idx),
-        target_slot_idx=str(payload.target_slot_idx),
-        safety_margin_g=float(payload.safety_margin_g),
-        flush_mm=float(payload.flush_mm),
-        auto_import_library=bool(payload.auto_import_library),
-    )
 
 
-@app.get("/api/ams/spool-finisher/download/{filename}")
-async def api_ams_spool_finisher_download(filename: str):
-    clean = Path(filename).name
-    if not clean.endswith("_SpoolFinisher.gcode.3mf"):
-        raise HTTPException(status_code=400, detail="Invalid Spool-Finisher filename.")
-    dl_root = (get_data_dir() / "downloads").resolve()
-    target = (dl_root / clean).resolve()
-    if not target.is_relative_to(dl_root) or not target.is_file():
-        raise HTTPException(status_code=404, detail="Generated .gcode.3mf file not found.")
-    return FileResponse(target, filename=clean, media_type="application/vnd.ms-package.3dmanufacturing-3dmodel+xml")
 
 
-@app.get("/api/ams/auto-refill-status")
-async def api_ams_auto_refill_status():
-    conn = await get_db()
-    try:
-        raw = await get_setting(conn, "ams_refill_spoof_state", "")
-    finally:
-        await conn.close()
-    state_obj = None
-    if raw:
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict) and parsed.get("active"):
-                state_obj = parsed
-        except Exception:
-            state_obj = None
-    return {"ok": True, "active": bool(state_obj), "spoof": state_obj}
 
 
-@app.post("/api/ams/auto-refill-bridge")
-async def api_ams_auto_refill_bridge(payload: AmsAutoRefillBridgeRequest):
-    if payload.source_ams_id == payload.backup_ams_id and payload.source_slot_id == payload.backup_slot_id:
-        raise HTTPException(status_code=400, detail="Source slot and backup slot must be different.")
-
-    src_tray = _find_live_ams_tray(payload.source_ams_id, payload.source_slot_id)
-    bak_tray = _find_live_ams_tray(payload.backup_ams_id, payload.backup_slot_id)
-
-    conn = await get_db()
-    try:
-        pr = await _get_active_printer_row(conn)
-        pr_id = int(pr["id"]) if pr else 1
-        ams_type = str(pr["ams_type"] or "ams_lite").lower() if pr else "ams_lite"
-
-        async def _slot_spool(aid: int, sid: int):
-            c = await conn.execute(
-                """
-                SELECT s.* FROM slot_assignments sa
-                JOIN spools s ON s.id = sa.spool_id
-                WHERE sa.printer_id = ? AND sa.ams_id = ? AND sa.slot_id = ?
-                LIMIT 1
-                """,
-                (pr_id, aid, sid),
-            )
-            return await c.fetchone()
-
-        src_sp = await _slot_spool(payload.source_ams_id, payload.source_slot_id)
-        bak_sp = await _slot_spool(payload.backup_ams_id, payload.backup_slot_id)
-
-        # Resolve source properties (prefer live MQTT tray, fallback to assigned SpoolPilot spool)
-        src_type = str((src_tray or {}).get("tray_type") or (src_sp["material"] if src_sp else "PLA")).upper()
-        src_col = str((src_tray or {}).get("tray_color") or (src_tray or {}).get("rgba") or (src_sp["rgba"] if src_sp else "FFFFFFFF")).lstrip("#").upper()
-        if len(src_col) == 6:
-            src_col += "FF"
-        src_idx = str((src_tray or {}).get("tray_info_idx") or "GFL99")
-        src_tmin = int((src_tray or {}).get("nozzle_temp_min") or (src_sp["nozzle_temp_min"] if src_sp and src_sp["nozzle_temp_min"] else 190))
-        src_tmax = int((src_tray or {}).get("nozzle_temp_max") or (src_sp["nozzle_temp_max"] if src_sp and src_sp["nozzle_temp_max"] else 230))
-
-        # Preserve backup slot's REAL original properties so we can restore them 1-click!
-        orig_type = str((bak_tray or {}).get("tray_type") or (bak_sp["material"] if bak_sp else "PLA")).upper()
-        orig_col = str((bak_tray or {}).get("tray_color") or (bak_tray or {}).get("rgba") or (bak_sp["rgba"] if bak_sp else "3B82F6FF")).lstrip("#").upper()
-        if len(orig_col) == 6:
-            orig_col += "FF"
-        orig_idx = str((bak_tray or {}).get("tray_info_idx") or "GFL99")
-        orig_tmin = int((bak_tray or {}).get("nozzle_temp_min") or (bak_sp["nozzle_temp_min"] if bak_sp and bak_sp["nozzle_temp_min"] else 190))
-        orig_tmax = int((bak_tray or {}).get("nozzle_temp_max") or (bak_sp["nozzle_temp_max"] if bak_sp and bak_sp["nozzle_temp_max"] else 230))
-
-        has_rfid = bool(
-            _tray_is_rfid_locked(bak_tray)
-            or (bak_sp and bak_sp["is_rfid"])
-        )
-
-        rfid_toggled = False
-        if payload.disable_rfid_read:
-            rfid_toggled = await hub.send_ams_user_setting(
-                payload.backup_ams_id,
-                tray_read_option=False,
-                startup_read_option=False,
-            )
-
-        sent = await hub.send_ams_filament_setting(
-            ams_id=payload.backup_ams_id,
-            tray_id=payload.backup_slot_id,
-            tray_info_idx=src_idx,
-            tray_color_rgba=src_col,
-            nozzle_temp_min=src_tmin,
-            nozzle_temp_max=src_tmax,
-            tray_type=src_type,
-        )
-
-        spoof_record = {
-            "active": True,
-            "printer_id": pr_id,
-            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-            "source_ams_id": payload.source_ams_id,
-            "source_slot_id": payload.source_slot_id,
-            "backup_ams_id": payload.backup_ams_id,
-            "backup_slot_id": payload.backup_slot_id,
-            "source_label": format_slot_label(int(payload.source_ams_id), int(payload.source_slot_id), ams_type),
-            "backup_label": format_slot_label(int(payload.backup_ams_id), int(payload.backup_slot_id), ams_type),
-            "spoofed_type": src_type,
-            "spoofed_color": src_col,
-            "spoofed_tray_info_idx": src_idx,
-            "spoofed_nozzle_temp_min": src_tmin,
-            "spoofed_nozzle_temp_max": src_tmax,
-            "orig_type": orig_type,
-            "orig_color": orig_col,
-            "orig_tray_info_idx": orig_idx,
-            "orig_nozzle_temp_min": orig_tmin,
-            "orig_nozzle_temp_max": orig_tmax,
-            "rfid_disabled": bool(rfid_toggled),
-            "sent_to_printer": bool(sent),
-        }
-        await set_setting(conn, "ams_refill_spoof_state", json.dumps(spoof_record, ensure_ascii=False))
-        await conn.commit()
-    finally:
-        await conn.close()
-
-    warning = None
-    if has_rfid:
-        warning = (
-            "Backup slot uses a Bambu RFID spool. On AMS Lite (and some locked firmwares), RFID may overwrite the spoofed color — "
-            "if it reverts, use Spool-Finisher 3MF or shield the RFID tag."
-            if "lite" in ams_type
-            else "Backup slot uses a Bambu RFID spool. If the printer resets the color, disable RFID read on insertion or use Spool-Finisher 3MF."
-        )
-    elif not sent:
-        warning = "Printer is currently offline on LAN MQTT — spoof state was saved, reconnect LAN MQTT and retry."
-
-    await hub.broadcast("refresh")
-    return {
-        "ok": True,
-        "sent_to_printer": bool(sent),
-        "has_rfid_warning": has_rfid,
-        "warning": warning,
-        "spoof": spoof_record,
-    }
 
 
-@app.post("/api/ams/auto-refill-restore")
-async def api_ams_auto_refill_restore():
-    conn = await get_db()
-    try:
-        pr = await _get_active_printer_row(conn)
-        pr_id = int(pr["id"]) if pr else hub.state.get("printer_id")
-        raw = await get_setting(conn, "ams_refill_spoof_state", "")
-        if not raw:
-            return {"ok": True, "restored": False, "message": "No active AMS Auto-Refill spoof to restore."}
-        try:
-            rec = json.loads(raw)
-        except Exception:
-            rec = None
-        if not isinstance(rec, dict) or not rec.get("active"):
-            await set_setting(conn, "ams_refill_spoof_state", "")
-            await conn.commit()
-            return {"ok": True, "restored": False, "message": "No active AMS Auto-Refill spoof to restore."}
-
-        restore_ams = int(rec.get("spoofed_ams_id", rec.get("backup_ams_id", 0)))
-        restore_slot = int(rec.get("spoofed_slot_id", rec.get("backup_slot_id", 1)))
-        restore_label = str(
-            rec.get("spoofed_label")
-            or rec.get("backup_label")
-            or f"{chr(ord('A') + restore_ams)}{restore_slot + 1}"
-        )
-
-        sent = await hub.send_ams_filament_setting(
-            ams_id=restore_ams,
-            tray_id=restore_slot,
-            tray_info_idx=str(rec.get("orig_tray_info_idx") or "GFL99"),
-            tray_color_rgba=str(rec.get("orig_color") or "FFFFFFFF"),
-            nozzle_temp_min=int(rec.get("orig_nozzle_temp_min") or 190),
-            nozzle_temp_max=int(rec.get("orig_nozzle_temp_max") or 230),
-            tray_type=str(rec.get("orig_type") or "PLA"),
-        )
-        rfid_re_enabled = False
-        if rec.get("rfid_disabled") and not hub.has_any_bypass_on_ams(pr_id, restore_ams):
-            rfid_re_enabled = await hub.send_ams_user_setting(
-                restore_ams,
-                tray_read_option=True,
-                startup_read_option=True,
-            )
-            await hub.send_ams_get_rfid(restore_ams, restore_slot)
-        await set_setting(conn, "ams_refill_spoof_state", "")
-        await conn.commit()
-    finally:
-        await conn.close()
-
-    await hub.broadcast("refresh")
-    return {
-        "ok": True,
-        "restored": True,
-        "sent_to_printer": bool(sent),
-        "rfid_re_enabled": bool(rfid_re_enabled),
-        "restored_slot": restore_label,
-        "restored_color": rec.get("orig_color") or "",
-    }
 
 
-@app.post("/api/printer/pause-spool-swap")
-async def api_printer_pause_spool_swap(payload: PauseSpoolSwapRequest):
-    if payload.old_spool_id is not None and int(payload.old_spool_id) == int(payload.new_spool_id):
-        raise HTTPException(status_code=400, detail="New spool must be different from the depleted spool.")
-
-    conn = await get_db()
-    try:
-        pr = await _get_active_printer_row(conn)
-        pr_id = int(pr["id"]) if pr else 1
-        ams_type = str(pr["ams_type"] or "ams_lite").lower() if pr else "ams_lite"
-
-        cur_new = await conn.execute(
-            "SELECT * FROM spools WHERE id = ? AND archived = 0",
-            (int(payload.new_spool_id),),
-        )
-        new_sp = await cur_new.fetchone()
-        if not new_sp:
-            raise HTTPException(status_code=404, detail="Replacement spool not found or archived.")
-
-        old_sp_id = payload.old_spool_id
-        if old_sp_id is None:
-            cur_sa = await conn.execute(
-                "SELECT spool_id FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
-                (pr_id, int(payload.ams_id), int(payload.slot_id)),
-            )
-            r_sa = await cur_sa.fetchone()
-            if r_sa and r_sa["spool_id"]:
-                old_sp_id = int(r_sa["spool_id"])
-    finally:
-        await conn.close()
-
-    finish_res = None
-    old_finished = False
-    if payload.finish_old_spool and old_sp_id is not None and int(old_sp_id) != int(payload.new_spool_id):
-        # Skip EMA waste-factor calibration here: the active print has not been deducted from old_sp yet,
-        # so its remaining_g includes the unfinalized current-print consumption and would skew the EMA.
-        finish_res = await _finish_spool_impl(int(old_sp_id), skip_calibration=True, allow_during_pause_swap=True)
-        old_finished = True
-
-    # Reassign the physical AMS/External slot to the replacement spool
-    aid = int(payload.ams_id)
-    sid = int(payload.slot_id)
-    new_sid = int(payload.new_spool_id)
-    conn2 = await get_db()
-    try:
-        await _release_spool_from_other_slots(conn2, new_sid, pr_id, aid, sid)
-        await conn2.execute(
-            """
-            INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
-            VALUES (?, ?, ?, ?, 1, datetime('now'))
-            ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE SET
-                spool_id = excluded.spool_id,
-                manual_lock = 1,
-                updated_at = datetime('now')
-            """,
-            (pr_id, aid, sid, new_sid),
-        )
-        if (aid, sid) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID):
-            await conn2.execute(
-                "UPDATE printers SET mounted_spool_id = ?, updated_at = datetime('now') WHERE id = ?",
-                (new_sid, pr_id),
-            )
-        await conn2.commit()
-    finally:
-        await conn2.close()
-
-    await hub.reload_active_printer_meta()
-
-    swap_rec = hub.record_mid_print_spool_swap(
-        ams_id=aid,
-        slot_id=sid,
-        old_spool_id=int(old_sp_id) if old_sp_id is not None else None,
-        new_spool_id=new_sid,
-        progress_pct=payload.progress_pct,
-        old_spool_finished=old_finished,
-    )
-
-    # Calculate friendly estimate of remaining share for the user confirmation banner
-    sess = hub._active_session
-    planned_g = float(sess.parsed_3mf.total_grams if (sess and sess.parsed_3mf) else (sess.max_filament_g if sess else 0.0) or 0.0)
-    pct = float(swap_rec["progress_pct"])
-    est_old_g = round(planned_g * (pct / 100.0), 1) if planned_g > 0 else 0.0
-    est_new_g = round(max(0.0, planned_g - est_old_g), 1) if planned_g > 0 else 0.0
-
-    await hub.broadcast("refresh")
-    return {
-        "ok": True,
-        "slot_label": format_slot_label(aid, sid, ams_type),
-        "old_spool_id": int(old_sp_id) if old_sp_id is not None else None,
-        "new_spool_id": new_sid,
-        "old_spool_finished": old_finished,
-        "waste_calibration": (finish_res or {}).get("waste_calibration") if isinstance(finish_res, dict) else None,
-        "undo_snapshot": (finish_res or {}).get("undo_snapshot") if isinstance(finish_res, dict) else None,
-        "swap_record": swap_rec,
-        "estimated_split": {
-            "progress_pct": pct,
-            "planned_total_g": round(planned_g, 1),
-            "old_spool_share_g": est_old_g,
-            "new_spool_share_g": est_new_g,
-        },
-    }
 
 
 # ==============================================================================
@@ -15103,176 +11667,6 @@ def _tray_is_rfid_locked(tray: dict[str, Any] | None) -> bool:
     return bool(uid)
 
 
-@app.post("/api/ams/virtual-rfid")
-async def api_ams_virtual_rfid(payload: VirtualRfidWriteRequest):
-    """1-click Virtual RFID: pushes spool's color, material type, Bambu profile ID (tray_info_idx),
-    min/max nozzle temperatures (`ams_filament_setting`), AND Pressure Advance K-factor (`extrusion_cali_set`)
-    from SpoolPilot inventory (or QR/NFC scan) straight into an AMS / External slot via Bambu LAN MQTT."""
-    from .ams_swap import (
-        default_nozzle_temps_for_material,
-        normalize_bambu_tray_type,
-        resolve_bambu_tray_info_idx,
-    )
-
-    conn = await get_db()
-    try:
-        pr = await _get_active_printer_row(conn)
-        pr_id = int(pr["id"]) if pr else 1
-        ams_type = str(pr["ams_type"] or "ams_lite").lower() if pr else "ams_lite"
-
-        cur = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(payload.spool_id),))
-        sp = await cur.fetchone()
-        if not sp:
-            raise HTTPException(status_code=404, detail="Spool not found or archived.")
-
-        aid = int(payload.ams_id)
-        sid = int(payload.slot_id)
-        sp_id = int(payload.spool_id)
-        if payload.assign_slot:
-            await _release_spool_from_other_slots(conn, sp_id, pr_id, aid, sid)
-            await conn.execute(
-                """
-                INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
-                VALUES (?, ?, ?, ?, 1, datetime('now'))
-                ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE SET
-                    spool_id = excluded.spool_id,
-                    manual_lock = 1,
-                    updated_at = datetime('now')
-                """,
-                (pr_id, aid, sid, sp_id),
-            )
-            if (aid, sid) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID):
-                await conn.execute(
-                    "UPDATE printers SET mounted_spool_id = ?, updated_at = datetime('now') WHERE id = ?",
-                    (sp_id, pr_id),
-                )
-            await conn.commit()
-    finally:
-        await conn.close()
-
-    if payload.assign_slot:
-        sess_v = getattr(hub, "_active_session", None)
-        if (
-            sess_v is not None
-            and not getattr(sess_v, "finalized", True)
-            and int(getattr(sess_v, "printer_id", 0) or 0) == int(pr_id)
-            and str(hub.state.get("gcode_state") or "").upper() in ("RUNNING", "PAUSE")
-        ):
-            try:
-                sess_v.assign_log.append((int(hub.state.get("current_layer") or 0), (aid, sid), sp_id))
-            except (TypeError, ValueError, AttributeError):
-                pass
-        await hub.reload_active_printer_meta()
-
-    sp_brand = str(sp["brand"] or "")
-    sp_mat = str(sp["material"] or "PLA")
-    sp_sub = str(sp["subtype"] or "")
-    tray_type = normalize_bambu_tray_type(sp_mat, sp_sub)
-    tray_idx = resolve_bambu_tray_info_idx(
-        brand=sp_brand,
-        material=sp_mat,
-        subtype=sp_sub,
-        existing_idx=str(sp["tray_info_idx"] or "") if "tray_info_idx" in sp.keys() else "",
-    )
-    rgba = str(sp["rgba"] or "FFFFFFFF").strip().lstrip("#").upper()
-    if len(rgba) == 6:
-        rgba += "FF"
-    elif len(rgba) != 8:
-        rgba = "FFFFFFFF"
-
-    t_min, t_max = default_nozzle_temps_for_material(
-        sp_mat,
-        t_min=sp["nozzle_temp_min"],
-        t_max=sp["nozzle_temp_max"],
-        t_opt=sp["nozzle_temp"],
-    )
-    k_val = payload.k_value if payload.k_value is not None else sp["pa_k"]
-    bed_t = sp["bed_temp"] if "bed_temp" in sp.keys() else None
-    noz_t = sp["nozzle_temp"] or int((t_min + t_max) / 2)
-    mvs = sp["max_volumetric_speed"] if "max_volumetric_speed" in sp.keys() else None
-
-    live_tray = _find_live_ams_tray(aid, sid)
-    rfid_locked = _tray_is_rfid_locked(live_tray) and aid < 254
-    slot_label = format_slot_label(aid, sid, ams_type)
-
-    profile = {
-        "spool_id": int(sp["id"]),
-        "brand": sp_brand,
-        "material": sp_mat,
-        "subtype": sp_sub,
-        "color_name": str(sp["color_name"] or ""),
-        "tray_type": tray_type,
-        "tray_info_idx": tray_idx,
-        "tray_color": rgba,
-        "nozzle_temp_min": t_min,
-        "nozzle_temp_max": t_max,
-        "nozzle_temp": int(noz_t),
-        "bed_temp": int(bed_t) if bed_t else None,
-        "k_value": round(float(k_val), 4) if (payload.send_k_factor and k_val is not None) else None,
-    }
-
-    cloud_safe = hub.is_mqtt_write_restricted()
-    unlock_state = None
-    if cloud_safe:
-        sent_filament = False
-        sent_k = False
-    elif payload.ams_lite_unlock and rfid_locked and aid < 254:
-        unlock_state = await hub.arm_ams_lite_unlock_watch(
-            ams_id=aid,
-            slot_id=sid,
-            target_profile=profile,
-            mode="virtual_rfid",
-        )
-        sent_filament = bool(unlock_state.get("sent"))
-        sent_k = bool(unlock_state.get("k_sent"))
-    else:
-        sent_filament = await hub.send_ams_filament_setting(
-            ams_id=aid,
-            tray_id=sid,
-            tray_info_idx=tray_idx,
-            tray_color_rgba=rgba,
-            nozzle_temp_min=t_min,
-            nozzle_temp_max=t_max,
-            tray_type=tray_type,
-        )
-        sent_k = False
-        if payload.send_k_factor and k_val is not None:
-            sent_k = await hub.send_extrusion_cali_set(
-                ams_id=aid,
-                slot_id=sid,
-                k_value=float(k_val),
-                bed_temp=int(bed_t) if bed_t else None,
-                nozzle_temp=int(noz_t),
-                max_volumetric_speed=float(mvs) if mvs else None,
-            )
-
-    warning = None
-    if cloud_safe:
-        warning = (
-            f"Cloud-Safe mode: spool assigned to {slot_label} in SpoolPilot (manual lock). "
-            f"Bambu firmware blocks unsigned MQTT Virtual RFID writes — set {tray_type} #{rgba[:6]} on the printer screen or Bambu Handy if needed (zero error popups)."
-        )
-    elif rfid_locked and not payload.ams_lite_unlock:
-        warning = (
-            f"Slot {slot_label} currently has a Bambu RFID tag locked in {'AMS Lite' if 'lite' in ams_type else 'AMS'}. "
-            "Use 'AMS Lite Unlock' (pull filament 3 cm & reinsert while RFID read is OFF) to overwrite it."
-        )
-    elif not sent_filament:
-        warning = "Printer is offline on LAN MQTT — spool was assigned in SpoolPilot; reconnect LAN MQTT to push Virtual RFID."
-
-    await hub.broadcast("refresh")
-    return {
-        "ok": True,
-        "slot_label": slot_label,
-        "sent_filament": bool(sent_filament),
-        "sent_k_factor": bool(sent_k),
-        "rfid_locked": bool(rfid_locked),
-        "mqtt_write_blocked": bool(cloud_safe),
-        "cloud_safe_applied": bool(cloud_safe),
-        "unlock_state": unlock_state,
-        "warning": warning,
-        "profile": profile,
-    }
 
 
 async def _load_ams_slot_overrides(conn) -> dict[str, dict[str, Any]]:
@@ -15294,161 +11688,8 @@ async def _save_ams_slot_overrides(conn, overrides: dict[str, dict[str, Any]]) -
     hub.set_slot_overrides(clean)
 
 
-def _build_bambu_profile_from_tray_or_spool(
-    tray: dict[str, Any] | None,
-    spool_row: Any | None,
-    fallback_color: str = "FFFFFFFF",
-) -> dict[str, Any]:
-    from .ams_swap import (
-        default_nozzle_temps_for_material,
-        normalize_bambu_tray_type,
-        resolve_bambu_tray_info_idx,
-    )
-
-    raw_type = str(
-        (tray or {}).get("tray_type")
-        or (spool_row["material"] if spool_row is not None else "PLA")
-        or "PLA"
-    ).strip()
-    sp_sub = str(spool_row["subtype"] or "") if spool_row is not None else ""
-    t_type = normalize_bambu_tray_type(raw_type, sp_sub)
-    t_col = str(
-        (tray or {}).get("tray_color")
-        or (tray or {}).get("rgba")
-        or (spool_row["rgba"] if spool_row is not None else fallback_color)
-        or fallback_color
-    ).strip().lstrip("#").upper()
-    if len(t_col) == 6:
-        t_col += "FF"
-    elif len(t_col) != 8:
-        t_col = fallback_color
-    t_idx = str((tray or {}).get("tray_info_idx") or "").strip()
-    if not t_idx:
-        t_idx = resolve_bambu_tray_info_idx(
-            brand=str(spool_row["brand"] or "") if spool_row is not None else "",
-            material=raw_type,
-            subtype=sp_sub,
-            existing_idx=(
-                str(spool_row["tray_info_idx"] or "")
-                if (spool_row is not None and "tray_info_idx" in spool_row.keys())
-                else ""
-            ),
-        )
-    t_min, t_max = default_nozzle_temps_for_material(
-        raw_type,
-        t_min=(tray or {}).get("nozzle_temp_min") or (spool_row["nozzle_temp_min"] if spool_row is not None else None),
-        t_max=(tray or {}).get("nozzle_temp_max") or (spool_row["nozzle_temp_max"] if spool_row is not None else None),
-        t_opt=(spool_row["nozzle_temp"] if spool_row is not None else None),
-    )
-    k_val = None
-    if spool_row is not None and spool_row["pa_k"] is not None:
-        k_val = round(float(spool_row["pa_k"]), 4)
-    elif isinstance(tray, dict) and tray.get("k") is not None:
-        try:
-            k_val = round(float(tray["k"]), 4)
-        except (TypeError, ValueError):
-            k_val = None
-    return {
-        "tray_type": t_type,
-        "tray_info_idx": t_idx,
-        "tray_color": t_col,
-        "nozzle_temp_min": int(t_min),
-        "nozzle_temp_max": int(t_max),
-        "nozzle_temp": int(spool_row["nozzle_temp"]) if (spool_row is not None and spool_row["nozzle_temp"]) else int((t_min + t_max) / 2),
-        "bed_temp": int(spool_row["bed_temp"]) if (spool_row is not None and "bed_temp" in spool_row.keys() and spool_row["bed_temp"]) else None,
-        "max_volumetric_speed": (
-            float(spool_row["max_volumetric_speed"])
-            if (spool_row is not None and "max_volumetric_speed" in spool_row.keys() and spool_row["max_volumetric_speed"])
-            else None
-        ),
-        "k_value": k_val,
-    }
 
 
-@app.get("/api/ams/lite-status")
-async def api_ams_lite_status():
-    """Live per-slot RFID lock diagnostic for AMS / AMS Lite + backup groups + dryer feeds + unlock watcher & spoof state."""
-    conn = await get_db()
-    try:
-        pr = await _get_active_printer_row(conn)
-        pr_id = int(pr["id"]) if pr else hub.state.get("printer_id")
-        ams_type = str(pr["ams_type"] or "ams_lite").lower() if pr else "ams_lite"
-        model = str(pr["model"] or "A1") if pr else "A1"
-        ams_count = max(1, min(4, int(pr["ams_count"] or 1))) if pr else 1
-        raw_spoof = await get_setting(conn, "ams_refill_spoof_state", "")
-        ov_all = await _load_ams_slot_overrides(conn)
-        hub.set_slot_overrides(ov_all)
-    finally:
-        await conn.close()
-
-    spoof_obj = None
-    if raw_spoof:
-        try:
-            parsed = json.loads(raw_spoof)
-            if isinstance(parsed, dict) and parsed.get("active"):
-                spoof_obj = parsed
-        except Exception:
-            spoof_obj = None
-
-    slots: list[dict[str, Any]] = []
-    dryer_feeds: list[dict[str, Any]] = []
-    for aid in range(ams_count):
-        for s_idx in range(4):
-            tr = _find_live_ams_tray(aid, s_idx) or {}
-            is_rfid = _tray_is_rfid_locked(tr)
-            present = bool(tr.get("present"))
-            lbl = f"{chr(ord('A') + aid)}{s_idx + 1}"
-            ov_key = f"{int(pr_id)}:{aid}:{s_idx}" if pr_id is not None else ""
-            raw_ov = ov_all.get(ov_key) if ov_key else None
-            df_entry = None
-            if isinstance(raw_ov, dict) and str(raw_ov.get("mode") or "").lower() == "dryer_feed":
-                df_entry = {
-                    **raw_ov,
-                    "ams_id": aid,
-                    "slot_id": s_idx,
-                    "slot_label": lbl,
-                    "rfid_drift": bool(is_rfid),
-                }
-                dryer_feeds.append(df_entry)
-            slots.append(
-                {
-                    "ams_id": aid,
-                    "slot_id": s_idx,
-                    "label": lbl,
-                    "present": present,
-                    "is_rfid": is_rfid,
-                    "editable_via_mqtt": (not is_rfid),
-                    "tray_type": str(tr.get("tray_type") or ""),
-                    "tray_info_idx": str(tr.get("tray_info_idx") or ""),
-                    "hex": str(tr.get("hex") or "#1e293b"),
-                    "k": tr.get("k"),
-                    "nozzle_temp_min": tr.get("nozzle_temp_min"),
-                    "nozzle_temp_max": tr.get("nozzle_temp_max"),
-                    "dryer_feed": df_entry,
-                }
-            )
-
-    return {
-        "ok": True,
-        "printer_model": model,
-        "ams_type": ams_type,
-        "ams_count": ams_count,
-        "is_ams_lite": "lite" in ams_type,
-        "online": bool(
-            hub.state.get("printer_online")
-            or hub.state.get("connected")
-            or hub.state.get("lan_connected")
-            or hub.state.get("cloud_mqtt_connected")
-        ),
-        "ams_backup_groups": hub.state.get("ams_backup_groups") or [],
-        "ams_auto_switch": hub.state.get("ams_auto_switch"),
-        "ams_rfid_insert_read": hub.state.get("ams_rfid_insert_read"),
-        "ams_rfid_startup_read": hub.state.get("ams_rfid_startup_read"),
-        "dryer_feeds": dryer_feeds,
-        "slots": slots,
-        "unlock_watch": hub.state.get("ams_lite_unlock"),
-        "spoof": spoof_obj,
-    }
 
 
 class AmsFilamentBackupToggleRequest(BaseModel):
@@ -15480,773 +11721,18 @@ class DryerFeedDisableRequest(BaseModel):
     rescan_rfid: bool = True
 
 
-@app.post("/api/ams/filament-backup-toggle")
-async def api_ams_filament_backup_toggle(payload: AmsFilamentBackupToggleRequest):
-    """Toggle Bambu firmware `print_option.auto_switch_filament` (AMS Filament Backup) via LAN MQTT."""
-    cloud_safe = hub.is_mqtt_write_restricted()
-    sent = False if cloud_safe else await hub.send_print_option(auto_switch_filament=bool(payload.enabled))
-    await hub.broadcast("state")
-    return {
-        "ok": True,
-        "enabled": bool(payload.enabled),
-        "sent": bool(sent),
-        "mqtt_write_blocked": bool(cloud_safe),
-        "ams_auto_switch": hub.state.get("ams_auto_switch"),
-    }
 
 
-@app.post("/api/ams/smart-auto-refill")
-async def api_ams_smart_auto_refill(payload: SmartAutoRefillRequest):
-    """Easiest 1-Click 0 g AMS Auto-Refill Any-Color + RFID Solver (zero physical spool swapping!).
-    Automatically picks the zero-touch direction:
-      0. `cloud_safe_guided`: Bambu Authorization Control is active -> sends ZERO blocked MQTT packets
-         (zero HMS_0500_0500_0001_0007 popups!), tracks live `filam_bak` + `tray_log` gram-splitting,
-         and returns the exact 2-tap profile recipe for Bambu Handy / Printer Screen (or Spool-Finisher 3MF -> Bambu Connect).
-      1. `instant_backup_clone`: Backup is editable (non-RFID) -> clones Source's exact profile onto Backup via MQTT.
-      2. `instant_source_clone`: Backup is Bambu RFID, Source is editable -> clones Backup's exact RFID profile onto Source!
-      3. `rfid_tip_unlock`: BOTH Source and Backup have Bambu RFID in RAM -> turns off `tray_read_option` and arms
-         live re-insert watcher on Backup (pull filament tip 3 cm out & push back in — 2 seconds, zero spool swapping!).
-    Always enables firmware `auto_switch_filament: true` (when writes allowed) and auto-restores the masked slot when the print finishes."""
-    src_aid = int(payload.source_ams_id)
-    src_sid = int(payload.source_slot_id)
-    bak_aid = int(payload.backup_ams_id)
-    bak_sid = int(payload.backup_slot_id)
-    if src_aid == bak_aid and src_sid == bak_sid:
-        raise HTTPException(status_code=400, detail="Source slot and backup slot must be different.")
-
-    src_tray = _find_live_ams_tray(src_aid, src_sid)
-    bak_tray = _find_live_ams_tray(bak_aid, bak_sid)
-    src_rfid = _tray_is_rfid_locked(src_tray)
-    bak_rfid = _tray_is_rfid_locked(bak_tray)
-
-    src_lbl = f"{chr(ord('A') + src_aid)}{src_sid + 1}"
-    bak_lbl = f"{chr(ord('A') + bak_aid)}{bak_sid + 1}"
-    cloud_safe = hub.is_mqtt_write_restricted()
-
-    conn = await get_db()
-    try:
-        pr = await _get_active_printer_row(conn)
-        pr_id = int(pr["id"]) if pr else (hub.state.get("printer_id") or 1)
-
-        async def _slot_spool(aid: int, sid: int):
-            c = await conn.execute(
-                """
-                SELECT s.* FROM slot_assignments sa
-                JOIN spools s ON s.id = sa.spool_id
-                WHERE sa.printer_id = ? AND sa.ams_id = ? AND sa.slot_id = ?
-                LIMIT 1
-                """,
-                (pr_id, aid, sid),
-            )
-            return await c.fetchone()
-
-        src_sp = await _slot_spool(src_aid, src_sid)
-        bak_sp = await _slot_spool(bak_aid, bak_sid)
-
-        src_prof = _build_bambu_profile_from_tray_or_spool(src_tray, src_sp, fallback_color="FFFFFFFF")
-        bak_prof = _build_bambu_profile_from_tray_or_spool(bak_tray, bak_sp, fallback_color="3B82F6FF")
-
-        sent_backup_toggle = False
-        sent_filament = False
-        unlock_state = None
-        requires_tip_reinsert = False
-        manual_steps_pl: list[str] = []
-        manual_steps_en: list[str] = []
-
-        if cloud_safe:
-            strategy = "cloud_safe_guided"
-            if not bak_rfid:
-                spoofed_side = "backup"
-                spoof_aid, spoof_sid, spoof_lbl = bak_aid, bak_sid, bak_lbl
-                target_prof = src_prof
-                orig_prof = bak_prof
-            elif not src_rfid:
-                spoofed_side = "source"
-                spoof_aid, spoof_sid, spoof_lbl = src_aid, src_sid, src_lbl
-                target_prof = bak_prof
-                orig_prof = src_prof
-            else:
-                spoofed_side = "backup"
-                spoof_aid, spoof_sid, spoof_lbl = bak_aid, bak_sid, bak_lbl
-                target_prof = src_prof
-                orig_prof = bak_prof
-            rfid_disabled = False
-            hex_c = "#" + str(target_prof["tray_color"])[:6]
-            manual_steps_pl = [
-                f"1) W Bambu Handy / na ekranie drukarki ustaw na slocie {spoof_lbl}: {target_prof['tray_type']} {hex_c} (identyczny z drugim slotem).",
-                "2) Włącz 'AMS Filament Backup' w ustawieniach AMS w Bambu Handy — SpoolPilot automatycznie wykryje grupę filam_bak i precyzyjnie podzieli zużycie gramów między obie szpule.",
-                "💡 Jeśli obie szpule mają chip RFID Bambu: użyj powyżej Spool-Finisher .gcode.3mf → 'Otwórz w Bambu Connect' (działa w 100% na zablokowanym firmware bez ruszania szpul!).",
-            ]
-            manual_steps_en = [
-                f"1) In Bambu Handy / on the printer screen, set slot {spoof_lbl} to: {target_prof['tray_type']} {hex_c} (matching the paired slot).",
-                "2) Turn ON 'AMS Filament Backup' in Bambu Handy — SpoolPilot automatically confirms the live filam_bak group and splits exact grams across both spools.",
-                "💡 If both spools have Bambu RFID tags: use Spool-Finisher .gcode.3mf above → 'Open in Bambu Connect' (works 100% on locked firmware with zero spool swapping!).",
-            ]
-        else:
-            sent_backup_toggle = await hub.send_print_option(auto_switch_filament=True)
-            if not bak_rfid:
-                # Strategy 1: Backup slot is editable -> clone Source profile straight onto Backup (0 physical touch!)
-                strategy = "instant_backup_clone"
-                spoofed_side = "backup"
-                spoof_aid, spoof_sid, spoof_lbl = bak_aid, bak_sid, bak_lbl
-                target_prof = src_prof
-                orig_prof = bak_prof
-                rfid_disabled = False
-                sent_filament = await hub.send_ams_filament_setting(
-                    ams_id=spoof_aid,
-                    tray_id=spoof_sid,
-                    tray_info_idx=target_prof["tray_info_idx"],
-                    tray_color_rgba=target_prof["tray_color"],
-                    nozzle_temp_min=target_prof["nozzle_temp_min"],
-                    nozzle_temp_max=target_prof["nozzle_temp_max"],
-                    tray_type=target_prof["tray_type"],
-                )
-            elif not src_rfid:
-                # Strategy 2: Backup is Bambu RFID, Source is editable -> clone Backup's RFID profile onto Source (0 physical touch!)
-                strategy = "instant_source_clone"
-                spoofed_side = "source"
-                spoof_aid, spoof_sid, spoof_lbl = src_aid, src_sid, src_lbl
-                target_prof = bak_prof
-                orig_prof = src_prof
-                rfid_disabled = False
-                sent_filament = await hub.send_ams_filament_setting(
-                    ams_id=spoof_aid,
-                    tray_id=spoof_sid,
-                    tray_info_idx=target_prof["tray_info_idx"],
-                    tray_color_rgba=target_prof["tray_color"],
-                    nozzle_temp_min=target_prof["nozzle_temp_min"],
-                    nozzle_temp_max=target_prof["nozzle_temp_max"],
-                    tray_type=target_prof["tray_type"],
-                )
-            else:
-                # Strategy 3: BOTH slots hold Bambu RFID tags in RAM -> disable RFID auto-read + live 3 cm tip reinsert watcher!
-                strategy = "rfid_tip_unlock"
-                spoofed_side = "backup"
-                spoof_aid, spoof_sid, spoof_lbl = bak_aid, bak_sid, bak_lbl
-                target_prof = src_prof
-                orig_prof = bak_prof
-                rfid_disabled = True
-                requires_tip_reinsert = True
-                unlock_state = await hub.arm_ams_lite_unlock_watch(
-                    ams_id=spoof_aid,
-                    slot_id=spoof_sid,
-                    target_profile=target_prof,
-                    mode="auto_refill",
-                )
-                sent_filament = bool(unlock_state.get("sent"))
-
-        spoof_record = {
-            "active": True,
-            "printer_id": pr_id,
-            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-            "strategy": strategy,
-            "cloud_safe": bool(cloud_safe),
-            "auto_restore_on_finish": bool(payload.auto_restore_on_finish),
-            "source_ams_id": src_aid,
-            "source_slot_id": src_sid,
-            "backup_ams_id": bak_aid,
-            "backup_slot_id": bak_sid,
-            "source_label": src_lbl,
-            "backup_label": bak_lbl,
-            "spoofed_side": spoofed_side,
-            "spoofed_ams_id": spoof_aid,
-            "spoofed_slot_id": spoof_sid,
-            "spoofed_label": spoof_lbl,
-            "spoofed_type": target_prof["tray_type"],
-            "spoofed_color": target_prof["tray_color"],
-            "spoofed_tray_info_idx": target_prof["tray_info_idx"],
-            "spoofed_nozzle_temp_min": target_prof["nozzle_temp_min"],
-            "spoofed_nozzle_temp_max": target_prof["nozzle_temp_max"],
-            "orig_type": orig_prof["tray_type"],
-            "orig_color": orig_prof["tray_color"],
-            "orig_tray_info_idx": orig_prof["tray_info_idx"],
-            "orig_nozzle_temp_min": orig_prof["nozzle_temp_min"],
-            "orig_nozzle_temp_max": orig_prof["nozzle_temp_max"],
-            "rfid_disabled": rfid_disabled,
-            "ams_lite_unlock": (strategy == "rfid_tip_unlock"),
-        }
-        await set_setting(conn, "ams_refill_spoof_state", json.dumps(spoof_record, ensure_ascii=False))
-        await conn.commit()
-    finally:
-        await conn.close()
-
-    await hub.broadcast("refresh")
-    return {
-        "ok": True,
-        "strategy": strategy,
-        "cloud_safe_applied": bool(cloud_safe),
-        "mqtt_write_blocked": bool(cloud_safe),
-        "spoofed_side": spoofed_side,
-        "spoofed_label": spoof_lbl,
-        "source_rfid": bool(src_rfid),
-        "backup_rfid": bool(bak_rfid),
-        "requires_tip_reinsert": bool(requires_tip_reinsert),
-        "sent_backup_toggle": bool(sent_backup_toggle),
-        "sent_filament": bool(sent_filament),
-        "firmware_group_confirmed": hub.is_pair_in_backup_group(src_aid, src_sid, bak_aid, bak_sid),
-        "manual_steps_pl": manual_steps_pl,
-        "manual_steps_en": manual_steps_en,
-        "unlock_state": unlock_state,
-        "spoof": spoof_record,
-    }
 
 
-@app.get("/api/ams/dryer-feed")
-async def api_ams_dryer_feed_status():
-    """List active AMS Dryer Feed Bypass overrides for the active printer + eligible spools (dryer spools first)."""
-    conn = await get_db()
-    try:
-        pr = await _get_active_printer_row(conn)
-        pr_id = int(pr["id"]) if pr else (hub.state.get("printer_id") or 1)
-        ams_type = str(pr["ams_type"] or "ams_lite").lower() if pr else "ams_lite"
-        ov_all = await _load_ams_slot_overrides(conn)
-        hub.set_slot_overrides(ov_all)
-
-        cur_sp = await conn.execute(
-            """
-            SELECT id, brand, material, subtype, color_name, rgba, label_weight, weight_used, pa_k, notes,
-                   drying_until, drying_target_temp, nozzle_temp, nozzle_temp_min, nozzle_temp_max, bed_temp
-            FROM spools
-            WHERE archived = 0
-            ORDER BY id DESC
-            """
-        )
-        sp_rows = await cur_sp.fetchall()
-    finally:
-        await conn.close()
-
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    sp_by_id: dict[int, dict[str, Any]] = {}
-    eligible: list[dict[str, Any]] = []
-    for r in sp_rows:
-        sid = int(r["id"])
-        notes_txt = str(r["notes"] or "")
-        notes_low = notes_txt.lower()
-        dry_until = str(r["drying_until"] or "").strip()
-        is_actively_drying = bool(dry_until and dry_until.replace("T", " ")[:19] >= now_iso)
-        in_dryer = is_actively_drying or any(k in notes_low for k in ("dryer", "susz", "sunlu", "creality", "polydryer", "eibos", "fixdry", "space pi"))
-        rem_g = max(0.0, float(r["label_weight"] or 1000.0) - float(r["weight_used"] or 0.0))
-        item = {
-            "id": sid,
-            "brand": str(r["brand"] or ""),
-            "material": str(r["material"] or "PLA"),
-            "subtype": str(r["subtype"] or ""),
-            "color_name": str(r["color_name"] or ""),
-            "rgba": str(r["rgba"] or "FFFFFFFF"),
-            "hex": "#" + str(r["rgba"] or "FFFFFFFF").lstrip("#")[:6],
-            "remaining_g": round(rem_g, 1),
-            "pa_k": float(r["pa_k"]) if r["pa_k"] is not None else None,
-            "notes": notes_txt,
-            "drying_target_temp": r["drying_target_temp"],
-            "in_dryer": in_dryer,
-        }
-        sp_by_id[sid] = item
-        eligible.append(item)
-
-    eligible.sort(key=lambda x: (0 if x["in_dryer"] else 1, -x["remaining_g"], x["id"]))
-
-    prefix = f"{pr_id}:"
-    active_bypasses: list[dict[str, Any]] = []
-    for k, rec in ov_all.items():
-        if not k.startswith(prefix) or str(rec.get("mode") or "").lower() != "dryer_feed":
-            continue
-        parts = k.split(":")
-        if len(parts) != 3:
-            continue
-        aid, slot_id = int(parts[1]), int(parts[2])
-        tr = _find_live_ams_tray(aid, slot_id) or {}
-        d_sid = rec.get("dryer_spool_id")
-        p_sid = rec.get("parked_spool_id")
-        active_bypasses.append(
-            {
-                **rec,
-                "ams_id": aid,
-                "slot_id": slot_id,
-                "slot_label": format_slot_label(aid, slot_id, ams_type),
-                "rfid_drift": _tray_is_rfid_locked(tr),
-                "dryer_spool": sp_by_id.get(int(d_sid)) if d_sid is not None else None,
-                "parked_spool": sp_by_id.get(int(p_sid)) if p_sid is not None else None,
-            }
-        )
-
-    return {
-        "ok": True,
-        "printer_id": pr_id,
-        "mqtt_capabilities": hub.get_mqtt_capabilities(),
-        "active_bypasses": active_bypasses,
-        "eligible_spools": eligible,
-    }
 
 
-@app.post("/api/ams/dryer-feed/enable")
-async def api_ams_dryer_feed_enable(payload: DryerFeedEnableRequest):
-    """Enable AMS Dryer Feed / External Feeder Bypass on an AMS / AMS Lite inlet slot.
-    Allows feeding filament directly from an external dryer into an AMS inlet whose physical holder holds
-    a completely different spool (even Bambu RFID!):
-      - Remembers the parked hub spool so 1-click Restore brings it right back afterward.
-      - Reassigns the slot in SpoolPilot to the dryer spool (`manual_lock=1`) so live gram tracking,
-        print finalization deduction, Pre-Flight, Slicer Sync, Stream Deck, and Android all charge the dryer spool!
-      - Blocks `_sync_rfid_slot` from letting the parked spool's RFID overwrite the slot.
-      - On LAN Developer Mode / pre-lock firmware: suppresses AMS auto-RFID read and pushes the dryer spool's
-        Virtual RFID + K-factor via MQTT (or arms the live 3 cm re-insert watcher if RFID is cached).
-      - On locked Cloud-mode firmware (Cloud-Safe): performs 100% of SpoolPilot software accounting with
-        ZERO blocked MQTT writes and ZERO HMS_0500_0500_0001_0007 popups!"""
-    aid = int(payload.ams_id)
-    sid = int(payload.slot_id)
-    dryer_sp_id = int(payload.spool_id)
-
-    conn = await get_db()
-    try:
-        pr = await _get_active_printer_row(conn)
-        pr_id = int(pr["id"]) if pr else (hub.state.get("printer_id") or 1)
-        ams_type = str(pr["ams_type"] or "ams_lite").lower() if pr else "ams_lite"
-
-        cur_sp = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (dryer_sp_id,))
-        dryer_sp = await cur_sp.fetchone()
-        if not dryer_sp:
-            raise HTTPException(status_code=404, detail="Dryer spool not found or archived.")
-
-        ov_all = await _load_ams_slot_overrides(conn)
-        ov_key = f"{pr_id}:{aid}:{sid}"
-        existing_ov = ov_all.get(ov_key) if isinstance(ov_all.get(ov_key), dict) else None
-
-        live_tray = _find_live_ams_tray(aid, sid) or {}
-        rfid_locked = _tray_is_rfid_locked(live_tray)
-
-        # Preserve original parked spool if this slot wasn't already bypassed
-        if existing_ov and str(existing_ov.get("mode") or "").lower() == "dryer_feed":
-            parked_spool_id = existing_ov.get("parked_spool_id")
-            parked_spool_label = str(existing_ov.get("parked_spool_label") or "")
-            parked_was_rfid = bool(existing_ov.get("parked_was_rfid"))
-            parked_orig_profile = existing_ov.get("parked_orig_profile")
-        else:
-            cur_sa = await conn.execute(
-                """
-                SELECT sa.spool_id, s.* FROM slot_assignments sa
-                JOIN spools s ON s.id = sa.spool_id
-                WHERE sa.printer_id = ? AND sa.ams_id = ? AND sa.slot_id = ?
-                LIMIT 1
-                """,
-                (pr_id, aid, sid),
-            )
-            prev_row = await cur_sa.fetchone()
-            if prev_row and int(prev_row["spool_id"]) != dryer_sp_id:
-                parked_spool_id = int(prev_row["spool_id"])
-                parked_spool_label = f"{prev_row['brand'] or ''} {prev_row['material'] or ''} {prev_row['color_name'] or ''}".strip()
-                parked_was_rfid = bool(rfid_locked or prev_row["tray_uuid"] or prev_row["tag_uid"])
-                parked_orig_profile = _build_bambu_profile_from_tray_or_spool(live_tray, prev_row)
-            else:
-                parked_spool_id = None
-                parked_spool_label = ""
-                parked_was_rfid = bool(rfid_locked)
-                parked_orig_profile = _build_bambu_profile_from_tray_or_spool(live_tray, None) if live_tray.get("present") else None
-
-        # Assign dryer spool to this AMS inlet with manual_lock=1
-        await _release_spool_from_other_slots(conn, dryer_sp_id, pr_id, aid, sid)
-        await conn.execute(
-            """
-            INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
-            VALUES (?, ?, ?, ?, 1, datetime('now'))
-            ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE SET
-                spool_id = excluded.spool_id,
-                manual_lock = 1,
-                updated_at = datetime('now')
-            """,
-            (pr_id, aid, sid, dryer_sp_id),
-        )
-
-        dryer_profile = _build_bambu_profile_from_tray_or_spool(None, dryer_sp)
-        dryer_spool_label = f"{dryer_sp['brand'] or ''} {dryer_sp['material'] or ''} {dryer_sp['color_name'] or ''}".strip()
-        slot_label = format_slot_label(aid, sid, ams_type)
-
-        cloud_safe = bool(payload.cloud_safe_only or hub.is_mqtt_write_restricted())
-        dry_temp_hint = f"Dryer {int(dryer_sp['drying_target_temp'])}°C" if (dryer_sp["drying_target_temp"]) else ""
-        override_rec = {
-            "mode": "dryer_feed",
-            "printer_id": pr_id,
-            "ams_id": aid,
-            "slot_id": sid,
-            "slot_label": slot_label,
-            "dryer_spool_id": dryer_sp_id,
-            "dryer_spool_label": dryer_spool_label,
-            "dryer_label": str(payload.dryer_label or dry_temp_hint or "External Dryer").strip()[:80],
-            "parked_spool_id": parked_spool_id,
-            "parked_spool_label": parked_spool_label,
-            "parked_was_rfid": parked_was_rfid,
-            "parked_orig_profile": parked_orig_profile,
-            "rfid_suppressed": bool(payload.suppress_rfid and not cloud_safe),
-            "cloud_safe": bool(cloud_safe),
-            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-        }
-        ov_all[ov_key] = override_rec
-        await _save_ams_slot_overrides(conn, ov_all)
-        await conn.commit()
-    finally:
-        await conn.close()
-
-    # If a print is active, record slot switch on the active session so grams split cleanly
-    sess_a = getattr(hub, "_active_session", None)
-    if (
-        sess_a is not None
-        and not getattr(sess_a, "finalized", True)
-        and int(getattr(sess_a, "printer_id", 0) or 0) == int(pr_id)
-        and str(hub.state.get("gcode_state") or "").upper() in ("RUNNING", "PAUSE")
-    ):
-        try:
-            sess_a.assign_log.append((int(hub.state.get("current_layer") or 0), (aid, sid), dryer_sp_id))
-        except (TypeError, ValueError, AttributeError):
-            pass
-    await hub.reload_active_printer_meta()
-
-    unlock_state = None
-    sent_filament = False
-    sent_k = False
-    rfid_disabled = False
-    manual_printer_hint_pl = ""
-    manual_printer_hint_en = ""
-
-    if cloud_safe:
-        # Cloud-Safe software mode: 100% of SpoolPilot accounting, RFID overwrite protection, gram tracking,
-        # Pre-Flight, Slicer Sync & 1-click Restore are active with ZERO blocked MQTT writes!
-        hex_c = "#" + str(dryer_profile["tray_color"])[:6]
-        manual_printer_hint_pl = (
-            f"Tryb Cloud-Safe aktywny na {slot_label}: zaparkowana szpula zapamiętana, blokada RFID SpoolPilot włączona, "
-            f"gramy liczone z suszarki ({dryer_spool_label}). Jeśli drukujesz inny materiał niż na uchwycie, "
-            f"wybierz {dryer_profile['tray_type']} ({hex_c}) na slocie {slot_label} w Bambu Studio / Bambu Handy."
-        )
-        manual_printer_hint_en = (
-            f"Cloud-Safe mode active on {slot_label}: parked hub spool remembered, SpoolPilot RFID overwrite lock ON, "
-            f"grams deducted from dryer ({dryer_spool_label}). If material differs from the parked spool, "
-            f"select {dryer_profile['tray_type']} ({hex_c}) for {slot_label} in Bambu Studio / Bambu Handy."
-        )
-    elif rfid_locked and payload.suppress_rfid:
-        unlock_state = await hub.arm_ams_lite_unlock_watch(
-            ams_id=aid,
-            slot_id=sid,
-            target_profile=dryer_profile,
-            mode="dryer_feed",
-        )
-        rfid_disabled = bool(unlock_state.get("rfid_disabled"))
-        sent_filament = bool(unlock_state.get("sent"))
-        sent_k = bool(unlock_state.get("k_sent"))
-    else:
-        if payload.suppress_rfid:
-            rfid_disabled = await hub.send_ams_user_setting(
-                ams_id=aid,
-                tray_read_option=False,
-                startup_read_option=False,
-            )
-        sent_filament = await hub.send_ams_filament_setting(
-            ams_id=aid,
-            tray_id=sid,
-            tray_info_idx=dryer_profile["tray_info_idx"],
-            tray_color_rgba=dryer_profile["tray_color"],
-            nozzle_temp_min=dryer_profile["nozzle_temp_min"],
-            nozzle_temp_max=dryer_profile["nozzle_temp_max"],
-            tray_type=dryer_profile["tray_type"],
-        )
-        if payload.send_k_factor and dryer_profile.get("k_value") is not None:
-            sent_k = await hub.send_extrusion_cali_set(
-                ams_id=aid,
-                slot_id=sid,
-                k_value=float(dryer_profile["k_value"]),
-                bed_temp=dryer_profile.get("bed_temp"),
-                nozzle_temp=dryer_profile.get("nozzle_temp"),
-                max_volumetric_speed=dryer_profile.get("max_volumetric_speed"),
-            )
-
-    await hub.broadcast("refresh")
-    return {
-        "ok": True,
-        "slot_label": slot_label,
-        "rfid_locked": bool(rfid_locked),
-        "cloud_safe_applied": bool(cloud_safe),
-        "mqtt_write_blocked": bool(hub.is_mqtt_write_restricted()),
-        "requires_tip_reinsert": bool((not cloud_safe) and rfid_locked and payload.suppress_rfid and unlock_state and unlock_state.get("status") != "completed"),
-        "rfid_disabled": bool(rfid_disabled),
-        "sent_filament": bool(sent_filament),
-        "sent_k_factor": bool(sent_k),
-        "manual_printer_hint_pl": manual_printer_hint_pl,
-        "manual_printer_hint_en": manual_printer_hint_en,
-        "unlock_state": unlock_state,
-        "override": override_rec,
-        "profile": dryer_profile,
-    }
 
 
-@app.post("/api/ams/dryer-feed/disable")
-async def api_ams_dryer_feed_disable(payload: DryerFeedDisableRequest):
-    """Disable AMS Dryer Feed Bypass on `(ams_id, slot_id)`, restore the parked hub spool in SpoolPilot
-    and on the printer, and re-enable AMS automatic RFID reading (if no other bypass remains on that AMS unit)."""
-    aid = int(payload.ams_id)
-    sid = int(payload.slot_id)
-
-    conn = await get_db()
-    restored_spool_id: int | None = None
-    removed_ov: dict[str, Any] | None = None
-    try:
-        pr = await _get_active_printer_row(conn)
-        pr_id = int(pr["id"]) if pr else (hub.state.get("printer_id") or 1)
-        ams_type = str(pr["ams_type"] or "ams_lite").lower() if pr else "ams_lite"
-        slot_label = format_slot_label(aid, sid, ams_type)
-
-        ov_all = await _load_ams_slot_overrides(conn)
-        ov_key = f"{pr_id}:{aid}:{sid}"
-        removed_ov = ov_all.pop(ov_key, None)
-        await _save_ams_slot_overrides(conn, ov_all)
-
-        parked_id = removed_ov.get("parked_spool_id") if isinstance(removed_ov, dict) else None
-        parked_was_rfid = bool(removed_ov.get("parked_was_rfid")) if isinstance(removed_ov, dict) else False
-
-        if payload.restore_parked_spool and parked_id is not None:
-            cur_p = await conn.execute("SELECT id FROM spools WHERE id = ? AND archived = 0", (int(parked_id),))
-            if await cur_p.fetchone() is not None:
-                await _release_spool_from_other_slots(conn, int(parked_id), pr_id, aid, sid)
-                await conn.execute(
-                    """
-                    INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
-                    VALUES (?, ?, ?, ?, ?, datetime('now'))
-                    ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE SET
-                        spool_id = excluded.spool_id,
-                        manual_lock = excluded.manual_lock,
-                        updated_at = datetime('now')
-                    """,
-                    (pr_id, aid, sid, int(parked_id), 0 if parked_was_rfid else 1),
-                )
-                restored_spool_id = int(parked_id)
-            else:
-                await conn.execute(
-                    "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
-                    (pr_id, aid, sid),
-                )
-        else:
-            await conn.execute(
-                "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
-                (pr_id, aid, sid),
-            )
-        await conn.commit()
-    finally:
-        await conn.close()
-    await hub.reload_active_printer_meta()
-
-    # Clear pending dryer_feed unlock watch if targeting this slot
-    watch = getattr(hub, "_ams_lite_unlock_watch", None)
-    if isinstance(watch, dict) and int(watch.get("ams_id", -1)) == aid and int(watch.get("slot_id", -1)) == sid:
-        hub._ams_lite_unlock_watch = None
-        hub.state["ams_lite_unlock"] = None
-
-    cloud_safe = bool(
-        hub.is_mqtt_write_restricted()
-        or (isinstance(removed_ov, dict) and bool(removed_ov.get("cloud_safe")))
-    )
-    sent_restore = False
-    rfid_re_enabled = False
-    rfid_rescanned = False
-
-    if not cloud_safe:
-        # Restore original profile to printer if recorded
-        orig_prof = removed_ov.get("parked_orig_profile") if isinstance(removed_ov, dict) else None
-        if isinstance(orig_prof, dict) and orig_prof.get("tray_type"):
-            sent_restore = await hub.send_ams_filament_setting(
-                ams_id=aid,
-                tray_id=sid,
-                tray_info_idx=str(orig_prof.get("tray_info_idx") or "GFL99"),
-                tray_color_rgba=str(orig_prof.get("tray_color") or "FFFFFFFF"),
-                nozzle_temp_min=int(orig_prof.get("nozzle_temp_min") or 190),
-                nozzle_temp_max=int(orig_prof.get("nozzle_temp_max") or 230),
-                tray_type=str(orig_prof.get("tray_type") or "PLA"),
-            )
-
-        # Re-enable automatic RFID read ONLY if no other slot on this AMS unit is still in Dryer Feed Bypass
-        if not hub.has_any_bypass_on_ams(pr_id, aid):
-            rfid_re_enabled = await hub.send_ams_user_setting(
-                ams_id=aid,
-                tray_read_option=True,
-                startup_read_option=True,
-            )
-            if payload.rescan_rfid:
-                rfid_rescanned = await hub.send_ams_get_rfid(aid, sid)
-
-    # Clear cached RFID signature so fresh scan can match cleanly
-    hub._last_rfid_sig.pop((aid, sid), None)
-    await hub.broadcast("refresh")
-    return {
-        "ok": True,
-        "slot_label": slot_label,
-        "was_active": removed_ov is not None,
-        "restored_spool_id": restored_spool_id,
-        "cloud_safe_applied": bool(cloud_safe),
-        "mqtt_write_blocked": bool(hub.is_mqtt_write_restricted()),
-        "sent_restore_profile": bool(sent_restore),
-        "rfid_re_enabled": bool(rfid_re_enabled),
-        "rfid_rescanned": bool(rfid_rescanned),
-    }
 
 
-@app.post("/api/ams/lite-unlock")
-async def api_ams_lite_unlock(payload: AmsLiteUnlockRequest):
-    """AMS Lite Unlock & Live Auto-Bridge:
-    1. Disables automatic RFID reading on AMS Lite (`tray_read_option=false`, `startup_read_option=false`).
-    2. Builds target profile (cloning source slot for 0 g Auto-Refill Any Color, OR spool profile for Virtual RFID).
-    3. If backup slot is already non-RFID / unlocked -> writes immediately via MQTT!
-    4. If backup slot currently holds a Bambu RFID chip in RAM -> arms live watcher so the instant the user
-       pulls filament 3 cm out of the backup feeder and pushes it back in, SpoolPilot auto-injects the profile!"""
-    from .ams_swap import (
-        default_nozzle_temps_for_material,
-        normalize_bambu_tray_type,
-        resolve_bambu_tray_info_idx,
-    )
-
-    mode = str(payload.mode or "auto_refill").lower().strip()
-    if mode not in ("auto_refill", "virtual_rfid"):
-        raise HTTPException(status_code=400, detail=f"Invalid mode: {mode!r}. Expected 'auto_refill' or 'virtual_rfid'.")
-    if mode == "virtual_rfid" and payload.spool_id is None:
-        raise HTTPException(status_code=400, detail="spool_id is required when mode is 'virtual_rfid'.")
-    if mode == "auto_refill" and payload.source_ams_id == payload.backup_ams_id and payload.source_slot_id == payload.backup_slot_id:
-        raise HTTPException(status_code=400, detail="Source slot and backup slot must be different.")
-    if hub.is_mqtt_write_restricted():
-        raise HTTPException(
-            status_code=409,
-            detail="Cloud-Safe mode is active — Bambu firmware blocks unsigned MQTT AMS writes. Use Smart Auto-Refill (Cloud-Safe) or Spool-Finisher 3MF instead.",
-        )
-
-    src_tray = _find_live_ams_tray(payload.source_ams_id, payload.source_slot_id)
-    bak_tray = _find_live_ams_tray(payload.backup_ams_id, payload.backup_slot_id)
-
-    conn = await get_db()
-    try:
-        pr = await _get_active_printer_row(conn)
-        pr_id = int(pr["id"]) if pr else 1
-
-        async def _slot_spool(aid: int, sid: int):
-            c = await conn.execute(
-                """
-                SELECT s.* FROM slot_assignments sa
-                JOIN spools s ON s.id = sa.spool_id
-                WHERE sa.printer_id = ? AND sa.ams_id = ? AND sa.slot_id = ?
-                LIMIT 1
-                """,
-                (pr_id, aid, sid),
-            )
-            return await c.fetchone()
-
-        src_sp = await _slot_spool(payload.source_ams_id, payload.source_slot_id)
-        bak_sp = await _slot_spool(payload.backup_ams_id, payload.backup_slot_id)
-
-        if mode == "virtual_rfid" and payload.spool_id is not None:
-            c_sp = await conn.execute("SELECT * FROM spools WHERE id = ?", (int(payload.spool_id),))
-            v_sp = await c_sp.fetchone()
-            if not v_sp:
-                raise HTTPException(status_code=404, detail="Spool not found.")
-            t_type = normalize_bambu_tray_type(str(v_sp["material"] or "PLA"), str(v_sp["subtype"] or ""))
-            t_idx = resolve_bambu_tray_info_idx(str(v_sp["brand"] or ""), str(v_sp["material"] or "PLA"), str(v_sp["subtype"] or ""))
-            t_col = str(v_sp["rgba"] or "FFFFFFFF").strip().lstrip("#").upper()
-            if len(t_col) == 6:
-                t_col += "FF"
-            t_min, t_max = default_nozzle_temps_for_material(
-                str(v_sp["material"] or "PLA"), v_sp["nozzle_temp_min"], v_sp["nozzle_temp_max"], v_sp["nozzle_temp"]
-            )
-            target_profile = {
-                "tray_type": t_type,
-                "tray_info_idx": t_idx,
-                "tray_color": t_col,
-                "nozzle_temp_min": t_min,
-                "nozzle_temp_max": t_max,
-                "k_value": float(v_sp["pa_k"]) if v_sp["pa_k"] is not None else None,
-                "bed_temp": int(v_sp["bed_temp"]) if ("bed_temp" in v_sp.keys() and v_sp["bed_temp"]) else None,
-                "nozzle_temp": int(v_sp["nozzle_temp"]) if v_sp["nozzle_temp"] else int((t_min + t_max) / 2),
-            }
-        else:
-            # Clone depleting source slot's exact Bambu profile so native 0 g Auto-Refill matches 100%!
-            src_type = str((src_tray or {}).get("tray_type") or (src_sp["material"] if src_sp else "PLA")).upper()
-            src_col = str((src_tray or {}).get("tray_color") or (src_tray or {}).get("rgba") or (src_sp["rgba"] if src_sp else "FFFFFFFF")).lstrip("#").upper()
-            if len(src_col) == 6:
-                src_col += "FF"
-            src_idx = str((src_tray or {}).get("tray_info_idx") or "")
-            if not src_idx:
-                src_idx = resolve_bambu_tray_info_idx(
-                    str(src_sp["brand"] if src_sp else ""),
-                    src_type,
-                    str(src_sp["subtype"] if src_sp else ""),
-                )
-            src_tmin, src_tmax = default_nozzle_temps_for_material(
-                src_type,
-                t_min=(src_tray or {}).get("nozzle_temp_min") or (src_sp["nozzle_temp_min"] if src_sp else None),
-                t_max=(src_tray or {}).get("nozzle_temp_max") or (src_sp["nozzle_temp_max"] if src_sp else None),
-                t_opt=(src_sp["nozzle_temp"] if src_sp else None),
-            )
-            target_profile = {
-                "tray_type": normalize_bambu_tray_type(src_type),
-                "tray_info_idx": src_idx,
-                "tray_color": src_col,
-                "nozzle_temp_min": src_tmin,
-                "nozzle_temp_max": src_tmax,
-                "k_value": float(bak_sp["pa_k"]) if (bak_sp and bak_sp["pa_k"] is not None) else None,
-            }
-
-            # Persist original backup slot profile so 1-click Restore works after print
-            orig_type = str((bak_tray or {}).get("tray_type") or (bak_sp["material"] if bak_sp else "PLA")).upper()
-            orig_col = str((bak_tray or {}).get("tray_color") or (bak_tray or {}).get("rgba") or (bak_sp["rgba"] if bak_sp else "3B82F6FF")).lstrip("#").upper()
-            if len(orig_col) == 6:
-                orig_col += "FF"
-            orig_idx = str((bak_tray or {}).get("tray_info_idx") or "GFL99")
-            orig_tmin, orig_tmax = default_nozzle_temps_for_material(
-                orig_type,
-                t_min=(bak_tray or {}).get("nozzle_temp_min") or (bak_sp["nozzle_temp_min"] if bak_sp else None),
-                t_max=(bak_tray or {}).get("nozzle_temp_max") or (bak_sp["nozzle_temp_max"] if bak_sp else None),
-            )
-            spoof_record = {
-                "active": True,
-                "printer_id": pr_id,
-                "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-                "source_ams_id": payload.source_ams_id,
-                "source_slot_id": payload.source_slot_id,
-                "backup_ams_id": payload.backup_ams_id,
-                "backup_slot_id": payload.backup_slot_id,
-                "source_label": f"{chr(ord('A') + payload.source_ams_id)}{payload.source_slot_id + 1}",
-                "backup_label": f"{chr(ord('A') + payload.backup_ams_id)}{payload.backup_slot_id + 1}",
-                "spoofed_side": "backup",
-                "spoofed_ams_id": payload.backup_ams_id,
-                "spoofed_slot_id": payload.backup_slot_id,
-                "spoofed_label": f"{chr(ord('A') + payload.backup_ams_id)}{payload.backup_slot_id + 1}",
-                "auto_restore_on_finish": True,
-                "spoofed_type": target_profile["tray_type"],
-                "spoofed_color": target_profile["tray_color"],
-                "spoofed_tray_info_idx": target_profile["tray_info_idx"],
-                "spoofed_nozzle_temp_min": target_profile["nozzle_temp_min"],
-                "spoofed_nozzle_temp_max": target_profile["nozzle_temp_max"],
-                "orig_type": orig_type,
-                "orig_color": orig_col,
-                "orig_tray_info_idx": orig_idx,
-                "orig_nozzle_temp_min": orig_tmin,
-                "orig_nozzle_temp_max": orig_tmax,
-                "rfid_disabled": True,
-                "ams_lite_unlock": True,
-            }
-            await set_setting(conn, "ams_refill_spoof_state", json.dumps(spoof_record, ensure_ascii=False))
-            await conn.commit()
-    finally:
-        await conn.close()
-
-    res = await hub.arm_ams_lite_unlock_watch(
-        ams_id=int(payload.backup_ams_id),
-        slot_id=int(payload.backup_slot_id),
-        target_profile=target_profile,
-        mode=mode,
-    )
-    return {"ok": True, **res}
 
 
-@app.post("/api/ams/lite-restore-rfid")
-async def api_ams_lite_restore_rfid(payload: AmsLiteRestoreRequest):
-    """Re-enable AMS Lite automatic RFID reading (`tray_read_option=true`, `startup_read_option=true`),
-    clear any active unlock watch, and optionally trigger `ams_get_rfid` on the target slot."""
-    res = await hub.cancel_ams_lite_unlock_watch(
-        restore_rfid=True,
-        ams_id=int(payload.ams_id),
-        slot_id=int(payload.slot_id) if (payload.rescan_rfid and payload.slot_id is not None) else None,
-    )
-    return res
 
 
 def _resolve_manual_pdf(lang: str = "en") -> tuple[Path, str]:
@@ -16269,48 +11755,10 @@ def _resolve_manual_pdf(lang: str = "en") -> tuple[Path, str]:
     raise HTTPException(status_code=404, detail="Manual PDF not found.")
 
 
-@app.get("/docs/manual.pdf")
-async def api_docs_manual_pdf(lang: str | None = None):
-    """Serve the comprehensive PC/Windows SpoolPilot PDF manual inline (EN or PL)."""
-    eff_lang = (lang or "").strip().lower()
-    if not eff_lang:
-        try:
-            conn = await get_db()
-            try:
-                settings = await get_all_settings(conn)
-                eff_lang = str(settings.get("language") or "en").strip().lower()
-            finally:
-                await conn.close()
-        except Exception:
-            eff_lang = "en"
-    manual_path, fname = _resolve_manual_pdf(eff_lang)
-    return FileResponse(
-        path=str(manual_path),
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{fname}"'},
-    )
 
 
-@app.get("/docs/manual_pl.pdf")
-async def api_docs_manual_pdf_pl():
-    """Serve the complete Polish PC/Windows SpoolPilot PDF manual inline."""
-    manual_path, fname = _resolve_manual_pdf("pl")
-    return FileResponse(
-        path=str(manual_path),
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{fname}"'},
-    )
 
 
-@app.get("/docs/manual_en.pdf")
-async def api_docs_manual_pdf_en():
-    """Serve the complete English PC/Windows SpoolPilot PDF manual inline."""
-    manual_path, fname = _resolve_manual_pdf("en")
-    return FileResponse(
-        path=str(manual_path),
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{fname}"'},
-    )
 
 
 

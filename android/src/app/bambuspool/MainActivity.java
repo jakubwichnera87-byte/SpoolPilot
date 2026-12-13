@@ -26,12 +26,6 @@ import android.graphics.Matrix;
 import android.media.ExifInterface;
 import android.net.Uri;
 import android.util.Base64;
-import android.nfc.NdefMessage;
-import android.nfc.NdefRecord;
-import android.nfc.NfcAdapter;
-import android.nfc.Tag;
-import android.nfc.tech.Ndef;
-import android.nfc.tech.NdefFormatable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -41,7 +35,6 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.provider.MediaStore;
-import android.speech.tts.TextToSpeech;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -104,16 +97,12 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     private volatile String pendingTabShortcut = null;
     private volatile String pendingActionShortcut = null;
     private volatile String pendingSharedUrl = null;
-    private volatile int pendingNfcWriteSpoolId = -1;
     private volatile PermissionRequest pendingWebCameraReq = null;
     private ValueCallback<Uri[]> pendingFileChooserCallback = null;
     private Uri pendingCameraCaptureUri = null;
     private volatile String pendingSafWriteContent = null;
     private volatile String pendingSafWriteFileName = null;
     private volatile String pendingSafWriteTempName = null;
-    private NfcAdapter nfcAdapter;
-    private TextToSpeech tts;
-    private volatile boolean ttsReady = false;
     private int notifCounter = 100;
     private final ExecutorService httpPool = Executors.newFixedThreadPool(6);
     private final ExecutorService ioPool = Executors.newSingleThreadExecutor();
@@ -247,8 +236,6 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
         createNotificationChannel();
         requestNotifPermissionIfNeeded();
-        nfcAdapter = NfcAdapter.getDefaultAdapter(this);
-        initPolishTts();
 
         extractIncomingIntent(getIntent());
 
@@ -388,27 +375,6 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         return true;
     }
 
-    private void initPolishTts() {
-        try {
-            tts = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
-                @Override
-                public void onInit(int status) {
-                    if (status == TextToSpeech.SUCCESS && tts != null) {
-                        String initTag = "en-US";
-                        try {
-                            JSONObject root = new JSONObject(MqttHelper.loadStoreRaw(MainActivity.this));
-                            JSONObject st = root.optJSONObject("settings");
-                            if (st != null) {
-                                initTag = normalizeLangTag(st.optString("language", "en-US"));
-                            }
-                        } catch (Exception ignored) {}
-                        tts.setLanguage(Locale.forLanguageTag(initTag));
-                        ttsReady = true;
-                    }
-                }
-            });
-        } catch (Exception ignored) {}
-    }
 
     private static String normalizeLangTag(String raw) {
         if (raw == null || raw.trim().isEmpty()) return "en-US";
@@ -472,7 +438,6 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         }
         PrintProgressService.setUiListener(this);
         PrintProgressService.onUiAttached();
-        enableNfcReader();
     }
 
     @Override
@@ -488,7 +453,6 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
     @Override
     protected void onPause() {
-        disableNfcReader();
         if (webView != null) {
             try {
                 webView.evaluateJavascript("if(typeof flushPersistNow==='function')flushPersistNow();", null);
@@ -547,10 +511,6 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         }
         try { httpPool.shutdownNow(); } catch (Exception ignored) {}
         try { ioPool.shutdown(); } catch (Exception ignored) {}
-        if (tts != null) {
-            try { tts.shutdown(); } catch (Exception ignored) {}
-            tts = null;
-        }
         super.onDestroy();
     }
 
@@ -1304,117 +1264,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
     // --- NFC Reader & Tag Writer ---
 
-    private void enableNfcReader() {
-        if (nfcAdapter == null || !nfcAdapter.isEnabled()) return;
-        try {
-            int flags = NfcAdapter.FLAG_READER_NFC_A
-                | NfcAdapter.FLAG_READER_NFC_B
-                | NfcAdapter.FLAG_READER_NFC_F
-                | NfcAdapter.FLAG_READER_NFC_V;
-            nfcAdapter.enableReaderMode(this, new NfcAdapter.ReaderCallback() {
-                @Override
-                public void onTagDiscovered(Tag tag) {
-                    handleDiscoveredTag(tag);
-                }
-            }, flags, null);
-        } catch (Exception ignored) {}
-    }
 
-    private void disableNfcReader() {
-        if (nfcAdapter == null) return;
-        try { nfcAdapter.disableReaderMode(this); } catch (Exception ignored) {}
-    }
 
-    private void handleDiscoveredTag(Tag tag) {
-        if (tag == null) return;
-        triggerShortVibration();
-        int writeId = pendingNfcWriteSpoolId;
-        if (writeId > 0) {
-            boolean ok = writeSpoolNdefToTag(tag, writeId);
-            pendingNfcWriteSpoolId = -1;
-            sendToJs("window.onNativeNfcWriteResult && window.onNativeNfcWriteResult(" + ok + ", " + writeId + ")");
-            return;
-        }
-        Ndef ndef = null;
-        try {
-            ndef = Ndef.get(tag);
-            if (ndef != null) {
-                ndef.connect();
-                NdefMessage msg = ndef.getNdefMessage();
-                if (msg != null) {
-                    int sid = parseSpoolIdFromNdef(msg);
-                    if (sid > 0) {
-                        pendingSpoolDeepLinkId = sid;
-                        flushPendingDeepLinks();
-                    } else {
-                        for (NdefRecord r : msg.getRecords()) {
-                            String full = extractNdefRecordPayload(r);
-                            if (full != null) {
-                                full = full.trim();
-                                if (full.startsWith("spoolpilot://pair") || full.startsWith("bambuspool://pair") || full.contains("/pair?") || full.endsWith("/pair")) {
-                                    pendingPairUri = full;
-                                    flushPendingDeepLinks();
-                                    break;
-                                } else if (full.startsWith("spoolpilot://scan") || full.startsWith("bambuspool://scan")) {
-                                    pendingActionShortcut = "scan_label";
-                                    flushPendingDeepLinks();
-                                    break;
-                                } else if (full.startsWith("spoolpilot://tab/") || full.startsWith("bambuspool://tab/")) {
-                                    String rawTab = full.substring(full.indexOf("://tab/") + 7).replaceAll("[?#].*$", "").toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
-                                    if (!rawTab.isEmpty()) {
-                                        pendingTabShortcut = rawTab;
-                                        flushPendingDeepLinks();
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        } finally {
-            if (ndef != null) {
-                try { ndef.close(); } catch (Exception ignored) {}
-            }
-        }
-    }
 
-    private boolean writeSpoolNdefToTag(Tag tag, int spoolId) {
-        Ndef ndef = null;
-        NdefFormatable fmt = null;
-        try {
-            NdefRecord uriRec = NdefRecord.createUri("spoolpilot://spool/" + spoolId);
-            NdefRecord aarRec = NdefRecord.createApplicationRecord(getPackageName());
-            NdefMessage msg = new NdefMessage(new NdefRecord[]{uriRec, aarRec});
-
-            ndef = Ndef.get(tag);
-            if (ndef != null) {
-                ndef.connect();
-                if (!ndef.isWritable() || ndef.getMaxSize() < msg.toByteArray().length) {
-                    return false;
-                }
-                ndef.writeNdefMessage(msg);
-                return true;
-            } else {
-                fmt = NdefFormatable.get(tag);
-                if (fmt != null) {
-                    fmt.connect();
-                    fmt.format(msg);
-                    return true;
-                }
-            }
-        } catch (Exception ignored) {
-        } finally {
-            if (ndef != null) {
-                try { ndef.close(); } catch (Exception ignored) {}
-            }
-            if (fmt != null) {
-                try { fmt.close(); } catch (Exception ignored) {}
-            }
-        }
-        return false;
-    }
 
     private void extractIncomingIntent(Intent intent) {
         if (intent == null) return;
@@ -1437,53 +1289,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             return;
         }
 
-        @SuppressWarnings("deprecation")
-        Parcelable[] rawMsgs = (Build.VERSION.SDK_INT >= 33)
-            ? intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES, Parcelable.class)
-            : intent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES);
-        if (rawMsgs != null) {
-            for (Parcelable p : rawMsgs) {
-                if (p instanceof NdefMessage) {
-                    for (NdefRecord r : ((NdefMessage) p).getRecords()) {
-                        String recStr = extractNdefRecordPayload(r);
-                        if (recStr != null && dispatchIncomingUri(recStr)) {
-                            return;
-                        }
-                    }
-                    int sid = parseSpoolIdFromNdef((NdefMessage) p);
-                    if (sid > 0) {
-                        pendingSpoolDeepLinkId = sid;
-                        return;
-                    }
-                }
-            }
-        }
+
     }
 
-    private String extractNdefRecordPayload(NdefRecord r) {
-        if (r == null) return null;
-        Uri u = r.toUri();
-        if (u != null) return u.toString();
-        try {
-            if (r.getTnf() == NdefRecord.TNF_WELL_KNOWN && Arrays.equals(r.getType(), NdefRecord.RTD_TEXT)) {
-                byte[] payload = r.getPayload();
-                if (payload != null && payload.length > 1) {
-                    int status = payload[0] & 0xFF;
-                    boolean isUtf16 = (status & 0x80) != 0;
-                    int langLen = status & 0x3F;
-                    if (1 + langLen < payload.length) {
-                        return new String(
-                            payload,
-                            1 + langLen,
-                            payload.length - 1 - langLen,
-                            isUtf16 ? StandardCharsets.UTF_16 : StandardCharsets.UTF_8
-                        ).trim();
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-        return null;
-    }
 
     private boolean dispatchIncomingUri(String full) {
         if (full == null || full.isEmpty()) return false;
@@ -1511,17 +1319,6 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         return false;
     }
 
-    private int parseSpoolIdFromNdef(NdefMessage msg) {
-        if (msg == null) return -1;
-        for (NdefRecord r : msg.getRecords()) {
-            String recStr = extractNdefRecordPayload(r);
-            if (recStr != null) {
-                int sid = parseSpoolIdFromUri(recStr);
-                if (sid > 0) return sid;
-            }
-        }
-        return -1;
-    }
 
     private int parseSpoolIdFromUri(String raw) {
         if (raw == null) return -1;
@@ -1740,7 +1537,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "8.4.8";
+            return "9.0.0";
         }
 
         @JavascriptInterface
@@ -2291,21 +2088,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             postLocalNotification(title, body);
         }
 
-        @JavascriptInterface
-        public void speakPolish(String text) {
-            speakText(text, "pl-PL");
-        }
 
-        @JavascriptInterface
-        public void speakText(String text, String langTag) {
-            if (tts != null && ttsReady && text != null && !text.isEmpty()) {
-                try {
-                    String tag = normalizeLangTag(langTag);
-                    tts.setLanguage(Locale.forLanguageTag(tag));
-                    tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "bs_tts");
-                } catch (Exception ignored) {}
-            }
-        }
 
         @JavascriptInterface
         public void startMqtt(String host, int port, String user, String pass, String serial, String modeLabel) {
@@ -2367,20 +2150,8 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             return PrintProgressService.sendMqttFromApp(serial, commandJson);
         }
 
-        @JavascriptInterface
-        public boolean isNfcSupported() {
-            return nfcAdapter != null && nfcAdapter.isEnabled();
-        }
 
-        @JavascriptInterface
-        public void armNfcWrite(int spoolId) {
-            pendingNfcWriteSpoolId = spoolId;
-        }
 
-        @JavascriptInterface
-        public void cancelNfcWrite() {
-            pendingNfcWriteSpoolId = -1;
-        }
 
         @JavascriptInterface
         public void openExternalUrl(final String url) {
@@ -2408,55 +2179,5 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             return launchBambuHandyApp(MainActivity.this);
         }
 
-        @JavascriptInterface
-        public void captureSpoolLabelPhoto() {
-            triggerShortVibration();
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        boolean pl = false;
-                        try {
-                            JSONObject root = new JSONObject(MqttHelper.loadStoreRaw(MainActivity.this));
-                            JSONObject st = root.optJSONObject("settings");
-                            if (st != null && st.optString("language", "en").trim().toLowerCase(Locale.ROOT).startsWith("pl")) {
-                                pl = true;
-                            }
-                        } catch (Exception ignored) {}
-                        String title = pl ? "📷 Skaner Etykiety Szpuli (AI)" : "📷 AI Spool Label Scanner";
-                        String[] items = pl
-                            ? new String[]{"📸 Zrób zdjęcie aparatem", "🖼️ Wybierz zdjęcie z galerii"}
-                            : new String[]{"📸 Take Photo with Camera", "🖼️ Choose Photo from Gallery"};
-                        new AlertDialog.Builder(MainActivity.this)
-                            .setTitle(title)
-                            .setItems(items, new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(DialogInterface dialog, int which) {
-                                    if (which == 0) {
-                                        launchNativeLabelCamera();
-                                    } else {
-                                        launchNativeLabelGallery();
-                                    }
-                                }
-                            })
-                            .setNegativeButton(pl ? "Anuluj" : "Cancel", new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(DialogInterface dialog, int which) {
-                                    sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', 'cancelled')");
-                                }
-                            })
-                            .setOnCancelListener(new DialogInterface.OnCancelListener() {
-                                @Override
-                                public void onCancel(DialogInterface dialog) {
-                                    sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', 'cancelled')");
-                                }
-                            })
-                            .show();
-                    } catch (Exception e) {
-                        launchNativeLabelGallery();
-                    }
-                }
-            });
-        }
     }
 }

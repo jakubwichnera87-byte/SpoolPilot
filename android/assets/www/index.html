@@ -811,7 +811,6 @@
         <details id="mob-live-more-actions" class="mob-more-actions-fold">
           <summary id="lbl-mob-live-more-sum">⋯ More actions (AMS Swap, Bed Alert, Lock Bar)</summary>
           <div style="display:grid;gap:6px;margin-top:8px">
-            <button type="button" class="btn btn-sm btn-w" onclick="openMobAmsSwapModal()" id="btn-mob-ams-swap-dash">🔀 AMS Color Swap &amp; Spool-Finisher</button>
             <div class="grid2">
               <button type="button" class="btn btn-sm" onclick="armBedCooldown()" id="btn-bed-watch">❄️ Bed Alert ≤35°C</button>
               <button type="button" class="btn btn-sm" onclick="Bridge.previewLockScreenBar()" data-i18n="btn_lockbar">Lock-Screen Bar</button>
@@ -1279,7 +1278,6 @@
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0">
           <button class="btn btn-sm" onclick="openQrScannerModal()" id="btn-spools-scan-qr">QR</button>
-          <button class="btn btn-sm btn-c" onclick="openMobileLabelScanner()" id="btn-spools-ai-scan">AI</button>
           <button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)" data-i18n="btn_add_spool">+ Spool</button>
         </div>
       </div>
@@ -1410,8 +1408,6 @@
       <details class="mob-fold-card" id="mob-hist-chart-fold">
         <summary><span data-i18n="hdr_14d_chart">📊 14-Day Chart, Waste &amp; CSV Export</span></summary>
         <div class="grid2" style="margin-bottom:6px">
-          <button class="btn btn-sm" onclick="exportPrintsCsv(false)" data-i18n="btn_csv_dl">CSV Downloads</button>
-          <button class="btn btn-sm btn-c" onclick="exportPrintsCsv(true)">CSV Drive</button>
         </div>
         <div id="mob-waste-strip" class="waste-strip-mob"></div>
         <div id="mob-chart-bars" class="barchart"></div>
@@ -1420,7 +1416,6 @@
       <div class="flush-list-wrap">
         <div class="row" style="margin-bottom:7px;gap:6px;flex-wrap:wrap">
           <button type="button" class="btn btn-sm btn-p" style="flex:1" onclick="toggleMobManualPrintForm()" data-i18n="btn_add_manual_print">➕ Log Manual Print</button>
-          <button type="button" class="btn btn-sm btn-c" onclick="exportPrintsCsv(false)" data-i18n="btn_export_csv_top">📥 Export CSV</button>
         </div>
         <div id="mob-manual-print-card" class="card hidden" style="margin-bottom:9px">
           <div class="row" style="margin-bottom:6px">
@@ -1823,16 +1818,10 @@
             <summary data-i18n="sec_csv_desc">Excel CSV &amp; PC SQLite (.db) Exports</summary>
             <div class="adv-details-body" style="display:grid;gap:7px">
               <div class="grid2">
-                <button class="btn" onclick="exportPrintsCsv(false)" data-i18n="btn_hist_csv_dl">History (.csv) → Downloads</button>
-                <button class="btn btn-c" onclick="exportPrintsCsv(true)" data-i18n="btn_hist_csv_drv">History (.csv) → Drive</button>
               </div>
               <div class="grid2">
-                <button class="btn" onclick="exportSpoolsCsv(false)" data-i18n="btn_spools_csv_dl">Spools (.csv) → Downloads</button>
-                <button class="btn btn-c" onclick="exportSpoolsCsv(true)" data-i18n="btn_spools_csv_drv">Spools (.csv) → Drive</button>
               </div>
               <div class="grid2">
-                <button type="button" class="btn" onclick="exportOrdersCsv(false)">Orders (.csv) → Downloads</button>
-                <button type="button" class="btn btn-c" onclick="exportOrdersCsv(true)">Orders (.csv) → Drive</button>
               </div>
               <label class="muted"><span>CSV Column Delimiter</span>
                 <select id="st-csv-delim" class="inp">
@@ -2152,9 +2141,6 @@
           <label class="muted"><span id="lbl-cfg-drv">Ecosystem / Driver</span>
             <select id="cfg-driver" class="inp" onchange="onCfgDriverChange(this.value)">
               <option value="bambu">Bambu Lab (LAN MQTT :8883)</option>
-              <option value="moonraker">Klipper / Moonraker (:7125)</option>
-              <option value="prusalink">PrusaLink REST (:80)</option>
-              <option value="octoprint">OctoPrint REST (:80 / :5000)</option>
             </select>
           </label>
           <label class="muted"><span id="lbl-cfg-preset">Quick Model Preset</span>
@@ -2409,9 +2395,6 @@
         <label class="muted"><span id="lbl-addp-drv">Driver / Protocol</span>
           <select id="addp-driver" class="inp" onchange="onAddPrinterDriverPick(this.value)">
             <option value="bambu">🟢 Bambu Lab</option>
-            <option value="moonraker">⚡ Klipper / Moonraker</option>
-            <option value="prusalink">🟠 PrusaLink</option>
-            <option value="octoprint">🐙 OctoPrint</option>
           </select>
         </label>
         <label class="muted"><span id="lbl-addp-model">Model Preset</span>
@@ -2462,16 +2445,6 @@
   </div>
 
   <!-- 6. TOUCH 360° 3D MESH VIEWER MODAL -->
-  <div id="mob-3d-modal" class="modal-bg hidden" onclick="if(event.target===this)document.getElementById('mob-3d-modal').classList.add('hidden')">
-    <div class="modal-sheet">
-      <div class="row">
-        <strong id="m3d-title" style="font-size:0.95rem">🧊 3D</strong>
-        <button class="btn btn-sm" onclick="document.getElementById('mob-3d-modal').classList.add('hidden')">✖</button>
-      </div>
-      <canvas id="m3d-canvas" width="360" height="270" style="width:100%;background:#0b1018;border:1px solid var(--border);border-radius:12px;margin-top:8px;touch-action:none"></canvas>
-      <div class="muted" id="m3d-meta" style="margin-top:6px">360°</div>
-    </div>
-  </div>
 
   <!-- 7. MAKERWORLD / PRINTABLES INSPECTOR MODAL -->
   <div id="mw-modal" class="modal-bg hidden" onclick="if(event.target===this)document.getElementById('mw-modal').classList.add('hidden')">
@@ -2525,8 +2498,6 @@
       </div>
       <div class="more-sec-lbl" id="more-sec-workshop">Workshop &amp; Inventory</div>
       <div class="grid2" style="gap:8px">
-        <button class="btn btn-lg more-tile" data-more-kw="library biblioteka modele 3mf stl" onclick="closeMoreDrawer();mobTab('lib');setMobLibSub('lib')">🧊 <span data-i18n="nav_lib">Library</span></button>
-        <button class="btn btn-lg more-tile" data-more-kw="queue kolejka wydrukow zadania" onclick="closeMoreDrawer();mobTab('lib');setMobLibSub('queue')">📋 <span id="more-queue-lbl">Print Queue</span></button>
         <button class="btn btn-lg more-tile" data-more-kw="history historia wydruki prints" onclick="closeMoreDrawer();mobTab('cfg');setMobHistSub('prints')">📜 <span data-i18n="nav_cfg">History</span></button>
         <button class="btn btn-lg more-tile" data-more-kw="shopping zakupy lista braki restock" onclick="closeMoreDrawer();mobTab('spools');setMobSpoolsSub('shop')">🛒 <span id="more-shop-lbl">Shopping List</span></button>
         <button class="btn btn-lg more-tile" data-more-kw="dryer suszarka suszenie wilgoc" onclick="closeMoreDrawer();mobTab('spools');setMobSpoolsSub('dry')">🔥 <span id="more-dryer-lbl">Dryer &amp; Logs</span></button>
@@ -2534,12 +2505,10 @@
       </div>
       <div class="more-sec-lbl" id="more-sec-smart">Smart Tools, AMS &amp; Analytics</div>
       <div class="grid2" style="gap:8px">
-        <button class="btn btn-lg more-tile" data-more-kw="ams swap refill inny kolor pauza podmiana szpuli" onclick="closeMoreDrawer();openMobAmsSwapModal()">🔀 <span id="more-ams-swap-lbl">AMS Color Swap</span></button>
         <button class="btn btn-lg more-tile" data-more-kw="calibration samokalibracja odpad straty waste ema waga" onclick="closeMoreDrawer();openSettingsModal('alerts');setTimeout(()=>document.getElementById('st-waste-cal-card')?.scrollIntoView({behavior:'smooth',block:'center'}),120)">🧠 <span id="more-cal-lbl">Self-Calibration</span></button>
         <button class="btn btn-lg more-tile" data-more-kw="stats statystyki wykresy analytics heatmapa koszty" onclick="closeMoreDrawer();mobTab('cfg');setMobHistSub('stats')">📊 <span id="more-stats-lbl">Analytics</span></button>
         <button class="btn btn-lg more-tile" data-more-kw="quote wycena roi zlecenia orders kalkulator" onclick="closeMoreDrawer();mobTab('quote')">💰 <span data-i18n="nav_quote">Quote &amp; ROI</span></button>
         <button class="btn btn-lg more-tile" data-more-kw="guides sciagawki poradniki print doctor" onclick="closeMoreDrawer();mobTab('guides')">📘 <span id="more-guides-lbl">Studio Guides</span></button>
-        <button class="btn btn-lg more-tile" data-more-kw="sd card karta timelapse filmy" onclick="closeMoreDrawer();mobTab('lib');setMobLibSub('sd')">💾 <span id="more-sd-lbl">SD &amp; Timelapse</span></button>
         <button class="btn btn-lg more-tile" style="grid-column:1/-1" data-more-kw="gcode studio presety profile dysz melodie wizard z-hop" onclick="closeMoreDrawer();mobTab('gcode')">⚙️ <span id="more-gcode-lbl">G-code &amp; Profile Studio</span></button>
       </div>
       <div class="more-sec-lbl" id="more-sec-quick">Quick Tools &amp; System</div>
@@ -2551,10 +2520,6 @@
         <select id="mob-lang" class="btn btn-lg" style="width:100%" onchange="setMobLang(this.value)" aria-label="Language">
           <option value="en">🇬🇧 English</option>
           <option value="pl">🇵🇱 Polski</option>
-          <option value="de">🇩🇪 Deutsch</option>
-          <option value="es">🇪🇸 Español</option>
-          <option value="fr">🇫🇷 Français</option>
-          <option value="cs">🇨🇿 Čeština</option>
         </select>
         <button class="btn btn-lg" id="btn-mob-ui-mode-toggle" onclick="toggleMobUiExperienceMode()">✨ Clean Mode</button>
         <button class="btn btn-lg" id="btn-mob-tts" onclick="toggleMobileTts()" title="TTS">🔇 Voice</button>
@@ -2564,144 +2529,6 @@
   </div>
 
   <!-- 9B. AMS COLOR CONTINUATION & MID-PRINT PAUSE SWAP MODAL (v8.3.80) -->
-  <div id="mob-ams-swap-modal" class="modal-bg hidden" onclick="if(event.target===this)closeMobAmsSwapModal()">
-    <div class="modal-sheet">
-      <div class="row modal-hdr-sticky">
-        <strong id="mob-ams-swap-title">🔀 AMS Color Swap &amp; Auto-Refill</strong>
-        <button class="btn btn-sm" onclick="closeMobAmsSwapModal()">✖</button>
-      </div>
-      <div class="mob-subtabs" id="mob-ams-swap-subtabs" style="margin-bottom:8px">
-        <button type="button" class="mob-subtab act" data-mams-tool="finisher" id="mams-tab-finisher" onclick="setMobAmsSwapTool('finisher')">🥇 .3mf</button>
-        <button type="button" class="mob-subtab" data-mams-tool="refill" id="mams-tab-refill" onclick="setMobAmsSwapTool('refill')">⚡ Refill</button>
-        <button type="button" class="mob-subtab" data-mams-tool="dryer" id="mams-tab-dryer" onclick="setMobAmsSwapTool('dryer')">🔥 Dryer</button>
-        <button type="button" class="mob-subtab" data-mams-tool="pause" id="mams-tab-pause" onclick="setMobAmsSwapTool('pause')">🔄 Pause</button>
-      </div>
-
-      <!-- 1. 1-Click Smart 0g Auto-Refill Any Color (Auto RFID Solver) -->
-      <div class="card" style="background:var(--elev)" id="mob-refill-card" data-mams-pane="refill">
-        <strong style="font-size:0.86rem" id="mob-refill-hdr">⚡ 1-Click Smart 0 g Auto-Refill Any Color</strong>
-        <div class="muted" style="margin:4px 0 8px;font-size:0.74rem" id="mob-refill-sub">Solves Bambu RFID automatically, enables firmware AMS Filament Backup, and continues printing with any color without swapping spools!</div>
-        <div id="mob-refill-active-box" class="hidden" style="padding:8px 10px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);margin-bottom:8px;font-size:0.76rem"></div>
-        <div class="grid2" style="gap:8px;margin-bottom:8px">
-          <label class="muted"><span id="mob-refill-src-lbl">Depleting slot</span>
-            <select id="mob-refill-src" class="inp" style="margin-bottom:0">
-              <option value="0:0">Slot A1</option><option value="0:1">Slot A2</option><option value="0:2">Slot A3</option><option value="0:3">Slot A4</option>
-            </select>
-          </label>
-          <label class="muted"><span id="mob-refill-bak-lbl">Backup slot</span>
-            <select id="mob-refill-bak" class="inp" style="margin-bottom:0">
-              <option value="0:1" selected>Slot A2</option><option value="0:0">Slot A1</option><option value="0:2">Slot A3</option><option value="0:3">Slot A4</option>
-            </select>
-          </label>
-        </div>
-        <label class="chk-row" style="margin-bottom:6px;font-size:0.75rem"><span id="mob-refill-autorest-lbl">Auto-restore real slot color when print finishes</span><input type="checkbox" id="mob-refill-auto-restore" checked /></label>
-        <label class="chk-row" style="margin-bottom:8px;font-size:0.75rem"><span id="mob-refill-rfid-lbl">Temporarily disable RFID read on insert</span><input type="checkbox" id="mob-refill-disable-rfid" /></label>
-        <button type="button" class="btn btn-p btn-sm" style="width:100%;margin-bottom:8px" onclick="activateMobSmartAutoRefill()" id="mob-refill-btn-smart">⚡ 1-Click Smart 0 g Auto-Refill (Auto RFID)</button>
-        <div class="grid2" style="gap:8px;margin-bottom:8px">
-          <button type="button" class="btn btn-sm" onclick="activateMobAmsAutoRefill()" id="mob-refill-btn-go">⚡ Manual Bridge</button>
-          <button type="button" class="btn btn-sm" onclick="restoreMobAmsAutoRefill()" id="mob-refill-btn-rst">↩️ Restore Color</button>
-        </div>
-        <div class="grid2" style="gap:8px">
-          <button type="button" class="btn btn-w btn-sm" onclick="activateMobAmsLiteUnlock()" id="mob-amslite-btn-unlock">🔓 AMS Lite 0 g Unlock</button>
-          <button type="button" class="btn btn-c btn-sm" onclick="restoreMobAmsLiteRfid()" id="mob-amslite-btn-rst">↩️ Restore RFID</button>
-        </div>
-        <div id="mob-amslite-unlock-box" class="hidden" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.4);font-size:0.74rem"></div>
-      </div>
-
-      <!-- 2. AMS Dryer Feed Bypass (External Dryer Spool straight into AMS Inlet) -->
-      <div class="card" style="background:var(--elev)" id="mob-dryer-feed-card" data-mams-pane="dryer">
-        <strong style="font-size:0.86rem" id="mob-df-hdr">🔥 AMS Dryer Feed Bypass (External Dryer → AMS Inlet)</strong>
-        <div class="muted" style="margin:4px 0 8px;font-size:0.74rem" id="mob-df-sub">Print from an external dryer routed into an AMS/AMS Lite inlet while a different spool stays parked on the holder! Tracks exact grams on the dryer spool and restores the hub spool in 1 tap.</div>
-        <div id="mob-df-active-list" style="margin-bottom:8px;display:flex;flex-direction:column;gap:6px"></div>
-        <div class="grid2" style="gap:8px;margin-bottom:8px">
-          <label class="muted"><span id="mob-df-slot-lbl">AMS inlet</span>
-            <select id="mob-df-slot" class="inp" style="margin-bottom:0">
-              <option value="0:0">Slot A1</option><option value="0:1">Slot A2</option><option value="0:2">Slot A3</option><option value="0:3">Slot A4</option>
-            </select>
-          </label>
-          <label class="muted"><span id="mob-df-note-lbl">Dryer note</span>
-            <input type="text" id="mob-df-label" class="inp" style="margin-bottom:0" maxlength="80" placeholder="Sunlu S2 / Space Pi" />
-          </label>
-        </div>
-        <label class="muted" style="display:block;margin-bottom:8px"><span id="mob-df-spool-lbl">Dryer / external spool</span><select id="mob-df-spool" class="inp" style="margin-bottom:0"></select></label>
-        <button type="button" class="btn btn-p btn-sm" style="width:100%" onclick="enableMobDryerFeed()" id="mob-df-btn-enable">🔥 Enable Dryer Feed on AMS Inlet</button>
-        <div id="mob-df-res-box" class="hidden" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.4);font-size:0.74rem"></div>
-      </div>
-
-      <!-- 3. Mid-Print Pause Spool Swap -->
-      <div class="card" style="background:var(--elev)" id="mob-pswap-card" data-mams-pane="pause">
-        <strong style="font-size:0.86rem" id="mob-pswap-hdr">🥉 Mid-Print Pause Spool Swap</strong>
-        <div class="muted" style="margin:4px 0 8px;font-size:0.74rem" id="mob-pswap-sub">Swapped spools during a runout pause? Archive the empty spool (+ self-calibrate) and split print grams cleanly at current %.</div>
-        <div class="grid2" style="gap:8px;margin-bottom:8px">
-          <label class="muted"><span id="mob-pswap-slot-lbl">AMS slot</span>
-            <select id="mob-pswap-slot" class="inp" style="margin-bottom:0">
-              <option value="0:0">Slot A1</option><option value="0:1">Slot A2</option><option value="0:2">Slot A3</option><option value="0:3">Slot A4</option>
-            </select>
-          </label>
-          <label class="muted"><span id="mob-pswap-pct-lbl">Progress (%)</span>
-            <input type="number" id="mob-pswap-pct" class="inp" style="margin-bottom:0" min="0" max="100" value="50" />
-          </label>
-        </div>
-        <label class="muted" style="display:block;margin-bottom:8px"><span id="mob-pswap-old-lbl">Depleted spool</span><select id="mob-pswap-old" class="inp" style="margin-bottom:0"></select></label>
-        <label class="muted" style="display:block;margin-bottom:8px"><span id="mob-pswap-new-lbl">Replacement spool</span><select id="mob-pswap-new" class="inp" style="margin-bottom:0"></select></label>
-        <label class="chk-row" style="margin-bottom:8px;font-size:0.75rem"><span id="mob-pswap-fin-lbl">Finish depleted spool (0 g → Archive + Calibration)</span><input type="checkbox" id="mob-pswap-finish-old" checked /></label>
-        <button type="button" class="btn btn-p btn-sm" style="width:100%" onclick="submitMobPauseSpoolSwap()" id="mob-pswap-btn-go">🔄 Swap Spool &amp; Split Grams</button>
-      </div>
-
-      <div class="card" style="background:var(--elev);font-size:0.75rem" id="mob-sf-tip-box" data-mams-pane="finisher">
-        <div class="row" style="margin-bottom:6px">
-          <strong style="font-size:0.86rem" id="mob-sf-hdr">🥇 Spool-Finisher .gcode.3mf (Auto-Import)</strong>
-          <span class="badge" id="mob-sf-status">⏳ …</span>
-        </div>
-        <div class="muted" style="margin:0 0 8px;font-size:0.73rem" id="mob-sf-tip-txt">Works 100% with Bambu RFID, AMS Lite &amp; Cloud-Safe! Auto-imports your latest sliced .gcode.3mf from PC Library, Downloads, Slicer or Printer FTPS and injects a clean AMS toolchange before runout.</div>
-        <label class="muted" style="display:block;margin-bottom:6px">
-          <span id="mob-sf-src-file-lbl">Auto-detected .gcode.3mf (PC / FTPS)</span>
-          <select id="mob-sf-auto-source" class="inp" style="margin-bottom:0">
-            <option value="">— Loading candidates… —</option>
-          </select>
-        </label>
-        <div class="row" style="gap:6px;margin-bottom:8px;flex-wrap:wrap">
-          <button type="button" class="btn btn-p btn-sm" style="flex:1" onclick="autoImportMobSpoolFinisher()" id="mob-sf-btn-auto">⚡ Auto-Import &amp; Analyze</button>
-          <button type="button" class="btn btn-sm" onclick="fetchMobSpoolFinisherFromPrinter()" id="mob-sf-btn-ftps">📡 FTPS</button>
-          <button type="button" class="btn btn-sm" onclick="refreshMobSpoolFinisherCandidates(true)" id="mob-sf-btn-refresh">🔄</button>
-        </div>
-        <div class="grid2" style="margin-bottom:6px">
-          <label class="muted"><span id="mob-sf-src-slot-lbl">Depleting slot</span>
-            <select id="mob-sf-src-slot" class="inp" style="margin-bottom:0">
-              <option value="0:0">Slot A1</option><option value="0:1">Slot A2</option><option value="0:2">Slot A3</option><option value="0:3">Slot A4</option>
-            </select>
-          </label>
-          <label class="muted"><span id="mob-sf-tgt-slot-lbl">Target slot</span>
-            <select id="mob-sf-tgt-slot" class="inp" style="margin-bottom:0">
-              <option value="0:1" selected>Slot A2</option><option value="0:0">Slot A1</option><option value="0:2">Slot A3</option><option value="0:3">Slot A4</option>
-            </select>
-          </label>
-        </div>
-        <div class="grid2" style="margin-bottom:6px">
-          <label class="muted"><span id="mob-sf-src-spool-lbl">Source spool</span>
-            <select id="mob-sf-src-spool" class="inp" style="margin-bottom:0"></select>
-          </label>
-          <label class="muted"><span id="mob-sf-tgt-spool-lbl">Continuation spool</span>
-            <select id="mob-sf-tgt-spool" class="inp" style="margin-bottom:0"></select>
-          </label>
-        </div>
-        <div class="grid2" style="margin-bottom:6px">
-          <label class="muted"><span id="mob-sf-rem-lbl">Remaining (g)</span>
-            <input type="number" id="mob-sf-rem-g" class="inp" style="margin-bottom:0" min="1" max="5000" step="0.5" placeholder="e.g. 42" />
-          </label>
-          <label class="muted"><span id="mob-sf-margin-lbl">Safety margin (g)</span>
-            <input type="number" id="mob-sf-margin-g" class="inp" style="margin-bottom:0" min="1" max="50" step="0.5" value="6" />
-          </label>
-        </div>
-        <label class="chk-row" style="margin-bottom:8px;font-size:0.74rem"><span id="mob-sf-autolib-lbl">📚 Auto-save output to 3D Library</span><input type="checkbox" id="mob-sf-auto-lib" checked /></label>
-        <div class="grid2">
-          <button type="button" class="btn btn-sm" onclick="analyzeMobSpoolFinisher()" id="mob-sf-btn-analyze">🔎 Analyze Layer</button>
-          <button type="button" class="btn btn-p btn-sm" onclick="buildMobSpoolFinisher()" id="mob-sf-btn-build">✨ Build .gcode.3mf</button>
-        </div>
-        <div id="mob-sf-result" class="hidden" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.35);font-size:0.74rem;line-height:1.4"></div>
-      </div>
-    </div>
-  </div>
 
   <!-- TAB: DEDICATED LIVE CAMERA, AI SPAGHETTI GUARD, SMART PLUG & LABEL SCANNER -->
   <div id="p-ai" class="pane">
@@ -2766,7 +2593,6 @@
           <strong style="font-size:0.86rem" id="mob-ai-scanner-hdr">📷 AI Spool Label Scanner</strong>
           <div class="muted" style="font-size:0.7rem" id="mob-ai-scanner-sub">Works anywhere (Wi-Fi or 4G/5G standalone) — snap a spool box or barcode to add filament</div>
         </div>
-        <button class="btn btn-p btn-sm" onclick="openMobileLabelScanner()" id="btn-mob-ai-scanner-go">📷 Scan</button>
       </div>
     </div>
   </div>
@@ -2802,21 +2628,19 @@
   <input type="file" id="mob-label-scan-inp" accept="image/*" capture="environment" class="hidden" onchange="handleMobileLabelPhoto(this)" />
 
   <!-- FLOATING ONE-HANDED AI SPOOL SCANNER FAB (Dashboard & Spools) -->
-  <button type="button" id="mob-scan-fab" class="mob-fab" onclick="openMobileLabelScanner()" title="AI Spool Label Scanner">📷</button>
 
   <!-- FIXED 5-ICON ONE-HANDED BOTTOM NAVIGATION (>=48dp TOUCH TARGETS) -->
   <nav class="bnav">
     <button class="act" id="nav-live" onclick="mobTab('live', this)"><span class="ico">📡</span><span id="bnav-lbl-live">Dashboard</span></button>
     <button id="nav-spools" onclick="mobTab('spools', this)"><span class="ico">🧵</span><span id="bnav-lbl-spools">Spools</span></button>
     <button id="nav-search" class="ui-expert-only" onclick="mobTab('search', this)"><span class="ico">🎯</span><span id="bnav-lbl-search">3D Picks</span></button>
-    <button id="nav-ai" onclick="openAiCamTabMobile(this)"><span class="ico">🛡️</span><span id="bnav-lbl-ai">AI / Cam</span></button>
     <button id="nav-more" onclick="openMoreDrawer()"><span class="ico">☰</span><span id="bnav-lbl-more">More</span></button>
   </nav>
 
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "8.4.8",
+      getAppVersion: () => "9.0.0",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -9823,6 +9647,7 @@
 
     (function bindTouch3D() {
       const c = document.getElementById("m3d-canvas");
+      if (!c) return;
       let lx = 0, ly = 0, touching = false;
       c.addEventListener("touchstart", e => { touching = true; lx = e.touches[0].clientX; ly = e.touches[0].clientY; }, { passive: true });
       c.addEventListener("touchmove", e => {
@@ -22312,6 +22137,8 @@
 
     // 100% Non-Blocking Async Direct Wi-Fi LAN / PC Telemetry Poller for Moonraker, PrusaLink & OctoPrint!
     async function pollDirectMultiVendorLan() {
+      // Multi-vendor drivers and Stream Deck were removed in v9.0.0 (Focused Bambu Lab Edition).
+      return false;
       const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
       const pl = isMobPl();
       const pcSt = await callPcIfReachable("GET", "/api/streamdeck/status", null);
@@ -22523,12 +22350,12 @@
       pollDirectMultiVendorLan();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "8.4.8";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.0.0";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "8.4.8";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.0.0";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

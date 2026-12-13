@@ -42,7 +42,6 @@ def _setup_fake_bambu_appdata(tmp_path: Path, monkeypatch) -> Path:
     (bambu / "BambuStudio.conf").write_text(json.dumps(conf_data, indent=4), encoding="utf-8")
     monkeypatch.setenv("APPDATA", str(appdata))
     monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setattr(main_mod, "_trigger_studio_filament_autosync", lambda: None)
     monkeypatch.setattr(gs_eng, "is_bambu_studio_running", lambda: False)
     return user_acc
 

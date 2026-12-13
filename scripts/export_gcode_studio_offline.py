@@ -17,7 +17,6 @@ from backend.gcode_studio import gcode_reference as gref
 from backend.gcode_studio import i18n_en
 from backend.gcode_studio import melodies as mel
 from backend.gcode_studio import melody_composer as mcomp
-from backend.gcode_studio import official_bambu_specs as official_specs
 from backend.gcode_studio import router as gs_router
 from backend.gcode_studio import wizard_engine as wiz
 
@@ -45,43 +44,8 @@ def build_offline_payload() -> dict:
         )
         for p in eng.PRESETS
     ]
-    process_out = [
-        i18n_en.enrich_process_en(
-            {
-                "id": pid,
-                "nozzle": str(spec.get("nozzle", "0.4")),
-                "height": str(spec.get("height", "")),
-                "bambu_name": str(spec.get("bambu_name", pid)),
-                "parent_name": str(spec.get("parent_name", "")),
-                "desc": str(spec.get("desc", "")),
-                "watch_out": str(spec.get("watch_out", "")),
-                "process_ov": spec.get("process_ov", {}),
-                "official_compare": official_specs.build_process_official_comparison(pid, spec),
-            }
-        )
-        for pid, spec in eng.PROCESS_PRESET_SPECS.items()
-    ]
+    process_out = []
     filaments_out = []
-    for fid, spec in eng.FILAMENT_PRESET_SPECS.items():
-        pr = eng.PRESET_BY_ID.get(fid)
-        filaments_out.append(
-            i18n_en.enrich_preset_en(
-                {
-                    "id": fid,
-                    "bambu_name": str(spec.get("bambu_name", fid)),
-                    "parent_name": str(spec.get("parent_name", "")),
-                    "name": pr.name if pr else fid,
-                    "badge": pr.badge if pr else "",
-                    "sub_group": pr.sub_group if pr else "",
-                    "short_desc": pr.short_desc if pr else "",
-                    "watch_out": pr.watch_out if pr else "",
-                    "filament_ov": spec.get("filament_ov", {}),
-                    "official_compare": official_specs.build_filament_official_comparison(
-                        fid, spec, eng._NO_02_NOZZLE_FILAMENTS
-                    ),
-                }
-            )
-        )
     melodies_out = [
         i18n_en.enrich_melody_en(
             {
@@ -97,7 +61,6 @@ def build_offline_payload() -> dict:
         for k, sp in mel.MELODY_SPECS.items()
     ]
     return {
-        "official_bambu_source": official_specs.OFFICIAL_BAMBU_SOURCE,
         "categories": gs_router.CATEGORIES_ORDER,
         "filament_subgroups": gs_router.FILAMENT_SUBGROUPS,
         "presets": presets_out,

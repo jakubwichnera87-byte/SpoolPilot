@@ -107,18 +107,8 @@ async def enrich_spools_with_burn_rate(
             "items": [],
         }
 
-    # Ensure queue reservation is populated even when called from endpoints like /api/spools or /api/mobile/bundle
-    missing_queue_info = any("free_after_queue_g" not in sp for sp in spools)
+    # Print Queue was removed in v9.0.0 — no queue reservations exist.
     reserved_map: dict[int, tuple[float, int]] = {}
-    if missing_queue_info:
-        cur_q = await conn.execute(
-            "SELECT spool_id, COALESCE(SUM(estimated_grams), 0) AS rg, COUNT(*) AS cnt "
-            "FROM print_queue WHERE status = 'queued' AND spool_id IS NOT NULL GROUP BY spool_id"
-        )
-        reserved_map = {
-            int(r["spool_id"]): (float(r["rg"] or 0.0), int(r["cnt"] or 0))
-            for r in await cur_q.fetchall()
-        }
 
     # 1. Direct 30-day spool_usage_logs per spool (all spools incl. archived, excluding empty_spool reconciliation)
     cur_ul = await conn.execute(

@@ -332,7 +332,6 @@ def _extract_release_assets(
 
     windows_exe: dict[str, Any] | None = None
     android_apk: dict[str, Any] | None = None
-    streamdeck_plugin: dict[str, Any] | None = None
 
     for a in assets_raw:
         if not isinstance(a, dict):
@@ -369,8 +368,6 @@ def _extract_release_assets(
             windows_exe = entry
         elif low.startswith("spoolpilot-") and low.endswith(".apk"):
             android_apk = entry
-        elif low.startswith("spoolpilot-streamdeck-") and low.endswith(".streamdeckplugin"):
-            streamdeck_plugin = entry
 
     is_prerelease = bool(raw_release.get("prerelease", False))
     build_sha = extract_build_sha(raw_release)
@@ -412,7 +409,6 @@ def _extract_release_assets(
         "assets": {
             "windows_exe": windows_exe,
             "android_apk": android_apk,
-            "streamdeck_plugin": streamdeck_plugin,
         },
         "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
     }
@@ -921,84 +917,6 @@ async def _install_windows_update_locked(
             "launched": True,
             "file_path": str(dest_exe),
             "backup_path": str(backup_path),
-            "target_version": target_ver,
-            "update_channel": norm_ch,
-        }
-    except Exception as exc:
-        _set_status(status="error", error=str(exc), message=str(exc))
-        return {"ok": False, "error": str(exc)}
-
-
-async def download_streamdeck_update(
-    current_version: str,
-    force_download_url: str | None = None,
-    channel: str = "stable",
-    http_client: httpx.AsyncClient | None = None,
-) -> dict[str, Any]:
-    lock = _get_install_lock()
-    if lock.locked():
-        return {"ok": False, "error": "Another update download or installation is already in progress."}
-    async with lock:
-        return await _download_streamdeck_update_locked(
-            current_version=current_version,
-            force_download_url=force_download_url,
-            channel=channel,
-            http_client=http_client,
-        )
-
-
-async def _download_streamdeck_update_locked(
-    current_version: str,
-    force_download_url: str | None = None,
-    channel: str = "stable",
-    http_client: httpx.AsyncClient | None = None,
-) -> dict[str, Any]:
-    norm_ch = normalize_channel(channel)
-    if force_download_url:
-        dl_url = force_download_url.strip()
-        ok_u, asset_name, err_u = _validate_forced_asset_url(dl_url, ".streamdeckplugin")
-        if not ok_u:
-            return {"ok": False, "blocked": True, "error": err_u}
-        target_ver = ""
-        expected_sha = ""
-    else:
-        info = await check_for_updates(current_version, force=True, channel=norm_ch, http_client=http_client)
-        if not info.get("ok"):
-            return {"ok": False, "error": info.get("error") or "Update check failed"}
-        sd_asset = (info.get("assets") or {}).get("streamdeck_plugin")
-        if not sd_asset or not sd_asset.get("url"):
-            return {"ok": False, "error": f"No .streamDeckPlugin asset found in the latest {norm_ch} GitHub release."}
-        dl_url = sd_asset["url"]
-        asset_name = sd_asset["name"]
-        target_ver = info.get("latest_version") or ""
-        expected_sha = str(sd_asset.get("sha256") or "")
-
-    dl_dir = get_data_dir() / "downloads"
-    try:
-        asset_name, dest_file = _resolve_download_target(dl_dir, asset_name)
-    except ValueError as exc:
-        msg = str(exc)
-        _set_status(status="error", error=msg, message=msg)
-        return {"ok": False, "blocked": True, "error": msg}
-
-    try:
-        dl_kwargs: dict[str, Any] = {"http_client": http_client}
-        if expected_sha:
-            dl_kwargs["expected_sha256"] = expected_sha
-        await _stream_verified_download(dl_url, dest_file, current_version, **dl_kwargs)
-        _set_status(
-            status="ready",
-            progress_pct=100.0,
-            file_path=str(dest_file),
-            asset_name=asset_name,
-            target_version=target_ver,
-            message=f"Downloaded {asset_name}",
-        )
-        return {
-            "ok": True,
-            "asset_name": asset_name,
-            "file_path": str(dest_file),
-            "download_url": f"/api/updater/downloads/{asset_name}",
             "target_version": target_ver,
             "update_channel": norm_ch,
         }

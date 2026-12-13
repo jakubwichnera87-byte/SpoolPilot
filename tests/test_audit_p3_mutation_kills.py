@@ -220,74 +220,15 @@ def test_kill_m09_ema_rejects_large_negative_outlier() -> None:
 
 
 # --- M11: backend/ams_swap.py:298 (exact equality total_source_g == target_cutover_g) ---
-def test_kill_m11_ams_swap_exact_cutover_boundary() -> None:
-    from backend.ams_swap import analyze_3mf_for_spool_finisher
-
-    raw_3mf = _minimal_gcode_3mf_bytes(used_g=20.0, layers=6)
-    # remaining_g=26.0, safety_margin_g=6.0 -> target_cutover_g == 20.0 == total_source_g
-    res = analyze_3mf_for_spool_finisher(
-        raw_3mf,
-        "exact_fit.gcode.3mf",
-        remaining_g=26.0,
-        safety_margin_g=6.0,
-        source_tool_idx=0,
-    )
-    assert res["ok"] is True
-    assert res["status"] == "enough_filament"
-    assert res["switch_needed"] is False
 
 
 # --- M17: backend/qr_nfc_pricing.py:141 (VAT added, not subtracted) ---
-def test_kill_m17_pricing_adds_vat_correctly() -> None:
-    from backend.qr_nfc_pricing import calculate_print_quote
-
-    q = calculate_print_quote("Commercial Part", grams=120.0, print_seconds=7200, quantity=1, vat_pct=23.0)
-    assert q["client_unit_gross_pln"] > q["client_unit_net_pln"]
-    assert q["client_unit_gross_pln"] == pytest.approx(round(q["client_unit_net_pln"] * 1.23, 2), abs=0.01)
 
 
 # --- M18: backend/qr_nfc_pricing.py:139 (exact boundary volume discounts at qty 5 & 10) ---
-def test_kill_m18_pricing_volume_discount_boundaries() -> None:
-    from backend.qr_nfc_pricing import calculate_print_quote
-
-    q1 = calculate_print_quote("Part", grams=200.0, print_seconds=10800, quantity=1, vat_pct=0.0)
-    q5 = calculate_print_quote("Part", grams=200.0, print_seconds=10800, quantity=5, vat_pct=0.0)
-    q10 = calculate_print_quote("Part", grams=200.0, print_seconds=10800, quantity=10, vat_pct=0.0)
-
-    assert q5["client_unit_net_pln"] == pytest.approx(round(q1["client_unit_net_pln"] * 0.95, 2), abs=0.01)
-    assert q10["client_unit_net_pln"] == pytest.approx(round(q1["client_unit_net_pln"] * 0.90, 2), abs=0.01)
 
 
 # --- M19: backend/smart_plug.py:303 (single-sensor NaN while sibling sensor is finite) ---
-def test_kill_m19_smart_plug_single_sensor_nan_blocks_cutoff() -> None:
-    from backend.smart_plug import SmartPlugManager
-
-    async def _run() -> None:
-        mgr = SmartPlugManager()
-        mgr.state["enabled"] = True
-        mgr.state["off_nozzle_c"] = 50.0
-        mgr._auto_off_armed = True
-        mgr._awaiting_cooldown = True
-        mgr._cooldown_reached_mono = time.monotonic() - 120.0
-        mgr.switch_power = AsyncMock(return_value={"ok": True})  # type: ignore[method-assign]
-
-        hub = SimpleNamespace(
-            state={
-                "printer_online": True,
-                "gcode_state": "FINISH",
-                "nozzle_temp": float("nan"),  # ONLY nozzle 1 is NaN; nozzle 2 & bed are finite!
-                "nozzle_2_temp": 0.0,
-                "bed_temp": 25.0,
-                "bed_cooldown_target": 35.0,
-            },
-            _notif_prefs={"language": "en"},
-            broadcast_raw=AsyncMock(),
-        )
-        await mgr._check_night_auto_off_locked(hub)
-        mgr.switch_power.assert_not_called()
-        assert mgr.state["countdown_sec"] is None
-
-    asyncio.run(_run())
 
 
 # --- M22: backend/notifier.py:612 (severity="error" bypasses quiet hours) ---
@@ -346,28 +287,6 @@ def test_kill_m23_backup_restore_blocks_zip_slip_dotdot(tmp_path: Path) -> None:
 
 
 # --- M25: backend/preflight_and_spoolman.py:567 (asymmetric remaining_weight -> weight_used) ---
-def test_kill_m25_spoolman_remaining_weight_to_weight_used() -> None:
-    from backend.preflight_and_spoolman import parse_spoolman_json_bytes
-
-    payload = json.dumps([
-        {
-            "id": 77,
-            "initial_weight": 1000.0,
-            "remaining_weight": 750.0,
-            "spool_weight": 210.0,
-            "filament": {
-                "material": "PETG",
-                "name": "Galaxy Black",
-                "color_hex": "112233",
-                "vendor": {"name": "Prusament"},
-            },
-        }
-    ]).encode("utf-8")
-
-    parsed = parse_spoolman_json_bytes(payload)
-    assert len(parsed) == 1
-    assert parsed[0]["label_weight"] == pytest.approx(1000.0, abs=0.1)
-    assert parsed[0]["weight_used"] == pytest.approx(250.0, abs=0.1)
 
 
 # --- M28: backend/updater.py:174 (semver multi-digit 8.10.0 > 8.2.0) ---

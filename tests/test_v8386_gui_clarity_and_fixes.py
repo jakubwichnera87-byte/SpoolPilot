@@ -62,24 +62,3 @@ def test_android_gui_clarity_onboarding_and_gcode_pagination_fixes():
     assert "window.mobGsShowMorePresets = function" in mob_gs
 
 
-def test_gcode_studio_install_process_validation_guards():
-    import backend.main as main_mod
-
-    with TestClient(main_mod.app) as client:
-        r_bad_mode = client.post(
-            "/api/gcode-studio/install-process",
-            json={"nozzle": "0.4", "mode": "invalid_mode"},
-        )
-        assert r_bad_mode.status_code == 400
-
-        r_bad_nozzle = client.post(
-            "/api/gcode-studio/install-process",
-            json={"nozzle": "1.2"},
-        )
-        assert r_bad_nozzle.status_code == 400
-
-        r_bad_preset = client.post(
-            "/api/gcode-studio/install-process",
-            json={"preset_ids": ["nonexistent_process_preset_xyz"]},
-        )
-        assert r_bad_preset.status_code == 400

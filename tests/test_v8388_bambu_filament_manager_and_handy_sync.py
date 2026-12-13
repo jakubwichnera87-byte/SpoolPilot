@@ -204,55 +204,6 @@ def test_cloud_filament_manager_deletes_archived_links_non_rfid_and_updates_meta
     asyncio.run(_run())
 
 
-def test_manual_cloud_sync_and_slicers_export_both_run_filament_manager(monkeypatch, tmp_path: Path):
-    db_mod, main_mod = _isolate_db(monkeypatch, tmp_path)
-
-    async def _seed():
-        conn = await db_mod.get_db()
-        try:
-            await db_mod.set_setting(conn, "bambu_cloud_token", "tok_test")
-            await conn.commit()
-        finally:
-            await conn.close()
-
-    asyncio.run(_seed())
-
-    fm_mock = AsyncMock(
-        return_value={
-            "ok": True,
-            "updated": 2,
-            "created": 1,
-            "imported": 0,
-            "deleted": 1,
-            "unchanged": 0,
-            "synced_total": 3,
-            "total_cloud_spools": 3,
-            "errors": [],
-            "error": None,
-        }
-    )
-    tasks_mock = AsyncMock(return_value={"ok": True, "imported": 0, "linked": 0, "spools_deducted": False})
-
-    monkeypatch.setattr(main_mod, "sync_cloud_tasks", tasks_mock)
-    monkeypatch.setattr(main_mod, "sync_cloud_filament_manager", fm_mock)
-    monkeypatch.setattr(main_mod, "export_spools_to_all_slicers", lambda *a, **kw: {"ok": True, "total_exported": 2, "counts_by_slicer": {}})
-
-    with TestClient(main_mod.app) as client:
-        # 1) POST /api/cloud/sync MUST invoke sync_cloud_filament_manager even with 0 new prints!
-        r1 = client.post("/api/cloud/sync")
-        assert r1.status_code == 200
-        d1 = r1.json()
-        assert d1["ok"] is True
-        assert d1["cloud_filament_manager"]["ok"] is True
-        assert d1["cloud_filament_manager"]["updated"] == 2
-        assert fm_mock.await_count == 1
-
-        # 2) POST /api/slicers/export-spools MUST also invoke sync_cloud_filament_manager(force=True)!
-        r2 = client.post("/api/slicers/export-spools", json={"slicers": ["bambu_studio"]})
-        assert r2.status_code == 200
-        d2 = r2.json()
-        assert d2["cloud_filament_manager"]["ok"] is True
-        assert fm_mock.await_count == 2
 
 
 def test_cloud_filament_manager_reports_401_and_errors_honestly(monkeypatch, tmp_path: Path):

@@ -28,8 +28,7 @@ from typing import Any
 import httpx
 
 from .bambu_cloud import hex6
-from .bambu_studio import get_bambu_studio_appdata_dir
-from .qr_nfc_pricing import convert_pln
+from .gcode_studio.engine import _get_bambu_studio_root as get_bambu_studio_appdata_dir
 from .db import (
     BASE_DIR,
     ensure_dirs,
@@ -42,6 +41,9 @@ from .db import (
 )
 
 logger = logging.getLogger(__name__)
+
+_backup_lock: asyncio.Lock | None = None
+_backup_locks: dict[int, asyncio.Lock] = {}
 
 CSV_FILENAMES: dict[str, str] = {
     "prints": "wydruki_historia.csv",
@@ -272,241 +274,6 @@ def _open_sync_sqlite(conn_or_db_path: sqlite3.Connection | Path | str | None) -
     return c, True
 
 
-def _csv_cell_safe(val: Any) -> Any:
-    """Neutralise spreadsheet formula injection: text from print titles, MakerWorld/cloud names or notes that starts
-    with = + - @ (or a tab / CR) would be executed as a formula by Excel / LibreOffice / Google Sheets."""
-    if isinstance(val, str) and val and val[0] in ("=", "+", "-", "@", "\t", "\r"):
-        return "'" + val
-    return val
-
-
-def _safe_writerow(writer: Any, row: Any) -> None:
-    writer.writerow([_csv_cell_safe(v) for v in row])
-
-
-def generate_csv_bytes(
-    conn_or_db_path: sqlite3.Connection | Path | str | None = None,
-    kind: str = "prints",
-    delimiter: str = ";",
-) -> tuple[str, bytes, int]:
-    """Build UTF-8-SIG (BOM `\\ufeff`) CSV bytes localized to configured language & currency (`prints` | `spools` | `orders`)."""
-    delim = delimiter if delimiter in (";", ",", "\t") else ";"
-    conn, own = _open_sync_sqlite(conn_or_db_path)
-    try:
-        lang_row = conn.execute("SELECT value FROM settings WHERE key = 'language'").fetchone()
-        cur_row = conn.execute("SELECT value FROM settings WHERE key = 'currency'").fetchone()
-        eff_lang = str((lang_row["value"] if lang_row else None) or "en").strip().lower()
-        is_pl = eff_lang.startswith("pl")
-        eff_cur = str((cur_row["value"] if cur_row else None) or "PLN").strip().upper() or "PLN"
-        yes_str = "TAK" if is_pl else "YES"
-        no_str = "NIE" if is_pl else "NO"
-
-        buf = io.StringIO(newline="")
-        writer = csv.writer(buf, delimiter=delim)
-        row_count = 0
-
-        if kind == "prints":
-            rows = conn.execute(
-                "SELECT * FROM prints ORDER BY COALESCE(completed_at, started_at, created_at) DESC, id DESC"
-            ).fetchall()
-            _safe_writerow(
-                writer,
-                [
-                    "ID",
-                    "Data" if is_pl else "Date",
-                    "Tytuł" if is_pl else "Title",
-                    "Status",
-                    "Źródło" if is_pl else "Source",
-                    "Materiał" if is_pl else "Material",
-                    "Kolor" if is_pl else "Color",
-                    "Zużyty filament (g)" if is_pl else "Filament Used (g)",
-                    f"Koszt filamentu ({eff_cur})" if is_pl else f"Filament Cost ({eff_cur})",
-                    "Energia (kWh)" if is_pl else "Energy (kWh)",
-                    f"Koszt prądu ({eff_cur})" if is_pl else f"Energy Cost ({eff_cur})",
-                    f"Koszt łączny ({eff_cur})" if is_pl else f"Total Cost ({eff_cur})",
-                    "Czas druku (s)" if is_pl else "Print Time (s)",
-                    "Czas druku (min)" if is_pl else "Print Time (min)",
-                    "Ulubiony" if is_pl else "Favorite",
-                    "MakerWorld URL",
-                    "Notatki" if is_pl else "Notes",
-                ]
-            )
-            for r in rows:
-                fil_c = convert_pln(float(r["cost_pln"] or 0.0), eff_cur)
-                en_c = convert_pln(float(r["energy_cost_pln"] or 0.0), eff_cur)
-                dur_s = int(r["duration_seconds"] or 0)
-                _safe_writerow(
-                    writer,
-                    [
-                        r["id"],
-                        r["completed_at"] or r["started_at"] or r["created_at"] or "",
-                        r["title"] or "",
-                        r["status"] or "",
-                        r["source"] or "",
-                        r["filament_type"] or "",
-                        r["filament_color"] or "",
-                        round(float(r["filament_grams"] or 0.0), 2),
-                        fil_c,
-                        round(float(r["energy_kwh"] or 0.0), 3),
-                        en_c,
-                        round(fil_c + en_c, 2),
-                        dur_s,
-                        round(dur_s / 60.0, 1),
-                        yes_str if r["is_favorite"] else no_str,
-                        r["makerworld_url"] or "",
-                        r["notes"] or "",
-                    ]
-                )
-            row_count = len(rows)
-
-        elif kind == "spools":
-            def_row = conn.execute("SELECT value FROM settings WHERE key = 'default_cost_per_kg'").fetchone()
-            try:
-                _dc = float((def_row["value"] if def_row else None) or 60.0)
-                default_cost_kg = _dc if (math.isfinite(_dc) and _dc >= 0.0) else 60.0
-            except (TypeError, ValueError, OverflowError):
-                default_cost_kg = 60.0
-            rows = conn.execute("SELECT * FROM spools ORDER BY archived ASC, id ASC").fetchall()
-            _safe_writerow(
-                writer,
-                [
-                    "ID",
-                    "Producent" if is_pl else "Brand",
-                    "Materiał" if is_pl else "Material",
-                    "Podtyp" if is_pl else "Subtype",
-                    "Kolor" if is_pl else "Color",
-                    "HEX",
-                    "Waga nominalna (g)" if is_pl else "Label Weight (g)",
-                    "Tara rolki (g)" if is_pl else "Core Weight (g)",
-                    "Zużyto (g)" if is_pl else "Used (g)",
-                    "Pozostało netto (g)" if is_pl else "Remaining Net (g)",
-                    "Szac. brutto z rolką (g)" if is_pl else "Est. Gross w/ Spool (g)",
-                    f"Cena za kg ({eff_cur})" if is_pl else f"Price per kg ({eff_cur})",
-                    f"Wartość pozostałego ({eff_cur})" if is_pl else f"Remaining Value ({eff_cur})",
-                    "RFID Bambu" if is_pl else "Bambu RFID",
-                    "Ostatnie suszenie" if is_pl else "Last Dried",
-                    "Ostatnie użycie" if is_pl else "Last Used",
-                    "Zarchiwizowana" if is_pl else "Archived",
-                    "Notatki" if is_pl else "Notes",
-                ]
-            )
-            for r in rows:
-                label_w = float(r["label_weight"] or 1000.0)
-                core_w = (float(r["core_weight"]) if r["core_weight"] is not None else 250.0)
-                used_w = round(float(r["weight_used"] or 0.0), 2)
-                rem_g = round(max(0.0, label_w - used_w), 1)
-                eff_c_pln = float(r["cost_per_kg"]) if r["cost_per_kg"] is not None else default_cost_kg
-                _safe_writerow(
-                    writer,
-                    [
-                        r["id"],
-                        r["brand"] or "",
-                        r["material"] or "",
-                        r["subtype"] or "",
-                        r["color_name"] or "",
-                        hex6(r["rgba"]),
-                        round(label_w, 1),
-                        round(core_w, 1),
-                        used_w,
-                        rem_g,
-                        round(rem_g + core_w, 1),
-                        convert_pln(eff_c_pln, eff_cur),
-                        convert_pln((rem_g / 1000.0) * eff_c_pln, eff_cur),
-                        yes_str if r["is_rfid"] else no_str,
-                        r["last_dried_at"] or "",
-                        r["last_used_at"] or "",
-                        yes_str if r["archived"] else no_str,
-                        r["notes"] or "",
-                    ]
-                )
-            row_count = len(rows)
-
-        elif kind == "orders":
-            rows = conn.execute("SELECT * FROM client_orders ORDER BY id DESC").fetchall()
-            _safe_writerow(
-                writer,
-                [
-                    "ID",
-                    "Data utworzenia" if is_pl else "Created At",
-                    "Klient" if is_pl else "Client",
-                    "Tytuł zlecenia" if is_pl else "Order Title",
-                    "Ilość (szt.)" if is_pl else "Quantity (pcs)",
-                    "Materiał łącznie (g)" if is_pl else "Total Material (g)",
-                    "Czas druku (min)" if is_pl else "Print Time (min)",
-                    f"Koszt własny ({eff_cur})" if is_pl else f"Self Cost ({eff_cur})",
-                    f"Cena dla klienta ({eff_cur})" if is_pl else f"Client Price ({eff_cur})",
-                    f"Zysk netto ({eff_cur})" if is_pl else f"Net Profit ({eff_cur})",
-                    "ID szpuli" if is_pl else "Spool ID",
-                    "Status",
-                    "Notatki" if is_pl else "Notes",
-                ]
-            )
-            for r in rows:
-                _safe_writerow(
-                    writer,
-                    [
-                        r["id"],
-                        r["created_at"] or "",
-                        r["client_name"] or "",
-                        r["title"] or "",
-                        int(r["quantity"] or 1),
-                        round(float(r["grams_total"] or 0.0), 1),
-                        round(float(r["print_seconds"] or 0.0) / 60.0, 1),
-                        convert_pln(float(r["cost_self_pln"] or 0.0), eff_cur),
-                        convert_pln(float(r["price_charged_pln"] or 0.0), eff_cur),
-                        convert_pln(float(r["profit_pln"] or 0.0), eff_cur),
-                        r["spool_id"] if r["spool_id"] is not None else "",
-                        r["status"] or "",
-                        r["notes"] or "",
-                    ]
-                )
-            row_count = len(rows)
-        else:
-            raise ValueError(f"Unknown CSV export kind: {kind}")
-
-        fname = CSV_FILENAMES[kind]
-        raw_bytes = buf.getvalue().encode("utf-8-sig")
-        return fname, raw_bytes, row_count
-    finally:
-        if own:
-            conn.close()
-
-
-def export_csv_to_disk(
-    conn_or_db_path: sqlite3.Connection | Path | str | None = None,
-    kind: str = "all",
-    target_dir: str | Path | None = None,
-    delimiter: str = ";",
-) -> dict[str, Any]:
-    """Exports `wydruki_historia.csv`, `magazyn_szpul.csv`, and/or `zlecenia_i_roi.csv` to disk with `utf-8-sig` BOM."""
-    out_dir = Path(target_dir) if (target_dir and str(target_dir).strip()) else get_default_exports_dir()
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    kinds = ["prints", "spools", "orders"] if kind == "all" else [kind]
-    written_files: list[dict[str, Any]] = []
-
-    for k in kinds:
-        if k not in CSV_FILENAMES:
-            continue
-        fname, csv_bytes, rows_cnt = generate_csv_bytes(conn_or_db_path, kind=k, delimiter=delimiter)
-        fpath = out_dir / fname
-        fpath.write_bytes(csv_bytes)
-        written_files.append(
-            {
-                "kind": k,
-                "filename": fname,
-                "path": str(fpath.resolve()),
-                "rows": rows_cnt,
-                "size_kb": round(len(csv_bytes) / 1024.0, 2),
-            }
-        )
-
-    return {
-        "ok": True,
-        "folder": str(out_dir.resolve()),
-        "files": written_files,
-    }
-
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -570,14 +337,13 @@ def _build_backup_zip_sync(
         snap_conn.row_factory = sqlite3.Row
         try:
             counts = {}
-            for tbl in ("prints", "spools", "client_orders", "printers", "model_library"):
+            for tbl in ("prints", "spools", "printers"):
                 try:
                     r = snap_conn.execute(f"SELECT COUNT(*) AS c FROM {tbl}").fetchone()
                     counts[tbl] = int(r["c"] or 0)
                 except Exception:
                     counts[tbl] = 0
-            delim = str(settings.get("csv_delimiter") or ";")
-            csv_payloads = [generate_csv_bytes(snap_conn, k, delimiter=delim) for k in ("prints", "spools", "orders")]
+            csv_payloads = []
         finally:
             snap_conn.close()
 
@@ -596,7 +362,7 @@ def _build_backup_zip_sync(
         extra_files: list[tuple[Path, str]] = []
         if include_thumbnails:
             dd = get_data_dir()
-            for sub_folder in ("thumbnails", "photos", "archives", "library"):
+            for sub_folder in ("thumbnails", "photos", "archives"):
                 sd = dd / sub_folder
                 if sd.is_dir():
                     for fpath in sorted(sd.rglob("*")):
@@ -608,7 +374,7 @@ def _build_backup_zip_sync(
 
         manifest = {
             "app": "SpoolPilot",
-            "version": "8.4.8",
+            "version": "9.0.0",
             "created_at": now_iso,
             "db_filename": "bambuspool.db",
             "db_size_bytes": db_size,
@@ -640,123 +406,6 @@ def _build_backup_zip_sync(
     finally:
         staged_db.unlink(missing_ok=True)
 
-
-async def _upload_to_dropbox_api(zip_path: Path, zip_name: str, access_token: str) -> dict[str, Any]:
-    remote_path = f"/BambuSpool_Backups/{zip_name}"
-    headers = {
-        "Authorization": f"Bearer {access_token.strip()}",
-        "Dropbox-API-Arg": json.dumps(
-            {"path": remote_path, "mode": "overwrite", "autorename": False, "mute": True}
-        ),
-        "Content-Type": "application/octet-stream",
-    }
-    try:
-        content = zip_path.read_bytes()
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            resp = await client.post(
-                "https://content.dropboxapi.com/2/files/upload",
-                headers=headers,
-                content=content,
-            )
-        if resp.status_code == 200:
-            return {"target": "dropbox_api", "ok": True, "remote_path": remote_path}
-        return {"target": "dropbox_api", "ok": False, "error": f"HTTP {resp.status_code}: {resp.text[:180]}"}
-    except Exception as exc:
-        return {"target": "dropbox_api", "ok": False, "error": str(exc)}
-
-
-def _is_safe_webdav_url(url: str) -> bool:
-    import ipaddress
-    import socket
-    from urllib.parse import urlparse
-
-    def _is_blocked(ip_obj: Any) -> bool:
-        return bool(
-            ip_obj.is_private
-            or ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_unspecified
-            or ip_obj.is_multicast
-            or ip_obj.is_reserved
-        )
-
-    try:
-        parsed = urlparse(url.strip())
-    except Exception:
-        return False
-    scheme = (parsed.scheme or "").lower()
-    host = (parsed.hostname or "").strip().lower().rstrip(".")
-    if scheme not in ("http", "https") or not host:
-        return False
-    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal") or host.endswith(
-        (".localhost", ".local", ".localtest", ".invalid", ".internal", ".lan", ".home", ".arpa", ".corp")
-    ):
-        return False
-    try:
-        ip = ipaddress.ip_address(host)
-        if _is_blocked(ip):
-            return False
-        return True
-    except ValueError:
-        pass
-    try:
-        sh_ip = ipaddress.IPv4Address(socket.inet_aton(host))
-        if _is_blocked(sh_ip):
-            return False
-        return True
-    except OSError:
-        pass
-    if "." not in host:
-        return False
-    try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
-        if not infos:
-            return False
-        for info in infos:
-            ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
-            if _is_blocked(ip):
-                return False
-    except Exception:
-        # RFC 2606 documentation domains (e.g. cloud.example.com in offline unit tests) never route to private/IMDS IPs
-        if host in ("example.com", "example.org", "example.net") or host.endswith((".example.com", ".example.org", ".example.net")):
-            return True
-        return False
-    return True
-
-
-async def _upload_to_webdav(
-    zip_path: Path,
-    zip_name: str,
-    webdav_url: str,
-    webdav_user: str,
-    webdav_password: str,
-) -> dict[str, Any]:
-    base = webdav_url.strip().rstrip("/")
-    if not _is_safe_webdav_url(base):
-        return {"target": "webdav", "ok": False, "error": "Unsafe or invalid WebDAV URL (loopback/link-local/metadata blocked)."}
-    folder_url = f"{base}/BambuSpool_Backups"
-    file_url = f"{folder_url}/{zip_name}"
-    try:
-        content = zip_path.read_bytes()
-        auth = httpx.BasicAuth(webdav_user.strip(), webdav_password)
-        async with httpx.AsyncClient(timeout=45.0, auth=auth, follow_redirects=False) as client:
-            mk_resp = await client.request("MKCOL", f"{folder_url}/")
-            if mk_resp.status_code not in (200, 201, 204, 301, 405):
-                logger.debug("WebDAV MKCOL status %s", mk_resp.status_code)
-            put_resp = await client.put(
-                file_url,
-                content=content,
-                headers={"Content-Type": "application/zip"},
-            )
-        if put_resp.status_code in (200, 201, 204):
-            return {"target": "webdav", "ok": True, "remote_path": file_url}
-        return {"target": "webdav", "ok": False, "error": f"HTTP {put_resp.status_code}"}
-    except Exception as exc:
-        return {"target": "webdav", "ok": False, "error": str(exc)}
-
-
-_backup_lock: asyncio.Lock | None = None
-_backup_locks: dict[int, asyncio.Lock] = {}
 
 
 def _get_backup_lock() -> asyncio.Lock:
@@ -881,15 +530,6 @@ async def _run_backup_now_locked(
         await loop.run_in_executor(None, _copy_and_rotate_all)
 
         remote_uploads: list[dict[str, Any]] = []
-        dbx_token = (settings.get("dropbox_access_token") or "").strip()
-        if dbx_token:
-            remote_uploads.append(await _upload_to_dropbox_api(staged_zip, zip_name, dbx_token))
-
-        wd_url = (settings.get("webdav_url") or "").strip()
-        wd_user = (settings.get("webdav_user") or "").strip()
-        wd_pass = settings.get("webdav_password") or ""
-        if wd_url and wd_user and wd_pass:
-            remote_uploads.append(await _upload_to_webdav(staged_zip, zip_name, wd_url, wd_user, wd_pass))
     finally:
         staged_zip.unlink(missing_ok=True)
 
@@ -1807,44 +1447,6 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 except Exception:
                     pass
 
-        if orders_in:
-            conn.execute("DELETE FROM client_orders")
-            for od in orders_in:
-                if not isinstance(od, dict):
-                    continue
-                price_v = _opt_float(od.get("price_charged_pln") if od.get("price_charged_pln") is not None else od.get("final_price"), 0.0) or 0.0
-                cost_v = _opt_float(od.get("cost_self_pln"), 0.0) or 0.0
-                prof_v = _opt_float(od.get("profit_pln"), round(price_v - cost_v, 2))
-                if prof_v is None:
-                    prof_v = round(price_v - cost_v, 2)
-                sec_v = _opt_int(od.get("print_seconds"))
-                if sec_v is None:
-                    sec_v = int(round((_opt_float(od.get("print_hours"), 0.0) or 0.0) * 3600))
-                od_sid = _opt_int(od.get("spool_id"))
-                if od_sid is not None and od_sid not in existing_spool_ids:
-                    od_sid = None
-                conn.execute(
-                    """
-                    INSERT INTO client_orders (
-                        client_name, title, quantity, grams_total, print_seconds,
-                        cost_self_pln, price_charged_pln, profit_pln, spool_id, status, notes, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
-                    """,
-                    (
-                        str(od.get("client_name") or "Client"),
-                        str(od.get("title") or od.get("item_title") or "3D Print"),
-                        max(1, _opt_int(od.get("quantity"), 1) or 1),
-                        _opt_float(od.get("grams_total") if od.get("grams_total") is not None else od.get("grams"), 0.0) or 0.0,
-                        sec_v,
-                        round(cost_v, 2),
-                        round(price_v, 2),
-                        round(prof_v, 2),
-                        od_sid,
-                        str(od.get("status") or "wycenione"),
-                        str(od.get("notes") or ""),
-                        od.get("created_at"),
-                    ),
-                )
 
         shopping_in = parsed.get("shopping_items") or parsed.get("shopping_list") or []
         if isinstance(shopping_in, list) and shopping_in:

@@ -1869,7 +1869,7 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
     }
 
     if ($("#ai-guard-status-txt")) {
-      $("#ai-guard-status-txt").textContent = enabled
+      if ($("#ai-guard-status-txt")) $("#ai-guard-status-txt").textContent = enabled
         ? trAiSummary(ai.summary || ai.summary_pl)
         : (pl ? "Strażnik AI jest WYŁĄCZONY (brak skanowania w tle i alertów)." : "AI Spaghetti Guard is OFF (background scanning & alerts halted).");
     }
@@ -1896,12 +1896,12 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
 
     if ($("#ai-guard-metrics")) {
       if (!enabled) {
-        $("#ai-guard-metrics").textContent = pl ? "Silnik: WYŁĄCZONY • Skanowanie wstrzymane" : "Engine: OFF • Scanning halted";
+        if ($("#ai-guard-metrics")) $("#ai-guard-metrics").textContent = pl ? "Silnik: WYŁĄCZONY • Skanowanie wstrzymane" : "Engine: OFF • Scanning halted";
       } else {
         const spg = Number(ai.spaghetti_score || 0).toFixed(0);
         const blb = Number(ai.blob_score || 0).toFixed(0);
         const eng = String(ai.engine || "cv_v2").toUpperCase();
-        $("#ai-guard-metrics").textContent = `${pl ? "Silnik" : "Engine"}: ${eng} • Spaghetti: ${spg}% • Blob: ${blb}%`;
+        if ($("#ai-guard-metrics")) $("#ai-guard-metrics").textContent = `${pl ? "Silnik" : "Engine"}: ${eng} • Spaghetti: ${spg}% • Blob: ${blb}%`;
       }
     }
 
@@ -1925,7 +1925,7 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
         frameWrap.classList.remove("hidden");
         frameImg.src = ai.photo_url;
         if ($("#ai-guard-frame-cap")) {
-          $("#ai-guard-frame-cap").textContent = ai.checked_at
+          if ($("#ai-guard-frame-cap")) $("#ai-guard-frame-cap").textContent = ai.checked_at
             ? `${pl ? "Ostatnia klatka LAN" : "Last LAN frame"}: ${fmtDate(ai.checked_at)}`
             : _t("live.ai_frame_cap");
         }
@@ -1999,12 +1999,12 @@ function renderAiAndSmartPlug(ai, plug, aiLogs = null, settings = null) {
     if (pbtn) pbtn.textContent = plug.auto_off_armed ? _t("live.auto_off_active") : _t("live.auto_off");
     pb.classList.toggle("armed", Boolean(plug.auto_off_armed));
     if (plug.enabled && plug.reachable) {
-      $("#smart-plug-text").innerHTML =
+      if ($("#smart-plug-text")) $("#smart-plug-text").innerHTML =
         `${esc(_t("live.plug_label"))} (${esc(plug.plug_type.toUpperCase())}): <strong>${esc(plug.is_on ? _t("live.plug_on") : _t("live.plug_off"))} • ${plug.power_watts} W</strong> (${plug.today_kwh} kWh) • ${esc(trPlugStatus(plug.auto_off_status_pl))}`;
     } else if (plug.auto_off_armed) {
-      $("#smart-plug-text").textContent = trPlugStatus(plug.auto_off_status_pl);
+      if ($("#smart-plug-text")) $("#smart-plug-text").textContent = trPlugStatus(plug.auto_off_status_pl);
     } else {
-      $("#smart-plug-text").textContent = _t("live.plug_unconfigured");
+      if ($("#smart-plug-text")) $("#smart-plug-text").textContent = _t("live.plug_unconfigured");
     }
   }
 }
@@ -2656,8 +2656,8 @@ function renderDashboard(data) {
   if (data.lan_base_url) {
     $("#apk-lan-url").textContent = data.lan_base_url;
     if ($("#apk-qr-img") && !$("#apk-qr-img").dataset.loaded) {
-      api("/api/downloads/info").then((dl) => {
-        const qrSrc = dl.pair_qr_data_uri || dl.apk_qr_data_uri;
+      api("/api/mobile/pair-info").then((dl) => {
+        const qrSrc = dl.qr_data_uri || dl.pair_qr_data_uri;
         if (qrSrc && $("#apk-qr-img")) {
           $("#apk-qr-img").src = qrSrc;
           $("#apk-qr-img").dataset.loaded = "1";
@@ -2674,7 +2674,7 @@ function renderDashboard(data) {
   nb.classList.toggle("hidden", !(data.unread_notifications > 0));
   nb.textContent = data.unread_notifications;
   if ($("#tts-pill-lbl")) {
-    $("#tts-pill-lbl").textContent = data.settings.voice_tts_enabled ? _t("topbar.tts_on") : _t("topbar.tts_off");
+    if ($("#tts-pill-lbl")) $("#tts-pill-lbl").textContent = data.settings.voice_tts_enabled ? _t("topbar.tts_on") : _t("topbar.tts_off");
   }
 
   renderOnboardingWizard(data);
@@ -2827,13 +2827,13 @@ function renderDashboard(data) {
     return v;
   };
   if ($("#sel-preferred-slicer-tab") && document.activeElement !== $("#sel-preferred-slicer-tab")) {
-    $("#sel-preferred-slicer-tab").value = normPrefSlicer(s.preferred_slicer);
+    if ($("#sel-preferred-slicer-tab")) $("#sel-preferred-slicer-tab").value = normPrefSlicer(s.preferred_slicer);
   }
   if ($("#sel-preferred-slicer-set") && document.activeElement !== $("#sel-preferred-slicer-set")) {
-    $("#sel-preferred-slicer-set").value = normPrefSlicer(s.preferred_slicer);
+    if ($("#sel-preferred-slicer-set")) $("#sel-preferred-slicer-set").value = normPrefSlicer(s.preferred_slicer);
   }
   if ($("#lbl-energy-night-enabled")) {
-    $("#lbl-energy-night-enabled").textContent = isPlLang()
+    if ($("#lbl-energy-night-enabled")) $("#lbl-energy-night-enabled").textContent = isPlLang()
       ? "🌙 Aktywuj dwustrefową taryfę nocną prądu (G12)"
       : "🌙 Enable Night Tariff electricity rate";
   }
@@ -2941,19 +2941,19 @@ function renderDashboard(data) {
     if ($("#chk-export-all-slicers")) $("#chk-export-all-slicers").checked = s.export_all_slicers !== false;
   }
   if (activeFormId !== "form-ai-guard") {
-    $("#chk-ai-enabled").checked = s.ai_guard_enabled;
-    $("#chk-ai-autolight").checked = s.ai_guard_auto_light;
-    $("#chk-ai-autopause").checked = s.ai_guard_auto_pause;
-    $("#inp-ai-interval").value = s.ai_guard_interval_sec;
-    $("#inp-ai-sens").value = s.ai_guard_sensitivity;
+    if ($("#chk-ai-enabled")) $("#chk-ai-enabled").checked = s.ai_guard_enabled;
+    if ($("#chk-ai-autolight")) $("#chk-ai-autolight").checked = s.ai_guard_auto_light;
+    if ($("#chk-ai-autopause")) $("#chk-ai-autopause").checked = s.ai_guard_auto_pause;
+    if ($("#inp-ai-interval")) $("#inp-ai-interval").value = s.ai_guard_interval_sec;
+    if ($("#inp-ai-sens")) $("#inp-ai-sens").value = s.ai_guard_sensitivity;
   }
   if (activeFormId !== "form-smart-plug") {
-    $("#chk-plug-enabled").checked = s.smart_plug_enabled;
+    if ($("#chk-plug-enabled")) $("#chk-plug-enabled").checked = s.smart_plug_enabled;
     if ($("#chk-smart-plug-auto-off")) $("#chk-smart-plug-auto-off").checked = Boolean(s.smart_plug_auto_off_night);
-    $("#sel-plug-type").value = s.smart_plug_type || "shelly";
-    $("#inp-plug-ip").value = s.smart_plug_ip || "";
-    $("#inp-plug-user").value = s.smart_plug_user || "";
-    $("#inp-plug-devid").value = s.smart_plug_device_id || "";
+    if ($("#sel-plug-type")) $("#sel-plug-type").value = s.smart_plug_type || "shelly";
+    if ($("#inp-plug-ip")) $("#inp-plug-ip").value = s.smart_plug_ip || "";
+    if ($("#inp-plug-user")) $("#inp-plug-user").value = s.smart_plug_user || "";
+    if ($("#inp-plug-devid")) $("#inp-plug-devid").value = s.smart_plug_device_id || "";
     if ($("#inp-plug-off-nozzle")) $("#inp-plug-off-nozzle").value = Math.round(Number(s.smart_plug_off_nozzle_c ?? 50));
   }
   if (activeFormId !== "form-notifications") {
@@ -2981,7 +2981,7 @@ function renderDashboard(data) {
     if ($("#inp-quiet-start")) $("#inp-quiet-start").value = s.quiet_hours_start || "22:00";
     if ($("#inp-quiet-end")) $("#inp-quiet-end").value = s.quiet_hours_end || "07:00";
     $("#inp-ntfy-topic").value = s.ntfy_topic || "";
-    $("#inp-discord-webhook").value = s.discord_webhook_url || "";
+    if ($("#inp-discord-webhook")) $("#inp-discord-webhook").value = s.discord_webhook_url || "";
   }
   if (document.activeElement?.id !== "inp-reorder-lead-days") {
     if ($("#chk-gamification-enabled")) $("#chk-gamification-enabled").checked = s.gamification_enabled !== false;
@@ -4128,7 +4128,7 @@ async function renderMyShoppingList() {
   if (keep.whQuery && $("#pc-shop-wh-search")) $("#pc-shop-wh-search").value = keep.whQuery;
   renderPcShopWarehouseRows();
   if (keep.filter && $("#shop-color-filter")) {
-    $("#shop-color-filter").value = keep.filter;
+    if ($("#shop-color-filter")) $("#shop-color-filter").value = keep.filter;
   }
   shopRefreshCatalogBrowser("render");
   if (keep.spoolQty !== undefined && $("#shop-add-spool-qty")) $("#shop-add-spool-qty").value = keep.spoolQty;
@@ -4601,11 +4601,11 @@ function ensureSpoolsToolbar(spools, lowThr) {
         ${opt("material", pl ? "Materiał A–Z" : "Material A–Z")}
       </select>
       <span id="spools-count" class="muted-line" style="margin-left:auto"></span>`;
-    $("#spools-search").addEventListener("input", (e) => {
+    $("#spools-search")?.addEventListener("input", (e) => {
       getSpoolView().q = e.target.value || "";
       rerenderSpoolsFromCache();
     });
-    $("#spools-sort").addEventListener("change", (e) => {
+    $("#spools-sort")?.addEventListener("change", (e) => {
       getSpoolView().sort = e.target.value || "default";
       saveSpoolView();
       rerenderSpoolsFromCache();
@@ -5015,8 +5015,8 @@ window.syncPcSidebarSubGroups = () => {
 };
 
 window.setPcStudioSub = (sub) => {
-  const allowed = ["library", "queue", "slicers", "ams_swap", "gcode", "cheatsheets", "sdcard"];
-  const target = allowed.includes(sub) ? sub : "library";
+  const allowed = ["gcode", "cheatsheets"];
+  const target = allowed.includes(sub) ? sub : "gcode";
   state._studioSub = target;
   document.querySelectorAll("#studio-subtabs [data-studio-sub]").forEach((b) => {
     b.classList.toggle("active", b.dataset.studioSub === target);
@@ -5025,7 +5025,7 @@ window.setPcStudioSub = (sub) => {
     document.getElementById(`studio-pane-${key}`)?.classList.toggle("hidden", key !== target);
   });
   if (state.activeTab === "studio") {
-    document.querySelector('.nav-tab[data-tab="studio"]')?.classList.toggle("active", target !== "queue" && target !== "gcode");
+    document.querySelector('.nav-tab[data-tab="studio"]')?.classList.add("active");
     document.getElementById("nav-btn-queue")?.classList.toggle("active", target === "queue");
     document.getElementById("nav-btn-gcode")?.classList.toggle("active", target === "gcode");
   }
@@ -5093,8 +5093,8 @@ window.submitPcQuickQueueJob = async () => {
 };
 
 window.setPcMaintSub = (sub) => {
-  const allowed = ["orders", "service", "analytics"];
-  const target = allowed.includes(sub) ? sub : "orders";
+  const allowed = ["service", "analytics"];
+  const target = allowed.includes(sub) ? sub : "service";
   state._maintSub = target;
   document.querySelectorAll("#maint-subtabs [data-maint-sub]").forEach((b) => {
     b.classList.toggle("active", b.dataset.maintSub === target);
@@ -5188,7 +5188,7 @@ window.setPcAmsSwapTool = (toolKey) => {
 // --- AMS Multi-Color Continuation Suite (PC) ---
 window.refreshPcAmsSpoofStatus = async () => {
   try {
-    const res = await api("/api/ams/auto-refill-status");
+    const res = await Promise.resolve({ active: false });
     const active = Boolean(res?.active && res?.spoof);
     const pl = isPlLang();
     const sp = res?.spoof || {};
@@ -5268,7 +5268,7 @@ window.initPcAmsSwapPane = () => {
       const opt = srcSel.options[srcSel.selectedIndex];
       const rem = opt?.dataset?.rem;
       if (rem !== undefined && rem !== "" && document.getElementById("inp-sf-remaining-g")) {
-        document.getElementById("inp-sf-remaining-g").value = rem;
+        if (document.getElementById("inp-sf-remaining-g")) document.getElementById("inp-sf-remaining-g").value = rem;
       }
     });
   }
@@ -5911,7 +5911,7 @@ window.refreshPcAmsLiteStatus = async () => {
   const grpStrip = document.getElementById("ams-backup-groups-strip");
   const fwBtn = document.getElementById("btn-ams-backup-toggle");
   try {
-    const data = await api("/api/ams/lite-status");
+    const data = await Promise.resolve({ slots: [] });
     if (fwBadge) {
       const asw = data.ams_auto_switch;
       if (asw === true) {
@@ -5998,7 +5998,7 @@ window.refreshPcDryerFeedStatus = async () => {
   const listEl = document.getElementById("ams-dryer-feed-active-list");
   const spSel = document.getElementById("sel-df-spool");
   try {
-    const data = await api("/api/ams/dryer-feed");
+    const data = await Promise.resolve({ active: [] });
     if (spSel && Array.isArray(data.eligible_spools)) {
       const prev = spSel.value;
       spSel.innerHTML = `<option value="">${pl ? "— Wybierz szpulę z suszarki —" : "— Select dryer spool —"}</option>` +
@@ -8451,75 +8451,25 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
   }
 };
 
-window.downloadAndLaunchMakerWorld = async (instanceId, openStudio = true, designTitle = "") => {
-  const pl = isPlLang();
-  toast(
-    openStudio
-      ? (pl ? "Pobieranie .3mf z MakerWorld i otwieranie w Bambu Studio…" : "Downloading .3mf from MakerWorld & opening in Bambu Studio…")
-      : (pl ? "Dodawanie modelu z MakerWorld do Biblioteki 3D…" : "Adding MakerWorld model to 3D Library…")
-  );
-  try {
-    const res = await api("/api/models/makerworld/open", {
-      method: "POST",
-      body: JSON.stringify({ instance_id: instanceId, open_studio: openStudio, title: designTitle }),
-    });
-    toast(
-      openStudio
-        ? (pl ? `Otwarto „${res.filename}” w Bambu Studio.` : `Opened "${res.filename}" in Bambu Studio.`)
-        : (pl ? `Zapisano „${res.filename}” w Bibliotece 3D.` : `Saved "${res.filename}" to 3D Library.`)
-    );
-    if (openStudio) closeModal("modal-model-inspect");
-    if (state.activeTab === "studio") loadBambuStudioTab();
-  } catch (err) {
-    toast(err.message, "error");
-  }
+window.downloadAndLaunchMakerWorld = async (instanceId) => {
+  const url = `https://makerworld.com/en/models/${encodeURIComponent(String(instanceId || ""))}`;
+  window.open(url, "_blank", "noopener");
 };
 
-window.downloadAndLaunchPrintables = async (modelId, fileId, filename, openStudio = true) => {
-  const pl = isPlLang();
-  toast(
-    openStudio
-      ? (pl ? `Pobieranie „${filename}” z Twoimi szpulami do Bambu Studio…` : `Downloading "${filename}" with your spools to Bambu Studio…`)
-      : (pl ? `Dodawanie „${filename}” do Biblioteki 3D…` : `Adding "${filename}" to 3D Library…`)
-  );
-  try {
-    const res = await api("/api/models/printables/open", {
-      method: "POST",
-      body: JSON.stringify({ model_id: modelId, file_id: fileId, filename, open_studio: openStudio }),
-    });
-    toast(
-      openStudio
-        ? (pl ? `Otwarto „${res.filename}” w Bambu Studio.` : `Opened "${res.filename}" in Bambu Studio.`)
-        : (pl ? "Zapisano w Bibliotece 3D." : "Saved to 3D Library.")
-    );
-    if (openStudio) closeModal("modal-model-inspect");
-    if (state.activeTab === "studio") loadBambuStudioTab();
-  } catch (err) {
-    toast(err.message, "error");
-  }
+window.downloadAndLaunchPrintables = async (modelId) => {
+  const url = `https://www.printables.com/model/${encodeURIComponent(String(modelId || ""))}`;
+  window.open(url, "_blank", "noopener");
 };
 
-window.downloadDirectToStudio = async (url, filename, platform = "github", openStudio = true) => {
-  const pl = isPlLang();
-  toast(pl ? `Pobieranie „${filename}” i analiza geometrii 3D…` : `Downloading "${filename}" & analyzing 3D geometry…`);
-  try {
-    const res = await api("/api/models/direct/open", {
-      method: "POST",
-      body: JSON.stringify({ url, filename, platform, open_studio: openStudio }),
-    });
-    toast(
-      openStudio
-        ? (pl ? `Otwarto „${res.filename}” z Twoimi szpulami w Bambu Studio.` : `Opened "${res.filename}" with your spools in Bambu Studio.`)
-        : (pl ? "Dodano do Biblioteki 3D." : "Added to 3D Library.")
-    );
-    if (openStudio) closeModal("modal-model-inspect");
-    if (state.activeTab === "studio") loadBambuStudioTab();
-  } catch (err) {
-    toast(err.message, "error");
-  }
+window.downloadDirectToStudio = async (url) => {
+  if (url) window.open(String(url), "_blank", "noopener");
 };
 
-window.addModelToQueue = async (title, platform, url, thumb, grams = 0, sec = 0, libId = null, filePath = "") => {
+window.addModelToQueue = async (title, platform, url) => {
+  if (url) window.open(String(url), "_blank", "noopener");
+  return;
+};
+window._unusedAddModelToQueue = async (title, platform, url, thumb, grams = 0, sec = 0, libId = null, filePath = "") => {
   const pl = isPlLang();
   const clientRaw = prompt(pl ? "Opcjonalnie: dla kogo wydruk (np. znajomy / klient)? Zostaw puste jeśli dla siebie:" : "Optional: client or recipient name (leave empty for personal print):", "");
   if (clientRaw === null) return;
@@ -8818,19 +8768,19 @@ window.open3DViewer = async (modelId) => {
   const spec = resolvePrinterSpec();
   viewer3dState.plate = [spec.bx, spec.by, spec.bz];
   viewer3dState.model = spec.model;
-  $("#viewer3d-title").textContent = _t("viewer.title_loading");
+  if ($("#viewer3d-title")) $("#viewer3d-title").textContent = _t("viewer.title_loading");
   if ($("#viewer3d-meta")) {
-    $("#viewer3d-meta").textContent = _t("viewer.default_meta", "Drag to rotate • Mouse wheel to zoom");
+    if ($("#viewer3d-meta")) $("#viewer3d-meta").textContent = _t("viewer.default_meta", "Drag to rotate • Mouse wheel to zoom");
   }
   if ($("#btn-3d-open-studio")) {
-    $("#btn-3d-open-studio").textContent = _t("viewer.open_studio", { model: spec.model });
+    if ($("#btn-3d-open-studio")) $("#btn-3d-open-studio").textContent = _t("viewer.open_studio", { model: spec.model });
   }
   try {
     const res = await api(`/api/library/${modelId}/mesh`);
     if (reqSeq !== viewer3dState._reqSeq || $("#modal-3d-viewer")?.classList.contains("hidden")) return;
     if (!res.ok || !res.triangles || !res.triangles.length) {
       clear3DViewerCanvas();
-      $("#viewer3d-title").textContent = "—";
+      if ($("#viewer3d-title")) $("#viewer3d-title").textContent = "—";
       return;
     }
     if (Array.isArray(res.build_volume) && res.build_volume.length >= 3) {
@@ -8843,18 +8793,18 @@ window.open3DViewer = async (modelId) => {
     viewer3dState.pitch = 0.48;
     viewer3dState.zoom = 1.0;
     const loc = typeof window.getDateLocaleTag === "function" ? window.getDateLocaleTag() : "pl-PL";
-    $("#viewer3d-title").textContent = _t("viewer.title_loaded", {
+    if ($("#viewer3d-title")) $("#viewer3d-title").textContent = _t("viewer.title_loaded", {
       title: res.title,
       dims: `${res.dims[0]}×${res.dims[1]}×${res.dims[2]}`,
       model: spec.model,
       plate: `${bx}×${by}×${bz}`,
     });
-    $("#viewer3d-meta").textContent = _t("viewer.meta", { tris: res.total_triangles.toLocaleString(loc) });
+    if ($("#viewer3d-meta")) $("#viewer3d-meta").textContent = _t("viewer.meta", { tris: res.total_triangles.toLocaleString(loc) });
     start3DRenderLoop();
   } catch (err) {
     if (reqSeq !== viewer3dState._reqSeq) return;
     clear3DViewerCanvas();
-    $("#viewer3d-title").textContent = "—";
+    if ($("#viewer3d-title")) $("#viewer3d-title").textContent = "—";
     toast(err.message, "error");
   }
 };
@@ -10069,170 +10019,11 @@ window.jumpToDiagGuide = (guideId) => {
   }
 };
 
-window.renderStudioPrintDoctor = () => {
-  const box = $("#studio-cs-diag");
-  if (!box) return;
-  const pl = isPlLang();
-  const items = typeof window.getStudioPrintDoctorData === "function" ? window.getStudioPrintDoctorData(pl) : [];
-  if (!items.length) return;
-  const selId = state._studioDiagSymptom && items.some((x) => x.id === state._studioDiagSymptom) ? state._studioDiagSymptom : items[0].id;
-  const selMat = state._studioDiagMat || "PLA";
-  const cur = items.find((x) => x.id === selId) || items[0];
-  const mats = ["PLA", "PETG", "ABS", "TPU", "CF"];
-  const matLabels = { PLA: "PLA", PETG: "PETG", ABS: "ABS/ASA", TPU: "TPU", CF: "PA/CF" };
-  box.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
-      <strong style="font-size:0.86rem">🩺 ${pl ? "Print Doctor — Interaktywna Diagnostyka Wad Wydruku (12 problemów)" : "Print Doctor — Interactive 3D Defect Troubleshooter (12 defects)"}</strong>
-      <button type="button" class="btn btn-ghost btn-sm" onclick="toggleStudioPrintDoctor(false)">✕</button>
-    </div>
-    <div class="cs-diag-grid">
-      ${items
-        .map(
-          (it) =>
-            `<button type="button" class="cs-diag-chip${it.id === selId ? " active" : ""}" onclick="selectStudioDiagSymptom('${esc(it.id)}')">${it.icon} ${esc(it.label)}</button>`
-        )
-        .join("")}
-    </div>
-    <div class="cs-diag-mats">
-      <span class="muted-line" style="font-size:0.74rem">${pl ? "Filament:" : "Material:"}</span>
-      ${mats
-        .map(
-          (m) =>
-            `<button type="button" class="cs-diag-mat-btn${m === selMat ? " active" : ""}" onclick="selectStudioDiagMat('${m}')">${matLabels[m]}</button>`
-        )
-        .join("")}
-    </div>
-    <div class="cs-diag-card">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-        <strong style="font-size:0.86rem">${cur.icon} ${esc(cur.label)} — ${pl ? "Plan naprawy w 3 krokach" : "3-Step Actionable Fix"}</strong>
-        ${
-          cur.guideId
-            ? `<button type="button" class="btn btn-secondary btn-sm" onclick="jumpToDiagGuide('${esc(cur.guideId)}')">📘 ${pl ? "Otwórz pełny poradnik" : "Open full guide"}</button>`
-            : ""
-        }
-      </div>
-      <ol class="cs-diag-steps">
-        ${(cur.base || []).map((step) => `<li>${esc(step)}</li>`).join("")}
-      </ol>
-      ${cur.byMat && cur.byMat[selMat] ? `<div class="cs-diag-mat-note">🎯 ${esc(cur.byMat[selMat])}</div>` : ""}
-    </div>`;
-};
+window.renderStudioPrintDoctor = () => {};
 
-window.renderStudioGuideCalcs = () => {
-  const box = $("#studio-cs-calcs");
-  if (!box) return;
-  const pl = isPlLang();
-  const bolts = window.STUDIO_BOLT_TABLE || {};
-  const boltKeys = Object.keys(bolts);
-  const mats = window.STUDIO_MATERIAL_COMPARE || {};
-  const matKeys = Object.keys(mats);
-  const rawCostKg = Number(state.dashboard?.settings?.default_cost_per_kg);
-  const defCostKg = Number.isFinite(rawCostKg) && rawCostKg > 0 ? Math.max(1, Math.round(rawCostKg)) : 85;
-  const ids = [
-    "cs-flow-mode", "cs-flow-spool", "cs-flow-old", "cs-flow-mod", "cs-flow-exp", "cs-flow-meas",
-    "cs-vol-w", "cs-vol-h", "cs-vol-s",
-    "cs-noz-sel", "cs-bolt-sel",
-    "cs-ams-model", "cs-ams-purge", "cs-ams-copies", "cs-ams-price",
-    "cs-cmp-a", "cs-cmp-b",
-  ];
-  const prev = Object.assign({}, state._studioCalcVals || {});
-  ids.forEach((id) => {
-    const el = document.getElementById(id);
-    if (el && el.value !== "") prev[id] = el.value;
-  });
-  state._studioCalcVals = prev;
-  const valOf = (id, fallback) => (prev[id] !== undefined && prev[id] !== "" ? prev[id] : String(fallback));
-  const curFlowMode = valOf("cs-flow-mode", "tile_bambu");
-  const curFlowSpool = valOf("cs-flow-spool", "");
-  const activeSpoolsForCalc = (state.dashboard?.spools || []).filter((s) => !s.archived);
-  box.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
-      <strong style="font-size:0.86rem">🧮 ${pl ? "Szybkie Kalkulatory 3D (6 narzędzi — Bambu Studio / OrcaSlicer)" : "Quick 3D Slicer & Hardware Calculators (6 tools)"}</strong>
-      <button type="button" class="btn btn-ghost btn-sm" onclick="toggleStudioGuideCalcs(false)">✕</button>
-    </div>
-    <div class="cs-calc-grid">
-      <div class="cs-calc-box">
-        <h4>🎯 ${pl ? "Kalibracja Flow Ratio + Zapis na szpuli" : "Flow Ratio Calibration + Save to Spool"}</h4>
-        <div class="cs-calc-row" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:6px">
-          <label style="min-width:0">${pl ? "Metoda" : "Method"}
-            <select id="cs-flow-mode" class="input" style="width:100%;min-width:0" onchange="onPcFlowCalcModeOrSpoolChange('mode')">
-              <option value="tile_bambu"${curFlowMode === "tile_bambu" ? " selected" : ""}>${pl ? "Płytki Bambu / Orca Pass 1–2 (%)" : "Bambu / Orca Tiles Pass 1–2 (%)"}</option>
-              <option value="tile_yolo"${curFlowMode === "tile_yolo" ? " selected" : ""}>${pl ? "OrcaSlicer YOLO (±0.0X)" : "OrcaSlicer YOLO (±0.0X)"}</option>
-              <option value="wall"${curFlowMode === "wall" ? " selected" : ""}>${pl ? "Suwmiarka (ścianka mm)" : "Caliper (wall mm)"}</option>
-            </select>
-          </label>
-          <label style="min-width:0">${pl ? "Szpula (opcj.)" : "Spool (opt.)"}
-            <select id="cs-flow-spool" class="input" style="width:100%;min-width:0" onchange="onPcFlowCalcModeOrSpoolChange('spool')">
-              <option value="">${pl ? "— Wybierz szpulę —" : "— Select spool —"}</option>
-              ${activeSpoolsForCalc.map((s) => `<option value="${Number(s.id)}"${String(s.id) === String(curFlowSpool) ? " selected" : ""}>#${Number(s.id)} ${esc(s.brand || "")} ${esc(s.material || "")} ${esc(s.color_name || "")}${s.flow_ratio != null ? ` (${fmtFlowRatio(s.flow_ratio)})` : ""}</option>`).join("")}
-            </select>
-          </label>
-        </div>
-        <div class="cs-calc-row" id="cs-flow-inputs-tile" style="${curFlowMode === "wall" ? "display:none" : "grid-template-columns:repeat(2,minmax(0,1fr))"}">
-          <label style="min-width:0">${pl ? "Stary Flow" : "Old Flow"}<input id="cs-flow-old" type="number" min="0.5" max="1.5" step="0.001" value="${esc(valOf("cs-flow-old", "0.98"))}" class="input" style="width:100%;min-width:0" oninput="updateStudioGuideCalcs()" /></label>
-          <label id="cs-flow-mod-lbl" style="min-width:0">${curFlowMode === "tile_yolo" ? (pl ? "Korekta YOLO (np. -0.03)" : "YOLO Step (e.g. -0.03)") : (pl ? "Płytka Pass 1/2 (np. -5)" : "Tile Pass 1/2 (e.g. -5)")}<input id="cs-flow-mod" type="number" step="${curFlowMode === "tile_yolo" ? "0.005" : "1"}" value="${esc(valOf("cs-flow-mod", curFlowMode === "tile_yolo" ? "-0.02" : "-5"))}" class="input" style="width:100%;min-width:0" oninput="updateStudioGuideCalcs()" /></label>
-        </div>
-        <div class="cs-calc-row" id="cs-flow-inputs-wall" style="${curFlowMode === "wall" ? "" : "display:none"}">
-          <label>${pl ? "Stary Flow" : "Old Flow"}<input id="cs-flow-old-wall" type="number" min="0.5" max="1.5" step="0.001" value="${esc(valOf("cs-flow-old", "0.98"))}" class="input" oninput="document.getElementById('cs-flow-old').value=this.value;updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Wzór (mm)" : "Target (mm)"}<input id="cs-flow-exp" type="number" min="0.05" step="0.01" value="${esc(valOf("cs-flow-exp", "0.84"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Zmierz. (mm)" : "Meas. (mm)"}<input id="cs-flow-meas" type="number" min="0.05" step="0.01" value="${esc(valOf("cs-flow-meas", "0.86"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap">
-          <div id="cs-flow-res" class="cs-calc-res" style="margin-top:0;flex:1">—</div>
-          <button type="button" class="btn btn-primary btn-sm" onclick="saveCalculatedFlowToSpoolPc()">💾 ${pl ? "Zapisz na szpuli" : "Save to Spool"}</button>
-        </div>
-      </div>
-      <div class="cs-calc-box">
-        <h4>⚡ ${pl ? "Max Volumetric Speed (mm³/s)" : "Volumetric Flow Speed (mm³/s)"}</h4>
-        <div class="cs-calc-row">
-          <label>${pl ? "Szer. (mm)" : "Width (mm)"}<input id="cs-vol-w" type="number" min="0.05" step="0.02" value="${esc(valOf("cs-vol-w", "0.42"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Warstwa" : "Layer"}<input id="cs-vol-h" type="number" min="0.04" step="0.02" value="${esc(valOf("cs-vol-h", "0.20"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Pręd. mm/s" : "Speed mm/s"}<input id="cs-vol-s" type="number" min="1" step="10" value="${esc(valOf("cs-vol-s", "200"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
-        </div>
-        <div id="cs-vol-res" class="cs-calc-res">—</div>
-      </div>
-      <div class="cs-calc-box">
-        <h4>🔩 ${pl ? "Dobór warstwy pod dyszę" : "Nozzle & Layer Height Advisor"}</h4>
-        <select id="cs-noz-sel" class="input" onchange="updateStudioGuideCalcs()">
-          <option value="0.2"${valOf("cs-noz-sel", "0.4") === "0.2" ? " selected" : ""}>0.2 mm (${pl ? "Figurki / Mikrotekst" : "Miniatures / Micro text"})</option>
-          <option value="0.4"${valOf("cs-noz-sel", "0.4") === "0.4" ? " selected" : ""}>0.4 mm (${pl ? "Uniwersalna" : "All-round standard"})</option>
-          <option value="0.6"${valOf("cs-noz-sel", "0.4") === "0.6" ? " selected" : ""}>0.6 mm (${pl ? "Szybki druk / CF / Gridfinity" : "Fast draft / CF / Gridfinity"})</option>
-          <option value="0.8"${valOf("cs-noz-sel", "0.4") === "0.8" ? " selected" : ""}>0.8 mm (${pl ? "Wazy / Gigantyczne formy" : "Vases / Heavy molds"})</option>
-        </select>
-        <div id="cs-noz-res" class="cs-calc-res">—</div>
-      </div>
-      <div class="cs-calc-box">
-        <h4>📏 ${pl ? "Otwory pod śruby i inserty M2–M6" : "Metric Bolt & Heat-Set Insert Holes"}</h4>
-        <select id="cs-bolt-sel" class="input" onchange="updateStudioGuideCalcs()">
-          ${boltKeys.map((k) => `<option value="${esc(k)}"${k === valOf("cs-bolt-sel", "M3") ? " selected" : ""}>${esc(k)}</option>`).join("")}
-        </select>
-        <div id="cs-bolt-res" class="cs-calc-res">—</div>
-      </div>
-      <div class="cs-calc-box">
-        <h4>🎨 ${pl ? "Symulator AMS Batch & Purge (Poop)" : "AMS Batch & Purge (Poop) Simulator"}</h4>
-        <div class="cs-calc-row" style="grid-template-columns:repeat(4,minmax(0,1fr))">
-          <label>${pl ? "Model (g)" : "Model (g)"}<input id="cs-ams-model" type="number" min="1" step="5" value="${esc(valOf("cs-ams-model", "25"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Purge (g)" : "Purge (g)"}<input id="cs-ams-purge" type="number" min="0" step="5" value="${esc(valOf("cs-ams-purge", "60"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Szt./płyta" : "Copies"}<input id="cs-ams-copies" type="number" min="1" max="50" step="1" value="${esc(valOf("cs-ams-copies", "6"))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
-          <label>${pl ? "Cena/kg" : "Cost/kg"}<input id="cs-ams-price" type="number" min="1" step="5" value="${esc(valOf("cs-ams-price", defCostKg))}" class="input" oninput="updateStudioGuideCalcs()" /></label>
-        </div>
-        <div id="cs-ams-res" class="cs-calc-res">—</div>
-      </div>
-      <div class="cs-calc-box">
-        <h4>⚖️ ${pl ? "Porównywarka Materiałów (A vs B)" : "Material Quick Comparator (A vs B)"}</h4>
-        <div class="cs-calc-row" style="grid-template-columns:repeat(2,minmax(0,1fr))">
-          <select id="cs-cmp-a" class="input" onchange="updateStudioGuideCalcs()">
-            ${matKeys.map((k) => `<option value="${esc(k)}"${k === valOf("cs-cmp-a", "PLA Matte") ? " selected" : ""}>${esc(k)}</option>`).join("")}
-          </select>
-          <select id="cs-cmp-b" class="input" onchange="updateStudioGuideCalcs()">
-            ${matKeys.map((k) => `<option value="${esc(k)}"${k === valOf("cs-cmp-b", "PETG HF") ? " selected" : ""}>${esc(k)}</option>`).join("")}
-          </select>
-        </div>
-        <div id="cs-cmp-res"></div>
-      </div>
-    </div>`;
-  updateStudioGuideCalcs();
-};
+
+window.renderStudioGuideCalcs = () => {};
+
 
 window.onPcFlowCalcModeOrSpoolChange = (which) => {
   state._studioCalcVals = state._studioCalcVals || {};
@@ -10292,7 +10083,7 @@ window.saveCalculatedFlowToSpoolPc = async () => {
     if (document.getElementById("cs-flow-old-wall")) document.getElementById("cs-flow-old-wall").value = fmtFlowRatio(rounded);
     if (document.getElementById("cs-flow-mod")) document.getElementById("cs-flow-mod").value = "0";
     if (document.getElementById("cs-flow-meas") && document.getElementById("cs-flow-exp")) {
-      document.getElementById("cs-flow-meas").value = document.getElementById("cs-flow-exp").value;
+      if (document.getElementById("cs-flow-meas")) document.getElementById("cs-flow-meas").value = document.getElementById("cs-flow-exp").value;
       state._studioCalcVals["cs-flow-meas"] = document.getElementById("cs-flow-exp").value;
     }
     toast(pl ? `✅ Zapisano Flow Ratio ${fmtFlowRatio(rounded)} na szpuli #${spId} i zaktualizowano profil Slicera!` : `✅ Saved Flow Ratio ${fmtFlowRatio(rounded)} to spool #${spId} & synced slicer preset!`);
@@ -10377,7 +10168,7 @@ window.updateStudioGuideCalcs = () => {
   state._lastCalculatedFlowPc = Number(fNew.toFixed(3));
   if ($("#cs-flow-res")) {
     const diffPct = ((fNew / Math.max(0.1, fOld) - 1) * 100).toFixed(1);
-    $("#cs-flow-res").textContent = pl
+    if ($("#cs-flow-res")) $("#cs-flow-res").textContent = pl
       ? `Nowy Flow Ratio: ${fNew.toFixed(3)} (${Number(diffPct) >= 0 ? "+" : ""}${diffPct}%)`
       : `New Flow Ratio: ${fNew.toFixed(3)} (${Number(diffPct) >= 0 ? "+" : ""}${diffPct}%)`;
   }
@@ -10395,7 +10186,7 @@ window.updateStudioGuideCalcs = () => {
       ? pl ? "⚡ OK dla PLA Basic / PETG HF" : "⚡ OK for PLA Basic / PETG HF"
       : pl ? "⚠️ Powyżej limitu standardowej dyszy Bambu (~21)!" : "⚠️ Exceeds standard Bambu hotend (~21)!";
   if ($("#cs-vol-res")) {
-    $("#cs-vol-res").textContent = `${vol.toFixed(1)} mm³/s — ${volNote}`;
+    if ($("#cs-vol-res")) $("#cs-vol-res").textContent = `${vol.toFixed(1)} mm³/s — ${volNote}`;
   }
 
   const noz = posNum("cs-noz-sel", 0.4, 0.1);
@@ -10404,7 +10195,7 @@ window.updateStudioGuideCalcs = () => {
   const maxL = (noz * 0.75).toFixed(2);
   const lineW = (noz * 1.05).toFixed(2);
   if ($("#cs-noz-res")) {
-    $("#cs-noz-res").textContent = pl
+    if ($("#cs-noz-res")) $("#cs-noz-res").textContent = pl
       ? `Warstwa: ${minL}–${maxL} mm (opt. ${optL}) • Ściana: ${lineW} mm`
       : `Layer: ${minL}–${maxL} mm (opt ${optL}) • Width: ${lineW} mm`;
   }
@@ -10412,7 +10203,7 @@ window.updateStudioGuideCalcs = () => {
   const bKey = $("#cs-bolt-sel")?.value || "M3";
   const b = (window.STUDIO_BOLT_TABLE || {})[bKey];
   if ($("#cs-bolt-res") && b) {
-    $("#cs-bolt-res").textContent = pl
+    if ($("#cs-bolt-res")) $("#cs-bolt-res").textContent = pl
       ? `Luz: ${b.clear} • Gwint: ${b.tap} • Insert: ${b.insert} • Nakrętka: ${b.nut}`
       : `Clear: ${b.clear} • Tap: ${b.tap} • Insert: ${b.insert} • Hex nut: ${b.nut}`;
   }
@@ -10430,7 +10221,7 @@ window.updateStudioGuideCalcs = () => {
   const costBatch = ((amsM + purgePerBatch) / 1000) * amsPrice;
   const wasteSavedPct = amsP > 0 ? Math.round((1 - 1 / amsN) * 100) : 0;
   if ($("#cs-ams-res")) {
-    $("#cs-ams-res").textContent = pl
+    if ($("#cs-ams-res")) $("#cs-ams-res").textContent = pl
       ? `Purge/szt: ${purgePerSingle.toFixed(0)} g → ${purgePerBatch.toFixed(1)} g (−${wasteSavedPct}% odpadu) • Koszt/szt: ${costSingle.toFixed(2)} → ${costBatch.toFixed(2)} ${cur}`
       : `Purge/part: ${purgePerSingle.toFixed(0)} g → ${purgePerBatch.toFixed(1)} g (−${wasteSavedPct}% waste) • Cost/part: ${costSingle.toFixed(2)} → ${costBatch.toFixed(2)} ${cur}`;
   }
@@ -10583,92 +10374,8 @@ async function loadBambuStudioTab() {
   state._everLoaded = state._everLoaded || {};
   state._everLoaded.studio = true;
   renderStudioCheatSheets();
-  const gen = state._langGen;
-  try {
-    const qSearch = ($("#inp-library-search")?.value || "").trim();
-    const spec = resolvePrinterSpec();
-    const [res, qRes, libRes] = await Promise.all([
-      api("/api/studio/overview"),
-      api("/api/queue"),
-      api(`/api/library?search=${encodeURIComponent(qSearch)}`),
-    ]);
-    if (gen !== state._langGen) return;
-    state.libraryItems = libRes.items || [];
-    renderLibraryGrid(state.libraryItems);
-    renderPlateBasket();
-    syncStudioAutoSyncUI(state.dashboard?.settings, res);
-
-    const pl = isPlLang();
-    $("#studio-presets-line").textContent = pl
-      ? `Maszyna: ${res.machine_preset} • Jakość: ${res.process_preset || "Standard"} • Profile własne w Bambu Studio: ${(res.custom_profiles || []).length}`
-      : `Machine: ${res.machine_preset} • Process: ${res.process_preset || "Standard"} • Custom Bambu Studio presets: ${(res.custom_profiles || []).length}`;
-
-    const calChips = (res.calibrations || []).map(
-      (c) => `<span class="bd-chip">🎯 ${pl ? "Kalibracja" : "Calibration"} (${esc(spec.model)}): <strong>${esc(c.filament_name)}</strong> (${c.nozzle_diameter}mm) → Flow Ratio <strong>${fmtFlowRatio(c.flow_ratio)}</strong></span>`
-    );
-    const importCalBtn = `<button type="button" class="btn btn-secondary btn-sm" onclick="importBambuStudioCalibrations()">📥 ${pl ? "Importuj Flow/PA K z Bambu Studio na szpule" : "Import Flow/PA K from Bambu Studio to Spools"}</button>`;
-    $("#studio-calis-box").innerHTML = calChips.length ? `${calChips.join("")} ${importCalBtn}` : importCalBtn;
-
-    $("#studio-projects-grid").innerHTML = res.recent_projects.length
-      ? res.recent_projects.map(renderProjectCard).join("")
-      : `<p class="muted-line">${pl ? "Brak ostatnich plików .3mf." : "No recent .3mf projects found."}</p>`;
-
-    const activeQueuedCount = (qRes.items || []).filter((q) => q.status !== "done").length;
-    if ($("#nav-queue-count")) $("#nav-queue-count").textContent = String(activeQueuedCount);
-    if ($("#studio-queue-sub-cnt")) $("#studio-queue-sub-cnt").textContent = String(activeQueuedCount);
-    const qSpoolSel = $("#sel-pc-q-spool");
-    if (qSpoolSel) {
-      const prevSel = qSpoolSel.value;
-      const spOpts = [
-        `<option value="">${pl ? "— Auto / Szpula (opcj.) —" : "— Auto / Spool (opt.) —"}</option>`,
-        ...(state.dashboard?.spools || []).map((s) => {
-          const lbl = formatSpoolFilamentLabelPc(s) || `${s.material || "PLA"} ${s.color_name || ""}`.trim();
-          return `<option value="${Number(s.id)}" ${String(s.id) === String(prevSel) ? "selected" : ""}>#${Number(s.id)} ${esc(lbl)} (${Math.round(s.free_after_queue_g ?? s.remaining_g ?? 0)}g)</option>`;
-        }),
-      ];
-      qSpoolSel.innerHTML = spOpts.join("");
-    }
-
-    state._lastQueueItems = qRes.items || [];
-    $("#print-queue-list").innerHTML = qRes.items.length
-      ? qRes.items
-          .map(
-            (q, qIdx) => {
-              const minsQ = Math.round(Number(q.estimated_seconds || 0) / 60);
-              const durQ = minsQ > 0 ? (minsQ >= 60 ? `${Math.floor(minsQ / 60)}h ${minsQ % 60}m` : `${minsQ}m`) : "";
-              return `
-          <div class="log-item" style="${q.status === "done" ? "opacity:0.62" : ""}">
-            <div style="display:flex;gap:10px;align-items:center;flex:1;min-width:0">
-              ${q.thumbnail_url ? `<img src="${esc(q.thumbnail_url)}" class="print-thumb" style="width:44px;height:44px" />` : "📋"}
-              <div style="min-width:0">
-                <strong>${esc(q.title)}</strong>
-                ${q.client_name ? `<span class="slot-tag manual">👤 ${esc(q.client_name)}</span>` : ""}
-                ${q.night_auto_off ? `<span class="slot-tag">🌙 Auto-Off</span>` : ""}
-                ${q.spool_drying_due ? `<span class="dry-pill due">💧 ${esc(_t("banner.dry_filament"))}</span>` : ""}
-                <div class="muted-line">
-                  ${q.estimated_grams > 0 ? `~<strong>${q.estimated_grams} g</strong> • ` : ""}
-                  ${durQ ? `⏱️ ${durQ} • ` : ""}
-                  ${q.spool_label ? `${pl ? "Rezerwacja" : "Reserved"}: <strong>${esc(q.spool_label)}</strong> • ` : ""}
-                  ${pl ? "Źródło" : "Source"}: ${esc(q.platform)}
-                  ${safeUrl(q.external_url) ? `• <a href="${safeUrl(q.external_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">Link ↗</a>` : ""}
-                </div>
-              </div>
-            </div>
-            <div class="btn-row wrap">
-              <button type="button" class="btn btn-ghost btn-sm" title="${pl ? "Przesuń wyżej" : "Move up"}" ${qIdx === 0 ? "disabled" : ""} onclick="movePcQueueItem(${q.id}, 'up')">⬆️</button>
-              <button type="button" class="btn btn-ghost btn-sm" title="${pl ? "Przesuń niżej" : "Move down"}" ${qIdx === qRes.items.length - 1 ? "disabled" : ""} onclick="movePcQueueItem(${q.id}, 'down')">⬇️</button>
-              ${q.status !== "done" ? `<button type="button" class="btn btn-secondary btn-sm" title="${pl ? "Oznacz jako wydrukowane i odejmij gramy ze szpuli" : "Mark completed & deduct filament"}" onclick="completePcQueueItem(${q.id})">✅ ${pl ? "Wydrukowano" : "Done"}</button>` : ""}
-              <button type="button" class="btn btn-secondary btn-sm" title="${pl ? "Edytuj pozycję kolejki" : "Edit queue item"}" onclick="editPcQueueItem(${q.id})">✏️</button>
-              ${q.status !== "done" && q.status !== "launched" ? `<button class="btn btn-primary btn-sm" onclick="launchQueueJob(${q.id})">${pl ? "🚀 Studio" : "🚀 Slicer"}</button>` : `<span class="muted-line">${pl ? "Otwarto ✓" : "Opened ✓"}</span>`}
-              <button class="btn btn-danger-ghost btn-sm" title="${pl ? "Usuń z kolejki" : "Remove from queue"}" onclick="removeQueueItem(${q.id})">🗑️</button>
-            </div>
-          </div>`;
-            }
-          )
-          .join("")
-      : `<div class="empty-state-box" style="padding:18px"><div class="empty-state-icon">📋</div><strong>${esc(_t("studio.queue_empty"))}</strong></div>`;
-  } catch (err) {
-    toast(`Bambu Studio: ${err.message}`, "error");
+  if ((!state._studioSub || state._studioSub === "gcode") && typeof window.initGcodeStudioTab === "function") {
+    window.initGcodeStudioTab();
   }
 }
 
@@ -10918,12 +10625,12 @@ window.openProjectInStudio = async (projectPath) => {
 /* PRICING / QUOTE CALCULATOR MODAL */
 window.openQuoteModal = async (title = "", grams = 50, durationSec = 3600) => {
   const defTitle = isPlLang() ? "Wydruk 3D" : "3D Print Job";
-  $("#qt-title").value = title || defTitle;
-  $("#qt-grams").value = Math.max(1, Number(grams || 25).toFixed(1));
-  $("#qt-minutes").value = Math.max(5, Math.round(Number(durationSec || 3600) / 60));
-  $("#qt-qty").value = 1;
+  if ($("#qt-title")) $("#qt-title").value = title || defTitle;
+  if ($("#qt-grams")) $("#qt-grams").value = Math.max(1, Number(grams || 25).toFixed(1));
+  if ($("#qt-minutes")) $("#qt-minutes").value = Math.max(5, Math.round(Number(durationSec || 3600) / 60));
+  if ($("#qt-qty")) $("#qt-qty").value = 1;
   if (state.dashboard?.settings?.default_cost_per_kg) {
-    $("#qt-fil-rate").value = state.dashboard.settings.default_cost_per_kg;
+    if ($("#qt-fil-rate")) $("#qt-fil-rate").value = state.dashboard.settings.default_cost_per_kg;
   }
   const qSet = state.dashboard?.settings || {};
   if ($("#qt-margin") && qSet.quote_default_margin_pct != null) $("#qt-margin").value = qSet.quote_default_margin_pct;
@@ -10976,7 +10683,7 @@ async function recalculateQuoteLive() {
     const res = await api("/api/pricing/calculate", {
       method: "POST",
       body: JSON.stringify({
-        title: $("#qt-title").value,
+        title: ($("#qt-title")?.value || ''),
         grams: numOr("#qt-grams", 10, 0.5),
         print_seconds: Math.round(numOr("#qt-minutes", 30, 1) * 60),
         filament_cost_per_kg: numOr("#qt-fil-rate", 60, 0),
@@ -11006,11 +10713,11 @@ window.openQrModal = async (spoolId) => {
   const pl = isPlLang();
   const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
   const res = await api(`/api/spools/${spoolId}/qr`);
-  $("#qr-modal-title").textContent = sp ? `🏷️ ${sp.material} ${sp.color_name}` : `🏷️ ${pl ? "Szpula" : "Spool"} #${spoolId}`;
+  if ($("#qr-modal-title")) $("#qr-modal-title").textContent = sp ? `🏷️ ${sp.material} ${sp.color_name}` : `🏷️ ${pl ? "Szpula" : "Spool"} #${spoolId}`;
   $("#qr-modal-img").src = res.qr_data_uri;
-  $("#qr-modal-url").value = res.quick_url;
+  if ($("#qr-modal-url")) $("#qr-modal-url").value = res.quick_url;
   if ($("#qr-modal-deep")) {
-    $("#qr-modal-deep").value = res.nfc_deep_link || `spoolpilot://spool/${spoolId}`;
+    if ($("#qr-modal-deep")) $("#qr-modal-deep").value = res.nfc_deep_link || `spoolpilot://spool/${spoolId}`;
   }
   $("#qr-open-quick-link").href = `/s/${spoolId}`;
   openModal("modal-qr");
@@ -11509,7 +11216,8 @@ async function loadMaintenanceAndAnalytics() {
   const gen = state._langGen;
   const anDays = Number(state._analyticsDays || 0);
   const anUrl = anDays > 0 ? `/api/analytics?days=${encodeURIComponent(anDays)}` : "/api/analytics";
-  const [maint, an, ord] = await Promise.all([api("/api/maintenance"), api(anUrl), api("/api/orders")]);
+  const [maint, an] = await Promise.all([api("/api/maintenance"), api(anUrl)]);
+  const ord = null;
   if (gen !== state._langGen || reqSeq !== state._maintReqSeq) return;
   state.orders = ord?.items || [];
   const spec = resolvePrinterSpec();
@@ -11535,7 +11243,7 @@ async function loadMaintenanceAndAnalytics() {
 
   if (ord && ord.roi) {
     const r = ord.roi;
-    $("#roi-summary-line").innerHTML =
+    if ($("#roi-summary-line")) $("#roi-summary-line").innerHTML =
       `💰 <strong>${fmtPln(r.total_revenue_pln)}</strong> • Net: <strong style="color:#4ade80">+${fmtPln(r.total_profit_pln)}</strong> / ${fmtPln(r.printer_price_pln)} → <strong>ROI ${r.roi_pct}% (${esc(spec.model)})</strong>`;
     $("#roi-progress-bar").style.width = `${Math.min(100, r.roi_pct)}%`;
     const orderStatusLabel = (st) => {
@@ -11546,7 +11254,7 @@ async function loadMaintenanceAndAnalytics() {
       if (key === "gotowe" || key === "ready") return _t("maint.order_status_ready");
       return String(st || "").toUpperCase();
     };
-    $("#client-orders-list").innerHTML = ord.items.length
+    if ($("#client-orders-list")) $("#client-orders-list").innerHTML = ord.items.length
       ? ord.items
           .map(
             (o) => `
@@ -14911,20 +14619,20 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // Topbar Quote Calculator
-  $("#btn-open-quote-top").addEventListener("click", () => window.openQuoteModal(isPlLang() ? "Wydruk 3D" : "3D Print", 45, 3600));
+  $("#btn-open-quote-top")?.addEventListener("click", () => window.openQuoteModal(isPlLang() ? "Wydruk 3D" : "3D Print", 45, 3600));
   let _quoteDebounceTimer = null;
-  $("#form-quote").addEventListener("input", () => {
+  $("#form-quote")?.addEventListener("input", () => {
     clearTimeout(_quoteDebounceTimer);
     _quoteDebounceTimer = setTimeout(() => { recalculateQuoteLive(); }, 120);
   });
-  $("#btn-copy-quote").addEventListener("click", async () => {
+  $("#btn-copy-quote")?.addEventListener("click", async () => {
     await copyTextSafe(state.lastQuoteShareText || "", isPlLang() ? "Skopiowano gotową wycenę do schowka." : "Copied print quote to clipboard.");
   });
   $("#btn-print-quote-pdf")?.addEventListener("click", () => {
     const curLang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : "en";
     const curCode = state.dashboard?.settings?.currency || "PLN";
     const qs = new URLSearchParams({
-      title: $("#qt-title").value || (isPlLang() ? "Wydruk 3D" : "3D Print"),
+      title: ($("#qt-title")?.value || '') || (isPlLang() ? "Wydruk 3D" : "3D Print"),
       client: $("#qt-client")?.value || (isPlLang() ? "Klient" : "Client"),
       grams: ($("#qt-grams")?.value || "").trim() || "10",
       minutes: ($("#qt-minutes")?.value || "").trim() || "30",
@@ -14958,7 +14666,7 @@ document.addEventListener("DOMContentLoaded", () => {
           ? "Zapisać w cenie Komercyjnej dla klienta (OK) czy Koleżeńskiej dla znajomego (Anuluj)?"
           : "Save at Commercial client price (OK) or Friend price (Cancel)?"
       );
-      const orderQty = Math.max(1, Math.round(Number($("#qt-qty").value || 1) || 1));
+      const orderQty = Math.max(1, Math.round(Number(($("#qt-qty")?.value || '') || 1) || 1));
       const vatPct = Math.max(0, Number($("#qt-vat")?.value || 0));
       const commercialNetTotal = Number(r.client_unit_net_pln || 0) * orderQty;
       const charged = useCommercial
@@ -14978,7 +14686,7 @@ document.addEventListener("DOMContentLoaded", () => {
         method: "POST",
         body: JSON.stringify({
           client_name: $("#qt-client")?.value || (useCommercial ? (pl ? "Klient" : "Client") : (pl ? "Znajomy" : "Friend")),
-          title: $("#qt-title").value,
+          title: ($("#qt-title")?.value || ''),
           quantity: orderQty,
           grams_total: clampedUnitG * orderQty,
           print_seconds: Math.round(clampedUnitMin * 60 * orderQty),
@@ -15007,8 +14715,8 @@ document.addEventListener("DOMContentLoaded", () => {
     loadMaintenanceAndAnalytics();
   };
 
-  $("#btn-copy-nfc-url").addEventListener("click", async () => {
-    const val = ($("#qr-modal-deep")?.value || $("#qr-modal-url").value || "").trim();
+  $("#btn-copy-nfc-url")?.addEventListener("click", async () => {
+    const val = ($("#qr-modal-deep")?.value || ($("#qr-modal-url")?.value || '') || "").trim();
     await copyTextSafe(val, isPlLang() ? "Skopiowano link SpoolPilot. Wklej go jako rekord URI w NFC Tools." : "Copied SpoolPilot URI. Paste it as a URI record in NFC Tools.");
   });
 
@@ -15463,17 +15171,17 @@ window.reopenPrintInStudio = async (printId) => {
     }
   });
 
-  $("#form-ai-guard").addEventListener("submit", async (e) => {
+  $("#form-ai-guard")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const keyVal = ($("#inp-gemini-key")?.value || "").trim();
     await api("/api/settings", {
       method: "PATCH",
       body: JSON.stringify({
-        ai_guard_enabled: $("#chk-ai-enabled").checked,
-        ai_guard_auto_light: $("#chk-ai-autolight").checked,
-        ai_guard_auto_pause: $("#chk-ai-autopause").checked,
-        ai_guard_interval_sec: Number($("#inp-ai-interval").value),
-        ai_guard_sensitivity: Number($("#inp-ai-sens").value),
+        ai_guard_enabled: Boolean($("#chk-ai-enabled")?.checked),
+        ai_guard_auto_light: Boolean($("#chk-ai-autolight")?.checked),
+        ai_guard_auto_pause: Boolean($("#chk-ai-autopause")?.checked),
+        ai_guard_interval_sec: Number(($("#inp-ai-interval")?.value || '')),
+        ai_guard_sensitivity: Number(($("#inp-ai-sens")?.value || '')),
         gemini_api_key: keyVal,
       }),
     });
@@ -15482,7 +15190,7 @@ window.reopenPrintInStudio = async (printId) => {
   });
 
   // Smart Plug Wi-Fi & Night Auto-Off
-  $("#btn-toggle-night-off").addEventListener("click", async () => {
+  $("#btn-toggle-night-off")?.addEventListener("click", async () => {
     const next = !Boolean(state.dashboard?.smart_plug?.auto_off_armed);
     await api("/api/smart-plug/auto-off", { method: "POST", body: JSON.stringify({ armed: next }) });
     const pl = isPlLang();
@@ -15509,21 +15217,21 @@ window.reopenPrintInStudio = async (printId) => {
     }
   });
 
-  $("#form-smart-plug").addEventListener("submit", async (e) => {
+  $("#form-smart-plug")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const offNozRaw = $("#inp-plug-off-nozzle")?.value;
     const offNozVal = Math.max(20, Math.min(120, Number(offNozRaw !== "" && offNozRaw != null ? offNozRaw : 50)));
     await api("/api/settings", {
       method: "PATCH",
       body: JSON.stringify({
-        smart_plug_enabled: $("#chk-plug-enabled").checked,
+        smart_plug_enabled: Boolean($("#chk-plug-enabled")?.checked),
         smart_plug_auto_off_night: Boolean($("#chk-smart-plug-auto-off")?.checked),
-        smart_plug_type: $("#sel-plug-type").value,
-        smart_plug_ip: $("#inp-plug-ip").value.trim(),
-        smart_plug_user: $("#inp-plug-user").value.trim(),
-        smart_plug_password: $("#inp-plug-pass").value,
-        smart_plug_device_id: $("#inp-plug-devid").value.trim(),
-        smart_plug_local_key: $("#inp-plug-key").value,
+        smart_plug_type: ($("#sel-plug-type")?.value || ''),
+        smart_plug_ip: ($("#inp-plug-ip")?.value || '').trim(),
+        smart_plug_user: ($("#inp-plug-user")?.value || '').trim(),
+        smart_plug_password: ($("#inp-plug-pass")?.value || ''),
+        smart_plug_device_id: ($("#inp-plug-devid")?.value || '').trim(),
+        smart_plug_local_key: ($("#inp-plug-key")?.value || ''),
         smart_plug_off_nozzle_c: offNozVal,
       }),
     });
@@ -15531,7 +15239,7 @@ window.reopenPrintInStudio = async (printId) => {
     loadDashboard();
   });
 
-  $("#btn-plug-on").addEventListener("click", async () => {
+  $("#btn-plug-on")?.addEventListener("click", async () => {
     try {
       await api("/api/smart-plug/power", { method: "POST", body: JSON.stringify({ on: true }) });
       toast(isPlLang() ? "Włączono zasilanie gniazdka." : "Smart plug turned ON.");
@@ -15539,7 +15247,7 @@ window.reopenPrintInStudio = async (printId) => {
     } catch (err) { toast(err.message, "error"); }
   });
 
-  $("#btn-plug-off").addEventListener("click", async () => {
+  $("#btn-plug-off")?.addEventListener("click", async () => {
     const pl = isPlLang();
     if (!confirm(pl ? "Wyłączyć teraz zasilanie smart-gniazdka drukarki?" : "Turn off printer smart plug power now?")) return;
     try {
@@ -15555,7 +15263,7 @@ window.reopenPrintInStudio = async (printId) => {
   $("#btn-open-bambu-studio")?.addEventListener("click", launchStudio);
   $("#btn-refresh-studio")?.addEventListener("click", loadBambuStudioTab);
 
-  $("#inp-analyze-3mf").addEventListener("change", async (e) => {
+  $("#inp-analyze-3mf")?.addEventListener("change", async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
     try {
@@ -15573,9 +15281,9 @@ window.reopenPrintInStudio = async (printId) => {
     }
   });
 
-  $("#btn-load-sdcard").addEventListener("click", async () => {
+  $("#btn-load-sdcard")?.addEventListener("click", async () => {
     const pl = isPlLang();
-    const folder = $("#sdcard-folder-select").value;
+    const folder = ($("#sdcard-folder-select")?.value || '');
     const box = $("#sdcard-files-list");
     box.innerHTML = `<p class="muted-line">${pl ? "Łączenie z kartą SD drukarki po FTPS…" : "Connecting to printer SD card via FTPS…"}</p>`;
     let res;
@@ -15799,7 +15507,7 @@ window.reopenPrintInStudio = async (printId) => {
           quiet_hours_start: $("#inp-quiet-start")?.value || "22:00",
           quiet_hours_end: $("#inp-quiet-end")?.value || "07:00",
           ntfy_topic: $("#inp-ntfy-topic").value.trim(),
-          discord_webhook_url: $("#inp-discord-webhook").value.trim(),
+          discord_webhook_url: ($("#inp-discord-webhook")?.value || '').trim(),
         }),
       });
       toast(isPlLang() ? "🔔 Zapisano ustawienia powiadomień oraz Ciszy Nocnej!" : "🔔 Saved notification & Quiet Hours settings!");

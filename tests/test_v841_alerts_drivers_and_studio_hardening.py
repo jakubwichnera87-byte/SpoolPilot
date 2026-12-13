@@ -21,9 +21,6 @@ from httpx import ASGITransport, AsyncClient
 from backend import db
 from backend import main as main_mod
 from backend import notifier
-from backend import smart_plug
-from backend.drivers.moonraker_driver import MoonrakerDriver
-from backend.drivers.octoprint_driver import OctoPrintDriver
 from backend.gcode_studio.calibration_towers import inject_calibration_tower
 from backend.gcode_studio.gcode_inspector import inspect_gcode_layers
 from backend.gcode_studio.layer_events import inject_layer_events
@@ -162,7 +159,6 @@ async def test_notifier_ntfy_push_no_typeerror():
             "Test Body",
             "info",
             "spoolpilot_unit_test_topic",
-            "",
         )
 
     assert mock_client.post.await_count == 1
@@ -194,89 +190,8 @@ async def test_auto_archive_sql_uses_valid_drying_columns(tmp_path, monkeypatch)
         await conn.close()
 
 
-@pytest.mark.asyncio
-async def test_smart_plug_nan_temp_cannot_bypass_cooldown(tmp_path, monkeypatch):
-    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(db, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(db, "DB_PATH", tmp_path / "bambuspool.db")
-    await db.init_db()
-    conn = await db.get_db()
-    try:
-        await db.set_setting(conn, "smart_plug_enabled", "1")
-        await db.set_setting(conn, "smart_plug_ip", "192.168.1.50")
-        await db.set_setting(conn, "smart_plug_auto_off_armed", "1")
-        await db.set_setting(conn, "smart_plug_bed_cool_c", "38")
-        await conn.commit()
-    finally:
-        await conn.close()
-
-    mgr = smart_plug.SmartPlugManager()
-    mgr.switch_power = AsyncMock(return_value={"ok": True})
-    fake_hub = SimpleNamespace(
-        state={
-            "gcode_state": "FINISH",
-            "nozzle_temp": math.nan,
-            "nozzle_2_temp": 0.0,
-            "bed_temp": 25.0,
-        }
-    )
-    await mgr._check_night_auto_off_locked(fake_hub, print_just_finished=False)
-    assert mgr.switch_power.await_count == 0
 
 
-@pytest.mark.asyncio
-async def test_drivers_zero_stale_fields_on_idle_and_octoprint_error_priority():
-    m = MoonrakerDriver({"id": "m1", "name": "Voron", "ip_address": "127.0.0.1"})
-    m_resp = MagicMock()
-    m_resp.status_code = 200
-    m_resp.json.return_value = {
-        "result": {
-            "status": {
-                "webhooks": {"state": "ready"},
-                "print_stats": {
-                    "state": "standby",
-                    "filename": "stale.gcode",
-                    "filament_used": 9500.0,
-                    "print_duration": 1200.0,
-                    "info": {"current_layer": 85, "total_layer": 100},
-                },
-                "display_status": {"progress": 0.85},
-                "virtual_sdcard": {"progress": 0.85},
-                "extruder": {"temperature": 25.0, "target": 0.0},
-                "heater_bed": {"temperature": 24.0, "target": 0.0},
-            }
-        }
-    }
-    m_client = AsyncMock()
-    m_client.__aenter__.return_value = m_client
-    m_client.get = AsyncMock(return_value=m_resp)
-    with patch("backend.drivers.moonraker_driver.httpx.AsyncClient", return_value=m_client):
-        tel = await m.get_status()
-    assert tel.state == "IDLE"
-    assert tel.progress_pct == 0
-    assert tel.layer == 0
-    assert tel.filament_used_g == 0.0
-
-    o = OctoPrintDriver({"id": "o1", "name": "Prusa", "ip_address": "127.0.0.1"})
-    o_pr_resp = MagicMock()
-    o_pr_resp.status_code = 200
-    o_pr_resp.json.return_value = {
-        "state": {"text": "Offline after error", "flags": {"error": True, "operational": False}},
-        "temperature": {"tool0": {"actual": 25.0, "target": 0.0}, "bed": {"actual": 24.0, "target": 0.0}},
-    }
-    o_job_resp = MagicMock()
-    o_job_resp.status_code = 200
-    o_job_resp.json.return_value = {"job": {}, "progress": {}}
-
-    async def _octo_get(url, *args, **kwargs):
-        return o_pr_resp if "/api/printer" in str(url) else o_job_resp
-
-    o_client = AsyncMock()
-    o_client.__aenter__.return_value = o_client
-    o_client.get = AsyncMock(side_effect=_octo_get)
-    with patch("backend.drivers.octoprint_driver.httpx.AsyncClient", return_value=o_client):
-        otel = await o.get_status()
-    assert otel.state == "FAILED"
 
 
 @pytest.mark.asyncio

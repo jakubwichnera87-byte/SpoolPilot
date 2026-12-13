@@ -1,4 +1,4 @@
-name: SpoolPilot CI — Security, Multi-Vendor Drivers, Pytest & Frontend Checks
+name: SpoolPilot CI — Security, Bambu Lab Core, Pytest & Frontend Checks
 
 on:
   push:
@@ -31,7 +31,7 @@ jobs:
       - name: Install backend & test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
+          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v6
@@ -43,8 +43,8 @@ jobs:
           SPOOLPILOT_DATA_DIR: /tmp/spoolpilot_ci_data
           BAMBUSPOOL_DATA_DIR: /tmp/spoolpilot_ci_data
         run: |
-          python -m py_compile run_server.py desktop_app.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py integrations/streamdeck/build_plugin.py scripts/build_apk_linux.py
-          python integrations/streamdeck/build_plugin.py
+          python -m py_compile run_server.py desktop_app.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py scripts/build_apk_linux.py
+          python
           python - << 'EOF'
           import asyncio, json, re
           from pathlib import Path
@@ -62,8 +62,6 @@ jobs:
               assert desk_m and desk_m.group(1) == ver, f"desktop_app.py version mismatch: {desk_m}"
               man_m = re.search(r'android:versionName="([^"]+)"', Path("android/AndroidManifest.xml").read_text(encoding="utf-8"))
               assert man_m and man_m.group(1) == ver, f"AndroidManifest.xml version mismatch: {man_m}"
-              sd_man = json.loads(Path("integrations/streamdeck/com.spoolpilot.sdPlugin/manifest.json").read_text(encoding="utf-8"))
-              assert sd_man["Version"].startswith(ver + "."), f"Stream Deck manifest version mismatch: {sd_man['Version']} vs {ver}"
               iss_m = re.search(r'#define\s+AppVersion\s+"([^"]+)"', Path("installer.iss").read_text(encoding="utf-8"))
               assert iss_m and iss_m.group(1) == ver, f"installer.iss version mismatch: {iss_m}"
 
@@ -73,7 +71,7 @@ jobs:
               finally:
                   await conn.close()
               assert st.get("language") == "en", f"Fresh install language must be 'en', got {st.get('language')}"
-              assert len(PRINTER_PRESETS) >= 45, f"Expected 45+ presets, got {len(PRINTER_PRESETS)}"
+              assert len(PRINTER_PRESETS) >= 8, f"Expected 8+ Bambu presets, got {len(PRINTER_PRESETS)}"
               assert len(EXPANDED_BLUEPRINTS) >= 85
               snap = build_offline_curated_recommendations(spools=[], prints=[], orders=[], motogodziny=12.5, lang="en")
               assert snap["gamification"]["level"] >= 1
@@ -86,7 +84,7 @@ jobs:
         run: |
           python scripts/qa_browser_audit.py --static-only
 
-      - name: Run Multi-Vendor Mock Driver & Stream Deck SDK v2 Pytest Suite
+      - name: Run SpoolPilot v9 Pytest Suite
         env:
           PYTHONPATH: .
           SPOOLPILOT_DATA_DIR: /tmp/spoolpilot_pytest_data
@@ -94,7 +92,7 @@ jobs:
         run: |
           python -m pytest tests/ -v
 
-      - name: Validate JS bundles (PC Frontend + Android WebView + Stream Deck Plugin)
+      - name: Validate JS bundles (PC Frontend + Android WebView)
         run: |
           node --check frontend/app.js
           node --check frontend/i18n.js
@@ -102,10 +100,6 @@ jobs:
           node --check frontend/gcode_studio.js
           node --check android/assets/www/gcode_studio_offline.js
           node --check android/assets/www/gcode_studio_mobile.js
-          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/svg_renderer.js
-          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js
-          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/plugin.js
-          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/pi/pi.js
           python - << 'EOF'
           import os, re, subprocess, tempfile
           from pathlib import Path
@@ -138,7 +132,7 @@ jobs:
       - name: Install backend dependencies for sanitized seed export
         run: |
           python -m pip install --upgrade pip
-          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt
+          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow "qrcode[pil]" python-multipart paho-mqtt
 
       - name: Set up Java 21
         uses: actions/setup-java@v5

@@ -17,7 +17,6 @@ import backend.backup_sync as bak_mod
 import backend.db as db_mod
 import backend.main as main_mod
 from backend.bambu_hardware import get_printer_spec
-from backend.bambu_studio import inspect_3mf_with_spools
 from backend.burn_rate import enrich_spools_with_burn_rate
 from backend.gcode_analysis import compute_segmented_used_g
 from backend.gcode_studio.engine import (
@@ -27,9 +26,7 @@ from backend.gcode_studio.engine import (
     apply_presets_to_gcode,
 )
 from backend.notifier import get_material_drying_preset
-from backend.preflight_and_spoolman import run_preflight_check_3mf
 from backend.printer_hub import PrinterHub
-from backend.slicer_bridge import _default_flow_for_spool
 from backend.threemf import FilamentSlotEstimate, Parsed3MF, compute_partial_slot_grams, extract_color_changes
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -42,7 +39,6 @@ def _setup_isolated_db(tmp_path: Path, monkeypatch) -> Path:
     monkeypatch.setattr(db_mod, "DATA_DIR", tmp_path)
     monkeypatch.setattr(db_mod, "DB_PATH", db_path)
     monkeypatch.setattr(main_mod, "DB_PATH", db_path, raising=False)
-    monkeypatch.setattr(main_mod, "_trigger_studio_filament_autosync", lambda *a, **k: None)
     asyncio.run(db_mod.init_db())
     return db_path
 
@@ -169,28 +165,6 @@ def test_finish_spool_idempotent_overcount_calibration_and_atomic_undo(tmp_path:
         assert float(sp_restored["weight_used"]) == pytest.approx(1040.0)
 
 
-def test_complete_queue_item_prevents_double_deduction(tmp_path: Path, monkeypatch):
-    _setup_isolated_db(tmp_path, monkeypatch)
-    with TestClient(main_mod.app) as client:
-        sp_id = int(
-            client.post(
-                "/api/spools",
-                json={"brand": "Bambu Lab", "material": "PLA", "color_name": "Red", "label_weight": 1000.0, "weight_used": 0.0},
-            ).json()["id"]
-        )
-        qid = int(
-            client.post(
-                "/api/queue",
-                json={"title": "Bracket", "estimated_grams": 50.0, "estimated_seconds": 1800, "spool_id": sp_id},
-            ).json()["id"]
-        )
-        r1 = client.post(f"/api/queue/{qid}/complete", json={"delete_from_queue": False, "deduct_spool": True})
-        assert r1.status_code == 200
-        # Completing the same done item again must return 409 and NOT deduct another 50 g
-        r2 = client.post(f"/api/queue/{qid}/complete", json={"delete_from_queue": False, "deduct_spool": True})
-        assert r2.status_code == 409
-        sp = client.get("/api/spools").json()[0]
-        assert float(sp["weight_used"]) == pytest.approx(50.0)
 
 
 def test_update_spool_manual_weight_edit_resets_drift_and_backdated_manual_print(tmp_path: Path, monkeypatch):
@@ -270,34 +244,6 @@ def test_burn_rate_does_not_dump_archived_spool_usage_onto_new_spool(tmp_path: P
     asyncio.run(_run())
 
 
-def test_preflight_external_spool_not_slot_n_plus_1_and_no_false_incompatible_warnings(tmp_path: Path):
-    buf = io.BytesIO()
-    xml = """<?xml version="1.0" encoding="UTF-8"?>
-<config><plate>
-  <metadata key="index" value="1"/>
-  <filament id="1" type="PLA" color="#FFFFFF" used_g="50.0" used_m="16.0"/>
-  <filament id="2" type="PLA" color="#000000" used_g="50.0" used_m="16.0"/>
-</plate></config>"""
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("Metadata/slice_info.config", xml)
-    f3mf = tmp_path / "dual.3mf"
-    f3mf.write_bytes(buf.getvalue())
-
-    petg_wet = {"id": 1, "brand": "Bambu", "material": "PETG", "color_name": "Clear", "hex": "#FFFFFF", "remaining_g": 5.0, "drying": {"state": "wet", "needs_drying": True, "label": "Wet"}}
-    ext_pla = {"id": 2, "brand": "Bambu", "material": "PLA", "color_name": "Black", "hex": "#000000", "remaining_g": 800.0, "drying": {"state": "dry", "needs_drying": False}}
-    shelf_pla = {"id": 3, "brand": "Bambu", "material": "PLA", "color_name": "White", "hex": "#FFFFFF", "remaining_g": 900.0, "drying": {"state": "dry", "needs_drying": False}}
-
-    slots_view = [
-        {"ams_id": 0, "slot_id": 0, "is_external": False, "spool": petg_wet},
-        {"ams_id": 255, "slot_id": 0, "is_external": True, "spool": ext_pla},
-    ]
-    res = run_preflight_check_3mf(f3mf, "dual.3mf", slots_view, [petg_wet, ext_pla, shelf_pla])
-    # Slot 2 must NOT auto-match external spool as AMS slot 2
-    slot2 = next(s for s in res["filaments"] if s["slot_id"] == 2)
-    assert slot2["loaded_spool"] is None
-    # Slot 1 has incompatible wet 5g PETG -> must NOT emit false shortage/moisture warnings when swapping to shelf PLA
-    assert res["risk_warning_count"] == 0
-    assert res["moisture_warning_count"] == 0
 
 
 def test_cloud_sync_skips_double_deduct_when_spool_weighed_after_print(tmp_path: Path, monkeypatch):
@@ -363,85 +309,6 @@ def test_active_bed_cooling_preserves_target_override_across_refresh_prefs(tmp_p
 # ---------------------------------------------------------------------------
 
 
-def test_drivers_studio_backup_and_aux_fixes(tmp_path: Path):
-    # H2D 325mm Z envelope
-    env = _detect_printer_envelope("", "Bambu Lab H2D 0.4 nozzle")
-    assert env["is_corexy"] is True
-    assert env["max_z"] == pytest.approx(325.0)
-
-    # slow_anneal_cooldown credits 180s (not 480s)
-    assert _estimate_preset_cooling_seconds(["slow_anneal_cooldown"]) == 180
-    assert _estimate_preset_cooling_seconds(["slow_anneal_cooldown", "wait_bed_cool_39"]) == 300
-
-    # no_prime_line on raw gcode must NEVER emit unexpanded Bambu Studio placeholder
-    raw_gc = "; HEADER_BLOCK_START\n; HEADER_BLOCK_END\n; EXECUTABLE_BLOCK_START\n;===== extrude cali test =====\nM109 S220\nG1 X10 Y10 E5\n;===== extrude cali test end =====\n; LAYER_CHANGE\nG1 X50 Y50 E10\n"
-    gc_in = tmp_path / "in.gcode"
-    gc_out = tmp_path / "out.gcode"
-    gc_in.write_text(raw_gc, encoding="utf-8")
-    apply_presets_to_gcode(str(gc_in), str(gc_out), ["no_prime_line"])
-    out_gc = gc_out.read_text(encoding="utf-8")
-    assert "{nozzle_temperature_initial_layer" not in out_gc
-
-    # Cloud tombstone detection
-    tomb_json = tmp_path / "dup.json"
-    tomb_json.write_text('{"name": "Dup"}', encoding="utf-8")
-    tomb_json.with_suffix(".info").write_text("sync_info = delete\nupdated_time = 123\n", encoding="utf-8")
-    assert _is_cloud_delete_tombstone(tomb_json) is True
-
-    # threemf ;LAYER_CHANGE (no space) + total_layer_count
-    buf = io.BytesIO()
-    gcode_txt = (
-        "; total_layer_count: 4\n"
-        "M83\nT0\n"
-        ";LAYER_CHANGE\nG1 X10 Y10 E10.0\n"
-        ";LAYER_CHANGE\nT1\nG1 X10 Y10 E10.0\n"
-        ";LAYER_CHANGE\nG1 X10 Y10 E10.0\n"
-        ";LAYER_CHANGE\nG1 X10 Y10 E10.0\n"
-    )
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("Metadata/plate_1.gcode", gcode_txt)
-    p3mf = tmp_path / "nospace.3mf"
-    p3mf.write_bytes(buf.getvalue())
-    parsed_nospace = Parsed3MF(
-        total_grams=40.0,
-        slots=[
-            FilamentSlotEstimate(slot_id=1, filament_type="PLA", color_hex="#FFFFFF", used_g=20.0),
-            FilamentSlotEstimate(slot_id=2, filament_type="PLA", color_hex="#000000", used_g=20.0),
-        ],
-    )
-    partials = compute_partial_slot_grams(p3mf, parsed_nospace, stopped_layer=1, progress_pct=25.0)
-    assert partials is not None
-    assert partials[1] == pytest.approx(20.0, abs=0.2)
-    assert partials[2] == pytest.approx(0.0, abs=0.05)
-    cc = extract_color_changes(p3mf)
-    assert len(cc) == 1 and cc[0]["layer"] == 2
-
-    # bambu_studio inspect_3mf_with_spools handles free_after_queue_g=None
-    buf2 = io.BytesIO()
-    xml2 = '<config><plate><metadata key="index" value="1"/><filament id="1" type="PLA" color="#FFFFFF" used_g="20.0" used_m="6.5"/></plate></config>'
-    with zipfile.ZipFile(buf2, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("Metadata/slice_info.config", xml2)
-    p3mf2 = tmp_path / "none_free.3mf"
-    p3mf2.write_bytes(buf2.getvalue())
-    res_insp = inspect_3mf_with_spools(
-        p3mf2,
-        [{"id": 1, "brand": "Bambu", "material": "PLA", "color_name": "White", "hex": "#FFFFFF", "remaining_g": 500.0, "free_after_queue_g": None}],
-        60.0,
-    )
-    assert res_insp["can_print_now"] is True
-
-    # PETG-HF flow ratio = 0.94
-    assert _default_flow_for_spool({"material": "PETG-HF", "subtype": ""}, "PETG-HF", {"flow": 0.95}) == pytest.approx(0.94)
-
-    # TPU95A and TPE hygroscopic high tier
-    assert get_material_drying_preset("TPU95A")["hygroscopic"] is True
-    assert get_material_drying_preset("TPU95A")["tier"] == "high"
-    assert get_material_drying_preset("TPE")["hygroscopic"] is True
-    assert get_material_drying_preset("TPE")["tier"] == "high"
-
-    # A1M substring -> A1 Mini
-    assert get_printer_spec("Bambu Lab A1M 0.4 nozzle")["model"] == "A1 Mini"
-    assert get_printer_spec("@BBL A1M")["model"] == "A1 Mini"
 
 
 def test_json_backup_restore_id_none_before_explicit_id_and_preserves_calibration_and_logs(tmp_path: Path, monkeypatch):
@@ -495,50 +362,6 @@ def test_json_backup_restore_id_none_before_explicit_id_and_preserves_calibratio
 # ---------------------------------------------------------------------------
 
 
-def test_pc_frontend_audit_fixes_present():
-    gs_js = (REPO_ROOT / "frontend" / "gcode_studio.js").read_text(encoding="utf-8")
-    app_js = (REPO_ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
-
-    # Critical ReferenceError fix in renderAllFilamentsCompareTable
-    fn_start = gs_js.index("function renderAllFilamentsCompareTable(")
-    fn_end = gs_js.index("\n  function ", fn_start + 10)
-    fn_body = gs_js[fn_start:fn_end]
-    assert "c.filament_profiles.length" not in fn_body
-    assert "${items.length} Filaments vs Official Bambu Studio Specs" in fn_body
-
-    # High & Medium PC frontend fixes
-    assert "/undo-finish" in app_js
-    assert "run: () => openNewSpoolModal()" in app_js
-    assert "state.dashboard?.printers_list" in app_js
-    assert "state.dashboard?.printer_config?.printers" not in app_js
-    assert "state.dashboard?.printer_config?.active_printer_id" not in app_js
-    assert "function toggleWizardDriverFields(drvRaw, preservePort = false)" in app_js
-    assert "toggleWizardDriverFields(drv, true);" in app_js
-    assert "dry_days_petg_abs: Number($(\"#inp-dry-days-petg\").value)" in app_js
-    assert 'if (s.includes("śruby") || s.includes("Z"))' not in app_js
-    assert 'const curCode = String(state.dashboard?.settings?.currency || "PLN").toUpperCase()' in app_js
 
 
-def test_bambu_studio_calibration_import_matches_pla_basic_and_hyphenated_petg_hf(tmp_path):
-    from backend.bambu_studio import match_bambu_studio_calibrations_to_spools
-
-    studio_dir = tmp_path / "BambuStudio"
-    studio_dir.mkdir(parents=True)
-    conf = {
-        "calis": [
-            {"name": "Bambu PLA Basic", "k_value": 0.021, "flow_ratio": 0.98},
-            {"name": "Bambu PETG HF", "k_value": 0.032, "flow_ratio": 0.94},
-        ]
-    }
-    (studio_dir / "BambuStudio.conf").write_text(json.dumps(conf), encoding="utf-8")
-
-    spools = [
-        {"id": 1, "brand": "Bambu Lab", "material": "PLA", "subtype": "", "archived": False},
-        {"id": 2, "brand": "Bambu Lab", "material": "PETG-HF", "subtype": "", "archived": False},
-    ]
-    res = match_bambu_studio_calibrations_to_spools(spools, appdata_override=studio_dir)
-    by_id = {u["spool_id"]: u for u in res["matched"]}
-    assert set(by_id.keys()) == {1, 2}
-    assert by_id[1]["flow_ratio"] == 0.98 and by_id[1]["pa_k"] == 0.021
-    assert by_id[2]["flow_ratio"] == 0.94 and by_id[2]["pa_k"] == 0.032
 

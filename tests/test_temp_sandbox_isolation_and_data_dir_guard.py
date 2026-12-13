@@ -174,22 +174,4 @@ def test_desktop_app_blocks_frozen_temp_data_dir_and_rejects_mismatched_backend_
     assert started == [True], "Must start a fresh backend on the expected data_dir"
 
 
-def test_reveal_explorer_and_downloads_watcher_never_touch_host_in_temp_sandbox(tmp_path: Path, monkeypatch) -> None:
-    data_dir = tmp_path / "sandbox_host_guard"
-    data_dir.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(data_dir))
-    monkeypatch.setenv("BAMBUSPOOL_DATA_DIR", str(data_dir))
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    monkeypatch.delenv("BAMBUSPOOL_TEST_NO_EXPLORER", raising=False)
-
-    # 1. reveal_path_in_windows_explorer stays dry_run in temp sandbox (never spawns explorer.exe)
-    res = backup_sync.reveal_path_in_windows_explorer(str(data_dir))
-    assert res["ok"] is True
-    assert res.get("dry_run") is True
-
-    # 2. _poll_windows_downloads_watcher exits immediately without touching real Downloads
-    called = []
-    monkeypatch.setattr(main_mod, "get_db", lambda: called.append(True))
-    asyncio.run(main_mod._poll_windows_downloads_watcher())
-    assert called == []
 

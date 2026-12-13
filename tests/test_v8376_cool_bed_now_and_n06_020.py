@@ -77,25 +77,6 @@ def test_cool_bed_now_heaters_off_fan_on_stop_and_printing_guard(tmp_path: Path,
         assert "M106 P1 S0" in gcodes_all
 
 
-def test_nozzle_06_020mm_profiles_present_calibrated_and_synced():
-    ids = ("proc_n06_020_1_daily_gold", "proc_n06_020_2_petg_tpu_clean", "proc_n06_020_3_strong_cf")
-    for pid in ids:
-        assert pid in gs_engine.PROCESS_PRESET_SPECS
-        assert pid in i18n_en.PROCESS_EN
-        spec = gs_engine.PROCESS_PRESET_SPECS[pid]
-        assert spec["nozzle"] == "0.6"
-        assert spec["height"] == "0.20 mm"
-        assert spec["process_ov"]["layer_height"] == "0.20"
-        assert spec["process_ov"]["wall_generator"] == "arachne"
-
-    assert gs_engine.PROCESS_PRESET_SPECS["proc_n06_020_2_petg_tpu_clean"]["process_ov"]["reduce_crossing_wall"] == "1"
-    assert gs_engine.PROCESS_PRESET_SPECS["proc_n06_020_3_strong_cf"]["process_ov"]["wall_loops"] == "3"
-
-    # Android offline bundle includes all 3 new 0.20mm @ 0.6mm profiles
-    bundle_js = (REPO_ROOT / "android" / "assets" / "www" / "gcode_studio_offline.js").read_text(encoding="utf-8")
-    data = json.loads(bundle_js[len("window.GCODE_STUDIO_OFFLINE = ") :].strip().rstrip(";"))
-    proc_ids = {p["id"] for p in data["process_profiles"]}
-    assert set(ids).issubset(proc_ids)
 
 
 def test_cool_bed_now_buttons_present_in_pc_and_android_ui():

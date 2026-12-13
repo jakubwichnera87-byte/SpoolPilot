@@ -791,3 +791,350 @@ REFILL_BRANDS: dict[str, dict[str, Any]] = {
     "anycubic": {"has_refill": False, "default_tare_g": 170.0, "refill_lines": []},
     "3djake": {"has_refill": False, "default_tare_g": 190.0, "refill_lines": []},
 }
+
+
+# ----------------------------------------------------------------------
+# Bambu Lab RFID -> Canonical Material Line & Accurate Color Resolution
+# ----------------------------------------------------------------------
+
+# Maps Bambu firmware `tray_info_idx` codes -> (base_material, subtype, canonical_line)
+BAMBU_TRAY_IDX_TO_LINE: dict[str, tuple[str, str, str]] = {
+    "GFA00": ("PLA", "Basic", "PLA Basic"),
+    "GFA01": ("PLA", "Matte", "PLA Matte"),
+    "GFA02": ("PLA", "Metal", "PLA Metal"),
+    "GFA05": ("PLA", "Silk", "PLA Silk"),
+    "GFA06": ("PLA", "Silk+", "PLA Silk+"),
+    "GFA07": ("PLA", "Marble", "PLA Marble"),
+    "GFA08": ("PLA", "Sparkle", "PLA Sparkle"),
+    "GFA09": ("PLA", "Tough", "PLA Tough"),
+    "GFA10": ("PLA", "Tough+", "PLA Tough+"),
+    "GFA11": ("PLA", "Aero", "PLA Aero"),
+    "GFA12": ("PLA", "Glow", "PLA Glow"),
+    "GFA13": ("PLA", "Dynamic", "PLA Dynamic"),
+    "GFA15": ("PLA", "Galaxy", "PLA Galaxy"),
+    "GFA16": ("PLA", "Wood", "PLA Wood"),
+    "GFA17": ("PLA", "Translucent", "PLA Translucent"),
+    "GFA18": ("PLA", "Lite", "PLA Lite"),
+    "GFA19": ("PLA", "Pure", "PLA Pure"),
+    "GFA50": ("PLA-CF", "", "PLA-CF"),
+    "GFG00": ("PETG", "Basic", "PETG Basic"),
+    "GFG01": ("PETG", "Translucent", "PETG Translucent"),
+    "GFG02": ("PETG", "HF", "PETG HF"),
+    "GFG03": ("PETG", "Matte", "PETG Matte"),
+    "GFG50": ("PETG-CF", "", "PETG-CF"),
+    "GFB00": ("ABS", "", "ABS"),
+    "GFB01": ("ASA", "", "ASA"),
+    "GFB02": ("ASA-Aero", "", "ASA-Aero"),
+    "GFB50": ("ABS-GF", "", "ABS-GF"),
+    "GFB51": ("ASA-CF", "", "ASA-CF"),
+    "GFU00": ("TPU", "95A HF", "TPU 95A HF"),
+    "GFU01": ("TPU", "95A", "TPU 95A"),
+    "GFU02": ("TPU", "for AMS", "TPU for AMS"),
+    "GFU03": ("TPU", "90A", "TPU 90A"),
+    "GFU04": ("TPU", "85A", "TPU 85A"),
+    "GFC00": ("PC", "", "PC"),
+    "GFC01": ("PC", "FR", "PC FR"),
+    "GFN03": ("PA-CF", "", "PA-CF"),
+    "GFN04": ("PAHT-CF", "", "PAHT-CF"),
+    "GFN05": ("PA6-CF", "", "PA6-CF"),
+    "GFN06": ("PPA-CF", "", "PPA-CF"),
+    "GFN08": ("PA6-GF", "", "PA6-GF"),
+    "GFT01": ("PET-CF", "", "PET-CF"),
+    "GFT02": ("PPS-CF", "", "PPS-CF"),
+    "GFS02": ("Support", "for PLA", "Support for PLA"),
+    "GFS04": ("PVA", "", "PVA"),
+    "GFS05": ("Support", "for PLA/PETG", "Support for PLA/PETG"),
+}
+
+# Official Bambu RFID tag HEX codes per canonical line where firmware broadcasts
+# pure/specific RGB values (e.g. #000000 for PLA Matte Charcoal, #FFFFFF for PLA Basic Jade White,
+# #68724D for PLA Matte Dark Green, #BC0900 for PETG HF Red) that differ from UI swatch hexes.
+BAMBU_RFID_EXACT_COLORS: dict[tuple[str, str], str] = {
+    # PLA Basic
+    ("PLA BASIC", "FFFFFF"): "Jade White",
+    ("PLA BASIC", "000000"): "Black",
+    ("PLA BASIC", "C12E1F"): "Red",
+    ("PLA BASIC", "00AE42"): "Bambu Green",
+    ("PLA BASIC", "8E9089"): "Gray",
+    ("PLA BASIC", "D1D3D5"): "Light Gray",
+    ("PLA BASIC", "545454"): "Dark Gray",
+    ("PLA BASIC", "0A2CA5"): "Blue",
+    ("PLA BASIC", "0056B8"): "Cobalt Blue",
+    ("PLA BASIC", "0086D6"): "Cyan",
+    ("PLA BASIC", "EC008C"): "Magenta",
+    ("PLA BASIC", "F4EE2A"): "Yellow",
+    ("PLA BASIC", "FEC600"): "Sunflower Yellow",
+    ("PLA BASIC", "FF6A13"): "Orange",
+    ("PLA BASIC", "FF9016"): "Pumpkin Orange",
+    ("PLA BASIC", "E4BD68"): "Gold",
+    ("PLA BASIC", "A6A9AA"): "Silver",
+    ("PLA BASIC", "F55A74"): "Pink",
+    ("PLA BASIC", "F5547C"): "Hot Pink",
+    ("PLA BASIC", "5E43B7"): "Purple",
+    ("PLA BASIC", "482960"): "Indigo Purple",
+    ("PLA BASIC", "5B6579"): "Blue Gray",
+    ("PLA BASIC", "F7E6DE"): "Beige",
+    ("PLA BASIC", "9D432C"): "Brown",
+    ("PLA BASIC", "6F5034"): "Cocoa Brown",
+    ("PLA BASIC", "847D48"): "Bronze",
+    ("PLA BASIC", "9D2235"): "Maroon Red",
+    ("PLA BASIC", "3F8E43"): "Mistletoe Green",
+    ("PLA BASIC", "BECF00"): "Bright Green",
+    ("PLA BASIC", "00B1B7"): "Turquoise",
+    # PLA Matte
+    ("PLA MATTE", "000000"): "Charcoal",
+    ("PLA MATTE", "1E293B"): "Charcoal",
+    ("PLA MATTE", "141414"): "Cinder Black",
+    ("PLA MATTE", "FFFFFF"): "Ivory White",
+    ("PLA MATTE", "F8FAFC"): "Ivory White",
+    ("PLA MATTE", "9B9EA0"): "Ash Gray",
+    ("PLA MATTE", "757575"): "Nardo Gray",
+    ("PLA MATTE", "CBC6B8"): "Bone White",
+    ("PLA MATTE", "E8DBB7"): "Desert Tan",
+    ("PLA MATTE", "DE4343"): "Scarlet Red",
+    ("PLA MATTE", "BB3D43"): "Dark Red",
+    ("PLA MATTE", "A3D8E1"): "Ice Blue",
+    ("PLA MATTE", "56B7E6"): "Sky Blue",
+    ("PLA MATTE", "0078BF"): "Marine Blue",
+    ("PLA MATTE", "042F56"): "Dark Blue",
+    ("PLA MATTE", "E8AFCF"): "Sakura Pink",
+    ("PLA MATTE", "AE96D4"): "Lilac Purple",
+    ("PLA MATTE", "950051"): "Plum",
+    ("PLA MATTE", "AE835B"): "Latte Brown",
+    ("PLA MATTE", "7D6556"): "Dark Brown",
+    ("PLA MATTE", "4D3324"): "Dark Chocolate",
+    ("PLA MATTE", "B15533"): "Terracotta",
+    ("PLA MATTE", "F99963"): "Mandarin Orange",
+    ("PLA MATTE", "F7D959"): "Lemon Yellow",
+    ("PLA MATTE", "61C680"): "Grass Green",
+    ("PLA MATTE", "98C93C"): "Apple Green",
+    ("PLA MATTE", "C2E189"): "Apple Green",
+    ("PLA MATTE", "68724D"): "Dark Green",
+    ("PLA MATTE", "2D5A27"): "Dark Green",
+    # PETG HF
+    ("PETG HF", "000000"): "Black",
+    ("PETG HF", "111827"): "Black",
+    ("PETG HF", "FFFFFF"): "White",
+    ("PETG HF", "F1F5F9"): "White",
+    ("PETG HF", "ADB1B2"): "Gray",
+    ("PETG HF", "64748B"): "Gray",
+    ("PETG HF", "262E30"): "Dark Gray",
+    ("PETG HF", "515151"): "Dark Gray",
+    ("PETG HF", "24292F"): "Charcoal",
+    ("PETG HF", "BC0900"): "Red",
+    ("PETG HF", "DC2626"): "Red",
+    ("PETG HF", "002E96"): "Blue",
+    ("PETG HF", "0056B8"): "Blue",
+    ("PETG HF", "1F79E5"): "Lake Blue",
+    ("PETG HF", "00AE42"): "Green",
+    ("PETG HF", "39541A"): "Forest Green",
+    ("PETG HF", "6EE53C"): "Lime Green",
+    ("PETG HF", "FFD00B"): "Yellow",
+    ("PETG HF", "F75403"): "Orange",
+    ("PETG HF", "F9DFB9"): "Cream",
+    ("PETG HF", "875718"): "Peanut Brown",
+    # PETG Basic / Translucent / CF
+    ("PETG BASIC", "000000"): "Black",
+    ("PETG BASIC", "FFFFFF"): "White",
+    ("PETG BASIC", "8E9089"): "Gray",
+    ("PETG BASIC", "C12E1F"): "Red",
+    ("PETG TRANSLUCENT", "FFFFFF"): "Clear",
+    ("PETG TRANSLUCENT", "F2F4F7"): "Clear",
+    ("PETG-CF", "000000"): "Black",
+    # PLA Silk / Silk+ / CF / Wood / Marble / Metal
+    ("PLA SILK", "FFFFFF"): "White",
+    ("PLA SILK", "000000"): "Black",
+    ("PLA SILK+", "FFFFFF"): "White",
+    ("PLA SILK+", "000000"): "Black",
+    ("PLA-CF", "000000"): "Black",
+    # ABS / ASA / PC / PAHT-CF / TPU
+    ("ABS", "000000"): "Black",
+    ("ABS", "FFFFFF"): "White",
+    ("ASA", "000000"): "Black",
+    ("ASA", "FFFFFF"): "White",
+    ("PC", "000000"): "Black",
+    ("PC", "FFFFFF"): "White",
+    ("PAHT-CF", "000000"): "Black",
+    ("TPU 95A HF", "000000"): "Black",
+    ("TPU 95A HF", "FFFFFF"): "White",
+    ("TPU 95A", "000000"): "Black",
+    ("TPU 95A", "FFFFFF"): "White",
+    ("TPU FOR AMS", "000000"): "Black",
+    ("TPU FOR AMS", "FFFFFF"): "White",
+    ("TPU 90A", "000000"): "Black",
+    ("TPU 90A", "FFFFFF"): "White",
+    ("TPU 85A", "000000"): "Black",
+    ("TPU 85A", "FFFFFF"): "White",
+}
+
+
+def _hex6_clean(val: str | None) -> str:
+    raw = str(val or "").strip().lstrip("#").upper()
+    cleaned = "".join(ch for ch in raw if ch in "0123456789ABCDEF")
+    if len(cleaned) >= 6:
+        return cleaned[:6]
+    if len(cleaned) == 3:
+        return "".join(ch * 2 for ch in cleaned)
+    return "FFFFFF"
+
+
+def _rgb_dist(h1: str, h2: str) -> float:
+    c1, c2 = _hex6_clean(h1), _hex6_clean(h2)
+    r1, g1, b1 = int(c1[0:2], 16), int(c1[2:4], 16), int(c1[4:6], 16)
+    r2, g2, b2 = int(c2[0:2], 16), int(c2[2:4], 16), int(c2[4:6], 16)
+    return ((r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2) ** 0.5
+
+
+def resolve_bambu_rfid_line(
+    tray_type: str = "",
+    tray_sub_brands: str = "",
+    tray_info_idx: str = "",
+) -> tuple[str, str, str]:
+    """Resolve Bambu RFID tray fields -> (material, subtype, canonical_line).
+
+    Prefers firmware `tray_info_idx` (e.g. GFA01 -> ('PLA', 'Matte', 'PLA Matte'))
+    when `tray_sub_brands` is absent or incomplete, while respecting explicit
+    `tray_sub_brands` when present.
+    """
+    idx_up = str(tray_info_idx or "").strip().upper()
+    raw_type = str(tray_type or "").strip()
+    raw_sub = str(tray_sub_brands or "").strip()
+
+    idx_hit = BAMBU_TRAY_IDX_TO_LINE.get(idx_up)
+    if idx_hit is not None:
+        idx_mat, idx_sub, idx_line = idx_hit
+        if not raw_sub or raw_sub.upper() == raw_type.upper():
+            return idx_mat, idx_sub, idx_line
+
+    mat = raw_type or (idx_hit[0] if idx_hit else "PLA")
+    sub = raw_sub
+    if sub:
+        if sub.upper() == mat.upper():
+            sub = ""
+        elif sub.upper().startswith(mat.upper() + " "):
+            sub = sub[len(mat):].strip()
+        elif sub.upper().startswith(mat.upper() + "-"):
+            # e.g. tray_type="PLA", tray_sub_brands="PLA-CF" -> material="PLA-CF", subtype=""
+            mat = sub
+            sub = ""
+    if not sub and idx_hit is not None and idx_hit[0].upper() == mat.upper():
+        sub = idx_hit[1]
+    canonical = f"{mat} {sub}".strip() if sub else mat
+    return mat, sub, canonical
+
+
+def resolve_bambu_rfid_color_name(
+    rgba: str,
+    material: str = "",
+    subtype: str = "",
+    tray_info_idx: str = "",
+    extra_catalog: list[tuple[str, str, str, str]] | None = None,
+) -> str:
+    """Resolve a Bambu Lab RFID HEX/RGBA color to its official color name.
+
+    Uses `material`, `subtype`, and `tray_info_idx` so shared HEX values like
+    #FFFFFF (PLA Basic = Jade White, PLA Matte = Ivory White, PETG HF = White)
+    and #000000 (PLA Basic = Black, PLA Matte = Charcoal) resolve accurately.
+    """
+    h = _hex6_clean(rgba)
+    if material or subtype or tray_info_idx:
+        mat, sub, canonical = resolve_bambu_rfid_line(material, subtype, tray_info_idx)
+        line_up = canonical.upper()
+        alt_lines = [line_up]
+        if line_up.endswith("+"):
+            alt_lines.append(line_up[:-1].strip())
+        if line_up == "TPU 95A":
+            alt_lines.append("TPU 95A HF")
+    else:
+        mat, sub, canonical = "", "", ""
+        alt_lines = []
+
+    # 1. Exact official Bambu RFID HEX override for this line
+    for ln in alt_lines:
+        hit = BAMBU_RFID_EXACT_COLORS.get((ln, h))
+        if hit:
+            return hit
+
+    # Build combined Bambu Lab catalog (DB custom rows take priority, then built-in 195 Bambu rows)
+    bambu_rows: list[tuple[str, str, str]] = []  # (line_upper, color_name, hex6)
+    seen_entries: set[tuple[str, str]] = set()
+    for src in (extra_catalog or (), get_full_builtin_color_catalog()):
+        for row in src:
+            if len(row) < 4:
+                continue
+            brand_r = str(row[0] or "").strip().lower()
+            if "bambu" not in brand_r:
+                continue
+            ln_r = str(row[1] or "").strip().upper()
+            cname_r = str(row[2] or "").strip()
+            hx_r = _hex6_clean(row[3])
+            if not cname_r:
+                continue
+            k = (ln_r, cname_r.lower())
+            if k in seen_entries:
+                continue
+            seen_entries.add(k)
+            bambu_rows.append((ln_r, cname_r, hx_r))
+
+    # 2. Exact HEX match inside the same canonical Bambu material line
+    same_line = [(cname, hx) for ln, cname, hx in bambu_rows if ln in alt_lines]
+    for cname, hx in same_line:
+        if hx == h:
+            return cname
+
+    # 3. Nearest color inside the same canonical Bambu material line
+    r_v, g_v, b_v = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    is_extreme_bw = (r_v <= 24 and g_v <= 24 and b_v <= 24) or (r_v >= 235 and g_v >= 235 and b_v >= 235)
+    same_line_thresh = 55.0 if is_extreme_bw else 28.0
+    if same_line:
+        best_name, best_d = "", 999.0
+        for cname, hx in same_line:
+            d = _rgb_dist(h, hx)
+            if d < best_d:
+                best_d = d
+                best_name = cname
+        if best_d <= same_line_thresh:
+            return best_name
+
+    # 4. Exact HEX match inside any Bambu line sharing the same base material (e.g. PLA, PETG)
+    mat_up = mat.strip().upper()
+    if mat_up:
+        same_mat = [
+            (cname, hx)
+            for ln, cname, hx in bambu_rows
+            if ln == mat_up or ln.startswith(mat_up + " ") or ln.startswith(mat_up + "-")
+        ]
+        for cname, hx in same_mat:
+            if hx == h:
+                return cname
+        if same_mat:
+            best_name, best_d = "", 999.0
+            for cname, hx in same_mat:
+                d = _rgb_dist(h, hx)
+                if d < best_d:
+                    best_d = d
+                    best_name = cname
+            if best_d <= 22.0:
+                return best_name
+
+    # 5. Exact HEX match across all Bambu Lab entries (when material wasn't supplied)
+    if h == "000000":
+        return "Black"
+    if h == "FFFFFF":
+        return "White"
+    for _ln, cname, hx in bambu_rows:
+        if hx == h:
+            return cname
+
+    # 6. Tight nearest match across all Bambu Lab entries — avoid mislabeling distant hues
+    best_name, best_d = "", 999.0
+    for _ln, cname, hx in bambu_rows:
+        d = _rgb_dist(h, hx)
+        if d < best_d:
+            best_d = d
+            best_name = cname
+    if best_d <= 18.0 and best_name:
+        return best_name
+
+    return f"#{h}"
+

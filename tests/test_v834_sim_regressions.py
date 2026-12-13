@@ -21,18 +21,6 @@ from backend import main as main_mod  # noqa: E402
 from backend.drivers import create_printer_driver  # noqa: E402
 
 
-@pytest.mark.parametrize("kind", ["octoprint", "prusalink"])
-@pytest.mark.parametrize("raw", ["[]", "null"])
-def test_non_object_json_is_malformed_not_online(kind, raw):
-    m = Mock(kind)
-    try:
-        m.scn["raw"] = raw
-        drv = create_printer_driver(kind, f"127.0.0.1:{m.port}", timeout_sec=2.0)
-        tel = asyncio.run(drv.get_status())
-        assert tel.online is False
-        assert "malformed" in tel.error_message.lower()
-    finally:
-        m.close()
 
 
 @pytest.fixture()
@@ -47,15 +35,6 @@ def client(tmp_path, monkeypatch):
         yield cl
 
 
-def test_embedded_port_in_ip_is_kept_on_create_and_patch(client):
-    r = client.post("/api/printers", json={"name": "k", "driver_type": "moonraker", "ip_address": "10.0.0.5:7126", "set_active": True})
-    assert r.status_code < 300, r.text
-    pid = r.json()["id"]
-    printers = client.get("/api/printers").json()["items"]
-    assert next(p for p in printers if p["id"] == pid)["port"] == 7126
-    assert client.patch(f"/api/printers/{pid}", json={"ip_address": "10.0.0.6:9999"}).status_code == 200
-    printers = client.get("/api/printers").json()["items"]
-    assert next(p for p in printers if p["id"] == pid)["port"] == 9999
 
 
 def test_malformed_mqtt_field_does_not_drop_payload(client):

@@ -9,8 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from backend import bambu_studio
-from backend.drivers.octoprint_driver import OctoPrintDriver
 from backend.gcode_studio import engine as gs_engine
 from backend.gcode_studio import wizard_engine
 
@@ -135,35 +133,6 @@ def test_detect_printer_envelope_corexy_first_and_a1m_vs_a1():
     assert env_a1["park_y"] == 250.0
 
 
-def test_bambu_studio_2026_start_gcode_presets():
-    # parallel_preheat matches gcode_claim_action : 54 on A1 mini 2026
-    pp, _ = gs_engine._apply_parallel_preheat(SAMPLE_A1_MINI_2026)
-    assert "M104 S140 ; (Preset) keep nozzle prewarmed at 140C while bed heats" in pp
-
-    # disable_abl preserves M190 + M109 S140 on full A1
-    no_abl, _ = gs_engine._apply_disable_abl(SAMPLE_A1_FULL_2026)
-    assert "G29 A1" not in no_abl
-    assert "M190 S[bed_temperature_initial_layer_single]" in no_abl
-    assert "M109 S140" in no_abl
-
-    # short_prime_line & no_prime_line preserve print temperature M109 on full A1
-    short_p, _ = gs_engine._apply_short_prime_line(SAMPLE_A1_FULL_2026)
-    assert "M109 S[nozzle_temperature_initial_layer]" in short_p
-    no_p, _ = gs_engine._apply_no_prime_line(SAMPLE_A1_FULL_2026)
-    assert "M109 S[nozzle_temperature_initial_layer]" in no_p
-
-    # disable_plate_detect strips M1002 judge_flag build_plate_detect_flag ... G39.4 ... M623
-    no_pd, _ = wizard_engine._apply_disable_plate_detect(SAMPLE_A1_FULL_2026)
-    assert "G39.4" not in no_pd
-    assert "plate detect" in no_pd.lower() or "skipped" in no_pd.lower()
-
-    # ULTRA_START_GCODE_NO_AMS heats bed BEFORE G28 T145 and only nozzle after homing
-    ultra = gs_engine.ULTRA_START_GCODE_NO_AMS
-    idx_m190 = ultra.index("M190 S[bed_temperature_initial_layer_single]")
-    idx_g28 = ultra.index("G28")
-    idx_m109_print = ultra.index("M109 S{nozzle_temperature_initial_layer[initial_extruder]}")
-    assert idx_m190 < idx_g28 < idx_m109_print
-    assert "M190" not in ultra[idx_g28:]
 
 
 def test_wizard_engine_detects_full_a1_nozzle_wipe(tmp_path: Path):
@@ -271,147 +240,19 @@ def test_inject_temp_tower_strips_slice_info_clears_plate_json_and_handles_float
 # 3. Bambu Studio calibration merge & OctoPrintDriver offline flag
 # ---------------------------------------------------------------------------
 
-def test_bambu_studio_calibration_merge_fills_flow_from_user_json(tmp_path: Path):
-    # BambuStudio.conf supplies pa_k; user filament JSON supplies flow_ratio — BOTH must be merged!
-    (tmp_path / "BambuStudio.conf").write_text(
-        json.dumps(
-            {
-                "calis": [
-                    {"name": "SpoolPilot #1 Bambu PLA Basic Black", "k": 0.021, "filament_id": "GFA00"},
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
-    fil_dir = tmp_path / "user" / "default" / "filament"
-    fil_dir.mkdir(parents=True)
-    (fil_dir / "SpoolPilot #1 Bambu PLA Basic Black.json").write_text(
-        json.dumps(
-            {
-                "name": "SpoolPilot #1 Bambu PLA Basic Black",
-                "filament_flow_ratio": ["0.965"],
-                "filament_id": ["GFA00"],
-            }
-        ),
-        encoding="utf-8",
-    )
-    spools = [
-        {"id": 1, "brand": "Bambu", "material": "PLA", "subtype": "Basic", "color_name": "Black", "flow_ratio": None, "pa_k": None},
-    ]
-    res = bambu_studio.match_bambu_studio_calibrations_to_spools(spools, appdata_override=tmp_path)
-    assert len(res["matched"]) == 1
-    m0 = res["matched"][0]
-    assert m0["pa_k"] == pytest.approx(0.021)
-    assert m0["flow_ratio"] == pytest.approx(0.965)
 
 
-def test_octoprint_driver_marks_closed_printer_offline(monkeypatch):
-    import asyncio
-    from backend.drivers import octoprint_driver as od_mod
-
-    class _FakeResp:
-        def __init__(self, status_code: int, payload: dict):
-            self.status_code = status_code
-            self._payload = payload
-
-        def json(self):
-            return self._payload
-
-    class _FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, tb):
-            return False
-
-        async def get(self, url, headers=None):
-            if url.endswith("/api/printer"):
-                return _FakeResp(
-                    200,
-                    {
-                        "state": {"text": "Offline", "flags": {"closedOrError": True, "printing": False, "paused": False}},
-                        "temperature": {},
-                    },
-                )
-            return _FakeResp(200, {})
-
-    monkeypatch.setattr(od_mod.httpx, "AsyncClient", _FakeClient)
-    drv = OctoPrintDriver(ip_address="127.0.0.1", port=80, api_key="key")
-    tel = asyncio.run(drv.get_status())
-    assert tel is not None
-    assert tel.state == "OFFLINE"
-    assert tel.online is False
 
 
 # ---------------------------------------------------------------------------
 # 4. Stream Deck IPv6 bracket stripping & OFFLINE/IDLE ETA guards
 # ---------------------------------------------------------------------------
 
-def test_streamdeck_ipv6_brackets_and_offline_svg():
-    script = """
-    const svg = require('./integrations/streamdeck/com.spoolpilot.sdPlugin/bin/svg_renderer.js');
-    const offlineUri = svg.renderProgressKeySvg({ online: false, state: 'RUNNING', percent: 50, eta_minutes: 12 });
-    const decoded = Buffer.from(offlineUri.split('base64,')[1] || '', 'base64').toString('utf8');
-    if (!decoded.includes('OFFLINE')) throw new Error('Expected OFFLINE in progress key SVG: ' + decoded.slice(0, 120));
-    const idleEta = svg.formatEtaMinutes(45, 'IDLE');
-    if (idleEta !== 'IDLE') throw new Error('Expected IDLE for IDLE ETA, got ' + idleEta);
-    const offEta = svg.formatEtaMinutes(45, 'OFFLINE');
-    if (offEta !== 'OFFLINE') throw new Error('Expected OFFLINE for OFFLINE ETA, got ' + offEta);
-    const encOff = svg.renderProgressEncoderFeedback({ online: false, state: 'RUNNING', percent: 50 });
-    if (!String(encOff.title || '').includes('Offline')) throw new Error('Expected Offline encoder feedback, got ' + JSON.stringify(encOff));
-    console.log('STREAMDECK_OK');
-    """
-    proc = subprocess.run(["node", "-e", script], cwd=str(ROOT), capture_output=True, text=True, check=True)
-    assert "STREAMDECK_OK" in proc.stdout
-
-    core_js = (ROOT / "integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js").read_text(encoding="utf-8")
-    assert 'replace(/^\\[|\\]$/g, "")' in core_js
 
 
 # ---------------------------------------------------------------------------
 # 5. Frontend PC + Android WebView + Native Android contract checks
 # ---------------------------------------------------------------------------
 
-def test_pc_frontend_omnibox_and_clonespool_and_i18n_contracts():
-    app_js = (ROOT / "frontend/app.js").read_text(encoding="utf-8")
-    assert '$("#spool-adv-details")' in app_js
-    assert '$("#spool-cal-details")' not in app_js
-    assert "/api/export/spools.csv" not in app_js
-    assert "/api/export/prints.csv" not in app_js
-    assert "/api/spools/export/csv" in app_js
-    assert "/api/prints/export/csv" in app_js
-    assert "#gcode-studio-root" in app_js
-    assert "#slots-container" in app_js
-    assert "state._archivedCache || state.archivedSpools" in app_js
-    assert "state.prints = res.items || [];" in app_js
-    assert "state.orders = ord?.items || [];" in app_js
-    assert "run3DModelSearch(1, false)" in app_js
-    assert "window.togglePcManualPrintForm?.()" in app_js
-    assert "qSpoolOpt0" in app_js
-    assert "calImpBtn" in app_js
 
 
-def test_android_webview_and_native_contracts():
-    mob_html = (ROOT / "android/assets/www/index.html").read_text(encoding="utf-8")
-    assert "closeMobGlobalSearch" not in mob_html
-    assert "openMobManualPrintModal" not in mob_html
-    assert 'getElementById("ams-slots-card")' not in mob_html
-    assert 'getElementById("h-search")' not in mob_html
-    assert 'getElementById("mob-slots")' in mob_html
-    assert 'getElementById("hist-search-inp")' in mob_html
-    assert '"print_del"' in mob_html
-    assert '"mcs-flow-old-wall"' in mob_html
-    assert mob_html.count('if (ev.key !== "Escape") return;') == 1
-
-    pps_java = (ROOT / "android/src/app/bambuspool/PrintProgressService.java").read_text(encoding="utf-8")
-    assert "lastCloudCodeFailMs" in pps_java
-    assert 'overrideIp = ""' in pps_java
-
-    manifest = (ROOT / "android/AndroidManifest.xml").read_text(encoding="utf-8")
-    # Wildcard http/https /s/ must be scoped to NDEF_DISCOVERED, not VIEW
-    assert 'android:pathPrefix="/s/"' in manifest
-    ndef_idx = manifest.index("android.nfc.action.NDEF_DISCOVERED")
-    assert manifest.index('android:pathPrefix="/s/"') > ndef_idx

@@ -1,6 +1,6 @@
-; Inno Setup Script for SpoolPilot — Universal 3D Printer & Filament Command Center (English Default + Multi-Language)
+; Inno Setup Script for SpoolPilot — Focused Bambu Lab Command Center (PL + EN)
 #ifndef AppVersion
-  #define AppVersion "8.4.8"
+  #define AppVersion "9.0.0"
 #endif
 #ifndef OutputBaseFilename
   #define OutputBaseFilename "SpoolPilot_Setup_v" + AppVersion

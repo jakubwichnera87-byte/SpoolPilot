@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import db as db_mod, gcode_analysis, main as main_mod, mesh_engine, model_hub, qr_nfc_pricing, slicer_bridge, threemf
+from backend import db as db_mod, gcode_analysis, main as main_mod, model_hub, threemf
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,16 +56,6 @@ def test_ssrf_blocks_tailscale_cgnat_and_fails_closed_on_dns(monkeypatch) -> Non
     assert ok_dns is False and "SSRF" in err_dns
 
 
-def test_upstream_id_validation_blocks_path_traversal() -> None:
-    with pytest.raises(ValueError):
-        asyncio.run(model_hub.inspect_makerworld_design("../account/me", "tok", []))
-    with pytest.raises(ValueError):
-        asyncio.run(model_hub.inspect_thangs_model("../../admin"))
-    with pytest.raises(ValueError):
-        asyncio.run(model_hub.inspect_github_3d_repo("owner/../../etc"))
-
-    res = asyncio.run(model_hub.download_and_open_makerworld_instance("../123", "tok", open_studio=False))
-    assert res["ok"] is False and "Invalid" in res["error"]
 
 
 def test_multiplate_3mf_auto_selects_single_gcode_plate_and_explicit_plate(tmp_path: Path) -> None:
@@ -148,111 +138,12 @@ def test_gcode_analysis_combined_m73_interpolation_retraction_and_m625(tmp_path:
     assert ga.object_mm(101) >= 7.0
 
 
-def test_zip_member_capped_read_rejects_oversized_member(tmp_path: Path) -> None:
-    p = tmp_path / "cap.zip"
-    with zipfile.ZipFile(p, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("big.txt", b"A" * 200_000)
-    with zipfile.ZipFile(p, "r") as zf:
-        assert threemf._read_zip_member_capped(zf, "big.txt", 50_000) is None
-        assert mesh_engine._read_zip_member_capped(zf, "big.txt", 50_000) is None
-        assert len(threemf._read_zip_member_capped(zf, "big.txt", 250_000) or b"") == 200_000
 
 
-def test_queue_post_returns_id_and_orders_paid_status_normalized(isolated_client) -> None:
-    c = isolated_client
-    rq = c.post(
-        "/api/queue",
-        json={"title": "Test Bracket", "estimated_grams": 32.0, "estimated_seconds": 1800, "filament_type": "PLA"},
-    )
-    assert rq.status_code == 200
-    qj = rq.json()
-    assert qj["ok"] is True and isinstance(qj.get("id"), int) and qj["id"] > 0
-
-    ro = c.post(
-        "/api/orders",
-        json={
-            "client_name": "Alex",
-            "title": "Gearbox Cover",
-            "quantity": 2,
-            "grams_total": 80.0,
-            "print_seconds": 3600,
-            "cost_self_pln": 12.0,
-            "price_charged_pln": 52.0,
-            "status": "paid",
-        },
-    )
-    assert ro.status_code == 200
-    oj = ro.json()
-    assert oj["status"] == "rozliczone"
-    assert oj["profit_pln"] == pytest.approx(40.0)
-
-    rlist = c.get("/api/orders")
-    assert rlist.status_code == 200
-    assert rlist.json()["roi"]["paid_profit_pln"] == pytest.approx(40.0)
-
-    # Also accepts 'rozliczone' directly from Android offline sync
-    ro2 = c.post(
-        "/api/orders",
-        json={
-            "client_name": "Kasia",
-            "title": "Stand",
-            "quantity": 1,
-            "cost_self_pln": 5.0,
-            "price_charged_pln": 25.0,
-            "status": "rozliczone",
-        },
-    )
-    assert ro2.status_code == 200 and ro2.json()["status"] == "rozliczone"
 
 
-def test_quote_sheet_locale_prefix_and_friend_margin(isolated_client) -> None:
-    c = isolated_client
-    r_pl = c.get("/quote/sheet?title=Holder&grams=50&minutes=60&mode=client&margin=100&vat=23&lang=pl-PL")
-    assert r_pl.status_code == 200
-    assert "Wycena druku 3D" in r_pl.text
-    assert "Podatek VAT (23%)" in r_pl.text
-
-    r_fr_low = c.get("/quote/sheet?title=Holder&grams=50&minutes=60&mode=friend&margin=10&lang=en")
-    r_fr_high = c.get("/quote/sheet?title=Holder&grams=50&minutes=60&mode=friend&margin=80&lang=en")
-    assert r_fr_low.status_code == 200 and r_fr_high.status_code == 200
-    assert "Friend / Cost-Share Total" in r_fr_low.text
-    assert r_fr_low.text != r_fr_high.text  # margin actually affects friend mode
-
-    # Direct unit test of locale prefix in QR labels
-    html_pl = qr_nfc_pricing.render_printable_qr_labels_html(
-        [{"id": 1, "brand": "Bambu", "material": "PLA", "color_name": "Black", "hex": "#000000"}],
-        "http://192.168.1.50:8765",
-        lang="pl-PL",
-    )
-    assert "Etykiety QR" in html_pl
 
 
-def test_slicer_bridge_orcaslicer_user_dir_cf_material_and_accurate_ok(tmp_path: Path) -> None:
-    orca_uid_dir = tmp_path / "OrcaSlicer" / "user" / "123456" / "filament"
-    orca_uid_dir.mkdir(parents=True)
-    spools = [
-        {
-            "id": 7,
-            "brand": "Bambu Lab",
-            "material": "PETG-CF",
-            "color_name": "Very Long Super Detailed Carbon Fiber Anthracite Matte Special Edition 2026 Filament Roll Name Extra",
-            "remaining_g": 820.0,
-            "rgba": "222222FF",
-        }
-    ]
-    res = slicer_bridge.export_spools_to_orcaslicer(spools, appdata_override=tmp_path)
-    assert res["ok"] is True
-    uid_jsons = list(orca_uid_dir.glob("SpoolPilot #7*.json"))
-    assert len(uid_jsons) == 1
-    assert len(uid_jsons[0].stem) <= 110
-    data = json.loads(uid_jsons[0].read_text(encoding="utf-8"))
-    assert data["filament_type"] == ["PETG-CF"]
-    uid_info = (orca_uid_dir / f"{uid_jsons[0].stem}.info").read_text(encoding="utf-8")
-    assert "user_id = 123456" in uid_info
-
-    # export_spools_to_all_slicers returns ok=False when no targets succeed
-    res_empty = slicer_bridge.export_spools_to_all_slicers(spools, target_slicers=["unknown_slicer"], appdata_override=tmp_path)
-    assert res_empty["ok"] is False
 
 
 def test_cheatsheets_and_android_offline_spool_hardening_present() -> None:

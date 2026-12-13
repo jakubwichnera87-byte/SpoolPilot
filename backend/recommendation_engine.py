@@ -50,7 +50,6 @@ from .model_hub import (
     search_thangs,
     sort_models_28,
 )
-from .qr_nfc_pricing import calculate_print_quote
 from .rpg_catalog import RPG_RANKS_50, WEEKLY_BOSS_POOL_16, evaluate_rpg_max
 
 logger = logging.getLogger(__name__)
@@ -1017,17 +1016,10 @@ def _decorate_recommendation_item(
     est_min = int(round(dsec / 60.0)) if dsec > 0 else 0
 
     if wg > 0 and (out.get("estimated_cost_pln") is None or float(out.get("estimated_cost_pln") or 0) <= 0):
-        q = calculate_print_quote(
-            title=str(out.get("title") or "Model 3D"),
-            grams=wg,
-            print_seconds=dsec if dsec > 0 else int(round(wg * 100)),
-            filament_cost_per_kg=default_cost_kg,
-            energy_rate_kwh=energy_rate_kwh,
-            avg_watts=avg_watts,
-        )
-        out["estimated_cost_pln"] = round(
-            float((q.get("breakdown_unit") or {}).get("raw_cost_pln") or q.get("friend_unit_pln") or 0.0), 2
-        )
+        est_sec = dsec if dsec > 0 else int(round(wg * 100))
+        fil_cost = (wg / 1000.0) * float(default_cost_kg or 60.0)
+        en_cost = (est_sec / 3600.0) * (float(avg_watts or 95.0) / 1000.0) * float(energy_rate_kwh or 1.15)
+        out["estimated_cost_pln"] = round(fil_cost + en_cost, 2)
 
     plat = str(out.get("platform") or "web")
     eid = str(out.get("id") or "")

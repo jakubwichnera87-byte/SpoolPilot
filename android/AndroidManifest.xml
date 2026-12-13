@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.bambuspool"
-    android:versionCode="188"
-    android:versionName="8.4.8">
+    android:versionCode="189"
+    android:versionName="9.0.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -14,12 +14,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <uses-permission android:name="android.permission.NFC" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
-    <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
@@ -59,22 +57,11 @@
 
             <!-- App Shortcuts & Deep-Links: spoolpilot:// and bambuspool:// -->
             <intent-filter>
-                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="spoolpilot" />
                 <data android:scheme="bambuspool" />
-            </intent-filter>
-
-            <!-- NFC HTTP quick-spool & PC Pairing URLs: http://<ip>:8090/s/<id> and /pair (NDEF only; custom spoolpilot:// handles general VIEW deep-links) -->
-            <intent-filter>
-                <action android:name="android.nfc.action.NDEF_DISCOVERED" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="http" android:host="*" android:pathPrefix="/s/" />
-                <data android:scheme="https" android:host="*" android:pathPrefix="/s/" />
-                <data android:scheme="http" android:host="*" android:pathPrefix="/pair" />
-                <data android:scheme="https" android:host="*" android:pathPrefix="/pair" />
             </intent-filter>
         </activity>
 

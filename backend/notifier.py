@@ -401,7 +401,7 @@ $toast = [Windows.UI.Notifications.ToastNotification]::new($xml)
         return False
 
 
-def _is_safe_external_push_url(url: str, *, discord_only: bool = False) -> bool:
+def _is_safe_external_push_url(url: str) -> bool:
     """Block loopback, link-local, cloud-metadata, and non-HTTP(S) targets to prevent SSRF."""
     import ipaddress
     import socket
@@ -419,16 +419,11 @@ def _is_safe_external_push_url(url: str, *, discord_only: bool = False) -> bool:
         _ = parsed.port
     except ValueError:
         return False
-    if discord_only:
-        if scheme != "https":
-            return False
-        if not (host == "discord.com" or host.endswith(".discord.com") or host == "discordapp.com" or host.endswith(".discordapp.com")):
-            return False
-        return True
     if scheme not in ("http", "https"):
         return False
     if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "metadata.google.internal") or host.endswith(".localhost"):
         return False
+
     def _is_blocked_ip(ip_obj: Any) -> bool:
         return bool(
             ip_obj.is_private
@@ -441,17 +436,12 @@ def _is_safe_external_push_url(url: str, *, discord_only: bool = False) -> bool:
 
     try:
         ip = ipaddress.ip_address(host)
-        if _is_blocked_ip(ip):
-            return False
-        return True
+        return not _is_blocked_ip(ip)
     except ValueError:
         pass
-    # Catch shorthand IPv4 literals (e.g. 127.1, 0, 2130706433)
     try:
         sh_ip = ipaddress.IPv4Address(socket.inet_aton(host))
-        if _is_blocked_ip(sh_ip):
-            return False
-        return True
+        return not _is_blocked_ip(sh_ip)
     except OSError:
         pass
     try:
@@ -470,44 +460,28 @@ async def _send_external_pushes(
     body: str,
     severity: str,
     ntfy_topic: str,
-    discord_webhook: str,
 ) -> None:
+    if not ntfy_topic.strip():
+        return
     async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
-        if ntfy_topic.strip():
-            topic = ntfy_topic.strip().strip("/")
-            url = topic if topic.lower().startswith(("http://", "https://")) else f"https://ntfy.sh/{topic}"
-            if await asyncio.to_thread(_is_safe_external_push_url, url, discord_only=False):
-                prio = "4" if severity in ("warning", "error") else "3"
-                try:
-                    await client.post(
-                        url,
-                        content=f"{title}\n{body}".encode("utf-8"),
-                        headers={
-                            "Title": "SpoolPilot",
-                            "Priority": prio,
-                            "Tags": "printer,package",
-                        },
-                    )
-                except Exception as exc:
-                    logger.debug("ntfy push failed: %s", exc)
-            else:
-                logger.warning("Blocked unsafe ntfy URL: %s", url)
-
-        if discord_webhook.strip().lower().startswith(("http://", "https://")):
-            if _is_safe_external_push_url(discord_webhook.strip(), discord_only=True):
-                color = 0x00AE42 if severity == "success" else (0xEF4444 if severity == "error" else (0xF59E0B if severity == "warning" else 0x38BDF8))
-                try:
-                    await client.post(
-                        discord_webhook.strip(),
-                        json={
-                            "username": "SpoolPilot",
-                            "embeds": [{"title": title, "description": body, "color": color}],
-                        },
-                    )
-                except Exception as exc:
-                    logger.debug("Discord webhook failed: %s", exc)
-            else:
-                logger.warning("Blocked unsafe Discord webhook URL")
+        topic = ntfy_topic.strip().strip("/")
+        url = topic if topic.lower().startswith(("http://", "https://")) else f"https://ntfy.sh/{topic}"
+        if await asyncio.to_thread(_is_safe_external_push_url, url):
+            prio = "4" if severity in ("warning", "error") else "3"
+            try:
+                await client.post(
+                    url,
+                    content=f"{title}\n{body}".encode("utf-8"),
+                    headers={
+                        "Title": "SpoolPilot",
+                        "Priority": prio,
+                        "Tags": "printer,package",
+                    },
+                )
+            except Exception as exc:
+                logger.debug("ntfy push failed: %s", exc)
+        else:
+            logger.warning("Blocked unsafe ntfy URL: %s", url)
 
 
 def _is_hhmm_in_window(now_minutes: int, start_hhmm: str, end_hhmm: str) -> bool:
@@ -536,111 +510,19 @@ def is_quiet_hours_active(settings: dict[str, Any] | None, now_dt: datetime | No
     return _is_hhmm_in_window(now_m, str(s.get("quiet_hours_start") or "22:00"), str(s.get("quiet_hours_end") or "07:00"))
 
 
-def _eu_warsaw_offset(utc_naive: datetime) -> timedelta:
-    def _last_sun(yr: int, mo: int) -> datetime:
-        d = datetime(yr, mo, 31, 1, 0)
-        return d - timedelta(days=(d.weekday() + 1) % 7)
-
-    start = _last_sun(utc_naive.year, 3)
-    end = _last_sun(utc_naive.year, 10)
-    return timedelta(hours=2) if start <= utc_naive < end else timedelta(hours=1)
-
-
 def get_effective_energy_rate(settings: dict[str, Any] | None, now_dt: datetime | None = None) -> float:
     s = settings or {}
     try:
         raw_day = s.get("energy_cost_per_kwh")
         day_val = float(raw_day if raw_day not in (None, "") else 1.15)
-        day_rate = max(0.0, day_val) if math.isfinite(day_val) else 1.15
+        return max(0.0, day_val) if math.isfinite(day_val) else 1.15
     except (ValueError, TypeError):
-        day_rate = 1.15
-    night_raw = s.get("energy_night_rate_kwh")
-    if night_raw is None or str(night_raw).strip() == "":
-        return day_rate
-    night_enabled = (s.get("energy_night_tariff_enabled") or "false").lower() == "true"
-    if not night_enabled:
-        return day_rate
-    try:
-        night_val = float(night_raw)
-        if not math.isfinite(night_val):
-            return day_rate
-        night_rate = max(0.0, night_val)
-    except (ValueError, TypeError):
-        return day_rate
-    dt = now_dt or datetime.now()
-    # G12w weekend cheap rate (Sat=5, Sun=6)
-    weekend_enabled = (
-        (s.get("energy_g12_weekend_enabled") or s.get("energy_weekend_cheap_enabled") or "false").strip().lower()
-        == "true"
-    )
-    if weekend_enabled and dt.weekday() >= 5:
-        return night_rate
-    now_m = dt.hour * 60 + dt.minute
-    start_s = str(s.get("energy_night_start") or "22:00")
-    end_s = str(s.get("energy_night_end") or "06:00")
-    if _is_hhmm_in_window(now_m, start_s, end_s):
-        return night_rate
-    # G12 midday cheap window (typically 13:00-15:00)
-    midday_enabled = (
-        (s.get("energy_g12_midday_enabled") or s.get("energy_midday_cheap_enabled") or "false").strip().lower()
-        == "true"
-    )
-    if midday_enabled:
-        mid_start = str(s.get("energy_g12_midday_start") or s.get("energy_midday_start") or "13:00")
-        mid_end = str(s.get("energy_g12_midday_end") or s.get("energy_midday_end") or "15:00")
-        if _is_hhmm_in_window(now_m, mid_start, mid_end):
-            return night_rate
-    return day_rate
+        return 1.15
 
 
-def get_average_energy_rate(settings: dict[str, Any] | None, duration_sec: float, end_dt: datetime | None = None) -> float:
-    """Average electricity rate over a print that ran for `duration_sec` and ended at `end_dt` (local time).
-
-    Uses timezone-aware / local-epoch elapsed seconds so spring-forward & fall-back DST boundaries are weighted
-    accurately across real elapsed minutes."""
-    end_local = end_dt or datetime.now()
-    try:
-        dur = float(duration_sec or 0.0)
-    except (TypeError, ValueError):
-        dur = 0.0
-    if not math.isfinite(dur):
-        dur = 0.0
-    total_min = int(max(0.0, dur) // 60)
-    if total_min <= 0:
-        return get_effective_energy_rate(settings, end_local)
-    total_min = min(total_min, 14 * 24 * 60)
-    step = 5 if total_min > 600 else 1
-
-    if end_local.tzinfo is not None:
-        tz = end_local.tzinfo
-        end_utc = end_local.astimezone(timezone.utc)
-
-        def _sample_dt(mins_ago: int) -> datetime:
-            return (end_utc - timedelta(minutes=mins_ago)).astimezone(tz)
-    else:
-        mar_off = datetime(2026, 3, 29, 12, 0).astimezone().utcoffset()
-        jan_off = datetime(2026, 1, 15, 12, 0).astimezone().utcoffset()
-        if mar_off == jan_off == timedelta(0):
-            # Host OS has no local DST (e.g. UTC container); apply Central European (Europe/Warsaw) DST rules
-            naive_end = end_local
-            guess_utc = naive_end - timedelta(hours=2)
-            end_utc_naive = naive_end - timedelta(hours=2) if _eu_warsaw_offset(guess_utc) == timedelta(hours=2) else naive_end - timedelta(hours=1)
-
-            def _sample_dt(mins_ago: int) -> datetime:
-                u = end_utc_naive - timedelta(minutes=mins_ago)
-                return u + _eu_warsaw_offset(u)
-        else:
-            end_ts = end_local.timestamp()
-
-            def _sample_dt(mins_ago: int) -> datetime:
-                return datetime.fromtimestamp(end_ts - mins_ago * 60)
-
-    samples = 0
-    acc = 0.0
-    for m in range(0, total_min, step):
-        acc += get_effective_energy_rate(settings, _sample_dt(total_min - m))
-        samples += 1
-    return round(acc / samples, 4) if samples else get_effective_energy_rate(settings, end_local)
+def get_average_energy_rate(settings: dict[str, Any] | None, duration_sec: float = 0.0, end_dt: datetime | None = None) -> float:
+    """Return the configured single flat electricity rate per kWh."""
+    return get_effective_energy_rate(settings, end_dt)
 
 
 async def emit_notification(
@@ -652,7 +534,7 @@ async def emit_notification(
     broadcast_ws_cb: Callable[[dict[str, Any]], Any] | None = None,
     force_deliver: bool = False,
 ) -> dict[str, Any]:
-    """Persist notification to SQLite and dispatch to Windows Toast, WebSocket/Browser, and Phone Push."""
+    """Persist notification to SQLite and dispatch to Windows Toast, WebSocket/Browser, and ntfy.sh Push."""
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     conn = await get_db()
     try:
@@ -665,7 +547,6 @@ async def emit_notification(
             (category, severity, title, body, json.dumps(meta or {}, ensure_ascii=False), now_iso),
         )
         notif_id = int(cur.lastrowid)
-        # Keep history bounded to latest 300 entries
         await conn.execute(
             "DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY id DESC LIMIT 300)"
         )
@@ -687,7 +568,6 @@ async def emit_notification(
         "browser_push": ((settings.get("notify_browser") or "true").lower() == "true") and not quiet_muted,
     }
 
-    # 1. Broadcast immediately to any open WebSocket browser/phone tabs
     if broadcast_ws_cb is not None:
         try:
             res = broadcast_ws_cb({"type": "notification", "notification": notif_obj})
@@ -696,17 +576,14 @@ async def emit_notification(
         except Exception:
             pass
 
-    # 2. Native Windows 10/11 Toast notification (suppressed during quiet hours unless error/forced, never if disabled)
     win_enabled = (settings.get("notify_windows_toast") or "true").lower() == "true"
     if win_enabled and (not quiet_muted or force_deliver):
         play_snd = ((settings.get("notify_sound") or "true").lower() == "true") and not quiet_muted
         asyncio.get_running_loop().run_in_executor(None, _send_windows_toast_sync, title, body, play_snd)
 
-    # 3. Optional ntfy.sh / Discord phone push
     ntfy_topic = settings.get("ntfy_topic") or ""
-    discord_url = settings.get("discord_webhook_url") or ""
-    if (ntfy_topic.strip() or discord_url.strip()) and (not quiet_muted or force_deliver):
-        t = asyncio.create_task(_send_external_pushes(title, body, severity, ntfy_topic, discord_url))
+    if ntfy_topic.strip() and (not quiet_muted or force_deliver):
+        t = asyncio.create_task(_send_external_pushes(title, body, severity, ntfy_topic))
         _BACKGROUND_TASKS.add(t)
         t.add_done_callback(_BACKGROUND_TASKS.discard)
 

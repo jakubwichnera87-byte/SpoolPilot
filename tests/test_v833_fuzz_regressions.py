@@ -150,33 +150,8 @@ def test_dry_dried_at_validation(isolated_client):
     assert stored_dt <= datetime.now(timezone.utc) + timedelta(seconds=5)
 
 
-def test_sdcard_unreachable_returns_503(isolated_client, monkeypatch):
-    c = isolated_client
-    _add_printer(c, "P-One", "01P00A000000031", active=True)
-
-    async def _boom(*_a, **_kw):
-        raise SDCardUnreachableError("down")
-
-    monkeypatch.setattr(main_mod, "list_sdcard_files", _boom)
-    r = c.get("/api/sdcard/files")
-    assert r.status_code == 503
-    assert not (set(r.json()["detail"]) & PL_CHARS)
 
 
-def test_model_downloads_survive_network_errors(tmp_path, monkeypatch):
-    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("BAMBUSPOOL_DATA_DIR", str(tmp_path))
-
-    async def _fail(*_a, **_kw):
-        raise httpx.ConnectError("offline")
-
-    monkeypatch.setattr(httpx.AsyncClient, "get", _fail)
-    monkeypatch.setattr(httpx.AsyncClient, "post", _fail)
-
-    res = asyncio.run(model_hub.download_and_open_printables_file(1, 2, "a.stl", open_studio=False))
-    assert res["ok"] is False and res.get("error")
-    res = asyncio.run(model_hub.download_and_open_makerworld_instance(1, "tok", open_studio=False))
-    assert res["ok"] is False and res.get("error")
 
 
 def test_api_errors_are_english(isolated_client):

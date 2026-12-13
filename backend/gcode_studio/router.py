@@ -23,7 +23,6 @@ from ..db import get_data_dir, get_db
 from . import engine as eng
 from . import i18n_en
 from . import melodies as mel
-from . import official_bambu_specs as official_specs
 from . import wizard_engine as wiz
 
 async def _require_pair_auth_on_mutating(request: Request) -> None:
@@ -143,25 +142,6 @@ def _validate_user_profile_path(
     return p
 
 
-async def _resolve_library_file(library_model_id: int) -> tuple[Path, str]:
-    conn = await get_db()
-    try:
-        cur = await conn.execute(
-            "SELECT id, title, file_path, filename, file_ext FROM model_library WHERE id = ?",
-            (int(library_model_id),),
-        )
-        row = await cur.fetchone()
-    finally:
-        await conn.close()
-    if not row:
-        raise HTTPException(status_code=404, detail="Library model not found.")
-    p = Path(str(row["file_path"] or ""))
-    if not p.is_file():
-        raise HTTPException(status_code=404, detail="Model file is missing on disk.")
-    ext = p.suffix.lower()
-    if ext not in (".3mf", ".gcode"):
-        raise HTTPException(status_code=400, detail="Only .3mf and .gcode files are supported by G-code Studio.")
-    return p, str(row["filename"] or p.name)
 
 
 async def _save_upload_temp(upload: UploadFile, allowed_exts: tuple[str, ...]) -> tuple[Path, str]:
@@ -381,12 +361,11 @@ async def get_gcode_studio_catalog() -> dict[str, Any]:
 
     return {
         "ok": True,
-        "official_bambu_source": official_specs.OFFICIAL_BAMBU_SOURCE,
         "categories": CATEGORIES_ORDER,
         "filament_subgroups": FILAMENT_SUBGROUPS,
         "presets": presets_out,
-        "process_profiles": process_out,
-        "filament_profiles": filaments_out,
+        "process_profiles": [],
+        "filament_profiles": [],
         "melodies": melodies_out,
         "wizard_melody_options": wiz.WIZARD_MELODY_OPTIONS,
         "wizard_templates": {k: _serialize_wizard_config(v) for k, v in wiz.WIZARD_TEMPLATES.items()},
@@ -444,8 +423,7 @@ async def delete_combo(combo_name: str) -> dict[str, Any]:
 async def apply_presets_endpoint(
     preset_ids_json: str = Form(...),
     params_json: str = Form("{}"),
-    library_model_id: int | None = Form(None),
-    open_in_studio: bool = Form(False),
+        open_in_studio: bool = Form(False),
     file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
     try:
@@ -466,10 +444,8 @@ async def apply_presets_endpoint(
     if file is not None and file.filename:
         in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
         cleanup_in = in_path
-    elif library_model_id:
-        in_path, orig_name = await _resolve_library_file(library_model_id)
     else:
-        raise HTTPException(status_code=400, detail="Provide either a file upload or a library_model_id.")
+        raise HTTPException(status_code=400, detail="Please upload a .3mf or .gcode file.")
 
     ext = in_path.suffix.lower()
     stem = Path(orig_name).stem
@@ -568,66 +544,12 @@ async def save_printer_profile(payload: SavePrinterProfileRequest) -> dict[str, 
     return {"ok": True, "saved_paths": saved, "changes": logs, "bambu_running": running}
 
 
-class InstallFilamentRequest(BaseModel):
-    preset_id: str | None = None
-    mode: str = "single"  # "single" | "safe" | "core" | "all"
 
 
-@router.post("/install-filament")
-async def install_filament_profiles(payload: InstallFilamentRequest) -> dict[str, Any]:
-    if payload.mode not in ("single", "safe", "core", "all"):
-        raise HTTPException(status_code=400, detail="Invalid mode: must be 'single', 'safe', 'core', or 'all'.")
-    if payload.mode == "single" and (not payload.preset_id or payload.preset_id not in eng.FILAMENT_PRESET_SPECS):
-        raise HTTPException(status_code=400, detail="Unknown tuned filament preset ID.")
-
-    def _run() -> tuple[list[str], bool]:
-        if payload.mode == "single":
-            installed = [eng.install_single_filament_to_bambu(str(payload.preset_id))]
-        elif payload.mode == "safe":
-            installed = eng.install_all_tuned_filaments_to_bambu(True, False)
-        elif payload.mode == "core":
-            installed = eng.install_all_tuned_filaments_to_bambu(False, True)
-        else:
-            installed = eng.install_all_tuned_filaments_to_bambu(False, False)
-        return installed, eng.is_bambu_studio_running()
-
-    try:
-        installed, running = await asyncio.to_thread(_run)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"ok": True, "installed_count": len(installed), "paths": installed, "bambu_running": running}
 
 
-class InstallProcessRequest(BaseModel):
-    preset_ids: list[str] | None = None
-    nozzle: str | None = None  # "0.2" | "0.4" | "0.6" | "0.8" | None (all)
-    mode: str | None = None  # optional: "all" | "safe"
 
 
-@router.post("/install-process")
-async def install_process_profiles(payload: InstallProcessRequest) -> dict[str, Any]:
-    if payload.nozzle is not None and payload.nozzle not in ("0.2", "0.4", "0.6", "0.8"):
-        raise HTTPException(status_code=400, detail=f"Invalid nozzle size: {payload.nozzle!r}")
-    if payload.mode is not None and payload.mode not in ("all", "safe"):
-        raise HTTPException(status_code=400, detail=f"Invalid install mode: {payload.mode!r}")
-    if payload.preset_ids is not None:
-        unknown = [pid for pid in payload.preset_ids if pid not in eng.PROCESS_PRESET_SPECS]
-        if unknown:
-            raise HTTPException(status_code=400, detail=f"Unknown process preset_id(s): {', '.join(unknown[:5])}")
-
-    def _run() -> tuple[list[str], bool]:
-        installed = eng.install_custom_process_profiles_to_bambu(
-            payload.preset_ids,
-            payload.nozzle,
-            only_safe=(payload.mode == "safe"),
-        )
-        return installed, eng.is_bambu_studio_running()
-
-    try:
-        installed, running = await asyncio.to_thread(_run)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"ok": True, "installed_count": len(installed), "paths": installed, "bambu_running": running}
 
 
 # ---------------------------------------------------------------------------
@@ -722,8 +644,7 @@ async def wizard_load_profile(payload: WizardLoadProfileRequest) -> dict[str, An
 async def wizard_test_cli(
     config_json: str = Form(...),
     override_gcodes_json: str = Form(""),
-    library_model_id: int | None = Form(None),
-    file: UploadFile | None = File(None),
+        file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
     if eng._get_bambu_exe() is None:
         raise HTTPException(status_code=400, detail="Bambu Studio executable not found on this PC.")
@@ -743,8 +664,6 @@ async def wizard_test_cli(
     if file is not None and file.filename:
         in_path, _ = await _save_upload_temp(file, (".3mf",))
         cleanup_in = in_path
-    elif library_model_id:
-        in_path, _ = await _resolve_library_file(library_model_id)
         if in_path.suffix.lower() != ".3mf":
             raise HTTPException(status_code=400, detail="CLI slicing test requires a .3mf project file.")
     else:
@@ -1033,8 +952,7 @@ async def open_generated_in_bambu_studio(payload: OpenDownloadInStudioRequest) -
 @router.post("/tools/analyze")
 async def analyze_gcode_or_3mf(
     price_per_kg_pln: float = Form(60.0),
-    library_model_id: int | None = Form(None),
-    file: UploadFile | None = File(None),
+        file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
     import math
     if not math.isfinite(price_per_kg_pln) or price_per_kg_pln < 0 or price_per_kg_pln > 100000:
@@ -1043,10 +961,8 @@ async def analyze_gcode_or_3mf(
     if file is not None and file.filename:
         in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
         cleanup_in = in_path
-    elif library_model_id:
-        in_path, orig_name = await _resolve_library_file(library_model_id)
     else:
-        raise HTTPException(status_code=400, detail="Provide a .3mf/.gcode upload or a library_model_id.")
+        raise HTTPException(status_code=400, detail="Please upload a .3mf or .gcode file.")
 
     try:
         info = await asyncio.to_thread(eng.analyze_file, str(in_path), float(price_per_kg_pln))
@@ -1098,8 +1014,7 @@ async def create_temp_tower(
     step_temp: int = Form(5),
     step_mm: float = Form(5.0),
     base_height_mm: float = Form(1.0),
-    library_model_id: int | None = Form(None),
-    file: UploadFile | None = File(None),
+        file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
     if not (160 <= start_temp <= 320 and 160 <= end_temp <= 320):
         raise HTTPException(status_code=400, detail="Temperatures must be between 160°C and 320°C.")
@@ -1114,10 +1029,8 @@ async def create_temp_tower(
     if file is not None and file.filename:
         in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
         cleanup_in = in_path
-    elif library_model_id:
-        in_path, orig_name = await _resolve_library_file(library_model_id)
     else:
-        raise HTTPException(status_code=400, detail="Provide a .3mf/.gcode upload or library_model_id.")
+        raise HTTPException(status_code=400, detail="Please upload a .3mf or .gcode file.")
 
     out_ext = in_path.suffix.lower()
     out_name = _safe_filename(f"{Path(orig_name).stem}_temptower_{start_temp}-{end_temp}C{out_ext}", f"temptower{out_ext}")
@@ -1208,8 +1121,7 @@ async def create_calibration_tower(
     step_val: float = Form(0.005),
     step_height_mm: float = Form(5.0),
     base_height_mm: float = Form(1.0),
-    library_model_id: int | None = Form(None),
-    file: UploadFile | None = File(None),
+        file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
     from urllib.parse import quote
     from .calibration_towers import inject_calibration_tower
@@ -1218,10 +1130,8 @@ async def create_calibration_tower(
     if file is not None and file.filename:
         in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
         cleanup_in = in_path
-    elif library_model_id:
-        in_path, orig_name = await _resolve_library_file(library_model_id)
     else:
-        raise HTTPException(status_code=400, detail="Provide a .3mf/.gcode upload or library_model_id.")
+        raise HTTPException(status_code=400, detail="Please upload a .3mf or .gcode file.")
 
     try:
         raw_bytes = await asyncio.to_thread(_read_file_capped, in_path)
@@ -1268,8 +1178,7 @@ async def create_calibration_tower(
 @router.post("/tools/inspect-layers")
 async def inspect_layers_xray(
     printer_profile: str = Form("a1"),
-    library_model_id: int | None = Form(None),
-    file: UploadFile | None = File(None),
+        file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
     from .gcode_inspector import inspect_gcode_layers
 
@@ -1277,8 +1186,6 @@ async def inspect_layers_xray(
     if file is not None and file.filename:
         in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
         cleanup_in = in_path
-    elif library_model_id:
-        in_path, orig_name = await _resolve_library_file(library_model_id)
     else:
         raise HTTPException(status_code=400, detail="Provide a .gcode or sliced .gcode.3mf upload.")
 
@@ -1299,8 +1206,7 @@ async def inspect_layers_xray(
 async def inject_multi_layer_events(
     events_json: str = Form(...),
     printer_profile: str = Form(""),
-    library_model_id: int | None = Form(None),
-    file: UploadFile | None = File(None),
+        file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
     from urllib.parse import quote
     from .layer_events import inject_layer_events
@@ -1314,10 +1220,8 @@ async def inject_multi_layer_events(
     if file is not None and file.filename:
         in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
         cleanup_in = in_path
-    elif library_model_id:
-        in_path, orig_name = await _resolve_library_file(library_model_id)
     else:
-        raise HTTPException(status_code=400, detail="Provide a .3mf/.gcode upload or library_model_id.")
+        raise HTTPException(status_code=400, detail="Please upload a .3mf or .gcode file.")
 
     try:
         raw_bytes = await asyncio.to_thread(_read_file_capped, in_path)

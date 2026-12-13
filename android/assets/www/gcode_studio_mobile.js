@@ -858,10 +858,8 @@
       : `<span class="badge warn">📴 ${esc(tr("Offline", "Offline"))}</span>`;
 
     const pCnt = (ms.catalog?.presets || []).length || 97;
-    const nCnt = (ms.catalog?.process_profiles || []).length || 124;
-    const tabs = [
+        const tabs = [
       { id: "presets", lbl: `🎛️ ${tr("Presety", "Presets")}` },
-      { id: "nozzles", lbl: `🔩 ${tr(`Dysze ${nCnt}`, `${nCnt} Nozzles`)}` },
       { id: "melodies", lbl: `🎵 ${tr("Melodie", "Melodies")}` },
       { id: "wizard", lbl: `🧙 ${tr("Kreator", "Wizard")}` },
       { id: "tools", lbl: `🔧 ${tr("Profile & Narzędzia", "Profiles & Tools")}` },
@@ -891,8 +889,7 @@
     const body = document.getElementById("mob-gs-body");
     if (!body) return;
     if (ms.subView === "presets") renderMobPresets(body);
-    else if (ms.subView === "nozzles") renderMobNozzles(body);
-    else if (ms.subView === "melodies") renderMobMelodies(body);
+        else if (ms.subView === "melodies") renderMobMelodies(body);
     else if (ms.subView === "wizard") renderMobWizard(body);
     else if (ms.subView === "tools") renderMobTools(body);
   }
@@ -1334,66 +1331,6 @@
     }).join("") || `<div class="card"><div class="muted">${esc(tr("Brak wyników.", "No matches."))}</div></div>`;
   }
 
-  function renderMobNozzles(body) {
-    const c = ms.catalog;
-    const isFil = ms.nozzle === "filaments";
-    const filCnt = (c.filament_profiles || []).length || 27;
-    const nTabs = [
-      { id: "0.2", l: "0.2 mm" }, { id: "0.4", l: "0.4 mm" }, { id: "0.6", l: "0.6 mm" }, { id: "0.8", l: "0.8 mm" },
-      { id: "filaments", l: tr(`Filamenty (${filCnt})`, `Filaments (${filCnt})`) },
-    ];
-    let heights = [];
-    let nozCnt = 0;
-    if (!isFil) {
-      const allN = (c.process_profiles || []).filter((p) => p.nozzle === ms.nozzle);
-      nozCnt = allN.length;
-      heights = ["Wszystkie", ...Array.from(new Set(allN.map((p) => p.height)))];
-      if (!heights.includes(ms.height)) ms.height = "Wszystkie";
-    }
-
-    body.innerHTML = `
-      <div class="card">
-        <div class="mob-gs-chips" style="margin-bottom:8px">
-          ${nTabs.map((t) => `<button type="button" class="mob-gs-chip ${ms.nozzle === t.id ? "act" : ""}" onclick="mobGsSetNozzle('${t.id}')">${esc(t.l)}</button>`).join("")}
-        </div>
-        <input type="search" id="mob-gs-psearch" class="inp" value="${esc(ms.profSearch)}" placeholder="${esc(tr("Szukaj profilu dyszy…", "Search nozzle profile…"))}" oninput="mobGsSetProfSearch(this.value)" />
-        ${heights.length ? `<div class="mob-gs-chips" style="margin-top:8px">${heights.map((h) => `<button type="button" class="mob-gs-chip ${ms.height === h ? "act" : ""}" onclick="mobGsSetHeight(${esc(JSON.stringify(h))})">${esc(trLabel(h))}</button>`).join("")}</div>` : ""}
-        ${isFil ? `<button type="button" class="btn ${ms.showAllFilCompare ? "btn-p" : ""} btn-sm" style="margin-top:8px;width:100%" onclick="mobGsToggleAllFilCmp()">📊 ${esc(tr(ms.showAllFilCompare ? `Ukryj tabelę ${filCnt} filamentów vs Bambu` : `Porównaj wszystkie ${filCnt} z oficjalnym Bambu Studio`, ms.showAllFilCompare ? `Hide ${filCnt}-Filament Bambu Table` : `Compare All ${filCnt} vs Official Bambu Studio`))}</button>` : ""}
-        ${ms.online && !isFil ? `<button type="button" class="btn btn-p btn-sm" style="margin-top:8px;width:100%" onclick="mobGsInstallNozzleAll('${esc(ms.nozzle)}')">📥 ${esc(tr(`Zainstaluj wszystkie ${nozCnt} profili (${ms.nozzle} mm) na PC`, `Install all ${nozCnt} (${ms.nozzle} mm) on PC`))}</button>` : ""}
-      </div>
-      <div id="mob-gs-profs-wrap">${buildMobNozzleListHtml()}</div>
-    `;
-  }
-
-  window.mobGsSetNozzle = function (n) { ms.nozzle = n; ms.height = "Wszystkie"; ms.expandedCompareId = null; renderMobGcodeStudio(); };
-  window.mobGsSetHeight = function (h) { ms.height = h; renderMobGcodeStudio(); };
-  window.mobGsToggleAllFilCmp = function () { ms.showAllFilCompare = !ms.showAllFilCompare; renderMobGcodeStudio(); };
-  window.mobGsToggleCmp = function (id) {
-    ms.expandedCompareId = ms.expandedCompareId === id ? null : id;
-    const wrap = document.getElementById("mob-gs-profs-wrap");
-    if (wrap) wrap.innerHTML = buildMobNozzleListHtml();
-  };
-  window.mobGsSetProfSearch = function (v) {
-    ms.profSearch = v;
-    const wrap = document.getElementById("mob-gs-profs-wrap");
-    if (wrap) wrap.innerHTML = buildMobNozzleListHtml();
-  };
-  window.mobGsInstallProc = async function (pid) {
-    try {
-      await apiPc("/api/gcode-studio/install-process", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ preset_ids: [pid] }),
-      });
-      mobToast(tr("Zainstalowano profil na PC!", "Installed profile on PC!"));
-    } catch (err) { mobToast(err.message, true); }
-  };
-  window.mobGsInstallNozzleAll = async function (n) {
-    try {
-      const res = await apiPc("/api/gcode-studio/install-process", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nozzle: n }),
-      });
-      mobToast(tr(`Zainstalowano ${res.installed_count} profili na PC!`, `Installed ${res.installed_count} profiles on PC!`));
-    } catch (err) { mobToast(err.message, true); }
-  };
 
   // --- SUBVIEW 3: 100% OFFLINE M1006 MELODIES JUKEBOX ---
   function renderMobMelodies(body) {

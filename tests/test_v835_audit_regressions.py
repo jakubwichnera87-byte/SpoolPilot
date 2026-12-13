@@ -89,39 +89,6 @@ async def _one(db_mod, sql: str, params: tuple = ()):
 # ---------------------------------------------------------------------------------------------------------------
 
 
-def test_updater_rejects_cdn_as_starting_url_but_follows_it_as_redirect(env, tmp_path):
-    from backend import updater
-
-    assert updater.is_allowed_initial_download_url(REPO_EXE) is True
-    assert updater.is_allowed_initial_download_url(CDN_ANY) is False
-    assert updater.is_allowed_download_url(CDN_ANY) is True  # still fine as a redirect target
-    assert updater.is_allowed_download_url(CDN_NEW) is True  # GitHub's newer asset host
-
-    res = asyncio.run(updater.install_windows_update("8.3.4", printer_gcode_state="IDLE", force_download_url=CDN_ANY, dry_run=True))
-    assert res["ok"] is False and res.get("blocked") is True
-    res_sd = asyncio.run(updater.download_streamdeck_update("8.3.4", force_download_url=CDN_ANY))
-    assert res_sd["ok"] is False and res_sd.get("blocked") is True
-
-    payload = b"MZ-real-installer"
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "github.com":
-            return httpx.Response(302, headers={"location": CDN_NEW})
-        return httpx.Response(200, content=payload, headers={"content-length": str(len(payload))})
-
-    async def run():
-        dest = tmp_path / "dl" / "SpoolPilot_Setup_v8.3.5.exe"
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False) as client:
-            ok_path = await updater._stream_verified_download(
-                REPO_EXE, dest, "8.3.4", http_client=client, expected_sha256="sha256:" + hashlib.sha256(payload).hexdigest()
-            )
-            assert ok_path.read_bytes() == payload
-            dest.unlink()
-            with pytest.raises(RuntimeError, match="SHA-256"):
-                await updater._stream_verified_download(REPO_EXE, dest, "8.3.4", http_client=client, expected_sha256="sha256:" + "0" * 64)
-            assert not dest.exists()
-
-    asyncio.run(run())
 
 
 def test_updater_release_assets_carry_digest_and_pause_allows_install(env, monkeypatch):
@@ -185,8 +152,6 @@ def test_pairing_token_only_on_pc_and_bundle_hides_cloud_token_from_unpaired_lan
 
             assert (await lan.get("/api/mobile/pair-info")).status_code == 403
             assert (await lan.post("/api/mobile/pair-rotate")).status_code == 403
-            dl = (await lan.get("/api/downloads/info")).json()
-            assert token not in dl["pair_url"]
             page = await lan.get("/pair")
             assert token not in page.text
 
@@ -226,57 +191,8 @@ async def _moonraker_printer_with_spool(db_mod) -> tuple[int, int]:
     return sid, pid
 
 
-def test_print_finished_while_offline_is_finalized_with_grams(env):
-    _, db_mod, _ = env
-    from backend.printer_hub import PrinterHub
-
-    async def scenario():
-        sid, pid = await _moonraker_printer_with_spool(db_mod)
-        pr_id = await _exec(
-            db_mod,
-            "INSERT INTO prints (printer_id, title, status, source, grams_deducted, started_at) "
-            "VALUES (?, 'Voron Cube', 'printing', 'moonraker', 0, datetime('now', '-2 hours'))",
-            (pid,),
-        )
-        hub = PrinterHub()
-        hub.state.update(
-            printer_id=pid, driver_type="moonraker", mounted_spool_id=sid, subtask_name="Voron Cube",
-            gcode_file="Voron Cube.gcode", progress_pct=100, filament_used_mm=5000.0, gcode_state="FINISH",
-        )
-        hub._initial_state_seen = False
-        await hub._on_gcode_state_update("OFFLINE", "FINISH")
-
-        row = await _one(db_mod, "SELECT status, grams_deducted, filament_grams FROM prints WHERE id = ?", (pr_id,))
-        assert row["status"] == "completed" and int(row["grams_deducted"]) == 1
-        assert 16.0 <= float(row["filament_grams"]) <= 17.5
-        used = float((await _one(db_mod, "SELECT weight_used FROM spools WHERE id = ?", (sid,)))["weight_used"])
-        assert 16.0 <= used <= 17.5
-
-    asyncio.run(scenario())
 
 
-def test_repeated_subtask_id_does_not_reuse_deducted_record(env):
-    _, db_mod, _ = env
-    from backend.printer_hub import PrinterHub
-
-    async def scenario():
-        sid, pid = await _moonraker_printer_with_spool(db_mod)
-        old_id = await _exec(
-            db_mod,
-            "INSERT INTO prints (printer_id, title, status, source, subtask_id, grams_deducted, filament_grams, started_at, completed_at) "
-            "VALUES (?, 'Benchy', 'completed', 'lan', '123456789', 1, 12.0, datetime('now', '-1 day'), datetime('now', '-1 day'))",
-            (pid,),
-        )
-        hub = PrinterHub()
-        hub.state.update(printer_id=pid, driver_type="moonraker", mounted_spool_id=sid, subtask_name="Benchy", subtask_id="123456789")
-        hub._initial_state_seen = True
-        await hub._start_print_session(attaching_mid_print=False)
-        assert hub._active_session is not None
-        assert hub._active_session.print_db_id != old_id
-        old = await _one(db_mod, "SELECT status, grams_deducted FROM prints WHERE id = ?", (old_id,))
-        assert old["status"] == "completed" and int(old["grams_deducted"]) == 1
-
-    asyncio.run(scenario())
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -385,25 +301,6 @@ def test_mobile_sync_reports_rejected_ops(env):
         assert res["failed_op_ids"] == []
 
 
-def test_moonraker_progress_falls_back_when_m73_progress_is_zero():
-    from backend.drivers import create_printer_driver
-
-    m = Mock("moonraker")
-    try:
-        m.state["status"] = {
-            "print_stats": {"state": "printing", "filename": "cube.gcode", "print_duration": 600.0, "filament_used": 1000.0},
-            "display_status": {"progress": 0.0},
-            "virtual_sdcard": {"progress": 0.5},
-            "extruder": {"temperature": 210.0, "target": 210.0},
-            "heater_bed": {"temperature": 60.0, "target": 60.0},
-        }
-        drv = create_printer_driver("moonraker", f"127.0.0.1:{m.port}", timeout_sec=2.0)
-        tel = asyncio.run(drv.get_status())
-        assert tel.state == "RUNNING"
-        assert tel.progress_pct == 50
-        assert tel.remaining_minutes >= 9
-    finally:
-        m.close()
 
 
 def test_print_with_no_assigned_spool_stays_deductable_from_history(env):

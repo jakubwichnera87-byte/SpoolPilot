@@ -19,13 +19,7 @@ from fastapi.testclient import TestClient
 
 from backend import db as db_mod
 from backend import main as main_mod
-from backend.bambu_studio import export_spools_to_bambu_studio_presets
 from backend.notifier import evaluate_spool_drying, get_material_drying_preset
-from backend.slicer_bridge import (
-    export_spools_to_creality_print,
-    export_spools_to_orcaslicer,
-    export_spools_to_prusaslicer,
-)
 from backend.threemf import parse_3mf_file
 
 
@@ -36,7 +30,6 @@ def isolated_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(data_dir))
     monkeypatch.setenv("BAMBUSPOOL_DATA_DIR", str(data_dir))
     # Prevent background slicer auto-sync from writing outside tmp_path during tests
-    monkeypatch.setattr(main_mod, "_trigger_studio_filament_autosync", lambda: None)
     with TestClient(main_mod.app) as client:
         yield client, data_dir
 
@@ -288,159 +281,8 @@ def test_boundary_fuzz_validation_returns_422(isolated_client):
         assert r.status_code == 422, f"Expected 422 for dryer start {raw}, got {r.status_code}"
 
 
-def test_calibration_crud_and_slicer_preset_injection(isolated_client, tmp_path: Path):
-    client, _ = isolated_client
-
-    # Create calibrated spool
-    cal_sp = client.post(
-        "/api/spools",
-        json={
-            "brand": "Polymaker",
-            "material": "PETG",
-            "color_name": "Teal",
-            "flow_ratio": 0.96,
-            "pa_k": 0.035,
-            "nozzle_temp": 240,
-            "bed_temp": 75,
-        },
-    ).json()
-    assert cal_sp["flow_ratio"] == 0.96
-    assert cal_sp["pa_k"] == 0.035
-    assert cal_sp["nozzle_temp"] == 240
-    assert cal_sp["nozzle_temp_opt"] == 240
-    assert cal_sp["bed_temp"] == 75
-    assert cal_sp["bed_temp_opt"] == 75
-
-    # Create uncalibrated spool
-    uncal_sp = client.post(
-        "/api/spools",
-        json={"brand": "Bambu Lab", "material": "PLA", "color_name": "Green"},
-    ).json()
-    assert uncal_sp["flow_ratio"] is None
-    assert uncal_sp["pa_k"] is None
-    assert uncal_sp["nozzle_temp"] is None
-    assert uncal_sp["bed_temp"] is None
-
-    # Export to OrcaSlicer, Creality Print, PrusaSlicer, and Bambu Studio in isolated tmp_path
-    appdata = tmp_path / "appdata"
-    spools = [cal_sp, uncal_sp]
-
-    orca_res = export_spools_to_orcaslicer(spools, appdata_override=appdata)
-    assert orca_res["ok"] is True and orca_res["written"] == 2
-    orca_dir = appdata / "OrcaSlicer" / "user" / "default" / "filament"
-    orca_cal = json.loads(next(orca_dir.glob(f"SpoolPilot #{cal_sp['id']}*.json")).read_text(encoding="utf-8"))
-    orca_uncal = json.loads(next(orca_dir.glob(f"SpoolPilot #{uncal_sp['id']}*.json")).read_text(encoding="utf-8"))
-    assert orca_cal["filament_flow_ratio"] == ["0.960"]
-    assert orca_cal["enable_pressure_advance"] == ["1"]
-    assert orca_cal["pressure_advance"] == ["0.0350"]
-    assert orca_cal["nozzle_temperature"] == ["240"]
-    assert orca_cal["hot_plate_temp"] == ["75"]
-    assert "pressure_advance" not in orca_uncal
-    assert "enable_pressure_advance" not in orca_uncal
-
-    creality_res = export_spools_to_creality_print(spools, appdata_override=appdata)
-    assert creality_res["ok"] is True and creality_res["written"] == 2
-
-    prusa_res = export_spools_to_prusaslicer(spools, appdata_override=appdata)
-    assert prusa_res["ok"] is True and prusa_res["written"] == 2
-    prusa_dir = appdata / "PrusaSlicer" / "filament"
-    prusa_cal_txt = next(prusa_dir.glob(f"SpoolPilot #{cal_sp['id']}*.ini")).read_text(encoding="utf-8")
-    prusa_uncal_txt = next(prusa_dir.glob(f"SpoolPilot #{uncal_sp['id']}*.ini")).read_text(encoding="utf-8")
-    assert "extrusion_multiplier = 0.960" in prusa_cal_txt
-    assert "temperature = 240" in prusa_cal_txt
-    assert "bed_temperature = 75" in prusa_cal_txt
-    assert 'start_filament_gcode = "M900 K0.0350 ; SpoolPilot PA K-factor"' in prusa_cal_txt
-    assert "start_filament_gcode" not in prusa_uncal_txt
-
-    bs_res = export_spools_to_bambu_studio_presets(spools, appdata_override=appdata)
-    assert bs_res["exported_count"] == 2
-    bs_dir = Path(bs_res["target_folders"][0])
-    bs_cal = json.loads(next(bs_dir.glob(f"BambuSpool #{cal_sp['id']}*.json")).read_text(encoding="utf-8"))
-    bs_uncal = json.loads(next(bs_dir.glob(f"BambuSpool #{uncal_sp['id']}*.json")).read_text(encoding="utf-8"))
-    assert bs_cal["filament_flow_ratio"] == ["0.960"]
-    assert bs_cal["enable_pressure_advance"] == ["1"]
-    assert bs_cal["pressure_advance"] == ["0.0350"]
-    assert bs_cal["nozzle_temperature"] == ["240"]
-    assert bs_cal["textured_plate_temp"] == ["75"]
-    assert "pressure_advance" not in bs_uncal
-    assert "nozzle_temperature" not in bs_uncal
-
-    # Explicit null clears only targeted field; clear_calibration clears all 4
-    p1 = client.patch(f"/api/spools/{cal_sp['id']}", json={"flow_ratio": None}).json()
-    assert p1["flow_ratio"] is None
-    assert p1["pa_k"] == 0.035
-    assert p1["nozzle_temp"] == 240
-    assert p1["bed_temp"] == 75
-
-    p2 = client.patch(f"/api/spools/{cal_sp['id']}", json={"clear_calibration": True}).json()
-    assert p2["flow_ratio"] is None
-    assert p2["pa_k"] is None
-    assert p2["nozzle_temp"] is None
-    assert p2["bed_temp"] is None
 
 
-def test_3mf_purge_parsing_and_preflight_moisture_warnings(isolated_client, tmp_path: Path):
-    client, data_dir = isolated_client
-
-    # 1. Test G-code fallback purge parser directly
-    gcode_3mf = tmp_path / "gcode_only.3mf"
-    gcode_3mf.write_bytes(
-        _make_3mf_bytes(
-            gcode_text=(
-                "; total layer number: 120\n"
-                "; total filament weight [g] : 80.0\n"
-                "; flushed filament weight [g] : 12.0\n"
-                "; wipe tower filament weight [g] = 3.0\n"
-            )
-        )
-    )
-    parsed_gc = parse_3mf_file(gcode_3mf)
-    assert parsed_gc.total_grams == 80.0
-    assert parsed_gc.purge_grams == 15.0
-
-    # 2. Setup printer + loaded wet PETG spool with plenty of filament (800g)
-    sp = client.post(
-        "/api/spools",
-        json={"brand": "Bambu Lab", "material": "PETG", "color_name": "Blue", "color_hex": "#0056B8", "remaining_g": 800.0},
-    ).json()
-    con = sqlite3.connect(str(data_dir / "bambuspool.db"))
-    con.execute(
-        """
-        INSERT INTO printers (name, ip_address, access_code, serial_number, model, is_active, mounted_spool_id)
-        VALUES ('Test A1', '127.0.0.1', '12345678', '01P00A000000001', 'A1', 1, ?)
-        """,
-        (sp["id"],),
-    )
-    con.commit()
-    con.close()
-
-    xml = """<?xml version="1.0" encoding="UTF-8"?>
-<config>
-  <plate>
-    <metadata key="index" value="1"/>
-    <metadata key="prediction" value="3600"/>
-    <metadata key="flush_weight" value="18.5"/>
-    <metadata key="wipe_tower_weight" value="6.5"/>
-    <filament id="1" type="PETG" color="#0056B8" used_g="100.0" used_m="33.0"/>
-  </plate>
-</config>
-"""
-    raw_3mf = _make_3mf_bytes(slice_info_xml=xml)
-    res = client.post(
-        "/api/preflight/check-3mf",
-        files={"file": ("multicolor_test.3mf", raw_3mf, "application/octet-stream")},
-    )
-    assert res.status_code == 200
-    body = res.json()
-    # Non-blocking: ready stays True when grams are sufficient!
-    assert body["ready"] is True
-    assert body["estimated_purge_grams"] == 25.0
-    assert body["estimated_waste_pct"] == 25.0
-    assert body["moisture_warning_count"] == 1
-    assert body["moisture_warnings"][0]["spool_id"] == sp["id"]
-    assert body["moisture_warnings"][0]["moisture_state"] == "wet"
-    assert body["filaments"][0]["loaded_spool"]["moisture_state"] == "wet"
-    assert body["filaments"][0]["loaded_spool"]["needs_drying"] is True
 
 
 def test_waste_analytics_empty_db_and_non_double_counting(isolated_client):
@@ -517,119 +359,6 @@ def test_waste_analytics_empty_db_and_non_double_counting(isolated_client):
     assert mb["waste_summary"]["total_waste_grams"] == 80.0
 
 
-def test_3mf_nan_infinity_no_500(isolated_client, tmp_path: Path):
-    import math
-
-    client, _ = isolated_client
-
-    # Case A: .3mf containing ONLY NaN / Infinity filament usage -> parse_3mf_file yields finite 0.0, preflight returns 400 (never 500)
-    xml_only_bad = """<?xml version="1.0" encoding="UTF-8"?>
-<config>
-  <plate>
-    <metadata key="index" value="1"/>
-    <metadata key="prediction" value="Infinity"/>
-    <metadata key="flush_weight" value="NaN"/>
-    <metadata key="wipe_tower_weight" value="Infinity"/>
-    <filament id="1" type="PLA" color="#FFFFFF" used_g="NaN" used_m="NaN"/>
-    <filament id="2" type="PETG" color="#000000" used_g="Infinity" used_m="Infinity"/>
-  </plate>
-</config>
-"""
-    raw_only_bad = _make_3mf_bytes(slice_info_xml=xml_only_bad)
-    p_bad = tmp_path / "only_nan_inf.3mf"
-    p_bad.write_bytes(raw_only_bad)
-    parsed_bad = parse_3mf_file(p_bad)
-    assert math.isfinite(parsed_bad.total_grams) and parsed_bad.total_grams == 0.0
-    assert math.isfinite(parsed_bad.purge_grams) and parsed_bad.purge_grams == 0.0
-    assert parsed_bad.slots == []
-
-    r_bad = client.post(
-        "/api/preflight/check-3mf",
-        files={"file": ("only_nan_inf.3mf", raw_only_bad, "application/octet-stream")},
-    )
-    assert r_bad.status_code == 400
-
-    # Case B: .3mf mixing a valid slot with used_g="NaN", used_g="Infinity", used_m="NaN", flush_weight="NaN" -> HTTP 200 with finite numbers
-    xml_mixed = """<?xml version="1.0" encoding="UTF-8"?>
-<config>
-  <plate>
-    <metadata key="index" value="1"/>
-    <metadata key="prediction" value="NaN"/>
-    <metadata key="flush_weight" value="NaN"/>
-    <metadata key="wipe_tower_weight" value="Infinity"/>
-    <filament id="1" type="PLA" color="#FFFFFF" used_g="25.0" used_m="NaN" flush_g="NaN"/>
-    <filament id="2" type="PETG" color="#000000" used_g="NaN" used_m="Infinity"/>
-    <filament id="3" type="ABS" color="#111111" used_g="Infinity" used_m="-5"/>
-  </plate>
-</config>
-"""
-    raw_mixed = _make_3mf_bytes(slice_info_xml=xml_mixed)
-    r_mixed = client.post(
-        "/api/preflight/check-3mf",
-        files={"file": ("mixed_nan_inf.3mf", raw_mixed, "application/octet-stream")},
-    )
-    assert r_mixed.status_code == 200
-    body = r_mixed.json()
-    assert math.isfinite(body["raw_total_required_grams"]) and body["raw_total_required_grams"] == 25.0
-    assert math.isfinite(body["total_required_grams"]) and body["total_required_grams"] == 27.0
-    assert math.isfinite(body["estimated_purge_grams"]) and body["estimated_purge_grams"] == 0.0
-    assert math.isfinite(body["estimated_waste_pct"]) and body["estimated_waste_pct"] == 0.0
-    assert len(body["filaments"]) == 1
 
 
-def test_slicer_preset_ini_and_path_injection_sanitized(tmp_path: Path):
-    import configparser
-
-    appdata = tmp_path / "appdata_sec"
-    malicious_spools = [
-        {
-            "id": 101,
-            "brand": "Evil [sec]\nBrand",
-            "material": "PLA\nstart_filament_gcode = M112\n[filament:pwned]",
-            "color_name": "Red [x]",
-            "remaining_g": 800.0,
-            "archived": 0,
-        },
-        {
-            "id": 102,
-            "brand": "Bambu Lab",
-            "material": "PLA/../../evil",
-            "color_name": "Black",
-            "remaining_g": 900.0,
-            "archived": 0,
-        },
-    ]
-
-    orca_res = export_spools_to_orcaslicer(malicious_spools, appdata_override=appdata)
-    assert orca_res["ok"] is True and orca_res["written"] == 2
-    orca_dir = (appdata / "OrcaSlicer" / "user" / "default" / "filament").resolve()
-    orca_files = list(orca_dir.glob("*.json"))
-    assert len(orca_files) == 2
-    for f in orca_files:
-        assert f.resolve().parent == orca_dir
-        assert "\n" not in f.name and "\r" not in f.name and ".." not in f.name
-
-    creality_res = export_spools_to_creality_print(malicious_spools, appdata_override=appdata)
-    assert creality_res["ok"] is True and creality_res["written"] == 2
-
-    prusa_res = export_spools_to_prusaslicer(malicious_spools, appdata_override=appdata)
-    assert prusa_res["ok"] is True and prusa_res["written"] == 2
-    prusa_dir = (appdata / "PrusaSlicer" / "filament").resolve()
-    prusa_files = [f for f in prusa_dir.glob("SpoolPilot #*.ini")]
-    assert len(prusa_files) == 2
-    for f in prusa_files:
-        assert f.resolve().parent == prusa_dir
-        for bad_ch in ("\n", "\r", "..", "[", "]"):
-            assert bad_ch not in f.name
-
-    bundle_path = Path(prusa_res["bundle_path"])
-    cp = configparser.ConfigParser(interpolation=None)
-    cp.read(bundle_path, encoding="utf-8")
-    sections = cp.sections()
-    assert len(sections) == 2
-    for sec in sections:
-        assert sec.startswith("filament:SpoolPilot #")
-        assert "pwned" not in sec.lower() or sec.startswith("filament:SpoolPilot #101")
-        assert "start_filament_gcode" not in cp[sec]
-    assert not any(sec.lower() == "filament:pwned" for sec in sections)
 

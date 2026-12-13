@@ -301,86 +301,10 @@ CREATE TABLE IF NOT EXISTS spool_catalog (
     core_weight REAL NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS ai_guard_logs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    status TEXT NOT NULL,
-    engine TEXT DEFAULT 'cv',
-    spaghetti_score REAL DEFAULT 0.0,
-    blob_score REAL DEFAULT 0.0,
-    confidence REAL DEFAULT 0.0,
-    summary_pl TEXT NOT NULL,
-    photo_file TEXT,
-    layer_num INTEGER DEFAULT 0,
-    created_at TEXT DEFAULT (datetime('now'))
-);
 
-CREATE TABLE IF NOT EXISTS model_library (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    platform TEXT DEFAULT 'local',
-    source_url TEXT DEFAULT '',
-    file_path TEXT NOT NULL UNIQUE,
-    filename TEXT NOT NULL,
-    file_ext TEXT NOT NULL DEFAULT '',
-    size_bytes INTEGER DEFAULT 0,
-    thumbnail_url TEXT DEFAULT '',
-    dim_x_mm REAL DEFAULT 0.0,
-    dim_y_mm REAL DEFAULT 0.0,
-    dim_z_mm REAL DEFAULT 0.0,
-    width_mm REAL DEFAULT 0.0,
-    depth_mm REAL DEFAULT 0.0,
-    height_mm REAL DEFAULT 0.0,
-    volume_cm3 REAL DEFAULT 0.0,
-    triangles INTEGER DEFAULT 0,
-    fits_a1_mini TEXT DEFAULT 'ok',
-    estimated_grams REAL DEFAULT 0.0,
-    estimated_seconds INTEGER DEFAULT 0,
-    filament_type TEXT DEFAULT 'PLA',
-    tags TEXT DEFAULT '',
-    notes TEXT DEFAULT '',
-    opened_in_studio_count INTEGER DEFAULT 0,
-    is_favorite INTEGER DEFAULT 0,
-    created_at TEXT DEFAULT (datetime('now'))
-);
 
-CREATE INDEX IF NOT EXISTS idx_model_library_created ON model_library(created_at);
 
-CREATE TABLE IF NOT EXISTS print_queue (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    platform TEXT DEFAULT 'local',
-    external_url TEXT DEFAULT '',
-    file_path TEXT DEFAULT '',
-    thumbnail_url TEXT DEFAULT '',
-    estimated_grams REAL DEFAULT 0.0,
-    estimated_seconds INTEGER DEFAULT 0,
-    filament_type TEXT DEFAULT 'PLA',
-    spool_id INTEGER,
-    library_model_id INTEGER,
-    client_name TEXT DEFAULT '',
-    quoted_price_pln REAL DEFAULT 0.0,
-    night_auto_off INTEGER DEFAULT 0,
-    priority INTEGER DEFAULT 0,
-    notes TEXT DEFAULT '',
-    status TEXT DEFAULT 'queued',
-    created_at TEXT DEFAULT (datetime('now'))
-);
 
-CREATE TABLE IF NOT EXISTS client_orders (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    client_name TEXT NOT NULL DEFAULT 'Znajomy / Klient',
-    title TEXT NOT NULL,
-    quantity INTEGER DEFAULT 1,
-    grams_total REAL DEFAULT 0.0,
-    print_seconds INTEGER DEFAULT 0,
-    cost_self_pln REAL DEFAULT 0.0,
-    price_charged_pln REAL NOT NULL DEFAULT 0.0,
-    profit_pln REAL DEFAULT 0.0,
-    spool_id INTEGER,
-    status TEXT DEFAULT 'wycenione', -- 'wycenione', 'w_druku', 'gotowe', 'rozliczone'
-    notes TEXT DEFAULT '',
-    created_at TEXT DEFAULT (datetime('now'))
-);
 
 CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -453,15 +377,6 @@ CREATE TABLE IF NOT EXISTS deleted_cloud_tasks (
     deleted_at TEXT DEFAULT (datetime('now'))
 );
 
-CREATE TABLE IF NOT EXISTS ams_humidity_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ams_id INTEGER NOT NULL DEFAULT 0,
-    humidity_pct REAL,
-    humidity_idx INTEGER,
-    temp_c REAL,
-    recorded_at TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_ams_hum_ams_id ON ams_humidity_history(ams_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS shopping_list (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -587,14 +502,6 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("objects_json", "TEXT"),
         ("created_at", "TEXT"),
     ],
-    "print_queue": [
-        ("spool_id", "INTEGER"),
-        ("library_model_id", "INTEGER"),
-        ("client_name", "TEXT DEFAULT ''"),
-        ("quoted_price_pln", "REAL DEFAULT 0.0"),
-        ("night_auto_off", "INTEGER DEFAULT 0"),
-        ("priority", "INTEGER DEFAULT 0"),
-    ],
     "shopping_list": [
         ("color_hex", "TEXT DEFAULT ''"),
         ("rgba", "TEXT DEFAULT 'FFFFFFFF'"),
@@ -631,17 +538,6 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("bambuddy_maint_id", "INTEGER"),
         ("created_at", "TEXT DEFAULT ''"),
     ],
-    "model_library": [
-        ("width_mm", "REAL DEFAULT 0.0"),
-        ("depth_mm", "REAL DEFAULT 0.0"),
-        ("height_mm", "REAL DEFAULT 0.0"),
-        ("opened_in_studio_count", "INTEGER DEFAULT 0"),
-        ("is_favorite", "INTEGER DEFAULT 0"),
-    ],
-    "client_orders": [
-        ("spool_id", "INTEGER"),
-        ("notes", "TEXT DEFAULT ''"),
-    ],
     "notifications": [
         ("meta_json", "TEXT"),
     ],
@@ -654,20 +550,10 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "language": "en",
     "auto_check_updates": "true",
     "update_channel": "stable",
-    "preferred_slicer": "auto",
-    "export_all_slicers": "true",
     "default_cost_per_kg": "60.0",
     "currency": "PLN",
     "energy_cost_per_kwh": "1.15",
-    "energy_night_rate_kwh": "0.75",
-    "energy_night_tariff_enabled": "false",
-    "energy_night_start": "22:00",
-    "energy_night_end": "06:00",
     "printer_avg_watts": "95",
-    "machine_depreciation_pln_h": "1.50",
-    "labor_rate_pln_h": "40.0",
-    "printer_purchase_price_pln": "899.0",
-    "voice_tts_enabled": "false",
     "auto_finish_photo": "true",
     "auto_clear_finished_after_cooldown": "true",
     "prints_since_pei_wash": "0",
@@ -689,24 +575,12 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "waste_last_drift_g": "0.0",
     "blink_led_on_finish": "false",
     "active_fan_until_bed_cooled": "false",
-    "disable_ams_auto_unload": "false",
     "extra_reusable_spools": "0",
     "cloud_sync_enabled": "true",
     "cloud_sync_interval_sec": "60",
     "bambu_cloud_region": "global",
     "auto_create_rfid_spools": "true",
-    # 3D Library & Bambu Studio Bridge + v6.5 Filament Preset Sync
-    "watch_windows_downloads": "true",
-    "auto_open_caught_in_studio": "false",
-    "studio_inject_ams_spools": "true",
-    "studio_auto_sync_spools": "true",
-    "studio_sync_interval_min": "15",
-    "studio_weight_in_preset_name": "false",
-    "last_studio_sync_at": "",
-    "last_studio_filament_sync_at": "",
-    "last_studio_sync_count": "0",
-    "last_studio_filament_sync_count": "0",
-    # Backups, Cloud Sync & CSV Export (v6.5)
+    # Backups & Local Cloud Folder Sync
     "backup_auto_enabled": "true",
     "backup_interval_hours": "24",
     "backup_after_print": "true",
@@ -718,37 +592,15 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "backup_sync_onedrive_local": "true",
     "backup_sync_dropbox_local": "false",
     "backup_sync_mega_local": "false",
-    "dropbox_access_token": "",
-    "webdav_url": "",
-    "webdav_user": "",
-    "webdav_password": "",
     "last_backup_at": "",
     "last_backup_path": "",
-    "csv_delimiter": ";",
-    # 6-Engine 3D Meta-Search & v7.1 Personalized Recommendations + RPG MAX + Burn-Rate
+    # 3D Meta-Search, Personalized Recommendations, RPG & Burn-Rate
     "search_bilingual_enabled": "true",
     "search_default_sort": "smart",
     "thingiverse_api_token": "",
     "rec_preferred_themes": "",
     "gamification_enabled": "true",
     "reorder_lead_days": "5",
-    # AI Camera Guard
-    "ai_guard_enabled": "true",
-    "ai_guard_interval_sec": "150",
-    "ai_guard_sensitivity": "72",
-    "ai_guard_auto_pause": "false",
-    "ai_guard_auto_light": "true",
-    "gemini_api_key": "",
-    # Smart Plug Wi-Fi
-    "smart_plug_enabled": "false",
-    "smart_plug_type": "shelly",
-    "smart_plug_ip": "",
-    "smart_plug_user": "",
-    "smart_plug_password": "",
-    "smart_plug_device_id": "",
-    "smart_plug_local_key": "",
-    "smart_plug_auto_off_night": "false",
-    "smart_plug_off_nozzle_c": "50",
     # Notifications, Quiet Hours & Alerts
     "quiet_hours_enabled": "false",
     "quiet_hours_start": "22:00",
@@ -771,18 +623,11 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "dry_days_pla": "30",
     "dry_days_petg_tpu": "14",
     "ntfy_topic": "",
-    "discord_webhook_url": "",
     "start_with_windows": "true",
     "close_to_tray": "true",
-    # v8.4.0 Workshop Ergonomics, PEI/AMS/Maintenance Alerts & Calculator/Spool Defaults
+    # Workshop Ergonomics, PEI/Maintenance Alerts & Spool Defaults
     "pei_wash_interval_prints": "15",
     "maintenance_warn_before_hours": "5",
-    "ams_humidity_alert_pct": "35",
-    "notify_ams_humidity": "true",
-    "quote_default_margin_pct": "30",
-    "quote_default_vat_pct": "23",
-    "quote_default_waste_pct": "10",
-    "quote_default_risk_pct": "5",
     "default_spool_tare_g": "250",
     "default_filament_diameter_mm": "1.75",
     "auto_archive_empty_g": "0",
@@ -962,7 +807,10 @@ async def set_setting(conn: aiosqlite.Connection, key: str, value: str | None) -
 async def get_all_settings(conn: aiosqlite.Connection) -> dict[str, Any]:
     cur = await conn.execute("SELECT key, value FROM settings")
     rows = await cur.fetchall()
-    return {r["key"]: r["value"] for r in rows}
+    out = {r["key"]: r["value"] for r in rows}
+    lang = str(out.get("language") or "en").strip().lower()
+    out["language"] = "pl" if lang.startswith("pl") else "en"
+    return out
 
 
 def _spool_field(spool: Any, key: str) -> str:

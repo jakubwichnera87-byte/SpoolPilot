@@ -454,62 +454,6 @@ def test_mobile_sync_ops_idempotency_temp_id_remap_and_stale_guard(isolated_env)
         assert sp_after["weight_used"] == 120.0, "Stale mobile weigh clobbered newer PC deduction!"
 
 
-def test_multivendor_finalize_deducts_exactly_once(isolated_env):
-    """Moonraker / PrusaLink / OctoPrint print finish & mid-print cancel deducts EXACTLY ONCE even if finalized twice!"""
-    _, db_mod, _ = isolated_env
-    from backend.printer_hub import ActivePrintSession, PrinterHub
-
-    async def scenario():
-        conn = await db_mod.get_db()
-        try:
-            await conn.execute(
-                "INSERT INTO spools (brand, material, color_name, rgba, label_weight, weight_used) VALUES ('Prusament', 'PLA', 'Orange', 'FA6831FF', 1000.0, 0.0)"
-            )
-            sid = (await (await conn.execute("SELECT last_insert_rowid() AS id")).fetchone())["id"]
-            await conn.execute(
-                "INSERT INTO printers (name, serial_number, ip_address, access_code, model, driver_type, mounted_spool_id, is_active) VALUES ('Voron', 'MR_1', '127.0.0.1', '', 'Voron 2.4', 'moonraker', ?, 1)",
-                (sid,),
-            )
-            pid = (await (await conn.execute("SELECT last_insert_rowid() AS id")).fetchone())["id"]
-            await conn.execute(
-                "INSERT INTO prints (printer_id, title, status, source, grams_deducted, started_at) VALUES (?, 'Voron Cube', 'printing', 'moonraker', 0, datetime('now'))",
-                (pid,),
-            )
-            pr_id = (await (await conn.execute("SELECT last_insert_rowid() AS id")).fetchone())["id"]
-            await conn.commit()
-        finally:
-            await conn.close()
-
-        hub = PrinterHub()
-        hub.state["printer_id"] = pid
-        hub.state["driver_type"] = "moonraker"
-        hub.state["mounted_spool_id"] = sid
-        hub.state["filament_used_mm"] = 5000.0  # ~14.91 g PLA
-        sess = ActivePrintSession(
-            print_db_id=pr_id,
-            subtask_name="Voron Cube",
-            driver_type="moonraker",
-            mounted_spool_id=sid,
-            max_filament_mm=5000.0,
-        )
-        hub._active_session = sess
-        await hub._finalize_print_session("completed")
-
-        # Simulate duplicate finalize race condition by resetting in-memory flag and calling again!
-        sess.finalized = False
-        hub._active_session = sess
-        await hub._finalize_print_session("completed")
-
-        conn2 = await db_mod.get_db()
-        try:
-            used = float((await (await conn2.execute("SELECT weight_used FROM spools WHERE id = ?", (sid,))).fetchone())["weight_used"])
-            logs_cnt = int((await (await conn2.execute("SELECT COUNT(*) AS c FROM spool_usage_logs WHERE print_id = ?", (pr_id,))).fetchone())["c"])
-            assert logs_cnt == 1, f"Expected 1 usage log, got {logs_cnt}"
-            assert 16.0 <= used <= 17.5, f"Expected single ~16.71g deduction (w/ loss factor), got {used}g"
-        finally:
-            await conn2.close()
-
-    asyncio.run(scenario())
 
 
 # ==============================================================================
@@ -566,87 +510,6 @@ def test_updater_semver_allowlist_print_guard_and_backup(isolated_env, monkeypat
 # ==============================================================================
 
 
-def test_ai_spool_label_scanner_and_secure_pair_key(isolated_env, monkeypatch):
-    _, db_mod, main_mod = isolated_env
-    import backend.label_scanner as ls
-
-    # Create tiny valid JPEG bytes via PIL
-    from PIL import Image
-    buf = io.BytesIO()
-    Image.new("RGB", (64, 64), (255, 106, 19)).save(buf, format="JPEG")
-    jpg_bytes = buf.getvalue()
-
-    with TestClient(main_mod.app) as client:
-        # 1. Missing key graceful hint
-        r_nokey = client.post(
-            "/api/spools/scan-label",
-            files={"file": ("label.jpg", jpg_bytes, "image/jpeg")},
-            data={"barcode_hint": "5901234567890"},
-        )
-        assert r_nokey.status_code == 200
-        d_nk = r_nokey.json()
-        assert d_nk["ok"] is False
-        assert d_nk["needs_api_key"] is True
-        assert d_nk["spool"]["ean_barcode"] == "5901234567890"
-
-        # 2. Save Gemini key in settings -> verify /api/mobile/bundle does NOT expose it,
-        #    while authenticated /api/mobile/pair-claim DOES transfer it!
-        client.patch("/api/settings", json={"gemini_api_key": "TEST_FAKE_GEMINI_KEY_123456"})
-        bundle = client.get("/api/mobile/bundle").json()
-        assert "gemini_api_key" not in json.dumps(bundle)
-        assert "TEST_FAKE_GEMINI_KEY" not in json.dumps(bundle)
-
-        pinfo = client.get("/api/mobile/pair-info").json()
-        tok = re.search(r"[?&]t=([^&]+)", pinfo["pair_url"]).group(1)
-        assert client.get("/api/mobile/pair-claim?t=WRONG_TOKEN").status_code == 403
-        claim = client.get(f"/api/mobile/pair-claim?t={tok}").json()
-        assert claim["ok"] is True
-        assert claim["gemini_api_key"] == "TEST_FAKE_GEMINI_KEY_123456"
-
-        # 3. Mock Gemini 3 Flash fallback -> Gemini 3.1 Flash Lite + catalog tare enrichment!
-        call_models = []
-
-        class FakeResp:
-            def __init__(self, status_code, body):
-                self.status_code = status_code
-                self._body = body
-                self.text = json.dumps(body)
-            def json(self):
-                return self._body
-
-        async def fake_post(self, url, json=None, headers=None, **kwargs):
-            assert "?key=" not in url
-            assert (headers or {}).get("x-goog-api-key") == "TEST_FAKE_GEMINI_KEY_123456"
-            call_models.append(url)
-            if "gemini-3.5-flash-lite" in url:
-                return FakeResp(503, {"error": {"message": "Overloaded"}})
-            return FakeResp(
-                200,
-                {
-                    "candidates": [
-                        {
-                            "content": {
-                                "parts": [
-                                    {
-                                        "text": '{"brand":"Prusament","material":"PETG","subtype":"","color_name":"Galaxy Black","color_hex":"#1E1E24","initial_grams":1000,"spool_tare_grams":null,"nozzle_temp_min":240,"nozzle_temp_max":260,"bed_temp":85,"diameter_mm":1.75,"ean_barcode":"8594173675018","confidence":0.95}'
-                                    }
-                                ]
-                            }
-                        }
-                    ]
-                },
-            )
-
-        monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
-        r_scan = client.post("/api/spools/scan-label", files={"file": ("label.jpg", jpg_bytes, "image/jpeg")})
-        assert r_scan.status_code == 200
-        d_sc = r_scan.json()
-        assert d_sc["ok"] is True
-        assert d_sc["model"] == "gemini-3.8-flash"
-        assert d_sc["spool"]["brand"] == "Prusament"
-        assert d_sc["spool"]["material"] == "PETG"
-        assert d_sc["spool"]["spool_tare_grams"] == 200.0  # Enriched from spool_catalog!
-        assert d_sc["spool"]["ean_barcode"] == "8594173675018"
 
 
 # ==============================================================================
@@ -672,50 +535,6 @@ def _make_synthetic_3mf_bytes(slots_xml: str, gcode_fallback: str | None = None)
     return buf.getvalue()
 
 
-def test_preflight_3mf_check_shortage_and_replacement_suggestion(isolated_env):
-    _, _, main_mod = isolated_env
-
-    with TestClient(main_mod.app) as client:
-        # Create printer + 3 spools:
-        # Slot 1 loaded: Bambu PLA Green (30g left — NOT enough for 120g print!)
-        # Slot 2 loaded: Bambu PLA Black (800g left — ENOUGH for 45g!)
-        # Shelf spool #3: Bambu PLA Green (900g left — closest replacement for Slot 1!)
-        pr = client.post("/api/printers", json={"name": "A1M", "model": "A1 Mini", "ip_address": "127.0.0.1", "serial_number": "SN_PF", "access_code": "12345678", "ams_type": "ams_lite"}).json()
-        s1 = client.post("/api/spools", json={"brand": "Bambu Lab", "material": "PLA", "color_name": "Bambu Green", "hex": "#00AE42", "label_weight": 1000, "remaining_g": 30}).json()
-        s2 = client.post("/api/spools", json={"brand": "Bambu Lab", "material": "PLA", "color_name": "Black", "hex": "#000000", "label_weight": 1000, "remaining_g": 800}).json()
-        s3 = client.post("/api/spools", json={"brand": "Bambu Lab", "material": "PLA", "color_name": "Bambu Green Backup", "hex": "#00B245", "label_weight": 1000, "remaining_g": 900}).json()
-        client.post("/api/slots/assign", json={"ams_id": 0, "slot_id": 0, "spool_id": s1["id"]})
-        client.post("/api/slots/assign", json={"ams_id": 0, "slot_id": 1, "spool_id": s2["id"]})
-
-        threemf_bytes = _make_synthetic_3mf_bytes(
-            '<filament id="1" type="PLA" color="#00AE42" used_g="120.0" used_m="40.0"/>'
-            '<filament id="2" type="PLA" color="#000000" used_g="45.0" used_m="15.0"/>'
-            '<filament id="3" type="ASA" color="#FF0000" used_g="200.0" used_m="60.0"/>'
-        )
-        resp = client.post("/api/preflight/check-3mf", files={"file": ("multicolor.3mf", threemf_bytes, "application/octet-stream")})
-        assert resp.status_code == 200
-        d = resp.json()
-        assert d["ok"] is True
-        assert d["ready"] is False
-        assert d["raw_total_required_grams"] == 365.0
-        # Default loss factor: 2.0% waste multiplier + 1.5g per-print overhead -> 123.9 + 45.9 + 204.0 = 373.8g
-        assert d["total_required_grams"] == 373.8
-        f1, f2, f3 = d["filaments"]
-        assert f1["status"] == "swap_needed"
-        assert f1["suggested_replacement"]["spool_id"] == s3["id"]
-        assert f2["status"] == "ok"
-        assert f3["status"] == "shortage"
-        assert f3["shortage_grams"] == 204.0
-
-        # Also test G-code header fallback (.3mf without slice_info.config, e.g. PrusaSlicer/OrcaSlicer)
-        gcode_3mf = _make_synthetic_3mf_bytes(
-            "",
-            gcode_fallback="; filament used [g] = 40.5\n; filament_type = PLA\n; filament_colour = #000000\nG28\n",
-        )
-        r_gc = client.post("/api/preflight/check-3mf", files={"file": ("orca.3mf", gcode_3mf, "application/octet-stream")})
-        assert r_gc.status_code == 200
-        assert r_gc.json()["raw_total_required_grams"] == 40.5
-        assert r_gc.json()["total_required_grams"] == 42.81
 
 
 def test_spoolman_importer_live_url_json_csv_and_dedup(isolated_env):

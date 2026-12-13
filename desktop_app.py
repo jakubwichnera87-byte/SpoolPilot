@@ -41,7 +41,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "8.4.8"
+APP_VERSION = "9.0.0"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 
@@ -158,11 +158,9 @@ import backend.db as _db_mod  # noqa: E402
 from backend.backup_sync import reveal_path_in_windows_explorer  # noqa: E402
 from backend.db import ensure_dirs, get_data_dir, get_db_path  # noqa: E402
 from backend.main import app as fastapi_app  # noqa: E402
-from backend.slicer_bridge import open_in_slicer  # noqa: E402
 
 PORT = int(os.environ.get("SPOOLPILOT_PORT") or os.environ.get("BAMBUSPOOL_PORT") or "8090")
 APP_URL = f"http://127.0.0.1:{PORT}"
-MINI_HUD_URL = f"http://127.0.0.1:{PORT}/mini-hud"
 
 
 def _get_logs_dir() -> Path:
@@ -342,13 +340,7 @@ class DesktopJsApi:
     def __init__(self, controller: DesktopController) -> None:
         self._ctrl = controller
 
-    def toggle_mini_hud(self) -> dict[str, Any]:
-        self._ctrl.toggle_mini_hud()
-        return {"ok": True, "visible": self._ctrl.hud_visible}
 
-    def set_hud_camera_open(self, open_bool: bool = False) -> dict[str, Any]:
-        ok = self._ctrl.set_hud_camera_open(bool(open_bool))
-        return {"ok": ok, "camera_open": bool(open_bool)}
 
     def reveal_in_explorer(self, path: str) -> dict[str, Any]:
         return self._ctrl.reveal_in_explorer(path)
@@ -475,11 +467,7 @@ class DesktopController:
         self.start_minimized = start_minimized
         self.port: int = PORT
         self.app_url: str = APP_URL
-        self.mini_hud_url: str = MINI_HUD_URL
         self.window: webview.Window | None = None
-        self.hud_window: webview.Window | None = None
-        self.hud_visible: bool = False
-        self.hud_cam_open: bool = False
         self.tray: pystray.Icon | None = None
         self.uvicorn_server: uvicorn.Server | None = None
         self._server_thread: threading.Thread | None = None
@@ -493,7 +481,6 @@ class DesktopController:
     def _set_port(self, port: int) -> None:
         self.port = int(port)
         self.app_url = f"http://127.0.0.1:{self.port}"
-        self.mini_hud_url = f"http://127.0.0.1:{self.port}/mini-hud"
 
     def ensure_backend_running(self) -> None:
         if is_port_open(self.port):
@@ -575,32 +562,7 @@ class DesktopController:
             self.window.show()
             self.window.restore()
 
-    def toggle_mini_hud(self, *_args) -> None:
-        if self.hud_window is None:
-            return
-        if self.hud_visible:
-            self.hud_window.hide()
-            self.hud_visible = False
-        else:
-            self.hud_window.show()
-            self.hud_window.restore()
-            target_h = 375 if self.hud_cam_open else 235
-            try:
-                self.hud_window.resize(375, target_h)
-            except Exception:
-                pass
-            self.hud_visible = True
 
-    def set_hud_camera_open(self, open_bool: bool) -> bool:
-        self.hud_cam_open = bool(open_bool)
-        if self.hud_window is None:
-            return False
-        target_h = 375 if self.hud_cam_open else 235
-        try:
-            self.hud_window.resize(375, target_h)
-            return True
-        except Exception:
-            return False
 
     def _read_desktop_db_prefs(self) -> tuple[dict[str, str], str]:
         prefs: dict[str, str] = {}
@@ -614,7 +576,7 @@ class DesktopController:
                 conn = sqlite3.connect(str(db_p), timeout=3.0)
                 try:
                     for k, v in conn.execute(
-                        "SELECT key, value FROM settings WHERE key IN ('backup_local_dir', 'preferred_slicer')"
+                        "SELECT key, value FROM settings WHERE key IN ('backup_local_dir',)"
                     ).fetchall():
                         prefs[str(k)] = str(v or "")
                     row = conn.execute("SELECT driver_type FROM printers WHERE is_active = 1 LIMIT 1").fetchone()
@@ -638,10 +600,6 @@ class DesktopController:
                 logging.warning("Background cloud sync request failed: %s", exc)
         threading.Thread(target=_bg, daemon=True).start()
 
-    def open_studio(self, *_args) -> None:
-        prefs, active_drv = self._read_desktop_db_prefs()
-        slicer_id = (prefs.get("preferred_slicer") or "auto").strip() or "auto"
-        open_in_slicer(None, slicer_id=slicer_id, active_driver_type=active_drv)
 
     def open_in_browser(self, *_args) -> None:
         webbrowser.open(self.app_url)
@@ -758,12 +716,7 @@ class DesktopController:
     def _build_tray_menu(self, is_pl: bool):
         return pystray.Menu(
             pystray.MenuItem("Otwórz SpoolPilot" if is_pl else "Open SpoolPilot", self.show_window, default=True),
-            pystray.MenuItem(
-                "🪟 Pływający Mini-HUD (Zawsze na wierzchu)" if is_pl else "🪟 Floating Mini-HUD (Always on Top)",
-                self.toggle_mini_hud,
-            ),
             pystray.MenuItem("☁️ Synchronizuj chmurę" if is_pl else "☁️ Sync Cloud History", self.sync_cloud_now),
-            pystray.MenuItem("🚀 Uruchom Slicer 3D" if is_pl else "🚀 Launch 3D Slicer", self.open_studio),
             pystray.MenuItem("🌐 Otwórz w przeglądarce" if is_pl else "🌐 Open in Web Browser", self.open_in_browser),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Zamknij całkowicie" if is_pl else "Quit SpoolPilot", self.quit_app),

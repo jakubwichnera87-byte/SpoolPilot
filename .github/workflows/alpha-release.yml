@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   verify-alpha:
-    name: Verify, Test & Package Stream Deck Alpha
+    name: Verify & Test Alpha
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -38,7 +38,7 @@ jobs:
       - name: Install backend & test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
+          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v6
@@ -47,9 +47,9 @@ jobs:
 
       - name: Python syntax check
         run: |
-          python -m py_compile run_server.py desktop_app.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py integrations/streamdeck/build_plugin.py scripts/build_apk_linux.py
+          python -m py_compile run_server.py desktop_app.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py scripts/build_apk_linux.py
 
-      - name: Validate JS bundles (PC Frontend + Android WebView + Stream Deck Plugin)
+      - name: Validate JS bundles (PC Frontend + Android WebView)
         run: |
           node --check frontend/app.js
           node --check frontend/i18n.js
@@ -57,10 +57,6 @@ jobs:
           node --check frontend/gcode_studio.js
           node --check android/assets/www/gcode_studio_offline.js
           node --check android/assets/www/gcode_studio_mobile.js
-          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/svg_renderer.js
-          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js
-          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/plugin.js
-          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/pi/pi.js
           python - << 'EOF'
           import os, re, subprocess, tempfile
           from pathlib import Path
@@ -103,17 +99,7 @@ jobs:
         run: |
           python -m pytest tests/ -v
 
-      - name: Build Stream Deck Alpha Plugin
-        run: |
-          python integrations/streamdeck/build_plugin.py --alpha
-          test -f dist/SpoolPilot-StreamDeck-alpha.streamDeckPlugin
 
-      - name: Upload Stream Deck Alpha Artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: streamdeck-alpha
-          path: dist/SpoolPilot-StreamDeck-alpha.streamDeckPlugin
-          if-no-files-found: error
 
   build-windows-exe:
     name: Build Windows Alpha Installer (.exe)
@@ -133,11 +119,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Download Stream Deck Alpha Artifact into dist/
-        uses: actions/download-artifact@v7
-        with:
-          name: streamdeck-alpha
-          path: dist
 
       - name: Download Android Alpha APK Artifact into dist/
         uses: actions/download-artifact@v7
@@ -210,7 +191,7 @@ jobs:
       - name: Install backend dependencies for sanitized seed export
         run: |
           python -m pip install --upgrade pip
-          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt
+          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow "qrcode[pil]" python-multipart paho-mqtt
 
       - name: Set up Java 21
         uses: actions/setup-java@v5
@@ -259,18 +240,17 @@ jobs:
         with:
           fetch-depth: 20
 
-      - name: Download all 3 cloud-built alpha artifacts
+      - name: Download both cloud-built alpha artifacts
         uses: actions/download-artifact@v7
         with:
           path: ./release_assets
           merge-multiple: true
 
-      - name: Verify all 3 alpha artifacts are present
+      - name: Verify both alpha artifacts are present
         run: |
           ls -lh ./release_assets/
           test -f ./release_assets/SpoolPilot_Setup_alpha.exe
           test -f ./release_assets/SpoolPilot-alpha.apk
-          test -f ./release_assets/SpoolPilot-StreamDeck-alpha.streamDeckPlugin
 
       - name: Update rolling alpha-latest tag & GitHub Pre-release
         env:
@@ -299,7 +279,6 @@ jobs:
               "### Attached Artifacts\n"
               "- `SpoolPilot_Setup_alpha.exe` — Windows 10/11 Inno Setup Installer\n"
               "- `SpoolPilot-alpha.apk` — Signed Android Companion APK (SDK 34, verified `classes.dex`, zero personal leaks)\n"
-              "- `SpoolPilot-StreamDeck-alpha.streamDeckPlugin` — Elgato Stream Deck SDK v2 Plugin\n"
           )
           Path("/tmp/alpha_release_notes.md").write_text(notes, encoding="utf-8")
           PYEOF
@@ -319,13 +298,11 @@ jobs:
             gh release upload alpha-latest \
               ./release_assets/SpoolPilot_Setup_alpha.exe \
               ./release_assets/SpoolPilot-alpha.apk \
-              ./release_assets/SpoolPilot-StreamDeck-alpha.streamDeckPlugin \
               --clobber
           else
             gh release create alpha-latest \
               ./release_assets/SpoolPilot_Setup_alpha.exe \
               ./release_assets/SpoolPilot-alpha.apk \
-              ./release_assets/SpoolPilot-StreamDeck-alpha.streamDeckPlugin \
               --title "SpoolPilot Alpha (${SHORT_SHA})" \
               --notes-file /tmp/alpha_release_notes.md \
               --prerelease \

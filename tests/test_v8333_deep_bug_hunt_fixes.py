@@ -34,7 +34,6 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import desktop_app
-from backend import ai_guard as ai_mod
 from backend import backup_sync as bsync
 from backend import burn_rate as br_mod
 from backend import db as db_mod
@@ -42,8 +41,6 @@ from backend import main as m
 from backend import model_hub as mh_mod
 from backend import notifier as notif_mod
 from backend import printer_hub as ph_mod
-from backend import qr_nfc_pricing as qnp_mod
-from backend import smart_plug as plug_mod
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ANDROID_SRC = REPO_ROOT / "android" / "src" / "app" / "bambuspool"
@@ -141,99 +138,20 @@ def test_notifier_evaluate_spool_drying_handles_overflow_and_nan():
 # 3. qr_nfc_pricing.py & /quote/sheet
 # ---------------------------------------------------------------------------
 
-def test_quote_sheet_volume_discount_row_reconciles_and_overflow_guarded():
-    quote = qnp_mod.calculate_print_quote(
-        title="Bracket",
-        grams=500.0,
-        print_seconds=36000,
-        filament_cost_per_kg=80.0,
-        quantity=10,
-        prep_minutes=0.0,
-        failure_risk_pct=0.0,
-        client_markup_pct=0.0,
-    )
-    html = qnp_mod.render_printable_quote_sheet_html(quote, client_name="Acme", mode="client", lang="en")
-    assert "Volume discount (10%)" in html
-    assert qnp_mod._finite_nonneg(1e309, 5.0) == 5.0
 
 
-def test_quote_sheet_endpoint_clamps_extreme_minutes_and_grams(tmp_path, monkeypatch):
-    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
-    with TestClient(m.app) as client:
-        r = client.get("/quote/sheet?grams=1e308&minutes=1e308&quantity=5")
-        assert r.status_code == 200
-        assert "<!doctype html>" in r.text.lower()
 
 
 # ---------------------------------------------------------------------------
 # 4. smart_plug.py
 # ---------------------------------------------------------------------------
 
-def test_smart_plug_ssrf_ipv6_and_safety_guards():
-    for bad in ("127.0.0.1", "localhost", "169.254.169.254", "::1", "0.0.0.0"):
-        with pytest.raises(ValueError):
-            plug_mod._validate_and_format_plug_url(bad)
-
-    assert plug_mod._validate_and_format_plug_url("192.168.1.44") == "http://192.168.1.44"
-    assert plug_mod._validate_and_format_plug_url("fd00::42") == "http://[fd00::42]"
-
-    mgr = plug_mod.SmartPlugManager()
-    mgr.state["enabled"] = True
-    mgr._auto_off_armed = True
-    mgr._saw_active_print = False
-
-    switched_off = []
-
-    async def fake_switch(turn_on: bool):
-        switched_off.append(turn_on)
-        return {"ok": True, "is_on": turn_on}
-
-    mgr.switch_power = fake_switch  # type: ignore[method-assign]
-
-    # Pre-existing cold FINISH without seeing RUNNING must NOT arm cooldown or cut power
-    fake_hub = types.SimpleNamespace(
-        state={
-            "connected": True,
-            "gcode_state": "FINISH",
-            "nozzle_temp": 25.0,
-            "nozzle_2_temp": 25.0,
-            "bed_temp": 24.0,
-            "bed_cooldown_target": 35.0,
-        }
-    )
-    asyncio.run(mgr.check_night_auto_off(fake_hub, print_just_finished=False))
-    assert mgr._awaiting_cooldown is False
-    assert switched_off == []
-
-    # Dual-nozzle check: nozzle 1 is cool (30C) but nozzle 2 is hot (180C) -> must NOT start cooldown!
-    mgr._saw_active_print = True
-    fake_hub.state["nozzle_temp"] = 30.0
-    fake_hub.state["nozzle_2_temp"] = 180.0
-    asyncio.run(mgr.check_night_auto_off(fake_hub, print_just_finished=False))
-    assert mgr._awaiting_cooldown is True
-    assert mgr._cooldown_reached_mono is None
-    assert switched_off == []
 
 
 # ---------------------------------------------------------------------------
 # 5. ai_guard.py
 # ---------------------------------------------------------------------------
 
-def test_ai_guard_idle_frame_does_not_pollute_prev_gray_and_en_summary():
-    guard = ai_mod.AICameraGuard()
-    buf = io.BytesIO()
-    Image.new("RGB", (160, 120), (140, 140, 140)).save(buf, format="JPEG")
-    jpg = buf.getvalue()
-
-    # When is_printing=False, _prev_gray must NOT be updated with idle camera frames
-    res_idle = guard._analyze_cv_sync(jpg, is_printing=False, lang="en")
-    assert res_idle["status"] == "ok"
-    assert guard._prev_gray is None
-
-    # When is_printing=True, _prev_gray IS captured
-    res_run = guard._analyze_cv_sync(jpg, is_printing=True, lang="en")
-    assert res_run["status"] == "ok"
-    assert guard._prev_gray is not None
 
 
 # ---------------------------------------------------------------------------
@@ -482,26 +400,6 @@ def test_pair_page_ignores_url_overrides_without_valid_token(tmp_path, monkeypat
 # 9. Android Native Java, Android WebView JS & Stream Deck core.js
 # ---------------------------------------------------------------------------
 
-def test_android_native_java_v8333_fixes():
-    main_act = (ANDROID_SRC / "MainActivity.java").read_text(encoding="utf-8")
-    assert "onUserLeaveHint()" in main_act
-    assert "segLen >= 16" in main_act
-    assert "ifd >= tiff && ifd + 2 <= pos + 2 + segLen" in main_act
-    assert "(?:://|/)spool/([0-9]+)" in main_act
-    assert "/s/([0-9]+)(?:[/?#]|$)" in main_act
-    assert "try (OutputStream os = conn.getOutputStream())" in main_act
-
-    pps = (ANDROID_SRC / "PrintProgressService.java").read_text(encoding="utf-8")
-    assert "private volatile JSONObject ccSched" in pps
-    assert "private volatile long ccLoadedMs" in pps
-    assert "hasPrinterSerial(Context" in pps
-
-    for wf in ("PrinterAppWidget.java", "MiniPrinterWidget.java", "SlimStatusWidget.java"):
-        src = (ANDROID_SRC / wf).read_text(encoding="utf-8")
-        assert "isStale" in src, f"{wf} missing isStale handling"
-
-    mqtt = (ANDROID_SRC / "MqttHelper.java").read_text(encoding="utf-8")
-    assert "try (InputStream in = is)" in mqtt
 
 
 def test_android_webview_v8333_fixes_present():
@@ -515,15 +413,3 @@ def test_android_webview_v8333_fixes_present():
     assert 'const pendingMountOps = prevPendingOps.filter(op => op && op.kind === "mount_spool");' in html
 
 
-def test_streamdeck_core_ipv6_and_safe_pause_logic():
-    src = STREAMDECK_CORE.read_text(encoding="utf-8")
-    assert "_pauseTriggeredContexts" in src
-    assert "8000" in src
-    node_script = (
-        "const fs = require('fs');"
-        f"const code = fs.readFileSync({json.dumps(str(STREAMDECK_CORE))}, 'utf8');"
-        "if (!code.includes('hostForHeader') || !code.includes('_pauseTriggeredContexts')) process.exit(1);"
-        "console.log('OK');"
-    )
-    proc = subprocess.run(["node", "-e", node_script], capture_output=True, text=True, check=True)
-    assert proc.stdout.strip() == "OK"

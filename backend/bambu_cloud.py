@@ -40,6 +40,7 @@ from .db import (
     get_setting,
     set_setting,
 )
+from .filament_catalog import resolve_bambu_rfid_color_name, resolve_bambu_rfid_line
 from .gcode_analysis import apply_filament_loss_factor
 
 logger = logging.getLogger(__name__)
@@ -2263,10 +2264,97 @@ async def sync_cloud_filament_manager(
                         matched_by_local_id[sid] = best_cand[1]
                         claimed_cloud_ids.add(int(best_cand[1]["id"]))
 
+                # Pass 6b: Link an unlinked local manual Bambu Lab spool (no RFID yet) to an unclaimed
+                # Bambu Lab RFID Cloud spool of matching material/subtype/color/weight so loading an RFID
+                # roll in Bambu Handy / Cloud NEVER creates a duplicate local spool!
+                rfid_link_updates: list[tuple[str, str, int]] = []
+                for sp in active_spools:
+                    sid = int(sp["id"])
+                    if sid in matched_by_local_id:
+                        continue
+                    saved_cid = int(sp["cloud_spool_id"]) if sp["cloud_spool_id"] is not None else 0
+                    if saved_cid > 0 and saved_cid in hits_by_id:
+                        continue
+                    local_rfids = {
+                        r
+                        for r in (_clean_cloud_rfid(sp["tray_uuid"]), _clean_cloud_rfid(sp["tag_uid"]))
+                        if r
+                    }
+                    if local_rfids:
+                        continue
+                    loc_vendor, loc_type, _, _, loc_hex = _build_cloud_filament_fields(sp)
+                    if "bambu" not in loc_vendor.lower():
+                        continue
+                    loc_mat, loc_sub, _ = resolve_bambu_rfid_line(
+                        str(sp["material"] or ""),
+                        str(sp["subtype"] or ""),
+                    )
+                    loc_cname_low = str(sp["color_name"] or "").strip().lower()
+                    loc_label_w = float(sp["label_weight"] or 1000.0)
+                    best_rfid_cand: tuple[tuple[int, float], dict[str, Any], str] | None = None
+                    for h in cloud_hits:
+                        cid = int(h.get("id") or 0)
+                        if cid <= 0 or cid in claimed_cloud_ids or cid in deleted_cloud_ids:
+                            continue
+                        h_rfid_c = _extract_cloud_hit_rfid(h)
+                        if not h_rfid_c or h_rfid_c in archived_rfids:
+                            continue
+                        h_note_s = str(h.get("note") or "")
+                        if any_tag_pat.search(h_note_s):
+                            continue
+                        if not _cloud_vendors_compatible(loc_vendor, str(h.get("filamentVendor") or "")):
+                            continue
+                        h_type = _normalize_cloud_filament_type(h.get("filamentType") or "PLA")
+                        if h_type != loc_type:
+                            continue
+                        h_fname_c = str(h.get("filamentName") or "").strip()
+                        h_mat_c, h_sub_c, _ = resolve_bambu_rfid_line(h_type, h_fname_c)
+                        c_sub_norm = loc_sub.strip().lower().rstrip("+")
+                        h_sub_norm = h_sub_c.strip().lower().rstrip("+")
+                        if c_sub_norm and h_sub_norm and c_sub_norm != h_sub_norm:
+                            continue
+                        try:
+                            h_tot_w = float(h.get("totalNetWeight") or 1000.0)
+                        except (TypeError, ValueError):
+                            h_tot_w = 1000.0
+                        if abs(h_tot_w - loc_label_w) > 50.0:
+                            continue
+                        h_rgba_c = normalize_rgba(h.get("color") or "#FFFFFF")
+                        cdist = color_distance(loc_hex, h_rgba_c)
+                        h_cname_c = (
+                            str(h.get("colorName") or "").strip()
+                            or resolve_bambu_rfid_color_name(h_rgba_c, material=h_mat_c, subtype=h_sub_c)
+                        )
+                        h_cname_low = h_cname_c.strip().lower()
+                        loc_canon_low = resolve_bambu_rfid_color_name(
+                            loc_hex, material=loc_mat, subtype=loc_sub or h_sub_c
+                        ).strip().lower()
+                        name_match = bool(
+                            h_cname_low
+                            and not h_cname_low.startswith("#")
+                            and (loc_cname_low == h_cname_low or loc_canon_low == h_cname_low)
+                        )
+                        if name_match or cdist <= 28.0:
+                            cand_score = (0 if name_match else 1, round(cdist, 2))
+                            if best_rfid_cand is None or cand_score < best_rfid_cand[0]:
+                                best_rfid_cand = (cand_score, h, h_rfid_c)
+                    if best_rfid_cand is not None:
+                        matched_by_local_id[sid] = best_rfid_cand[1]
+                        claimed_cloud_ids.add(int(best_rfid_cand[1]["id"]))
+                        rfid_link_updates.append((best_rfid_cand[2], best_rfid_cand[2], sid))
+
+                if rfid_link_updates:
+                    for t_uuid, t_uid, sid_u in rfid_link_updates:
+                        await conn.execute(
+                            "UPDATE spools SET tray_uuid = ?, tag_uid = ?, is_rfid = 1 WHERE id = ?",
+                            (t_uuid, t_uid, sid_u),
+                        )
+                    await conn.commit()
+
                 # Bidirectional Import: Import NEW spools added in Bambu Handy / Bambu Studio Cloud
                 # (ONLY unclaimed cloud_spool_id NOT in tombstones and NOT duplicating any active local spool!)
                 active_spool_ids: set[int] = {int(sp["id"]) for sp in active_spools}
-                active_rfids: set[str] = set()
+                active_rfids: set[str] = {r_u for r_u, _, _ in rfid_link_updates}
                 active_client_uuids: set[str] = set()
                 active_spoolman_ids: set[int] = set()
                 for sp in active_spools:
@@ -2360,7 +2448,12 @@ async def sync_cloud_filament_manager(
                     used_w = round(max(0.0, tot_w - net_w), 2)
                     core_w = 250.0 if "bambu" in h_vendor.lower() else 195.0
                     h_note = str(h.get("note") or "").strip()
-                    col_name = str(h.get("colorName") or "").strip() or f"#{h_rgba[:6]}"
+                    col_name = str(h.get("colorName") or "").strip()
+                    if not col_name or col_name.startswith("#"):
+                        if "bambu" in h_vendor.lower():
+                            col_name = resolve_bambu_rfid_color_name(h_rgba, material=h_type, subtype=h_sub)
+                        else:
+                            col_name = f"#{h_rgba[:6]}"
                     await conn.execute(
                         """
                         INSERT INTO spools (

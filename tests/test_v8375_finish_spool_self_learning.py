@@ -20,7 +20,6 @@ def _setup_isolated_db(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(db_mod, "DATA_DIR", tmp_path)
     monkeypatch.setattr(db_mod, "DB_PATH", db_path)
     monkeypatch.setattr(main_mod, "DB_PATH", db_path, raising=False)
-    monkeypatch.setattr(main_mod, "_trigger_studio_filament_autosync", lambda *a, **k: None)
     asyncio.run(db_mod.init_db())
     return db_path
 

@@ -216,42 +216,6 @@ def test_api_drift_tracking_risk_and_weigh_calibration_flow(isolated_api):
     assert client.get("/api/dashboard").json()["settings"]["waste_multiplier_pct"] == pytest.approx(2.5)
 
 
-def test_preflight_3mf_emits_yellow_risk_warning_within_drift_margin(isolated_api):
-    client, _ = isolated_api
-    # Create printer + spool with 600 g used already (400 g left -> drift_margin = 15.0 g)
-    client.post(
-        "/api/printers",
-        json={"name": "A1M", "model": "A1 Mini", "ip_address": "127.0.0.1", "serial_number": "SN_RISK", "access_code": "12345678", "ams_type": "ams_lite"},
-    )
-    sp = client.post(
-        "/api/spools",
-        json={"brand": "Bambu Lab", "material": "PLA", "color_name": "White", "hex": "#FFFFFF", "label_weight": 1000.0, "remaining_g": 1000.0},
-    ).json()
-    client.post(
-        "/api/prints/manual",
-        json={"title": "Prior Prints", "spool_id": sp["id"], "filament_grams": 600.0, "deduct_spool": True},
-    )
-    client.post("/api/slots/assign", json={"ams_id": 0, "slot_id": 0, "spool_id": sp["id"]})
-
-    # Remaining = 400 g, drift_margin = 15.0 g.
-    # Print raw = 385 g -> effective = 385 * 1.02 + 1.5 = 394.2 g -> after_print = 5.8 g (< 15.0 g margin!)
-    xml = """<?xml version="1.0" encoding="UTF-8"?>
-<config>
-  <plate>
-    <metadata key="index" value="1"/>
-    <filament id="1" type="PLA" color="#FFFFFF" used_g="385.0" used_m="128.0"/>
-  </plate>
-</config>
-"""
-    r = client.post("/api/preflight/check-3mf", files={"file": ("tight.3mf", _make_3mf_bytes(xml), "application/octet-stream")})
-    assert r.status_code == 200
-    body = r.json()
-    assert body["ready"] is True  # enough on paper, non-blocking
-    assert body["runout_risk"] == "risk"
-    assert body["risk_warning_count"] == 1
-    assert body["risk_warnings"][0]["level"] == "risk"
-    assert body["risk_warnings"][0]["drift_margin_g"] == pytest.approx(15.0)
-    assert body["risk_warnings"][0]["after_print_g"] == pytest.approx(5.8)
 
 
 # ---------------------------------------------------------------------------

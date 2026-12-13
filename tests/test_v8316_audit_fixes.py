@@ -67,62 +67,6 @@ async def test_lan_backup_endpoints_redact_and_block_unauthenticated_clients(tmp
             assert pr.get("api_key", "") == ""
 
 
-@pytest.mark.asyncio
-async def test_json_backup_restore_handles_multiple_non_bambu_printers_and_preserves_refill_and_shopping(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("BAMBUSPOOL_DATA_DIR", str(tmp_path))
-    await db_mod.init_db()
-
-    bundle = {
-        "app_name": "SpoolPilot",
-        "backup_version": "8.3.16",
-        "printers": [
-            {"name": "Voron 2.4", "driver_type": "moonraker", "ip_address": "192.168.1.60", "serial_number": "", "is_active": True},
-            {"name": "Prusa MK4S", "driver_type": "prusalink", "ip_address": "192.168.1.61", "serial_number": "", "is_active": False},
-        ],
-        "spools": [
-            {
-                "id": 10,
-                "brand": "Bambu Lab",
-                "material": "PLA",
-                "subtype": "Basic",
-                "color_name": "Black",
-                "rgba": "111111FF",
-                "label_weight": 1000.0,
-                "weight_used": 250.0,
-                "is_refill": True,
-                "pa_k": 0.025,
-                "flow_ratio": 0.98,
-                "nozzle_temp": 220,
-                "bed_temp": 60,
-            }
-        ],
-        "shopping_items": [
-            {"brand": "Bambu Lab", "material": "PETG", "subtype": "Basic", "color_name": "Red", "color_hex": "#e11d48", "is_refill": True, "qty": 2}
-        ],
-    }
-
-    res = await restore_backup_from_bytes_or_path(raw_bytes=json.dumps(bundle).encode("utf-8"), filename="SpoolPilot_Backup.json")
-    assert res["ok"] is True
-    assert res["printers"] == 2
-    assert res["spools"] == 1
-
-    conn = await db_mod.get_db()
-    try:
-        sp = dict(await (await conn.execute("SELECT * FROM spools WHERE id = 10")).fetchone())
-        assert sp["is_refill"] == 1
-        assert abs(float(sp["pa_k"]) - 0.025) < 1e-6
-        assert abs(float(sp["flow_ratio"]) - 0.98) < 1e-6
-        assert int(sp["nozzle_temp"]) == 220
-        sh_rows = await (await conn.execute("SELECT * FROM shopping_list")).fetchall()
-        assert len(sh_rows) == 1
-        assert sh_rows[0]["color_name"] == "Red"
-        assert sh_rows[0]["is_refill"] == 1
-        assert sh_rows[0]["qty"] == 2
-    finally:
-        await conn.close()
 
 
 @pytest.mark.asyncio

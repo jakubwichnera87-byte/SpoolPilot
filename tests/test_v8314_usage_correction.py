@@ -14,7 +14,6 @@ def _client(tmp_path, monkeypatch):
     monkeypatch.setenv("BAMBUSPOOL_DATA_DIR", str(data_dir))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     main_mod.DEFAULT_BAMBUDDY_DATA_DIR = tmp_path / "_no_bambuddy"
-    monkeypatch.setattr(main_mod, "_trigger_studio_filament_autosync", lambda: None)
     return TestClient(main_mod.app), main_mod
 
 

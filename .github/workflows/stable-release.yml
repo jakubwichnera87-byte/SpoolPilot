@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   verify-stable:
-    name: Verify, Test & Package Stream Deck Stable
+    name: Verify & Test Stable
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
@@ -56,7 +56,7 @@ jobs:
       - name: Install backend & test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
+          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v6
@@ -67,7 +67,7 @@ jobs:
         env:
           REL_VER: ${{ steps.meta.outputs.version }}
         run: |
-          python -m py_compile run_server.py desktop_app.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py integrations/streamdeck/build_plugin.py scripts/build_apk_linux.py
+          python -m py_compile run_server.py desktop_app.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py scripts/build_apk_linux.py
           python - << 'EOF'
           import json, os, re
           from pathlib import Path
@@ -78,12 +78,10 @@ jobs:
           assert desk_m and desk_m.group(1) == ver, f"desktop_app.py mismatch: {desk_m}"
           man_m = re.search(r'android:versionName="([^"]+)"', Path("android/AndroidManifest.xml").read_text(encoding="utf-8"))
           assert man_m and man_m.group(1) == ver, f"AndroidManifest.xml mismatch: {man_m}"
-          sd_man = json.loads(Path("integrations/streamdeck/com.spoolpilot.sdPlugin/manifest.json").read_text(encoding="utf-8"))
-          assert sd_man["Version"].startswith(ver + "."), f"Stream Deck manifest mismatch: {sd_man['Version']}"
           print(f"Release version parity verified for v{ver}!")
           EOF
 
-      - name: Validate JS bundles (PC Frontend + Android WebView + Stream Deck Plugin)
+      - name: Validate JS bundles (PC Frontend + Android WebView)
         run: |
           node --check frontend/app.js
           node --check frontend/i18n.js
@@ -91,10 +89,6 @@ jobs:
           node --check frontend/gcode_studio.js
           node --check android/assets/www/gcode_studio_offline.js
           node --check android/assets/www/gcode_studio_mobile.js
-          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/svg_renderer.js
-          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/core.js
-          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/bin/plugin.js
-          node --check integrations/streamdeck/com.spoolpilot.sdPlugin/pi/pi.js
           python - << 'EOF'
           import os, re, subprocess, tempfile
           from pathlib import Path
@@ -124,17 +118,7 @@ jobs:
         run: |
           python -m pytest tests/ -v
 
-      - name: Build Stream Deck Stable Plugin
-        run: |
-          python integrations/streamdeck/build_plugin.py --output "dist/SpoolPilot-StreamDeck-${{ steps.meta.outputs.tag }}.streamDeckPlugin"
-          test -f "dist/SpoolPilot-StreamDeck-${{ steps.meta.outputs.tag }}.streamDeckPlugin"
 
-      - name: Upload Stream Deck Stable Artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: streamdeck-stable
-          path: dist/SpoolPilot-StreamDeck-${{ steps.meta.outputs.tag }}.streamDeckPlugin
-          if-no-files-found: error
 
   build-windows-exe:
     name: Build Windows Stable Installer (.exe)
@@ -154,11 +138,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Download Stream Deck Stable Artifact into dist/
-        uses: actions/download-artifact@v7
-        with:
-          name: streamdeck-stable
-          path: dist
 
       - name: Download Android Stable APK Artifact into dist/
         uses: actions/download-artifact@v7
@@ -231,7 +210,7 @@ jobs:
       - name: Install backend dependencies for sanitized seed export
         run: |
           python -m pip install --upgrade pip
-          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow numpy "qrcode[pil]" python-multipart paho-mqtt
+          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow "qrcode[pil]" python-multipart paho-mqtt
 
       - name: Set up Java 21
         uses: actions/setup-java@v5
@@ -287,7 +266,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Download all 3 cloud-built stable artifacts
+      - name: Download both cloud-built stable artifacts
         uses: actions/download-artifact@v7
         with:
           path: ./release_assets
@@ -303,10 +282,8 @@ jobs:
           ls -lh ./release_assets/
           EXE="./release_assets/SpoolPilot_Setup_${TAG}.exe"
           APK="./release_assets/SpoolPilot-${TAG}.apk"
-          SD="./release_assets/SpoolPilot-StreamDeck-${TAG}.streamDeckPlugin"
           test -f "$EXE"
           test -f "$APK"
-          test -f "$SD"
 
           python3 - << 'PYEOF'
           import os, subprocess
@@ -320,7 +297,6 @@ jobs:
               "\n\n### Downloads\n"
               f"- `SpoolPilot_Setup_{tag}.exe` — Windows 10/11 installer\n"
               f"- `SpoolPilot-{tag}.apk` — Android companion app (SDK 34)\n"
-              f"- `SpoolPilot-StreamDeck-{tag}.streamDeckPlugin` — Elgato Stream Deck plugin\n"
           )
           if custom.is_file():
               body = custom.read_text(encoding="utf-8").strip()
@@ -355,9 +331,9 @@ jobs:
               --notes-file /tmp/stable_release_notes.md \
               --prerelease=false \
               --latest
-            gh release upload "$TAG" "$EXE" "$APK" "$SD" --clobber
+            gh release upload "$TAG" "$EXE" "$APK" --clobber
           else
-            gh release create "$TAG" "$EXE" "$APK" "$SD" \
+            gh release create "$TAG" "$EXE" "$APK" \
               --title "$REL_TITLE" \
               --notes-file /tmp/stable_release_notes.md \
               --latest

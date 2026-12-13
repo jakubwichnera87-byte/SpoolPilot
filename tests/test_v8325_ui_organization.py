@@ -47,23 +47,19 @@ def test_pc_megapages_have_subtabs_and_controllers():
 
     # Studio sub-tabs (preserve studio-cheatsheets-card and SD card)
     assert 'id="studio-subtabs"' in html
-    for sub in ("library", "slicers", "cheatsheets", "sdcard"):
+    for sub in ("gcode", "cheatsheets"):
         assert f'id="studio-pane-{sub}"' in html
     assert 'id="studio-cheatsheets-card"' in html
-    assert 'id="btn-studio-sub-sdcard"' in html
     assert "window.setPcStudioSub =" in js
 
     # Maintenance / Orders & Service sub-tabs (orders visible by default)
     assert 'id="maint-subtabs"' in html
-    assert 'id="maint-pane-orders" class="subtab-pane-stack"' in html
-    assert 'id="maint-pane-service" class="subtab-pane-stack hidden"' in html
+    assert 'id="maint-pane-service" class="subtab-pane-stack"' in html
     assert 'id="maint-pane-analytics" class="subtab-pane-stack hidden"' in html
     assert "window.setPcMaintSub =" in js
 
     # i18n keys present for both EN and PL
     assert '"models.sub_search"' in i18n
-    assert '"studio.sub_library"' in i18n
-    assert '"maint.sub_orders"' in i18n
     assert '"nav.grp_explore"' in i18n
     assert '"nav.rpg"' in i18n
 
@@ -83,21 +79,16 @@ def test_pc_dashboard_settings_and_modals_organization():
     assert 'id="rpg-hero-card"' in rpg_block
     assert 'id="dash-recs-card"' in rpg_block
     assert 'id="btn-dash-toggle-all-recs"' in rpg_block
-    assert 'id="ai-logs-fold"' in html
     assert "window.toggleDashHeroExpand =" in js
 
     # Settings: explicit data-settings-cat + split Workshop Rates card
-    for cat in ("workshop", "backups", "slicers", "ai", "printers"):
+    for cat in ("workshop", "backups", "printers"):
         assert f'data-settings-cat="{cat}"' in html
     assert "set.rates_card_title" in html
     assert "card.dataset.settingsCat" in js
 
     # Modals: #modal-spool refill checkbox outside 2-col row, #modal-quote results above folded params, #wiz-setup-guide folded
     assert 'id="wiz-setup-guide-fold"' in html
-    quote_start = html.index('id="modal-quote"')
-    quote_end = html.index('id="modal-similar-models"')
-    quote_block = html[quote_start:quote_end]
-    assert quote_block.index('id="quote-results-box"') < quote_block.index('id="qt-fil-rate"')
 
 
 def test_bambu_3d_tips_expanded_to_15_categories_pc_and_android():

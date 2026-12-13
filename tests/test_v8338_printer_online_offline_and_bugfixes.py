@@ -16,7 +16,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import main as main_mod
-from backend.drivers.moonraker_driver import MoonrakerDriver
 from backend.notifier import evaluate_spool_drying
 from backend.printer_hub import PrinterHub
 
@@ -102,47 +101,6 @@ async def test_printer_hub_cloud_broker_connect_is_not_false_online_and_offline_
     assert hub.state["gcode_state"] == "OFFLINE"
 
 
-@pytest.mark.asyncio
-async def test_moonraker_driver_detects_klippy_webhooks_shutdown_as_offline(monkeypatch):
-    class _FakeResp:
-        status_code = 200
-
-        def json(self):
-            return {
-                "result": {
-                    "status": {
-                        "print_stats": {"state": "standby"},
-                        "extruder": {"temperature": 24.0, "target": 0.0},
-                        "heater_bed": {"temperature": 23.0, "target": 0.0},
-                        "virtual_sdcard": {"progress": 0.0},
-                        "display_status": {"progress": 0.0},
-                        "webhooks": {"state": "shutdown", "state_message": "MCU 'mcu' shutdown: Lost communication"},
-                    }
-                }
-            }
-
-    class _FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def get(self, url, headers=None):
-            assert "webhooks" in url
-            return _FakeResp()
-
-    import backend.drivers.moonraker_driver as mdrv
-    monkeypatch.setattr(mdrv.httpx, "AsyncClient", _FakeClient)
-
-    drv = MoonrakerDriver(ip_address="192.168.1.99", port=7125)
-    tel = await drv.get_status()
-    assert tel.online is False
-    assert tel.state == "OFFLINE"
-    assert "shutdown" in tel.error_message.lower()
 
 
 def test_evaluate_spool_drying_handles_empty_and_float_drying_target_temp():
@@ -172,22 +130,6 @@ def test_evaluate_spool_drying_handles_empty_and_float_drying_target_temp():
     assert res_float["drying_target_temp"] == 55
 
 
-def test_streamdeck_status_and_settings_expose_online_offline_fields(tmp_path, monkeypatch):
-    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
-    with TestClient(main_mod.app) as client:
-        sd = client.get("/api/streamdeck/status").json()
-        pr = sd["printer"]
-        for key in ("online", "printer_online", "broker_connected", "connection_mode", "last_seen", "online_since", "offline_since"):
-            assert key in pr, f"Missing {key} in /api/streamdeck/status"
-
-        r_patch = client.patch(
-            "/api/settings",
-            json={"notify_printer_offline": False, "notify_printer_online": True},
-        )
-        assert r_patch.status_code == 200
-        dash = client.get("/api/dashboard").json()
-        assert dash["settings"]["notify_printer_offline"] is False
-        assert dash["settings"]["notify_printer_online"] is True
 
 
 def test_pc_android_and_java_online_offline_ui_contracts():

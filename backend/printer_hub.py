@@ -67,9 +67,9 @@ from .drivers import (
     mm_to_grams,
     normalize_driver_type,
 )
+from .filament_catalog import resolve_bambu_rfid_color_name, resolve_bambu_rfid_line
 from .notifier import emit_notification, evaluate_spool_drying, get_average_energy_rate, get_effective_energy_rate
 from .printer_presets import get_printer_preset_by_model
-from .smart_plug import smart_plug_manager
 from .gcode_analysis import (
     analyze_gcode_in_3mf,
     apply_filament_loss_factor,
@@ -317,18 +317,20 @@ def _is_real_rfid(val: str | None) -> bool:
     return len(s) >= 8 and any(ch != "0" for ch in s)
 
 
-def _guess_color_name(rgba: str) -> str:
-    h = normalize_rgba(rgba)[:6]
-    if h in BAMBU_COLOR_NAMES:
-        return BAMBU_COLOR_NAMES[h]
-    best_name = f"#{h}"
-    best_d = 999.0
-    for code, name in BAMBU_COLOR_NAMES.items():
-        d = color_distance(h, code)
-        if d < best_d:
-            best_d = d
-            best_name = name
-    return best_name if best_d < 38.0 else f"#{h}"
+def _guess_color_name(
+    rgba: str,
+    material: str = "",
+    subtype: str = "",
+    tray_info_idx: str = "",
+    catalog_rows: list[tuple[str, str, str, str]] | None = None,
+) -> str:
+    return resolve_bambu_rfid_color_name(
+        normalize_rgba(rgba),
+        material=material,
+        subtype=subtype,
+        tray_info_idx=tray_info_idx,
+        extra_catalog=catalog_rows,
+    )
 
 
 def _fan_raw_to_pct(raw_val: Any) -> int:
@@ -1993,191 +1995,8 @@ class PrinterHub:
                 self.state["ams_rfid_startup_read"] = bool(startup_read_option)
         return ok
 
-    async def arm_ams_lite_unlock_watch(
-        self,
-        ams_id: int,
-        slot_id: int,
-        target_profile: dict[str, Any],
-        mode: str = "auto_refill",
-    ) -> dict[str, Any]:
-        """Disable automatic RFID scanning on AMS / AMS Lite (`tray_read_option=false`, `startup_read_option=false`)
-        and either immediately write `target_profile` (if the slot is already non-RFID / unlocked) or arm a
-        live MQTT watcher that automatically pushes `target_profile` the instant the user pulls filament 3 cm
-        out of the feeder and pushes it back in (which clears AMS's RAM tag_uid without re-scanning RFID)."""
-        rfid_disabled = await self.send_ams_user_setting(
-            ams_id=ams_id,
-            tray_read_option=False,
-            startup_read_option=False,
-        )
-        key = f"{int(ams_id)}:{int(slot_id)}"
-        live_tray = (self.state.get("ams_trays") or {}).get(key) or {}
-        is_rfid_locked = bool(live_tray.get("is_rfid") or live_tray.get("tag_uid") or live_tray.get("tray_uuid"))
 
-        slot_lbl = format_slot_label(int(ams_id), int(slot_id), self.state.get("ams_type", "ams_lite"))
-        if not is_rfid_locked:
-            sent = await self.send_ams_filament_setting(
-                ams_id=ams_id,
-                tray_id=slot_id,
-                tray_info_idx=str(target_profile.get("tray_info_idx") or "GFL99"),
-                tray_color_rgba=str(target_profile.get("tray_color") or "FFFFFFFF"),
-                nozzle_temp_min=int(target_profile.get("nozzle_temp_min") or 190),
-                nozzle_temp_max=int(target_profile.get("nozzle_temp_max") or 230),
-                tray_type=str(target_profile.get("tray_type") or "PLA"),
-            )
-            k_sent = False
-            if target_profile.get("k_value") is not None:
-                k_sent = await self.send_extrusion_cali_set(
-                    ams_id=ams_id,
-                    slot_id=slot_id,
-                    k_value=float(target_profile["k_value"]),
-                    bed_temp=target_profile.get("bed_temp"),
-                    nozzle_temp=target_profile.get("nozzle_temp"),
-                )
-            if mode == "auto_refill":
-                await self.send_print_option(auto_switch_filament=True)
-            self._ams_lite_unlock_watch = None
-            self.state["ams_lite_unlock"] = {
-                "status": "completed",
-                "mode": mode,
-                "ams_id": int(ams_id),
-                "slot_id": int(slot_id),
-                "slot_label": slot_lbl,
-                "rfid_disabled": bool(rfid_disabled),
-                "sent": bool(sent),
-                "k_sent": bool(k_sent),
-                "profile": target_profile,
-            }
-            await self.broadcast("state")
-            return dict(self.state["ams_lite_unlock"])
 
-        # Slot still has a cached Bambu RFID tag in AMS RAM — arm live reinsert watcher!
-        watch = {
-            "status": "waiting_remove",
-            "mode": mode,
-            "ams_id": int(ams_id),
-            "slot_id": int(slot_id),
-            "slot_label": slot_lbl,
-            "rfid_disabled": bool(rfid_disabled),
-            "saw_removed": False,
-            "armed_at": time.monotonic(),
-            "profile": dict(target_profile),
-        }
-        self._ams_lite_unlock_watch = watch
-        self.state["ams_lite_unlock"] = {k: v for k, v in watch.items() if k != "armed_at"}
-        await self.broadcast("state")
-        return dict(self.state["ams_lite_unlock"])
-
-    async def cancel_ams_lite_unlock_watch(self, restore_rfid: bool = False, ams_id: int = 0, slot_id: int | None = None) -> dict[str, Any]:
-        prev = self._ams_lite_unlock_watch
-        self._ams_lite_unlock_watch = None
-        self.state["ams_lite_unlock"] = None
-        restored = False
-        rescanned = False
-        eff_ams = int(prev["ams_id"]) if prev else int(ams_id)
-        if restore_rfid and not self.has_any_bypass_on_ams(self.state.get("printer_id"), eff_ams):
-            restored = await self.send_ams_user_setting(
-                ams_id=eff_ams,
-                tray_read_option=True,
-                startup_read_option=True,
-            )
-            if slot_id is not None:
-                rescanned = await self.send_ams_get_rfid(eff_ams, int(slot_id))
-        await self.broadcast("state")
-        return {"ok": True, "restored_rfid_read": restored, "rescanned_slot": rescanned}
-
-    async def _check_ams_lite_unlock_watch(self) -> None:
-        """Called whenever live MQTT `ams_trays` updates. Detects filament pull-out -> re-insert on AMS / AMS Lite
-        while `tray_read_option=false` and automatically injects the armed Virtual RFID / Auto-Refill / Dryer Feed profile."""
-        watch = self._ams_lite_unlock_watch
-        if not watch:
-            return
-        # Expire stale watch after 15 minutes
-        if (time.monotonic() - float(watch.get("armed_at") or 0.0)) > 900.0:
-            self._ams_lite_unlock_watch = None
-            self.state["ams_lite_unlock"] = None
-            return
-        key = f"{watch['ams_id']}:{watch['slot_id']}"
-        tr = (self.state.get("ams_trays") or {}).get(key) or {}
-        present = bool(tr.get("present"))
-        is_rfid = bool(tr.get("is_rfid") or tr.get("tag_uid") or tr.get("tray_uuid"))
-
-        if not present:
-            if not watch.get("saw_removed"):
-                watch["saw_removed"] = True
-                watch["status"] = "waiting_reinsert"
-                self.state["ams_lite_unlock"] = {k: v for k, v in watch.items() if k != "armed_at"}
-                await self.broadcast("state")
-            return
-
-        # Filament is present AND no longer RFID-locked -> auto-push profile immediately!
-        if present and not is_rfid:
-            prof = watch.get("profile") or {}
-            sent = await self.send_ams_filament_setting(
-                ams_id=int(watch["ams_id"]),
-                tray_id=int(watch["slot_id"]),
-                tray_info_idx=str(prof.get("tray_info_idx") or "GFL99"),
-                tray_color_rgba=str(prof.get("tray_color") or "FFFFFFFF"),
-                nozzle_temp_min=int(prof.get("nozzle_temp_min") or 190),
-                nozzle_temp_max=int(prof.get("nozzle_temp_max") or 230),
-                tray_type=str(prof.get("tray_type") or "PLA"),
-            )
-            k_sent = False
-            if prof.get("k_value") is not None:
-                k_sent = await self.send_extrusion_cali_set(
-                    ams_id=int(watch["ams_id"]),
-                    slot_id=int(watch["slot_id"]),
-                    k_value=float(prof["k_value"]),
-                    bed_temp=prof.get("bed_temp"),
-                    nozzle_temp=prof.get("nozzle_temp"),
-                )
-            if str(watch.get("mode") or "") == "auto_refill":
-                await self.send_print_option(auto_switch_filament=True)
-            self._ams_lite_unlock_watch = None
-            self.state["ams_lite_unlock"] = {
-                "status": "completed",
-                "mode": watch.get("mode"),
-                "ams_id": int(watch["ams_id"]),
-                "slot_id": int(watch["slot_id"]),
-                "slot_label": watch.get("slot_label"),
-                "sent": bool(sent),
-                "k_sent": bool(k_sent),
-                "profile": prof,
-            }
-            await self.broadcast("state")
-            try:
-                is_pl = self._is_pl()
-                lbl = watch.get("slot_label") or f"A{int(watch['slot_id']) + 1}"
-                if str(watch.get("mode") or "") == "dryer_feed":
-                    n_title = (
-                        f"🔥 Podajnik z suszarki gotowy na wlocie {lbl}"
-                        if is_pl
-                        else f"🔥 Dryer Feed Ready on AMS Inlet {lbl}"
-                    )
-                    n_body = (
-                        f"Wysłano profil z suszarki ({prof.get('tray_type', 'PLA')} / {prof.get('tray_info_idx', 'GFL99')}) do wlotu {lbl} — drukarka zignoruje zaparkowaną szpulę z uchwytu i policzy gramy z suszarki."
-                        if is_pl
-                        else f"Pushed dryer spool profile ({prof.get('tray_type', 'PLA')} / {prof.get('tray_info_idx', 'GFL99')}) to inlet {lbl} — printer will ignore the parked hub spool and deduct grams from the dryer spool."
-                    )
-                else:
-                    n_title = (
-                        f"🔓 Slot {lbl} odblokowany (AMS / AMS Lite)"
-                        if is_pl
-                        else f"🔓 Slot {lbl} Unlocked (AMS / AMS Lite)"
-                    )
-                    n_body = (
-                        f"Wysłano profil {prof.get('tray_type', 'PLA')} ({prof.get('tray_info_idx', 'GFL99')}) do slotu {lbl} — natywny 0 g Auto-Refill / Wirtualny RFID gotowy!"
-                        if is_pl
-                        else f"Pushed {prof.get('tray_type', 'PLA')} ({prof.get('tray_info_idx', 'GFL99')}) to slot {lbl} — native 0 g Auto-Refill / Virtual RFID is ready!"
-                    )
-                await emit_notification(
-                    category="info",
-                    severity="success",
-                    title=n_title,
-                    body=n_body,
-                    broadcast_ws_cb=self.broadcast_raw,
-                )
-            except Exception as exc:
-                logger.debug("AMS unlock notify skipped: %s", exc)
 
     def record_mid_print_spool_swap(
         self,
@@ -2583,11 +2402,7 @@ class PrinterHub:
     # --- Explicit User Printer Control Commands ---
 
     def is_ams_auto_unload_disabled(self) -> bool:
-        """Returns True when the user enabled the global 'Disable automatic AMS filament unloading' setting."""
-        raw = (self._notif_prefs or {}).get("disable_ams_auto_unload")
-        if raw is None:
-            return False
-        return str(raw).strip().lower() in ("true", "1", "yes", "on")
+        return False
 
     @staticmethod
     def _is_ams_unload_payload(payload: dict[str, Any], cmd: str) -> bool:
@@ -2768,56 +2583,6 @@ class PrinterHub:
                 pass
         return await self._active_driver.get_camera_snapshot()
 
-    async def send_workshop_preset(self, preset: str) -> dict[str, Any]:
-        """Safe workshop temperature / homing presets — strictly blocked during active/paused printing or offline!"""
-        gstate = str(self.state.get("gcode_state") or "").upper()
-        if gstate in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
-            return {"ok": False, "error": "Blocked for safety: a print is running or paused!"}
-        is_connected = bool(
-            self.state.get("connected")
-            or self.state.get("lan_connected")
-            or self.state.get("cloud_mqtt_connected")
-        )
-        if not is_connected:
-            return {"ok": False, "error": "No active connection to the printer"}
-
-        gcodes = {
-            "preheat_pla": ("M104 S215\nM140 S60\n", "Rozgrzewanie pod PLA (Dysza 215°C / Stół 60°C)"),
-            "preheat_petg": ("M104 S240\nM140 S70\n", "Rozgrzewanie pod PETG (Dysza 240°C / Stół 70°C)"),
-            "cold_pull": ("M104 S220\n", "Rozgrzewanie dyszy do czyszczenia (220°C)"),
-            "bed_warm_60": ("M140 S60\n", "Podgrzewanie stołu PEI (60°C)"),
-            "cool_all": ("M104 S0\nM140 S0\nM106 P1 S0\n", "Wyłączono grzałki dyszy, stołu i nadmuch (0°C)"),
-            "fan_test_100": ("M106 P1 S255\n", "Włączono wentylator chłodzenia wydruku (100%)"),
-            "home_xyz": ("G28\n", "Bazowanie osi X / Y / Z (Auto-Home)"),
-        }
-        if preset not in gcodes:
-            return {"ok": False, "error": "Unknown workshop command"}
-        if self.is_mqtt_write_restricted():
-            return {
-                "ok": False,
-                "mqtt_write_blocked": True,
-                "error": (
-                    "Tryb Cloud-Safe: firmware Bambu blokuje zdalne G-code bez trybu Developer Mode. Użyj Bambu Handy lub panelu drukarki."
-                    if self._is_pl()
-                    else "Cloud-Safe mode: Bambu firmware blocks unsigned remote G-code without Developer Mode. Use Bambu Handy or the printer screen."
-                ),
-            }
-
-        gcode_line, desc_pl = gcodes[preset]
-        ok = self._publish_command(
-            {
-                "print": {
-                    "sequence_id": self._next_seq(),
-                    "command": "gcode_line",
-                    "param": gcode_line,
-                }
-            }
-        )
-        if not ok:
-            return {"ok": False, "error": "No active MQTT connection to the printer"}
-        return {"ok": True, "preset": preset, "message": desc_pl}
-
-    # --- Lifecycle ---
 
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
@@ -4363,82 +4128,6 @@ class PrinterHub:
                     else f"❄️ Active bed cooling: {bed_c:.0f}°C → {target_c:.0f}°C"
                 )
 
-    async def _maybe_record_ams_humidity(
-        self,
-        ams_id: int,
-        hum_pct: int | None,
-        hum_idx: int | None,
-        temp_c: float | None,
-    ) -> None:
-        now_m = time.monotonic()
-        prev = self._last_hum_logged.get(ams_id)
-        pct_val = float(hum_pct) if hum_pct is not None else None
-        if prev is not None:
-            prev_ts, prev_pct = prev
-            elapsed = now_m - prev_ts
-            delta_ok = pct_val is not None and prev_pct is not None and abs(pct_val - prev_pct) >= 2.0
-            if elapsed < 600.0 and not delta_ok:
-                return
-        self._last_hum_logged[ams_id] = (now_m, pct_val)
-        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        try:
-            conn = await get_db()
-            try:
-                await conn.execute(
-                    "INSERT INTO ams_humidity_history (ams_id, humidity_pct, humidity_idx, temp_c, recorded_at) VALUES (?, ?, ?, ?, ?)",
-                    (ams_id, pct_val, hum_idx, temp_c, now_iso),
-                )
-                await conn.execute(
-                    """
-                    DELETE FROM ams_humidity_history
-                    WHERE ams_id = ? AND id NOT IN (
-                        SELECT id FROM ams_humidity_history WHERE ams_id = ? ORDER BY id DESC LIMIT 500
-                    )
-                    """,
-                    (ams_id, ams_id),
-                )
-                await conn.commit()
-            finally:
-                await conn.close()
-        except Exception as exc:
-            logger.debug("AMS humidity log skipped: %s", exc)
-
-        # v8.4.1 AMS High Humidity Alert (honors notify_ams_humidity & ams_humidity_alert_pct with 6h cooldown + 5% hysteresis)
-        if pct_val is not None:
-            try:
-                ams_type_cur = str(self.state.get("ams_type") or "").strip().lower()
-                if ams_type_cur != "ams_lite":
-                    prefs = await self._get_prefs()
-                    if (prefs.get("notify_ams_humidity") or "true").lower() == "true":
-                        thr = max(10.0, min(95.0, _safe_float_pref(prefs, "ams_humidity_alert_pct", 35.0)))
-                        alert_map = getattr(self, "_last_ams_hum_alert", None)
-                        if alert_map is None:
-                            alert_map = {}
-                            self._last_ams_hum_alert = alert_map
-                        last_ts = alert_map.get(ams_id)
-                        if pct_val <= thr - 5.0:
-                            alert_map.pop(ams_id, None)
-                        elif pct_val >= thr and (last_ts is None or (now_m - last_ts) >= 21600.0):
-                            alert_map[ams_id] = now_m
-                            is_pl = str(prefs.get("language") or "en").strip().lower() == "pl"
-                            unit_lbl = f"AMS HT #{ams_id - 127}" if ams_id >= 128 else f"AMS #{ams_id + 1}"
-                            await emit_notification(
-                                category="ams_humidity",
-                                severity="warning",
-                                title=(
-                                    f"💧 Wysoka wilgotność {unit_lbl} ({pct_val:.0f}% RH)"
-                                    if is_pl
-                                    else f"💧 High Humidity in {unit_lbl} ({pct_val:.0f}% RH)"
-                                ),
-                                body=(
-                                    f"Wilgotność w {unit_lbl} osiągnęła {pct_val:.0f}% (próg: {thr:.0f}%). Wymień lub wysusz żel krzemionkowy!"
-                                    if is_pl
-                                    else f"Humidity in {unit_lbl} reached {pct_val:.0f}% (alert threshold: {thr:.0f}%). Replace or recharge silica desiccant!"
-                                ),
-                                broadcast_ws_cb=self.broadcast_raw,
-                            )
-            except Exception as exc:
-                logger.debug("AMS humidity alert skipped: %s", exc)
 
     async def _update_ams_and_trays(self, pr: dict[str, Any]) -> None:
         ams_block = pr.get("ams")
@@ -4617,7 +4306,6 @@ class PrinterHub:
                 trays_updated = True
 
         if trays_updated:
-            await self._check_ams_lite_unlock_watch()
             if self._ws_clients:
                 await self.broadcast("slots_updated")
 
@@ -4870,43 +4558,191 @@ class PrinterHub:
                     self._last_rfid_sig[(ams_id, slot_id)] = sig
                     return
 
-                auto_create = await conn.execute(
-                    "SELECT value FROM settings WHERE key = 'auto_create_rfid_spools'"
+                label_w = float(tray_info.get("tray_weight") or 1000.0)
+                material, subtype, _canonical_line = resolve_bambu_rfid_line(
+                    tray_info.get("tray_type") or "",
+                    tray_info.get("tray_sub_brands") or "",
+                    tray_info.get("tray_info_idx") or "",
                 )
-                row_ac = await auto_create.fetchone()
-                if row_ac is None or str(row_ac["value"]).lower() == "true":
-                    label_w = float(tray_info.get("tray_weight") or 1000.0)
-                    # remain == 0 is deliberately treated as "unknown": AMS Lite and AMS units with the
-                    # "Update remaining capacity" option off do not estimate it, and a brand-new spool must not
-                    # be created as empty.
-                    remain = int(tray_info.get("remain") or -1)
-                    used_w = round(max(0.0, (100 - remain) / 100.0 * label_w), 1) if 0 <= remain <= 100 else 0.0
-                    raw_sub = tray_info["tray_sub_brands"]
-                    material = tray_info["tray_type"] or "PLA"
-                    subtype = raw_sub.replace(material, "").strip() if raw_sub else ""
-                    color_name = _guess_color_name(tray_info["rgba"])
-                    cur = await conn.execute(
+                cat_rows: list[tuple[str, str, str, str]] = []
+                try:
+                    cur_cat = await conn.execute(
+                        "SELECT brand, material, color_name, hex FROM color_catalog WHERE LOWER(brand) LIKE '%bambu%'"
+                    )
+                    cat_rows = [
+                        (str(r["brand"]), str(r["material"]), str(r["color_name"]), str(r["hex"]))
+                        for r in await cur_cat.fetchall()
+                    ]
+                except Exception:
+                    cat_rows = []
+                color_name = _guess_color_name(
+                    tray_info["rgba"],
+                    material=material,
+                    subtype=subtype,
+                    tray_info_idx=tray_info.get("tray_info_idx") or "",
+                    catalog_rows=cat_rows,
+                )
+
+                # Deduplication: link an existing active manually-added Bambu Lab spool (without RFID)
+                # instead of inserting a duplicate row when the physical RFID roll is loaded into AMS.
+                occupied_elsewhere: set[int] = set()
+                live_present_slots: set[tuple[int, int]] = set()
+                for ams_u in (self.state.get("ams") or []):
+                    try:
+                        u_id = int(ams_u.get("id", 0))
+                    except (TypeError, ValueError):
+                        continue
+                    for tr in (ams_u.get("trays") or []):
+                        if tr.get("present"):
+                            try:
+                                live_present_slots.add((u_id, int(tr.get("slot_id", 0))))
+                            except (TypeError, ValueError):
+                                pass
+                cur_asgn = await conn.execute(
+                    "SELECT printer_id, ams_id, slot_id, spool_id, manual_lock FROM slot_assignments WHERE spool_id IS NOT NULL"
+                )
+                for ar in await cur_asgn.fetchall():
+                    a_pid = int(ar["printer_id"])
+                    a_aid = int(ar["ams_id"])
+                    a_sid_slot = int(ar["slot_id"])
+                    a_spool = int(ar["spool_id"])
+                    if (a_pid, a_aid, a_sid_slot) == (int(printer_id), int(ams_id), int(slot_id)):
+                        continue
+                    if int(ar["manual_lock"] or 0) == 1 or (
+                        a_pid == int(printer_id) and (a_aid, a_sid_slot) in live_present_slots
+                    ):
+                        occupied_elsewhere.add(a_spool)
+
+                cur_unlinked = await conn.execute(
+                    "SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC"
+                )
+                rfid_cname_low = color_name.strip().lower()
+                best_manual: tuple[tuple[int, int, int, float, int], Any] | None = None
+                for cand in await cur_unlinked.fetchall():
+                    if _is_real_rfid(cand["tray_uuid"]) or _is_real_rfid(cand["tag_uid"]):
+                        continue
+                    cand_id = int(cand["id"])
+                    if cand_id in occupied_elsewhere:
+                        continue
+                    cand_brand = str(cand["brand"] or "").strip().lower()
+                    if cand_brand and "bambu" not in cand_brand:
+                        continue
+                    cand_lw = float(cand["label_weight"] or 1000.0)
+                    if abs(cand_lw - label_w) > 150.0:
+                        continue
+                    cand_mat, cand_sub, _ = resolve_bambu_rfid_line(
+                        str(cand["material"] or ""),
+                        str(cand["subtype"] or ""),
+                    )
+                    if cand_mat.strip().upper() != material.strip().upper():
+                        continue
+                    c_sub_norm = cand_sub.strip().lower().rstrip("+")
+                    r_sub_norm = subtype.strip().lower().rstrip("+")
+                    if c_sub_norm and r_sub_norm and c_sub_norm != r_sub_norm:
+                        continue
+                    exact_sub = bool(c_sub_norm and r_sub_norm and c_sub_norm == r_sub_norm) or (
+                        not c_sub_norm and not r_sub_norm
+                    )
+                    cand_rgba = normalize_rgba(cand["rgba"])
+                    cdist = color_distance(cand_rgba, tray_info["rgba"])
+                    cand_cname_low = str(cand["color_name"] or "").strip().lower()
+                    name_match = bool(
+                        cand_cname_low
+                        and rfid_cname_low
+                        and not cand_cname_low.startswith("#")
+                        and not rfid_cname_low.startswith("#")
+                        and cand_cname_low == rfid_cname_low
+                    )
+                    canonical_match = False
+                    if not name_match and rfid_cname_low and not rfid_cname_low.startswith("#"):
+                        cand_resolved_cname = _guess_color_name(
+                            cand_rgba,
+                            material=cand_mat,
+                            subtype=cand_sub or subtype,
+                            catalog_rows=cat_rows,
+                        ).strip().lower()
+                        if cand_resolved_cname and not cand_resolved_cname.startswith("#"):
+                            canonical_match = cand_resolved_cname == rfid_cname_low
+                    if not (name_match or canonical_match or cdist <= 28.0):
+                        continue
+                    score = (
+                        0 if (prev_spool_id is not None and cand_id == prev_spool_id) else 1,
+                        0 if exact_sub else 1,
+                        0 if (name_match or canonical_match) else 1,
+                        round(cdist, 2),
+                        cand_id,
+                    )
+                    if best_manual is None or score < best_manual[0]:
+                        best_manual = (score, cand)
+
+                if best_manual is not None:
+                    matched_row = best_manual[1]
+                    spool_id = int(matched_row["id"])
+                    await conn.execute(
                         """
-                        INSERT INTO spools (
-                            brand, material, subtype, color_name, rgba,
-                            label_weight, core_weight, weight_used,
-                            tag_uid, tray_uuid, is_rfid
-                        ) VALUES ('Bambu Lab', ?, ?, ?, ?, ?, 250.0, ?, ?, ?, 1)
+                        UPDATE spools
+                        SET tray_uuid = ?,
+                            tag_uid = ?,
+                            is_rfid = 1,
+                            brand = CASE WHEN TRIM(COALESCE(brand, '')) = '' THEN 'Bambu Lab' ELSE brand END,
+                            subtype = CASE WHEN TRIM(COALESCE(subtype, '')) = '' THEN ? ELSE subtype END,
+                            color_name = CASE
+                                WHEN TRIM(COALESCE(color_name, '')) = '' OR TRIM(color_name) LIKE '#%'
+                                THEN ?
+                                ELSE color_name
+                            END
+                        WHERE id = ?
                         """,
                         (
-                            material,
+                            tray_info["tray_uuid"] or None,
+                            tray_info["tag_uid"] or None,
                             subtype,
                             color_name,
-                            tray_info["rgba"],
-                            label_w,
-                            used_w,
-                            tray_info["tag_uid"] or None,
-                            tray_info["tray_uuid"] or None,
+                            spool_id,
                         ),
                     )
-                    spool_id = cur.lastrowid
+                    logger.info(
+                        "Linked Bambu RFID (%s) to existing manual spool #%d (%s %s %s) instead of creating duplicate",
+                        sig,
+                        spool_id,
+                        material,
+                        subtype,
+                        matched_row["color_name"],
+                    )
                 else:
-                    return
+                    auto_create = await conn.execute(
+                        "SELECT value FROM settings WHERE key = 'auto_create_rfid_spools'"
+                    )
+                    row_ac = await auto_create.fetchone()
+                    if row_ac is None or str(row_ac["value"]).lower() == "true":
+                        # remain <= 0 is deliberately treated as "unknown": AMS Lite and AMS units with the
+                        # "Update remaining capacity" option off do not estimate it, and a brand-new spool must not
+                        # be created as empty.
+                        raw_remain = tray_info.get("remain")
+                        remain = int(raw_remain) if raw_remain is not None else -1
+                        used_w = round(max(0.0, (100 - remain) / 100.0 * label_w), 1) if 0 < remain <= 100 else 0.0
+                        cur = await conn.execute(
+                            """
+                            INSERT INTO spools (
+                                brand, material, subtype, color_name, rgba,
+                                label_weight, core_weight, weight_used,
+                                tag_uid, tray_uuid, is_rfid
+                            ) VALUES ('Bambu Lab', ?, ?, ?, ?, ?, 250.0, ?, ?, ?, 1)
+                            """,
+                            (
+                                material,
+                                subtype,
+                                color_name,
+                                tray_info["rgba"],
+                                label_w,
+                                used_w,
+                                tray_info["tag_uid"] or None,
+                                tray_info["tray_uuid"] or None,
+                            ),
+                        )
+                        spool_id = cur.lastrowid
+                    else:
+                        return
             else:
                 spool_id = spool["id"]
 
@@ -7392,30 +7228,11 @@ class PrinterHub:
                 broadcast_ws_cb=self.broadcast_raw,
             )
 
-        try:
-            await smart_plug_manager.check_night_auto_off(self, print_just_finished=True)
-        except Exception as exc:
-            logger.debug("Smart plug post-print check error: %s", exc)
-
-        if (prefs.get("studio_auto_sync_spools") or "true").lower() == "true" and self.on_spools_updated_cb is not None:
-            try:
-                cb_res = self.on_spools_updated_cb()
-                if asyncio.iscoroutine(cb_res):
-                    await cb_res
-            except Exception as exc:
-                logger.debug("Post-print Studio filament sync error: %s", exc)
-
         if (prefs.get("backup_after_print") or "true").lower() == "true":
             try:
                 await run_backup_now()
             except Exception as exc:
                 logger.debug("Post-print auto-backup error: %s", exc)
-
-        if drv_type == "bambu":
-            try:
-                await self._maybe_auto_restore_ams_refill_spoof(printer_id, is_pl)
-            except Exception as exc:
-                logger.debug("Post-print AMS Auto-Refill auto-restore skipped: %s", exc)
 
         await self.broadcast("refresh")
         if drv_type == "bambu":

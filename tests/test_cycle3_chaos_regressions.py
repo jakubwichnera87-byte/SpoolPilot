@@ -27,10 +27,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import main as main_mod
-from backend.drivers.moonraker_driver import MoonrakerDriver
-from backend.drivers.octoprint_driver import OctoPrintDriver
-from backend.drivers.prusalink_driver import PrusaLinkDriver
-from backend.label_scanner import _safe_float, _safe_int, enrich_scanned_spool
 
 
 @pytest.fixture()
@@ -45,36 +41,10 @@ def isolated_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("APPDATA", str(fake_home / "AppData" / "Roaming"))
     monkeypatch.setenv("LOCALAPPDATA", str(fake_home / "AppData" / "Local"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(fake_home / ".config"))
-    monkeypatch.setattr(main_mod, "_trigger_studio_filament_autosync", lambda: None)
     with TestClient(main_mod.app) as client:
         yield client, data_dir
 
 
-def test_p0_1_slicers_export_spools_no_kwarg_crash_and_keys(isolated_client):
-    client, _ = isolated_client
-
-    # Empty DB export with default targets (includes bambu_studio)
-    r_empty = client.post("/api/slicers/export-spools", json={})
-    assert r_empty.status_code == 200, r_empty.text
-    d_empty = r_empty.json()
-    assert d_empty["ok"] is True
-    assert "slicers" in d_empty and "bambu_studio" in d_empty["slicers"]
-    assert "counts_by_slicer" in d_empty and "bambu_studio" in d_empty["counts_by_slicer"]
-    assert d_empty["total_written"] == d_empty["total_exported"]
-
-    # Create a spool and re-export
-    r_sp = client.post(
-        "/api/spools",
-        json={"brand": "Bambu Lab", "material": "PLA", "color_name": "Signal Red", "label_weight": 1000.0},
-    )
-    assert r_sp.status_code == 200
-
-    r_pop = client.post("/api/slicers/export-spools", json={})
-    assert r_pop.status_code == 200, r_pop.text
-    d_pop = r_pop.json()
-    assert d_pop["ok"] is True
-    assert d_pop["total_written"] == d_pop["total_exported"]
-    assert sum(d_pop["counts_by_slicer"].values()) == d_pop["total_exported"]
 
 
 def test_p0_2_corrupt_truncated_sqlite_backup_returns_400(isolated_client):
@@ -106,7 +76,7 @@ def test_p0_3_patch_settings_rejects_invalid_numeric_and_safe_readers(isolated_c
         {"printer_avg_watts": "NaN"},
         {"low_spool_threshold_g": -50},
         {"dry_days_pla": 3.5},
-        {"studio_sync_interval_min": 0},
+        {"cloud_sync_interval_sec": 0},
     ]
     for bad in invalid_payloads:
         r = client.patch("/api/settings", json=bad)
@@ -189,106 +159,8 @@ class _ChaosMockServer:
         self.thread.join(timeout=2.0)
 
 
-@pytest.mark.asyncio
-async def test_p0_5_p1_1_multivendor_drivers_malformed_and_nonfinite_payloads():
-    # 1. JSON list payload -> must return online=False with error_message, no AttributeError
-    with _ChaosMockServer(
-        {
-            "/printer/objects/query": "[1, 2, 3]",
-            "/api/v1/status": "[1, 2, 3]",
-            "/api/v1/job": "[1, 2, 3]",
-            "/api/printer": "[1, 2, 3]",
-            "/api/job": "[1, 2, 3]",
-        }
-    ) as srv:
-        for drv in (
-            MoonrakerDriver("127.0.0.1", port=srv.port),
-            PrusaLinkDriver("127.0.0.1", port=srv.port),
-            OctoPrintDriver("127.0.0.1", port=srv.port),
-        ):
-            tel = await drv.get_status()
-            assert tel.online is False
-            assert tel.error_message
-            json.dumps(tel.to_dict(), allow_nan=False)
-
-    # 2. Non-numeric string fields & NaN/Infinity floats -> must sanitize cleanly with finite JSON
-    moon_bad = (
-        '{"result":{"status":{'
-        '"print_stats":{"state":"printing","filename":"test.gcode","filament_used":"bad",'
-        '"print_duration":"NaN","info":{"current_layer":"bad","total_layer":"Infinity"}},'
-        '"extruder":{"temperature":NaN,"target":Infinity},'
-        '"heater_bed":{"temperature":-Infinity,"target":"bad"},'
-        '"display_status":{"progress":"bad"}'
-        "}}}"
-    )
-    prusa_status_bad = (
-        '{"printer":{"state":"PRINTING","temp_nozzle":NaN,"target_nozzle":Infinity,'
-        '"temp_bed":"bad","target_bed":NaN,"temp_chamber":NaN}}'
-    )
-    prusa_job_bad = (
-        '{"id":"bad","progress":"NaN","time_remaining":"bad","current_layer":"bad",'
-        '"filament_used_mm":"Infinity","file":{"name":"a.gcode","meta":{"layer_count":"bad"}}}'
-    )
-    octo_printer_bad = (
-        '{"state":{"text":"Printing","flags":{"printing":true}},'
-        '"temperature":{"tool0":{"actual":NaN,"target":Infinity},'
-        '"bed":{"actual":"bad","target":-Infinity},"chamber":{"actual":NaN}}}'
-    )
-    octo_job_bad = (
-        '{"progress":{"completion":"NaN","printTimeLeft":"bad","currentLayer":"bad","filament_used":"Infinity"},'
-        '"job":{"file":{"name":"b.gcode"},"filament":{"tool0":{"length":"bad"}}}}'
-    )
-
-    with _ChaosMockServer(
-        {
-            "/printer/objects/query": moon_bad,
-            "/api/v1/status": prusa_status_bad,
-            "/api/v1/job": prusa_job_bad,
-            "/api/printer": octo_printer_bad,
-            "/api/job": octo_job_bad,
-        }
-    ) as srv:
-        for drv in (
-            MoonrakerDriver("127.0.0.1", port=srv.port),
-            PrusaLinkDriver("127.0.0.1", port=srv.port),
-            OctoPrintDriver("127.0.0.1", port=srv.port),
-        ):
-            tel = await drv.get_status()
-            d = tel.to_dict()
-            json.dumps(d, allow_nan=False)
-            assert math.isfinite(tel.nozzle_temp)
-            assert math.isfinite(tel.bed_temp)
-            assert math.isfinite(tel.filament_used_mm)
-            assert math.isfinite(tel.filament_used_g)
-            assert tel.chamber_temp is None or math.isfinite(tel.chamber_temp)
 
 
-def test_p0_6_label_scanner_rejects_nan_and_infinity():
-    assert _safe_float("NaN", 123.0) == 123.0
-    assert _safe_float("Infinity", 123.0) == 123.0
-    assert _safe_float("-Infinity", 123.0) == 123.0
-    assert _safe_float(float("nan"), 123.0) == 123.0
-    assert _safe_int("NaN", 200) == 200
-    assert _safe_int("Infinity", 200) == 200
-
-    enriched = enrich_scanned_spool(
-        {
-            "brand": "Sunlu",
-            "material": "PLA",
-            "initial_grams": "NaN",
-            "spool_tare_grams": "Infinity",
-            "nozzle_temp_min": "NaN",
-            "nozzle_temp_max": "Infinity",
-            "bed_temp": "-Infinity",
-            "diameter_mm": "NaN",
-            "confidence": "Infinity",
-        }
-    )
-    json.dumps(enriched, allow_nan=False)
-    assert enriched["initial_grams"] == 1000.0
-    assert enriched["spool_tare_grams"] > 0.0
-    assert 150 <= enriched["nozzle_temp_min"] <= 350
-    assert 0.0 <= enriched["confidence"] <= 1.0
 
 
 def test_p1_2_spoolman_importer_rejects_negative_and_nonfinite_weights(isolated_client):
@@ -362,7 +234,6 @@ async def test_p1_3_dryer_stop_idempotent_under_sequential_and_concurrent_reques
     data_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(data_dir))
     monkeypatch.setenv("BAMBUSPOOL_DATA_DIR", str(data_dir))
-    monkeypatch.setattr(main_mod, "_trigger_studio_filament_autosync", lambda: None)
 
     transport = httpx.ASGITransport(app=main_mod.app)
     async with main_mod.app.router.lifespan_context(main_mod.app):

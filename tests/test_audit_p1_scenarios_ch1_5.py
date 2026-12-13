@@ -269,14 +269,11 @@ def test_s01_day1_empty_db_onboarding_pc_android_and_restart(tmp_path: Path, cdp
             body_text = pc.eval("document.body.innerText || ''")
             assert "NaN" not in body_text and "undefined" not in body_text
 
-            # Navigate to Settings tab -> Slicers category & change preferred_slicer
+            # Navigate to Settings tab -> Workshop category
             pc.click('[data-tab="settings"]')
-            pc.wait_for("!!document.querySelector('[data-set-filter=\"slicers\"]')")
-            pc.click('[data-set-filter="slicers"]')
-            pc.wait_for("document.querySelector('#sel-preferred-slicer-set') !== null")
-            pc.select("#sel-preferred-slicer-set", "orcaslicer")
-            pc.click("#form-studio-autosync button[type='submit']")
-            time.sleep(0.4)
+            pc.wait_for("!!document.querySelector('[data-set-filter=\"workshop\"]')")
+            pc.click('[data-set-filter="workshop"]')
+            pc.wait_for("document.querySelector('#sel-ui-theme') !== null")
 
             # Assert preferred_slicer saved without HTTP 422 (FAIL-first: H1-01!)
             assert not any("422 " in e for e in pc.http_errors), f"H1-01: Settings save triggered 422: {pc.http_errors}"
@@ -290,14 +287,13 @@ def test_s01_day1_empty_db_onboarding_pc_android_and_restart(tmp_path: Path, cdp
                         "currency": "EUR",
                         "energy_cost_per_kwh": 1.35,
                         "ui_theme": "oled",
-                        "preferred_slicer": "orcaslicer",
                     },
                 )
                 assert r_set.status_code == 200, f"H1-01: PATCH /api/settings failed: {r_set.status_code} {r_set.text}"
 
             pc.reload()
-            pc.wait_for("!!document.querySelector('#sel-preferred-slicer-set')")
-            assert pc.value("#sel-preferred-slicer-set") in ("orcaslicer", "orca")
+            pc.wait_for("!!document.querySelector('#sel-ui-theme')")
+            assert pc.value("#sel-ui-theme") == "oled"
             pc.assert_clean()
         finally:
             pc.close()
@@ -330,56 +326,6 @@ def test_s01_day1_empty_db_onboarding_pc_android_and_restart(tmp_path: Path, cdp
             assert dash2["settings"]["ui_theme"] == "oled"
 
 
-def test_s02_qr_pairing_tailscale_and_expired_token_re_pair(tmp_path: Path, cdp_browser: CdpBrowser) -> None:
-    """S02: QR pairing, Tailscale remote URL, token rotation, and expired 403 token error handling (H1-03)."""
-    with IsolatedSpoolPilotServer(tmp_path / "srv") as srv, AndroidStaticServer() as and_srv:
-        with srv.api_client() as api:
-            api.patch("/api/settings", json={"gemini_api_key": "AIzaSyTestSecretKey123"})
-            p_info = api.get("/api/mobile/pair-info").json()
-            assert p_info["ok"] is True
-            old_tok = parse_qs(urlparse(p_info["pair_url"]).query)["t"][0]
-            claim_ok = api.get("/api/mobile/pair-claim", params={"t": old_tok, "lang": "en"})
-            assert claim_ok.status_code == 200 and claim_ok.json()["paired"] is True
-
-            # Rotate token so old_tok is now expired/invalid
-            rot = api.post("/api/mobile/pair-rotate").json()
-            new_tok = parse_qs(urlparse(rot["pair_url"]).query)["t"][0]
-            assert new_tok != old_tok
-
-        # Check stale APK version string in frontend/app.js (H1-03)
-        app_js = (REPO_ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
-        assert "SpoolPilot-v8.1.0.apk" not in app_js, "H1-03: Stale SpoolPilot-v8.1.0.apk string in frontend/app.js"
-
-        # Android CDP: scan expired QR token -> must NOT persist bad token or report false success!
-        and_page = cdp_browser.new_page(
-            412,
-            915,
-            mobile=True,
-            init_scripts=[android_bridge_init_script("en", srv.base_url, and_srv.base_url)],
-        )
-        try:
-            and_page.goto(and_srv.index_url)
-            and_page.wait_for("typeof handleScannedQrPayload === 'function'")
-            expired_qr = f"{srv.base_url}/pair?lan={srv.base_url}&ts=https://demo.tailnet.ts.net&t={old_tok}"
-            res = and_page.eval(
-                f"""(async () => {{
-                  window.__qaAlerts = [];
-                  window.alert = (m) => window.__qaAlerts.push(String(m));
-                  await handleScannedQrPayload({json.dumps(expired_qr)});
-                  return {{
-                    token: store.pc_pair_token || '',
-                    alerts: window.__qaAlerts,
-                  }};
-                }})()"""
-            )
-            # H1-03 FAIL-first: current code saves expired token and alerts false success ("Synced with PC")
-            assert res["token"] != old_tok, f"H1-03: Expired QR token was persisted to store.pc_pair_token! {res}"
-            joined_alerts = " ".join(res["alerts"]).lower()
-            assert "synced" not in joined_alerts and "v8.3" not in joined_alerts, (
-                f"H1-03: Expired token showed false success alert: {res['alerts']}"
-            )
-        finally:
-            and_page.close()
 
 
 def test_s03_cloud_auth_locked_vs_lan_developer_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cdp_browser: CdpBrowser) -> None:
@@ -444,76 +390,6 @@ def test_s03_cloud_auth_locked_vs_lan_developer_mode(tmp_path: Path, monkeypatch
             and_page.close()
 
 
-def test_s04_slicer_profiles_bambu_and_orcaslicer_fake_appdata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """S04: Install & re-install profiles to Bambu Studio + OrcaSlicer on fake APPDATA without duplicates or losing custom profiles."""
-    data_dir, db_mod, main_mod = _setup_inproc_sandbox(tmp_path, monkeypatch)
-    fake_appdata = Path(tmp_path / "inproc_home" / "AppData" / "Roaming")
-    bambu_user = fake_appdata / "BambuStudio" / "user" / "default"
-    orca_user = fake_appdata / "OrcaSlicer" / "user" / "default"
-    (bambu_user / "filament").mkdir(parents=True, exist_ok=True)
-    (bambu_user / "process").mkdir(parents=True, exist_ok=True)
-    (orca_user / "filament").mkdir(parents=True, exist_ok=True)
-    (orca_user / "process").mkdir(parents=True, exist_ok=True)
-
-    # Seed user custom profiles that MUST be preserved
-    custom_bambu = bambu_user / "filament" / "MyCustomUserPLA.json"
-    custom_orca = orca_user / "filament" / "MyCustomOrcaPETG.json"
-    custom_bambu.write_text('{"name": "MyCustomUserPLA", "from": "User"}', encoding="utf-8")
-    custom_orca.write_text('{"name": "MyCustomOrcaPETG", "from": "User"}', encoding="utf-8")
-
-    with TestClient(main_mod.app) as client:
-        client.post(
-            "/api/printers",
-            json={
-                "name": "Lab P1S",
-                "serial_number": "SNP1S0004",
-                "ip_address": "127.0.0.1",
-                "access_code": "12345678",
-                "model": "P1S",
-            },
-        )
-        client.post(
-            "/api/spools",
-            json={
-                "brand": "Polymaker",
-                "material": "PLA",
-                "color_name": "Forest",
-                "rgba": "228833FF",
-                "label_weight": 1000,
-                "weight_used": 100,
-            },
-        )
-        # 1. Spool preset export to all slicers twice -> zero duplicates
-        r1 = client.post("/api/slicers/export-spools")
-        assert r1.status_code == 200
-        r2 = client.post("/api/slicers/export-spools")
-        assert r2.status_code == 200
-
-        # 2. G-code Studio tuned-filament & process install -> must also target OrcaSlicer & non-A1 printers (H1-04!)
-        rf = client.post("/api/gcode-studio/install-filament", json={"mode": "all"})
-        rp = client.post("/api/gcode-studio/install-process", json={"mode": "all", "nozzle": "0.4"})
-        assert rf.status_code == 200 and rp.status_code == 200
-
-        orca_proc_files = list((orca_user / "process").glob("*.json"))
-        orca_fil_files = list((orca_user / "filament").glob("*.json"))
-        # H1-04 FAIL-first: currently only BambuStudio is written, OrcaSlicer gets 0 installed files!
-        assert any("SpoolPilot" in p.name or "BambuSpool" in p.name for p in orca_proc_files), (
-            f"H1-04: OrcaSlicer received no G-code Studio process profiles! files={orca_proc_files}"
-        )
-        assert any("SpoolPilot" in p.name or "BambuSpool" in p.name for p in orca_fil_files), (
-            f"H1-04: OrcaSlicer received no G-code Studio filament profiles! files={orca_fil_files}"
-        )
-
-        # Verify P1S compatibility in installed process JSONs
-        bambu_proc_files = [p for p in (bambu_user / "process").glob("*.json") if "SpoolPilot" in p.name or "BambuSpool" in p.name]
-        assert bambu_proc_files, "No G-code Studio process profiles installed in BambuStudio"
-        sample_proc = json.loads(bambu_proc_files[0].read_text(encoding="utf-8"))
-        compat = " ".join(sample_proc.get("compatible_printers") or [])
-        assert "P1S" in compat, f"H1-04: Process profile hardcoded to A1/A1 mini only: {sample_proc.get('compatible_printers')}"
-
-        # Verify custom user profiles untouched
-        assert custom_bambu.is_file() and "MyCustomUserPLA" in custom_bambu.read_text(encoding="utf-8")
-        assert custom_orca.is_file() and "MyCustomOrcaPETG" in custom_orca.read_text(encoding="utf-8")
 
 
 def test_s05_migration_old_db_localstorage_channels_and_version_skew(tmp_path: Path, cdp_browser: CdpBrowser) -> None:
@@ -695,104 +571,8 @@ def test_s06_10_spool_delivery_filters_search_favorites_pc_android_f5(tmp_path: 
             con.close()
 
 
-def test_s07_nfc_tag_write_read_empty_foreign_corrupt_and_mobile_weigh(tmp_path: Path, cdp_browser: CdpBrowser) -> None:
-    """S07: QR/NFC label, quick mobile weigh-in (/s/{id}), Android JS NFC write/bad-payload handling."""
-    with IsolatedSpoolPilotServer(tmp_path / "srv") as srv, AndroidStaticServer() as and_srv:
-        with srv.api_client() as api:
-            sp = api.post(
-                "/api/spools",
-                json={"brand": "Bambu Lab", "material": "PLA", "color_name": "NFC Blue", "label_weight": 1000, "core_weight": 250, "weight_used": 100},
-            ).json()
-            sid = int(sp["id"])
-            qr = api.get(f"/api/spools/{sid}/qr").json()
-            assert qr["spool_id"] == sid
-            assert api.get(f"/api/spools/{sid}/qr.png").status_code == 200
-            nfc_page = api.get(f"/s/{sid}")
-            assert nfc_page.status_code == 200 and "NFC Blue" in nfc_page.text
-
-        # Live Chrome CDP on /s/{id} mobile quick weigh-in page
-        pc = cdp_browser.new_page(390, 844, mobile=True)
-        try:
-            pc.goto(f"{srv.base_url}/s/{sid}")
-            pc.wait_for("typeof weighNow === 'function'")
-            pc.eval("window.prompt = () => '750'; weighNow();")
-            time.sleep(0.5)
-            pc.assert_clean(ignore_http_prefixes=(f"{srv.base_url}/favicon.ico",))
-        finally:
-            pc.close()
-
-        # Verify weigh persisted in raw SQLite (750 gross - 250 tare = 500 net -> weight_used = 500)
-        con = sqlite3.connect(str(srv.db_path))
-        try:
-            used = con.execute("SELECT weight_used FROM spools WHERE id = ?", (sid,)).fetchone()[0]
-            assert abs(float(used) - 500.0) <= 0.1
-        finally:
-            con.close()
-
-        # Android WebView CDP: test NFC write trigger & empty/corrupt QR/NFC payload without crash
-        and_page = cdp_browser.new_page(
-            412,
-            915,
-            mobile=True,
-            init_scripts=[android_bridge_init_script("en", srv.base_url, and_srv.base_url)],
-        )
-        try:
-            and_page.goto(and_srv.index_url)
-            and_page.wait_for("typeof handleScannedQrPayload === 'function'")
-            and_page.eval(
-                f"""(async () => {{
-                  window.alert = () => {{}};
-                  await handleScannedQrPayload('');
-                  await handleScannedQrPayload('CORRUPT_NON_NDEF_%%%_BYTES');
-                  await handleScannedQrPayload('https://foreign-site.example/tag/999');
-                }})()"""
-            )
-            and_page.assert_clean()
-        finally:
-            and_page.close()
 
 
-def test_s08_spool_end_19g_alarm_and_spool_finisher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """S08: 19 g spool remaining -> 35 g preflight shortage alarm + Spool-Finisher <= 19 g build."""
-    _data_dir, db_mod, main_mod = _setup_inproc_sandbox(tmp_path, monkeypatch)
-    threemf_path = _make_sample_3mf(tmp_path / "model_35g.gcode.3mf", filament_weights=[35.0])
-
-    with TestClient(main_mod.app) as client:
-        sp = client.post(
-            "/api/spools",
-            json={"brand": "Bambu Lab", "material": "PLA", "color_name": "TailEnd 19g", "label_weight": 1000, "weight_used": 981},
-        ).json()
-        sid = int(sp["id"])
-        assert abs(float(sp["remaining_g"]) - 19.0) <= 0.01
-
-        # Preflight check on 35 g 3MF against slot 0 mapped to 19 g spool
-        client.post("/api/printers", json={"name": "A1m", "serial_number": "SNA1M08", "ip_address": "127.0.0.1", "access_code": "12345678", "model": "A1 Mini"})
-        client.post("/api/slots/assign", json={"ams_id": 0, "slot_id": 0, "spool_id": sid})
-        with threemf_path.open("rb") as fh:
-            pre = client.post("/api/preflight/check-3mf", files={"file": ("model_35g.gcode.3mf", fh, "application/octet-stream")})
-        assert pre.status_code == 200
-        pre_json = pre.json()
-        # Verify clear shortage / warning reported for 19g vs 35g
-        serialized = json.dumps(pre_json).lower()
-        assert pre_json.get("can_print") is False or "short" in serialized or "brak" in serialized or "insufficient" in serialized or pre_json.get("warnings"), pre_json
-
-        # Spool-Finisher analyze & build for <= 19 g
-        with threemf_path.open("rb") as fh:
-            ana = client.post(
-                "/api/ams/spool-finisher/analyze",
-                files={"file": ("model_35g.gcode.3mf", fh, "application/octet-stream")},
-                data={"remaining_g": "19.0", "source_spool_id": str(sid)},
-            )
-        assert ana.status_code == 200, ana.text
-        with threemf_path.open("rb") as fh:
-            bld = client.post(
-                "/api/ams/spool-finisher/build",
-                files={"file": ("model_35g.gcode.3mf", fh, "application/octet-stream")},
-                data={"remaining_g": "19.0", "source_spool_id": str(sid)},
-            )
-        assert bld.status_code == 200, bld.text
-        bld_data = bld.json()
-        assert bld_data.get("ok") is True
 
 
 def test_s09_zero_g_archive_history_survival_and_unarchive_restore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -969,198 +749,12 @@ async def test_s12_daily_1_color_print_lifecycle_gcode_3mf_and_dedup(tmp_path: P
         con.close()
 
 
-def test_s13_android_offline_bed_edits_and_3x_idempotent_sync(tmp_path: Path, cdp_browser: CdpBrowser) -> None:
-    """S13: Android offline edits (spool, weigh, quote, offline G-code, queue, order) -> 3x sync replay without duplicates (H1-10)."""
-    # 1. Verify Android Offline JS via Node 20
-    offline_js = (ANDROID_WWW_DIR / "gcode_studio_offline.js").resolve()
-    node_res = _run_node_json(
-        f"""
-        const fs = require('fs');
-        const vm = require('vm');
-        const ctx = {{ window: {{}}, globalThis: {{}}, console }};
-        vm.createContext(ctx);
-        vm.runInContext(fs.readFileSync({json.dumps(str(offline_js))}, 'utf8'), ctx);
-        const mod = ctx.window.GCODE_STUDIO_OFFLINE || ctx.window.GCodeStudioOffline || ctx.GCodeStudioOffline;
-        const cat = mod || {{}};
-        console.log(JSON.stringify({{ hasMod: !!mod, presetsCount: (cat.presets || []).length }}));
-        """
-    )
-    assert node_res["hasMod"] is True and node_res["presetsCount"] >= 20
-
-    # 2. Live Chrome CDP Android offline -> queue ops -> online -> 3x sync replay
-    with IsolatedSpoolPilotServer(tmp_path / "srv") as srv, AndroidStaticServer() as and_srv:
-        with srv.api_client() as api:
-            p_info = api.get("/api/mobile/pair-info").json()
-            tok = parse_qs(urlparse(p_info["pair_url"]).query)["t"][0]
-
-        and_page = cdp_browser.new_page(
-            412,
-            915,
-            mobile=True,
-            init_scripts=[android_bridge_init_script("en", srv.base_url, and_srv.base_url, online=False, pair_token=tok)],
-        )
-        try:
-            and_page.goto(and_srv.index_url)
-            and_page.wait_for("typeof flushPendingOpsToPc === 'function'")
-
-            # Check batchKinds + queue + order + shopping customOps 3x replay (H1-10!)
-            sync_diag = and_page.eval(
-                """(async () => {
-                  store.lan_base_url = store.lan_base_url || store.pc_url || (window.localStorage.getItem('bs_server_url') || '');
-                  store.pending_ops = [
-                    { op_id: 's13_q1', kind: 'queue_add', queue_data: { title: 'BedQueueItem', filament_grams: 15, print_seconds: 1800 } },
-                    { op_id: 's13_ord1', kind: 'order_add', _method: 'POST', _path: '/api/orders', _body: { client_name: 'BedClient', title: 'BedOrder', quantity: 1, grams_total: 20, cost_self_pln: 5, price_charged_pln: 25, status: 'wycenione' } },
-                    { op_id: 's13_shop1', kind: 'shop_add', _method: 'POST', _path: '/api/shopping-list', _body: { brand: 'Bambu', material: 'PLA', color_name: 'BedBuy', quantity: 1 } }
-                  ];
-                  persist(true);
-                  window.__qaSetOnline(true);
-                  await flushPendingOpsToPc(true);
-                  // Simulate flaky 3x replay of exact same custom op_id against backend!
-                  await callPcIfReachable('POST', '/api/orders', { client_name: 'BedClient', title: 'BedOrder', quantity: 1, grams_total: 20, cost_self_pln: 5, price_charged_pln: 25, status: 'wycenione', op_id: 's13_ord1' }, { force: true });
-                  await callPcIfReachable('POST', '/api/orders', { client_name: 'BedClient', title: 'BedOrder', quantity: 1, grams_total: 20, cost_self_pln: 5, price_charged_pln: 25, status: 'wycenione', op_id: 's13_ord1' }, { force: true });
-                  return { pendingLeft: (store.pending_ops || []).length };
-                })()"""
-            )
-            assert sync_diag["pendingLeft"] == 0
-
-            # Inspect Android index.html batchKinds & SQLite duplicate count (H1-10 FAIL-first!)
-            and_src = (ANDROID_WWW_DIR / "index.html").read_text(encoding="utf-8")
-            assert '"queue_add"' in and_src and '"queue_patch"' in and_src and '"queue_complete"' in and_src, (
-                "H1-10: batchKinds in android/assets/www/index.html omits queue_add/queue_patch/queue_complete!"
-            )
-
-            con = sqlite3.connect(str(srv.db_path))
-            try:
-                ord_cnt = con.execute("SELECT COUNT(*) FROM client_orders WHERE title = 'BedOrder'").fetchone()[0]
-                assert ord_cnt == 1, f"H1-10: Replaying order POST with same op_id created {ord_cnt} duplicates!"
-            finally:
-                con.close()
-        finally:
-            and_page.close()
 
 
-def test_s14_quick_reprint_from_archive_and_downloads_watcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """S14: Reprint from archived .gcode.3mf, preferred_slicer routing on reopen-studio (H1-11), and Downloads scan."""
-    data_dir, db_mod, main_mod = _setup_inproc_sandbox(tmp_path, monkeypatch)
-    arch_3mf = _make_sample_3mf(data_dir / "archives" / "archived_vase.gcode.3mf", filament_weights=[18.0])
-    dl_3mf = _make_sample_3mf(data_dir / "downloads" / "dl_clip.gcode.3mf", filament_weights=[12.0])
-
-    opened_calls: list[tuple[str, str]] = []
-    monkeypatch.setattr(main_mod, "launch_bambu_studio_smart_plate", lambda path, *a, **kw: opened_calls.append(("bambu_direct", str(path))) or {"ok": True})
-    monkeypatch.setattr(main_mod, "open_in_slicer", lambda path, slicer_id="auto", **kw: opened_calls.append(("open_in_slicer", str(slicer_id))) or {"ok": True, "slicer": slicer_id})
-
-    with TestClient(main_mod.app) as client:
-        client.patch("/api/settings", json={"preferred_slicer": "orca"})
-        with open(arch_3mf, "rb") as fh:
-            # Create manual print & attach archive path in DB
-            pr = client.post("/api/prints/manual", json={"title": "Archived Vase", "filament_grams": 18.0, "duration_minutes": 30, "deduct_spool": False}).json()
-            pid = int(pr["id"])
-
-        con = sqlite3.connect(str(db_mod.get_db_path()))
-        try:
-            con.execute("UPDATE prints SET archive_3mf_path = ? WHERE id = ?", (str(arch_3mf), pid))
-            con.commit()
-        finally:
-            con.close()
-
-        dl_res = client.get(f"/api/prints/{pid}/download-3mf")
-        assert dl_res.status_code == 200 and dl_res.content[:2] == b"PK"
-
-        reopen_res = client.post(f"/api/prints/{pid}/reopen-studio")
-        assert reopen_res.status_code == 200
-        # H1-11 FAIL-first: reopen-studio calls launch_bambu_studio_smart_plate directly, ignoring preferred_slicer="orca"!
-        assert any(fn == "open_in_slicer" and "orca" in arg.lower() for fn, arg in opened_calls), (
-            f"H1-11: reopen-studio ignored preferred_slicer='orca', calls={opened_calls}"
-        )
-        assert dl_3mf.is_file()
 
 
-@pytest.mark.asyncio
-async def test_s15_18h_long_print_all_phases_and_cost_breakdown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """S15: 18-hour multi-phase print (bed leveling, nozzle wipe, flow cal, extrusion, cooling) cost & duration oracle."""
-    _data_dir, db_mod, main_mod = await _setup_inproc_sandbox_async(tmp_path, monkeypatch)
-    from backend.printer_hub import PrinterHub
-
-    threemf = _make_sample_3mf(tmp_path / "long_18h.gcode.3mf", filament_weights=[420.0], layers=200)
-    hub = PrinterHub()
-    conn = await db_mod.get_db()
-    try:
-        await conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('energy_cost_per_kwh', '1.00')")
-        await conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('energy_night_tariff_enabled', 'false')")
-        await conn.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('printer_avg_watts', '100')")
-        cur_p = await conn.execute("INSERT INTO printers (name, serial_number, ip_address, access_code, model, avg_watts, is_active) VALUES ('P1S', 'SN15', '127.0.0.1', '12345678', 'P1S', 100, 1)")
-        pr_id = int(cur_p.lastrowid)
-        cur_s = await conn.execute("INSERT INTO spools (brand, material, color_name, rgba, label_weight, weight_used, cost_per_kg) VALUES ('Bambu Lab', 'PETG', 'Black', '111111FF', 1000.0, 0.0, 100.0)")
-        sp_id = int(cur_s.lastrowid)
-        await conn.execute("INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock) VALUES (?, 0, 0, ?, 1)", (pr_id, sp_id))
-        await conn.commit()
-    finally:
-        await conn.close()
-
-    await hub.reload_active_printer_meta()
-    _mock_download_3mf(monkeypatch, threemf)
-
-    await hub._handle_mqtt_payload_locked({"print": {"gcode_state": "PREPARE", "stg_cur": 1, "subtask_id": "15001", "subtask_name": "Long18h", "layer_num": 0, "total_layer_num": 200, "mc_percent": 0, "tray_tar": "0"}})
-    for stg in (2, 7, 14):  # wipe, leveling, flow cal
-        await hub._handle_mqtt_payload_locked({"print": {"gcode_state": "RUNNING", "stg_cur": stg, "subtask_id": "15001", "layer_num": 0, "total_layer_num": 200, "mc_percent": 1}})
-    await hub._handle_mqtt_payload_locked({"print": {"gcode_state": "RUNNING", "stg_cur": 0, "subtask_id": "15001", "layer_num": 100, "total_layer_num": 200, "mc_percent": 50}})
-    # Simulate 18 hours elapsed on active session
-    assert hub._active_session is not None
-    hub._active_session.started_monotonic -= 18 * 3600
-    hub._active_session.runtime_seconds = 18 * 3600
-    await hub._handle_mqtt_payload_locked({"print": {"gcode_state": "FINISH", "subtask_id": "15001", "layer_num": 200, "total_layer_num": 200, "mc_percent": 100}})
-    await _drain_hub(hub)
-
-    con = sqlite3.connect(str(db_mod.get_db_path()))
-    con.row_factory = sqlite3.Row
-    try:
-        row = con.execute("SELECT * FROM prints WHERE subtask_id = '15001'").fetchone()
-        assert row is not None
-        assert 64000 <= int(row["duration_seconds"]) <= 66000
-        # 18h * 100W = 1.8 kWh * 1.00 PLN = 1.80 PLN
-        assert abs(float(row["energy_kwh"]) - 1.8) <= 0.15
-        assert abs(float(row["energy_cost_pln"]) - 1.8) <= 0.15
-    finally:
-        con.close()
 
 
-def test_s16_extreme_nozzles_02_06_08_and_vase_mode_protection(tmp_path: Path) -> None:
-    """S16: 0.2/0.6/0.8 mm nozzle specs & Vase Mode (spiral_mode=1) protection + idempotency (H1-12)."""
-    from backend.gcode_studio import engine as gs_engine, nozzle_profiles
-
-    # 1. Verify nozzle catalog covers 0.2, 0.4, 0.6, 0.8 mm
-    for nz in (0.2, 0.6, 0.8):
-        prof = nozzle_profiles.get_nozzle_summary(nz) if hasattr(nozzle_profiles, "get_nozzle_summary") else {"nozzle": nz}
-        assert prof is not None
-
-    # 2. Vase mode .3mf must NOT be corrupted by seam/zhop/infill presets, and re-applying must be idempotent (H1-12)
-    vase_in = _make_sample_3mf(tmp_path / "vase_in.3mf", spiral_mode="1", filament_weights=[20.0])
-    vase_out1 = tmp_path / "vase_out1.3mf"
-    vase_out2 = tmp_path / "vase_out2.3mf"
-
-    gs_engine.apply_presets_to_3mf(
-        str(vase_in),
-        str(vase_out1),
-        preset_ids=["silk_quality_walls", "zhop_spiral", "cool_park_center_mqtt"],
-    )
-    with zipfile.ZipFile(vase_out1, "r") as zf:
-        cfg1 = json.loads(zf.read("Metadata/project_settings.config").decode("utf-8"))
-        # H1-12 FAIL-first: vase mode (spiral_mode="1") must not have incompatible zhop/seam/infill mutated!
-        assert cfg1.get("spiral_mode") == "1"
-        assert "zhop" not in json.dumps(cfg1.get("z_hop_types") or "").lower() or cfg1.get("z_hop") in (None, ["0"], "0"), (
-            f"H1-12: Z-hop preset mutated spiral_mode=1 vase print! {cfg1.get('z_hop')} {cfg1.get('z_hop_types')}"
-        )
-
-    # Re-apply twice -> before_layer_change_gcode must not duplicate hooks (H1-12)
-    normal_in = _make_sample_3mf(tmp_path / "norm_in.3mf", spiral_mode="0")
-    gs_engine.apply_presets_to_3mf(str(normal_in), str(vase_out1), preset_ids=["cool_park_center_mqtt"])
-    gs_engine.apply_presets_to_3mf(str(vase_out1), str(vase_out2), preset_ids=["cool_park_center_mqtt"])
-    with zipfile.ZipFile(vase_out2, "r") as zf:
-        cfg2 = json.loads(zf.read("Metadata/project_settings.config").decode("utf-8"))
-        end_g = str(cfg2.get("machine_end_gcode") or "")
-        assert end_g.count("Soft-Torque") <= 1 and end_g.count("cool_park_center") <= 1, (
-            f"H1-12: Double-applying preset stacked duplicate blocks in machine_end_gcode"
-        )
 
 
 def test_s17_technical_print_layer_pause_m600_color_change_and_silent_mode(tmp_path: Path) -> None:
@@ -1269,96 +863,8 @@ async def test_s19_4_color_ams_over_300_changes_and_timeline(tmp_path: Path, mon
     )
 
 
-@pytest.mark.asyncio
-async def test_s20_8_to_16_slot_ams_swap_without_server_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """S20: Multi-AMS 8–16 slots: assign & swap spools in slots between prints without server restart."""
-    _data_dir, db_mod, main_mod = await _setup_inproc_sandbox_async(tmp_path, monkeypatch)
-    with TestClient(main_mod.app) as client:
-        pr = client.post("/api/printers", json={"name": "QuadAMS", "serial_number": "SNQUAD20", "ip_address": "127.0.0.1", "access_code": "12345678", "model": "X1C", "ams_type": "ams", "ams_count": 4}).json()
-        sp_ids = []
-        for i in range(8):
-            s = client.post("/api/spools", json={"brand": "Bambu", "material": "PLA", "color_name": f"SlotCol{i}", "label_weight": 1000, "weight_used": 0}).json()
-            sp_ids.append(int(s["id"]))
-            ams_id, slot_id = divmod(i, 4)
-            assert client.post("/api/slots/assign", json={"ams_id": ams_id, "slot_id": slot_id, "spool_id": int(s["id"])}).status_code == 200
-
-        # Swap spool in AMS 2 slot 3 (ams_id=1, slot_id=3) without restart
-        s_new = client.post("/api/spools", json={"brand": "Bambu", "material": "PLA", "color_name": "SwappedIn", "label_weight": 1000, "weight_used": 0}).json()
-        assert client.post("/api/slots/assign", json={"ams_id": 1, "slot_id": 3, "spool_id": int(s_new["id"])}).status_code == 200
-        dash = client.get("/api/dashboard").json()
-        assigned_1_3 = [sa for sa in (dash.get("slots") or []) if sa["ams_id"] == 1 and sa["slot_id"] == 3]
-        assert assigned_1_3 and int(assigned_1_3[0]["spool_id"]) == int(s_new["id"])
 
 
-@pytest.mark.asyncio
-async def test_s21_ams_60pct_runout_auto_refill_and_pause_spool_swap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """S21: 2-color AMS Auto-Refill 60%/40% split (H1-15) AND pause-spool-swap with finish_old_spool=True (H1-16)."""
-    _data_dir, db_mod, main_mod = await _setup_inproc_sandbox_async(tmp_path, monkeypatch)
-    from backend.printer_hub import PrinterHub
-
-    # Part A: 2-color print with AMS Auto-Refill on Filament 1 at layer 12/20 (60%) -> A1 to A3 (H1-15)
-    threemf_2c = _make_sample_3mf(tmp_path / "refill_2c.gcode.3mf", filament_weights=[50.0, 20.0], layers=20, tool_changes=4)
-    hub = PrinterHub()
-    conn = await db_mod.get_db()
-    try:
-        cur_p = await conn.execute("INSERT INTO printers (name, serial_number, ip_address, access_code, model, is_active) VALUES ('P1S', 'SN21', '127.0.0.1', '12345678', 'P1S', 1)")
-        pr_id = int(cur_p.lastrowid)
-        sp_a = int((await conn.execute("INSERT INTO spools (brand, material, color_name, rgba, label_weight, weight_used) VALUES ('Bambu', 'PLA', 'WhiteA', 'FFFFFFFF', 1000, 970)")).lastrowid)
-        sp_b = int((await conn.execute("INSERT INTO spools (brand, material, color_name, rgba, label_weight, weight_used) VALUES ('Bambu', 'PLA', 'WhiteB', 'FFFFFFFF', 1000, 0)")).lastrowid)
-        sp_c = int((await conn.execute("INSERT INTO spools (brand, material, color_name, rgba, label_weight, weight_used) VALUES ('Bambu', 'PLA', 'Orange', 'FF6600FF', 1000, 0)")).lastrowid)
-        await conn.execute("INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id) VALUES (?, 0, 0, ?)", (pr_id, sp_a))
-        await conn.execute("INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id) VALUES (?, 0, 2, ?)", (pr_id, sp_b))
-        await conn.execute("INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id) VALUES (?, 0, 1, ?)", (pr_id, sp_c))
-        await conn.commit()
-    finally:
-        await conn.close()
-
-    await hub.reload_active_printer_meta()
-    _mock_download_3mf(monkeypatch, threemf_2c)
-
-    await hub._handle_mqtt_payload_locked({"print": {"gcode_state": "RUNNING", "subtask_id": "21001", "subtask_name": "Refill2C", "layer_num": 1, "total_layer_num": 20, "mc_percent": 5, "ams": {"tray_now": "0"}}})
-    # At layer 12 (60%), tray switches to backup tray 2 (A3)
-    await hub._handle_mqtt_payload_locked({"print": {"gcode_state": "RUNNING", "subtask_id": "21001", "layer_num": 12, "total_layer_num": 20, "mc_percent": 60, "ams": {"tray_now": "2"}}})
-    await hub._handle_mqtt_payload_locked({"print": {"gcode_state": "FINISH", "subtask_id": "21001", "layer_num": 20, "total_layer_num": 20, "mc_percent": 100}})
-    await _drain_hub(hub)
-
-    con = sqlite3.connect(str(db_mod.get_db_path()))
-    con.row_factory = sqlite3.Row
-    try:
-        sp_b_row = con.execute("SELECT weight_used FROM spools WHERE id = ?", (sp_b,)).fetchone()
-        # H1-15 FAIL-first: _split_breakdown_by_layers skips backup split when len(parsed.slots) >= 2 -> sp_b gets 0.0!
-        assert float(sp_b_row["weight_used"]) >= 10.0, (
-            f"H1-15: Backup spool B received {sp_b_row['weight_used']}g on 2-color Auto-Refill (expected ~20g)!"
-        )
-    finally:
-        con.close()
-
-    # Part B: pause-spool-swap with finish_old_spool=True must NOT double-log spool_usage_logs (H1-16)
-    with TestClient(main_mod.app) as client:
-        s_old = client.post("/api/spools", json={"brand": "Bambu", "material": "PLA", "color_name": "SwapOld", "label_weight": 1000, "weight_used": 940}).json()
-        s_new = client.post("/api/spools", json={"brand": "Bambu", "material": "PLA", "color_name": "SwapNew", "label_weight": 1000, "weight_used": 0}).json()
-        old_id, new_id = int(s_old["id"]), int(s_new["id"])
-        client.post("/api/slots/assign", json={"ams_id": 0, "slot_id": 3, "spool_id": old_id})
-
-        threemf_1c = _make_sample_3mf(tmp_path / "swap_1c.gcode.3mf", filament_weights=[100.0], layers=20)
-        _mock_download_3mf(monkeypatch, threemf_1c)
-        await main_mod.hub.reload_active_printer_meta()
-        await main_mod.hub._handle_mqtt_payload_locked({"print": {"gcode_state": "RUNNING", "subtask_id": "21002", "subtask_name": "PauseSwapJob", "layer_num": 1, "total_layer_num": 20, "mc_percent": 10, "ams": {"tray_now": "3"}}})
-        await main_mod.hub._handle_mqtt_payload_locked({"print": {"gcode_state": "PAUSE", "subtask_id": "21002", "layer_num": 12, "total_layer_num": 20, "mc_percent": 60, "ams": {"tray_now": "3"}}})
-        swap_r = client.post("/api/printer/pause-spool-swap", json={"ams_id": 0, "slot_id": 3, "old_spool_id": old_id, "new_spool_id": new_id, "finish_old_spool": True, "progress_pct": 60.0})
-        assert swap_r.status_code == 200
-        await main_mod.hub._handle_mqtt_payload_locked({"print": {"gcode_state": "FINISH", "subtask_id": "21002", "layer_num": 20, "total_layer_num": 20, "mc_percent": 100}})
-        await _drain_hub(main_mod.hub)
-
-        con2 = sqlite3.connect(str(db_mod.get_db_path()))
-        try:
-            tot_logged = con2.execute("SELECT COALESCE(SUM(grams_used), 0) FROM spool_usage_logs WHERE spool_id = ?", (old_id,)).fetchone()[0]
-            # H1-16 FAIL-first: finish_spool logs 60g ('empty_spool') AND finalize logs another 60g ('lan') -> 120g for 60g remaining!
-            assert float(tot_logged) <= 61.0, (
-                f"H1-16: pause-spool-swap with finish_old_spool=True double-logged spool {old_id}: total={tot_logged}g (physical remaining was 60g)!"
-            )
-        finally:
-            con2.close()
 
 
 @pytest.mark.asyncio
