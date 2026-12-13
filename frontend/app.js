@@ -11686,9 +11686,35 @@ window.openAssignModal = (amsId, slotId, slotTitle, currentSpoolId) => {
   $("#assign-slot-id").value = slotId;
   const spools = state.dashboard?.spools || [];
   $("#assign-spool-select").innerHTML = spools.map((s) => `<option value="${s.id}" ${s.id === currentSpoolId ? "selected" : ""}>${esc(s.brand)} ${esc(s.material)} ${esc(s.subtype)} — ${esc(s.color_name)} (${s.remaining_g.toFixed(0)} g)</option>`).join("");
-  const chosen = spools.find((s) => s.id === (currentSpoolId || spools[0]?.id));
-  $("#assign-manual-lock").checked = chosen ? !chosen.is_rfid : true;
+  const existingSlot = (state.dashboard?.slots || []).find(
+    (sl) => Number(sl.ams_id) === Number(amsId) && Number(sl.slot_id) === Number(slotId)
+  );
+  $("#assign-manual-lock").checked = Boolean(existingSlot?.manual_lock);
   openModal("modal-assign");
+};
+
+window.syncPcAmsNow = async () => {
+  const pl = isPlLang();
+  const btn = document.getElementById("btn-sync-ams-now");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api("/api/ams/sync-now", {
+      method: "POST",
+      body: JSON.stringify({ unlock_slots: true, request_pushall: true }),
+    });
+    await loadDashboard();
+    const tr = res.transport === "cloud_mqtt" ? "Bambu Cloud" : (res.transport === "lan" ? "LAN" : "Offline");
+    const cnt = Number(res.trays_evaluated || 0);
+    toast(
+      pl
+        ? `🔄 AMS zsynchronizowany (${tr}, ${cnt} slotów)`
+        : `🔄 AMS synced (${tr}, ${cnt} trays)`
+    );
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 };
 
 window.openWeighModal = (spoolId, focusNet = false) => {

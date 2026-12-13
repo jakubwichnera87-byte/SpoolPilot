@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v9.1.1 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v9.1.2 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v9.1.1</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v9.1.2</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -314,10 +314,11 @@
             <div class="card-header">
               <div>
                 <h2 id="slots-card-title">AMS Slots + External Spool</h2>
-                <div class="muted-line" id="slots-card-sub" data-i18n="slots.sub">Auto Gram Deduction • Drying 🔥 • Kitchen Scale ⚖️ • QR/NFC Tags 🏷️</div>
+                <div class="muted-line" id="slots-card-sub" data-i18n="slots.sub">Auto Gram Deduction • Drying 🔥 • Kitchen Scale ⚖️</div>
               </div>
               <div class="btn-row wrap">
-                                              </div>
+                <button type="button" id="btn-sync-ams-now" class="btn btn-secondary btn-sm" onclick="syncPcAmsNow()">🔄 Sync AMS</button>
+              </div>
             </div>
             <div id="dash-ams-spoof-banner" class="ams-spoof-banner hidden">
               <span id="dash-ams-spoof-text"></span>
@@ -1541,7 +1542,7 @@
             <div class="card-header">
               <div>
                 <h2 data-i18n="set.dl_title">Windows Installer &amp; Android Companion</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.1.1 Focused Bambu Lab Edition — native Windows app + Android Companion for Bambu Lab printers.</div>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.1.2 Focused Bambu Lab Edition — native Windows app + Android Companion for Bambu Lab printers.</div>
               </div>
             </div>
             <div class="apps-download-grid">
@@ -1660,7 +1661,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v9.1.1 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v9.1.2 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -1968,7 +1969,7 @@
       <form id="form-assign" class="form-stack">
         <input type="hidden" id="assign-ams-id" /><input type="hidden" id="assign-slot-id" />
         <label><span data-i18n="modal.assign_pick">Wybierz szpulę</span><select id="assign-spool-select" class="input"></select></label>
-        <label class="checkbox-row"><input type="checkbox" id="assign-manual-lock" checked /><span data-i18n="modal.assign_lock">Zablokuj ręczne przypisanie 🔒</span></label>
+        <label class="checkbox-row"><input type="checkbox" id="assign-manual-lock" /><span data-i18n="modal.assign_lock">Zablokuj ręczne przypisanie 🔒</span></label>
         <div class="modal-footer spread">
           <button type="button" id="btn-unassign-slot" class="btn btn-danger-ghost" data-i18n="modal.assign_unassign">Odepnij slot</button>
           <div class="btn-row">
@@ -2207,7 +2208,7 @@
     </div>
   </div>
 
-  <!-- MODAL: Spool Duplicate Detector & Safe Atomic Merge (v9.1.1) -->
+  <!-- MODAL: Spool Duplicate Detector & Safe Atomic Merge (v9.1.2) -->
   <div id="modal-spool-duplicates" class="modal-backdrop hidden">
     <div class="modal" style="max-width:780px;width:94vw">
       <div class="modal-header">

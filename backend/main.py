@@ -334,7 +334,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="9.1.1", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.1.2", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -4549,10 +4549,15 @@ async def create_spool(payload: SpoolCreate):
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         row = await cur2.fetchone()
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        await hub.broadcast("refresh")
-        return _serialize_spool(row, default_cost_kg, None, settings)
+        out_sp = _serialize_spool(row, default_cost_kg, None, settings)
     finally:
         await conn.close()
+    try:
+        await hub.resync_slots_from_live_trays(unlock_slots=False, request_pushall=False)
+    except Exception:
+        pass
+    await hub.broadcast("refresh")
+    return out_sp
 
 
 @app.patch("/api/spools/{spool_id}")
@@ -4741,10 +4746,15 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
             await hub.reload_active_printer_meta()
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
-        await hub.broadcast("refresh")
-        return _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
+        out_sp = _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
     finally:
         await conn.close()
+    try:
+        await hub.resync_slots_from_live_trays(unlock_slots=False, request_pushall=False)
+    except Exception:
+        pass
+    await hub.broadcast("refresh")
+    return out_sp
 
 
 def _is_spool_actively_printing(spool_id: int) -> bool:
@@ -6021,6 +6031,23 @@ async def unassign_slot(payload: SlotUnassignRequest):
         await hub.reload_active_printer_meta()
     await hub.broadcast("refresh")
     return {"ok": True}
+
+
+class AmsSyncNowRequest(BaseModel):
+    unlock_slots: bool = True
+    request_pushall: bool = True
+
+
+@app.post("/api/ams/sync-now")
+async def sync_ams_now(payload: AmsSyncNowRequest | None = None):
+    """Force an immediate Bambu AMS / External slot sync (works over Bambu Cloud MQTT without LAN-Only AND LAN MQTT)."""
+    req = payload or AmsSyncNowRequest()
+    res = await hub.resync_slots_from_live_trays(
+        unlock_slots=bool(req.unlock_slots),
+        request_pushall=bool(req.request_pushall),
+    )
+    await hub.broadcast("refresh")
+    return res
 
 
 # --- Prints History, Favorites, .3mf Download & CSV Export ---
@@ -8315,9 +8342,9 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                             await c_sl.execute(
                                 """
                                 INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
-                                VALUES (?, ?, ?, ?, 1, datetime('now'))
+                                VALUES (?, ?, ?, ?, 0, datetime('now'))
                                 ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE
-                                SET spool_id = excluded.spool_id, manual_lock = 1, updated_at = datetime('now')
+                                SET spool_id = excluded.spool_id, manual_lock = 0, updated_at = datetime('now')
                                 """,
                                 (int(op.printer_id), int(op.ams_id), int(op.slot_id), int(eff_spool_id)),
                             )
@@ -8334,7 +8361,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                         await hub.broadcast("refresh")
                     else:
                         await assign_slot(
-                            SlotAssignRequest(ams_id=op.ams_id, slot_id=op.slot_id, spool_id=int(eff_spool_id), manual_lock=True)
+                            SlotAssignRequest(ams_id=op.ams_id, slot_id=op.slot_id, spool_id=int(eff_spool_id), manual_lock=False)
                         )
                         applied += 1
                 elif target_pr_id is not None:

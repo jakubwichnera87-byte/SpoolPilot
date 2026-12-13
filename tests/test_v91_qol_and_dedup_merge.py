@@ -1,4 +1,4 @@
-"""Regression tests for SpoolPilot v9.1.1 — Shopping +1/Edit, Atomic Spool Merge,
+"""Regression tests for SpoolPilot v9.1.2 — Shopping +1/Edit, Atomic Spool Merge,
 Android offline legacy-op pruning, dead v8 UI removal, and Java Wi-Fi/LTE handoff."""
 
 from __future__ import annotations
@@ -267,15 +267,15 @@ def test_v91_zero_dead_v8_urls_and_java_handoff_and_version_parity():
     assert 'store.optJSONObject("ai_guard")' not in widget_java
     assert "LAN" in widget_java and "Cloud" in widget_java
 
-    # Version parity 9.1.1 / versionCode 191
+    # Version parity 9.1.2 / versionCode 192
     from backend.main import app
 
-    assert app.version == "9.1.1"
-    assert 'APP_VERSION = "9.1.1"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert '#define AppVersion "9.1.1"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert app.version == "9.1.2"
+    assert 'APP_VERSION = "9.1.2"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.1.2"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     manifest = (ROOT / "android/AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionCode="191"' in manifest
-    assert 'android:versionName="9.1.1"' in manifest
+    assert 'android:versionCode="192"' in manifest
+    assert 'android:versionName="9.1.2"' in manifest
 
     # Virtual RFID & dead /api/ams/virtual-rfid / lite-unlock / dryer-feed completely removed from UI & API callers
     for rel in ("frontend/app.js", "android/assets/www/index.html", "android/assets/www/gcode_studio_mobile.js"):
@@ -523,5 +523,88 @@ def test_v91_bambu_cloud_and_lan_universal_slot_sync_nonrfid_external_and_unload
         assert rows2.get((0, 2)) == sp_locked, "Manually locked slot must remain untouched!"
 
     asyncio.run(scenario())
+
+
+def test_v912_ams_sync_bitmask_int_stale_tag_clear_post_spool_resync_and_sync_now(tmp_path, monkeypatch):
+    """Covers integer tray_exist_bits (15 vs 13), stale tag_uid clearing across RFID->non-RFID swaps,
+    instant auto-snap when adding a spool after AMS telemetry, and POST /api/ams/sync-now unlock."""
+    client, db_mod = _make_client(tmp_path, monkeypatch)
+    import backend.main as main_mod
+
+    with client:
+        r_pr = client.post(
+            "/api/printers",
+            json={"name": "A1 Mini", "model": "A1 Mini", "ip_address": "", "serial_number": "0309AMS912", "access_code": ""},
+        )
+        assert r_pr.status_code == 200
+        pid = int(r_pr.json()["id"])
+        hub = main_mod.hub
+        hub.state["printer_id"] = pid
+        hub.state["gcode_state"] = "IDLE"
+        hub.state["cloud_mqtt_connected"] = True
+
+        # 1. Integer tray_exist_bits=15 (all 4 slots present; previously int("15", 16)==21 broke slot 1!)
+        # Slot 0 has Bambu RFID with tag_uid; Slot 1 has non-RFID Sunlu PETG Red (not yet in inventory!)
+        asyncio.run(hub._update_ams_and_trays({
+            "gcode_state": "IDLE",
+            "ams": {
+                "tray_exist_bits": 15,
+                "ams": [{
+                    "id": "0",
+                    "tray": [
+                        {"id": "0", "tray_type": "PLA", "tray_sub_brands": "PLA Basic", "tray_color": "000000FF", "tray_uuid": "RFID99887766554433221100AABBCCDD", "tag_uid": "OLDTAG99", "remain": 90},
+                        {"id": "1", "tray_type": "PETG", "tray_sub_brands": "Sunlu PETG", "tray_color": "FF0000FF", "remain": -1},
+                    ],
+                }],
+            },
+        }))
+        assert hub.state["ams_trays"]["0:1"]["present"] is True, "Integer tray_exist_bits=15 must keep slot 1 present!"
+
+        # 2. User now adds Sunlu PETG Red to inventory -> POST /api/spools must immediately auto-snap it into slot A2 (0:1)!
+        r_sp = client.post(
+            "/api/spools",
+            json={"brand": "Sunlu", "material": "PETG", "subtype": "", "color_name": "Red", "rgba": "FF0000FF", "label_weight": 1000},
+        )
+        assert r_sp.status_code == 200
+        sunlu_id = int(r_sp.json()["id"])
+        dash = client.get("/api/dashboard").json()
+        slot_a2 = next(sl for sl in dash["slots"] if sl["ams_id"] == 0 and sl["slot_id"] == 1)
+        assert slot_a2["spool"] is not None and int(slot_a2["spool"]["id"]) == sunlu_id
+
+        # 3. Swap slot A1 (0:0) from Bambu RFID to non-RFID (tray_uuid zeroed, tag_uid omitted!) -> must NOT bleed OLDTAG99!
+        asyncio.run(hub._update_ams_and_trays({
+            "gcode_state": "IDLE",
+            "ams": {
+                "tray_exist_bits": 13,  # binary 1101 -> slot 1 unloaded!
+                "ams": [{
+                    "id": "0",
+                    "tray": [
+                        {"id": "0", "tray_type": "PETG", "tray_sub_brands": "Sunlu PETG", "tray_color": "FF0000FF", "tray_uuid": "00000000000000000000000000000000"},
+                    ],
+                }],
+            },
+        }))
+        assert hub.state["ams_trays"]["0:0"]["is_rfid"] is False, "Stale tag_uid must not bleed after RFID->non-RFID swap!"
+        assert hub.state["ams_trays"]["0:0"]["tag_uid"] == ""
+        assert hub.state["ams_trays"]["0:1"]["present"] is False, "tray_exist_bits=13 must clear slot 1!"
+
+        # 4. Manually lock slot A1 with a different spool, then call POST /api/ams/sync-now (unlock_slots=True) -> restores Bambu AMS truth!
+        r_other = client.post(
+            "/api/spools",
+            json={"brand": "Rosa3D", "material": "PLA", "subtype": "", "color_name": "Yellow", "rgba": "FFFF00FF", "label_weight": 1000},
+        )
+        other_id = int(r_other.json()["id"])
+        client.post("/api/slots/assign", json={"ams_id": 0, "slot_id": 0, "spool_id": other_id, "manual_lock": True})
+        r_sync = client.post("/api/ams/sync-now", json={"unlock_slots": True, "request_pushall": True})
+        assert r_sync.status_code == 200
+        sd = r_sync.json()
+        assert sd["ok"] is True
+        assert sd["unlocked_slots"] >= 1
+        dash2 = client.get("/api/dashboard").json()
+        slot_a1 = next(sl for sl in dash2["slots"] if sl["ams_id"] == 0 and sl["slot_id"] == 0)
+        assert slot_a1["spool"] is not None and int(slot_a1["spool"]["id"]) == sunlu_id
+        slot_a2_after = next(sl for sl in dash2["slots"] if sl["ams_id"] == 0 and sl["slot_id"] == 1)
+        assert slot_a2_after["spool"] is None
+
 
 

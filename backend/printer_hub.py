@@ -4184,19 +4184,21 @@ class PrinterHub:
                     if (hum_pct is not None and hum_pct > 0) or (hum_idx is not None and hum_idx > 0):
                         await self._maybe_record_ams_humidity(ams_id, hum_pct, hum_idx, temp_c)
 
-                    global_exist_mask = None
-                    if ams_block.get("tray_exist_bits") is not None:
+                    def _parse_exist_bits(raw_bits: Any) -> int | None:
+                        if raw_bits is None or isinstance(raw_bits, bool):
+                            return None
+                        if isinstance(raw_bits, int):
+                            return raw_bits
+                        s_bits = str(raw_bits).strip()
+                        if not s_bits:
+                            return None
                         try:
-                            global_exist_mask = int(str(ams_block["tray_exist_bits"]), 16)
+                            return int(s_bits, 16)
                         except ValueError:
-                            global_exist_mask = None
+                            return None
 
-                    unit_exist_mask = None
-                    if unit.get("tray_exist_bits") is not None:
-                        try:
-                            unit_exist_mask = int(str(unit["tray_exist_bits"]), 16)
-                        except ValueError:
-                            unit_exist_mask = None
+                    global_exist_mask = _parse_exist_bits(ams_block.get("tray_exist_bits"))
+                    unit_exist_mask = _parse_exist_bits(unit.get("tray_exist_bits"))
 
                     def _slot_present_from_mask(s_id: int) -> bool | None:
                         if unit_exist_mask is not None:
@@ -4356,6 +4358,18 @@ class PrinterHub:
     def _merge_raw_tray(self, ams_id: int, slot_id: int, raw: dict[str, Any]) -> dict[str, Any]:
         key = f"{ams_id}:{slot_id}"
         merged = dict(self._raw_trays.get(key) or {})
+        # If incoming tray explicitly reports a zeroed tray_uuid (non-RFID spool) or a DIFFERENT real tray_uuid,
+        # clear stale RFID tag_uid from the previous roll so an old RFID tag never bleeds into the new spool!
+        if "tray_uuid" in raw and raw.get("tray_uuid") is not None:
+            new_tu = str(raw.get("tray_uuid") or "").strip().upper()
+            old_tu = str(merged.get("tray_uuid") or "").strip().upper()
+            if not _is_real_rfid(new_tu) or (old_tu and new_tu != old_tu):
+                if "tag_uid" not in raw:
+                    merged.pop("tag_uid", None)
+                if new_tu != old_tu:
+                    for stale_k in ("tray_sub_brands", "tray_info_idx", "remain"):
+                        if stale_k not in raw:
+                            merged.pop(stale_k, None)
         merged.update({k: v for k, v in raw.items() if v is not None})
         self._raw_trays[key] = merged
         return merged
@@ -4507,6 +4521,82 @@ class PrinterHub:
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Firmware notification failed: %s", exc)
+
+    async def resync_slots_from_live_trays(
+        self,
+        *,
+        unlock_slots: bool = False,
+        request_pushall: bool = False,
+    ) -> dict[str, Any]:
+        """Re-sync all AMS & External slots from live Bambu Cloud/LAN MQTT telemetry.
+        - When request_pushall=True, triggers a fresh `pushall` on the active Cloud MQTT or LAN MQTT session.
+        - When unlock_slots=True, clears stale manual_lock=1 flags on the active printer so Bambu AMS takes over.
+        - Re-evaluates every cached tray in self.state["ams_trays"] against current DB spools.
+        """
+        printer_id = self.state.get("printer_id")
+        pushall_sent = False
+        if request_pushall and self._mqtt_client is not None:
+            serial = str(self.state.get("serial_number") or self._active_serial or "").strip()
+            if serial:
+                try:
+                    self._request_initial_push(self._mqtt_client, serial)
+                    pushall_sent = True
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("resync pushall failed: %s", exc)
+
+        unlocked_count = 0
+        if unlock_slots and printer_id:
+            conn = await get_db()
+            try:
+                cur_u = await conn.execute(
+                    "UPDATE slot_assignments SET manual_lock = 0, updated_at = datetime('now') "
+                    "WHERE printer_id = ? AND manual_lock = 1",
+                    (int(printer_id),),
+                )
+                unlocked_count = int(cur_u.rowcount or 0)
+                await conn.commit()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("resync unlock_slots failed: %s", exc)
+            finally:
+                await conn.close()
+
+        self._last_rfid_sig.clear()
+        self._last_bambu_slot_sig.clear()
+
+        trays_snapshot = dict(self.state.get("ams_trays") or {})
+        synced_trays = 0
+        if printer_id and trays_snapshot:
+            # Process present trays first (RFID then non-RFID), then empty trays, so moves never lose a spool!
+            ordered_items = sorted(
+                trays_snapshot.items(),
+                key=lambda kv: (
+                    0 if (isinstance(kv[1], dict) and kv[1].get("present") and kv[1].get("is_rfid"))
+                    else (1 if (isinstance(kv[1], dict) and kv[1].get("present")) else 2),
+                    kv[0],
+                ),
+            )
+            for key, tray_info in ordered_items:
+                if not isinstance(tray_info, dict):
+                    continue
+                try:
+                    a_s, s_s = str(key).split(":", 1)
+                    ams_id, slot_id = int(a_s), int(s_s)
+                except (ValueError, TypeError):
+                    continue
+                await self._sync_bambu_slot(ams_id, slot_id, tray_info)
+                synced_trays += 1
+
+        if self._ws_clients:
+            await self.broadcast("slots_updated")
+
+        return {
+            "ok": True,
+            "printer_id": printer_id,
+            "pushall_sent": pushall_sent,
+            "unlocked_slots": unlocked_count,
+            "trays_evaluated": synced_trays,
+            "transport": "cloud_mqtt" if self.state.get("cloud_mqtt_connected") else ("lan" if self.state.get("lan_connected") else "offline"),
+        }
 
     async def _sync_bambu_slot(self, ams_id: int, slot_id: int, tray_info: dict[str, Any]) -> None:
         """Read-only Bambu ecosystem slot sync (works over Bambu Cloud MQTT without LAN-Only AND LAN MQTT):

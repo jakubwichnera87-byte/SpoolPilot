@@ -824,8 +824,9 @@
 
     <!-- MULTI-AMS SLOTS CARD (Core printer telemetry right below live strip) -->
     <div class="card">
-      <div class="row" style="margin-bottom:6px;flex-wrap:wrap">
-        <strong id="mob-ams-title" data-i18n="ams_slots_hdr">AMS Slots + External</strong>
+      <div class="row" style="margin-bottom:6px;flex-wrap:wrap;gap:6px">
+        <strong id="mob-ams-title" data-i18n="ams_slots_hdr" style="flex:1;min-width:120px">AMS Slots + External</strong>
+        <button type="button" class="btn btn-sm" id="btn-mob-sync-ams" style="padding:3px 9px;min-height:28px;font-size:0.72rem" onclick="mobSyncAmsNow()">🔄 Sync AMS</button>
         <span class="badge purp" id="mob-ams-summary-badge">AMS Lite</span>
       </div>
       <div id="mob-slots"></div>
@@ -2637,7 +2638,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.1.1",
+      getAppVersion: () => "9.1.2",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -12650,7 +12651,7 @@
           { kind: "slot", spool_id: numSpool, ams_id: numAms, slot_id: numSlot, printer_id: pid },
           "POST",
           "/api/slots/assign",
-          { ams_id: numAms, slot_id: numSlot, spool_id: numSpool, printer_id: pid, manual_lock: true }
+          { ams_id: numAms, slot_id: numSlot, spool_id: numSpool, printer_id: pid, manual_lock: false }
         );
       }
       vibrateIfEnabled();
@@ -18870,6 +18871,39 @@
       renderLive();
     };
 
+    async function mobSyncAmsNow() {
+      const pl = isMobPl();
+      const btn = document.getElementById("btn-mob-sync-ams");
+      if (btn) btn.disabled = true;
+      try {
+        // 1. Unlock local stale manual_lock flags so Bambu AMS telemetry takes over cleanly
+        (store.slots || []).forEach(sl => { if (sl && sl.manual_lock) sl.manual_lock = false; });
+        persist(false);
+        // 2. Ask PC backend (if reachable) to pushall + resync all AMS/External slots
+        let pcSynced = false;
+        try {
+          const r = await callPcIfReachable("POST", "/api/ams/sync-now", { unlock_slots: true, request_pushall: true }, { force: true });
+          if (r && r.ok) {
+            pcSynced = true;
+            await pullSilentBundleFromPc(true);
+          }
+        } catch (_) {}
+        // 3. Also send direct pushall over active Bambu Cloud MQTT or LAN MQTT on Android!
+        try {
+          sendBambuMqttDirect({ pushing: { sequence_id: String(Date.now() % 900000), command: "pushall" } });
+        } catch (_) {}
+        renderAll();
+        showMobToast(
+          pcSynced
+            ? (pl ? "🔄 AMS zsynchronizowany z ekosystemem Bambu!" : "🔄 AMS synced from Bambu ecosystem!")
+            : (pl ? "🔄 Wysłano żądanie odświeżenia AMS (Cloud/LAN)…" : "🔄 Requested fresh AMS sync (Cloud/LAN)…"),
+          "ok"
+        );
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     window.onNativeMqttMessage = (jsonStr) => {
       try {
         const parsed = safeJsonParse(jsonStr, null);
@@ -18961,6 +18995,15 @@
         const amsArr = Array.isArray(pr.ams?.ams) ? pr.ams.ams : (Array.isArray(pr.ams) ? pr.ams : null);
         let amsChanged = false;
         const _liveTrayList = [];
+        const _parseExistBitsMob = (rawBits) => {
+          if (rawBits === undefined || rawBits === null || typeof rawBits === "boolean") return null;
+          if (typeof rawBits === "number" && Number.isFinite(rawBits)) return rawBits | 0;
+          const s = String(rawBits).trim();
+          if (!s) return null;
+          const n = parseInt(s, 16);
+          return Number.isFinite(n) ? n : null;
+        };
+        const _globalExistMask = pr.ams && typeof pr.ams === "object" ? _parseExistBitsMob(pr.ams.tray_exist_bits) : null;
         if (amsArr && amsArr.length > 0) {
           if (!live.amsUnits) live.amsUnits = {};
           amsArr.forEach(u => {
@@ -18975,22 +19018,37 @@
             const temp = u.temp !== undefined ? Number(u.temp) : prevU.temp;
             const dryTime = u.dry_time !== undefined ? Number(u.dry_time) : (prevU.dryTime || 0);
             const dryTempTarget = u.dry_temp !== undefined ? Number(u.dry_temp) : prevU.dryTempTarget;
+            const unitExistMask = _parseExistBitsMob(u.tray_exist_bits);
+            const _slotMaskPresent = (sNum) => {
+              if (unitExistMask !== null) return Boolean(unitExistMask & (1 << sNum));
+              if (_globalExistMask !== null && uNum >= 0 && uNum < 4 && sNum >= 0 && sNum < 4) {
+                return Boolean(_globalExistMask & (1 << (uNum * 4 + sNum)));
+              }
+              return null;
+            };
             const trays = { ...(prevU.trays || {}) };
+            const seenSlots = new Set();
             if (Array.isArray(u.tray)) {
               u.tray.forEach(tr => {
                 if (tr.id === undefined) return;
                 const sNum = Number(tr.id);
+                seenSlots.add(sNum);
                 const prevT = trays[String(tr.id)] || {};
                 const keys = Object.keys(tr);
-                const isEmptyReport = keys.length <= 1 && keys[0] === "id";
-                const colRaw = tr.tray_color !== undefined ? String(tr.tray_color) : String(prevT.rgba || "");
+                const maskPres = _slotMaskPresent(sNum);
+                const isEmptyReport = maskPres === false || (maskPres === null && keys.length <= 1 && keys[0] === "id");
+                // Clear stale tag_uid when incoming tray switches to non-RFID or a different RFID roll
+                const rawInUuid = tr.tray_uuid !== undefined ? String(tr.tray_uuid || "").trim().toUpperCase() : null;
+                const prevUuid = String(prevT.tray_uuid || "").trim().toUpperCase();
+                const rfidSwapped = rawInUuid !== null && (!rawInUuid || /^0+$/.test(rawInUuid) || (prevUuid && rawInUuid !== prevUuid));
+                const colRaw = isEmptyReport ? "" : (tr.tray_color !== undefined ? String(tr.tray_color) : String(prevT.rgba || ""));
                 const col6 = colRaw.replace("#", "").slice(0, 6);
                 const tType = isEmptyReport ? "" : String(tr.tray_type !== undefined ? tr.tray_type : (prevT.type || "")).trim();
-                const tUuid = isEmptyReport ? "" : String(tr.tray_uuid !== undefined ? tr.tray_uuid : (prevT.tray_uuid || "")).trim().toUpperCase();
-                const tTag = isEmptyReport ? "" : String(tr.tag_uid !== undefined ? tr.tag_uid : (prevT.tag_uid || "")).trim().toUpperCase();
-                const tSub = isEmptyReport ? "" : String(tr.tray_sub_brands !== undefined ? tr.tray_sub_brands : (prevT.sub || "")).trim();
+                const tUuid = isEmptyReport ? "" : String(rawInUuid !== null ? rawInUuid : prevUuid).trim().toUpperCase();
+                const tTag = isEmptyReport ? "" : String(tr.tag_uid !== undefined ? tr.tag_uid : (rfidSwapped ? "" : (prevT.tag_uid || ""))).trim().toUpperCase();
+                const tSub = isEmptyReport ? "" : String(tr.tray_sub_brands !== undefined ? tr.tray_sub_brands : (rfidSwapped ? "" : (prevT.sub || ""))).trim();
                 const hasRealRfid = Boolean((tUuid && !/^0+$/.test(tUuid)) || (tTag && !/^0+$/.test(tTag)));
-                const present = !isEmptyReport && Boolean(tType || hasRealRfid);
+                const present = !isEmptyReport && (maskPres === true || Boolean(tType || hasRealRfid));
                 const tObj = {
                   type: tType,
                   sub: tSub,
@@ -19004,6 +19062,15 @@
                 trays[String(tr.id)] = tObj;
                 _liveTrayList.push({ ams_id: uNum, slot_id: sNum, tray: tObj });
               });
+            }
+            // Sweep any slot marked empty by tray_exist_bits that wasn't included in u.tray[]
+            const unitSlots = uNum >= 128 ? 1 : 4;
+            for (let sNum = 0; sNum < unitSlots; sNum++) {
+              if (!seenSlots.has(sNum) && _slotMaskPresent(sNum) === false) {
+                const emptyObj = { type: "", sub: "", hex: "", rgba: "", remain: -1, tray_uuid: "", tag_uid: "", present: false };
+                trays[String(sNum)] = emptyObj;
+                _liveTrayList.push({ ams_id: uNum, slot_id: sNum, tray: emptyObj });
+              }
             }
             live.amsUnits[uid] = { id: uNum, humidityPct, humidityIdx, temp, dryTime, dryTempTarget, trays };
             amsChanged = true;
@@ -20644,12 +20711,12 @@
       pollDirectMultiVendorLan();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.1.1";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.1.2";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.1.1";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.1.2";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21824,7 +21891,7 @@
       showMobToast(pl ? "✅ Zbudowano Spool-Finisher .gcode.3mf!" : "✅ Built Spool-Finisher .gcode.3mf!", "ok");
     }
 
-    // Virtual RFID, AMS Lite Unlock & Dryer Feed removed in v9.1.1
+    // Virtual RFID, AMS Lite Unlock & Dryer Feed removed in v9.1.2
     async function activateMobSmartAutoRefill() {}
     async function enableMobDryerFeed() {}
     async function disableMobDryerFeed() {}
