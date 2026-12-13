@@ -1,4 +1,4 @@
-"""Regression tests for SpoolPilot v9.1.0 — Shopping +1/Edit, Atomic Spool Merge,
+"""Regression tests for SpoolPilot v9.1.1 — Shopping +1/Edit, Atomic Spool Merge,
 Android offline legacy-op pruning, dead v8 UI removal, and Java Wi-Fi/LTE handoff."""
 
 from __future__ import annotations
@@ -267,15 +267,15 @@ def test_v91_zero_dead_v8_urls_and_java_handoff_and_version_parity():
     assert 'store.optJSONObject("ai_guard")' not in widget_java
     assert "LAN" in widget_java and "Cloud" in widget_java
 
-    # Version parity 9.1.0 / versionCode 190
+    # Version parity 9.1.1 / versionCode 191
     from backend.main import app
 
-    assert app.version == "9.1.0"
-    assert 'APP_VERSION = "9.1.0"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert '#define AppVersion "9.1.0"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert app.version == "9.1.1"
+    assert 'APP_VERSION = "9.1.1"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.1.1"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     manifest = (ROOT / "android/AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionCode="190"' in manifest
-    assert 'android:versionName="9.1.0"' in manifest
+    assert 'android:versionCode="191"' in manifest
+    assert 'android:versionName="9.1.1"' in manifest
 
     # Virtual RFID & dead /api/ams/virtual-rfid / lite-unlock / dryer-feed completely removed from UI & API callers
     for rel in ("frontend/app.js", "android/assets/www/index.html", "android/assets/www/gcode_studio_mobile.js"):
@@ -287,6 +287,10 @@ def test_v91_zero_dead_v8_urls_and_java_handoff_and_version_parity():
     assert "sm-auto-vrfid" not in and_html
     assert "pushMobVirtualRfid(" not in and_html
     assert "writeVirtualRfidToSlot(" not in (ROOT / "frontend/app.js").read_text(encoding="utf-8")
+    app_js = (ROOT / "frontend/app.js").read_text(encoding="utf-8")
+    assert "openPcDryerFeedForSlot(" not in app_js
+    assert "openQrModal(" not in app_js
+    assert '<div class="card hidden" id="mob-ai-guard-card">' in and_html
     mob_gs = (ROOT / "android/assets/www/gcode_studio_mobile.js").read_text(encoding="utf-8")
     assert "${nCnt}" not in mob_gs, "gcode_studio_mobile.js must not reference undefined nCnt!"
 
@@ -372,18 +376,22 @@ def test_v91_android_gcode_studio_renders_all_views_without_errors():
 
                 await call("Runtime.enable")
                 await call("Page.enable")
-                await asyncio.sleep(1.0)
                 js = """
                 (async () => {
+                  const deadline = Date.now() + 8000;
+                  while (Date.now() < deadline) {
+                    if (typeof mobTab === "function" && typeof window.initMobGcodeStudio === "function" && typeof window.mobGsSetView === "function") break;
+                    await new Promise(r => setTimeout(r, 100));
+                  }
                   const out = {};
                   mobTab("gcode");
-                  await new Promise(r => setTimeout(r, 200));
+                  await new Promise(r => setTimeout(r, 250));
                   const root = document.getElementById("mob-gcode-root");
                   out.paneActive = Boolean(document.getElementById("p-gcode")?.classList.contains("act"));
                   out.rootTextLen = (root?.innerText || "").trim().length;
                   for (const v of ["presets", "melodies", "wizard", "tools", "nozzles"]) {
                     window.mobGsSetView(v);
-                    await new Promise(r => setTimeout(r, 100));
+                    await new Promise(r => setTimeout(r, 120));
                     const body = document.getElementById("mob-gs-body");
                     out["view_" + v] = (body?.innerText || "").trim().length;
                   }

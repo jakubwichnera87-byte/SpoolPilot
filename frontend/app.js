@@ -2130,9 +2130,6 @@ function renderSingleSlotCard(slot) {
     const hwHex = hw && hw.present && hw.hex ? hw.hex : "#1e293b";
     const hwDarkCls = isDarkHexColor(hwHex) ? " dark-spool-ring" : "";
     const hwHint = hw && hw.present && hw.tray_type ? `${esc(hw.tray_type)} (${esc(hw.hex)})` : esc(_t("slots.no_spool"));
-    const bypassBtnHtml = !slot.is_external
-      ? `<button class="btn btn-ghost btn-sm" title="${pl ? "Drukuj z suszarki na tym wlocie AMS" : "Feed external dryer spool into this AMS inlet"}" onclick="openPcDryerFeedForSlot(${Number(slot.ams_id)}, ${Number(slot.slot_id)})">🔌</button>`
-      : "";
     return `
       <div class="slot-card${activeCls}${dfCls}">
         <div class="slot-top"><span class="slot-title">${esc(slotTitleDisp)}</span>${badgeHtml}</div>
@@ -2143,7 +2140,6 @@ function renderSingleSlotCard(slot) {
         ${peerPillHtml}${dryerBypassBoxHtml}
         <div class="slot-actions">
           <button class="btn btn-secondary btn-sm" style="flex:1" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slotTitleDisp)}, null)'>${esc(_t("slots.assign"))}</button>
-          ${bypassBtnHtml}
         </div>
       </div>`;
   }
@@ -2153,11 +2149,6 @@ function renderSingleSlotCard(slot) {
   const dr = sp.drying || {};
   const mState = getMoistureState(dr);
   const dryAttr = mState === "drying" && dr.drying_until ? ` data-dryer-until="${esc(dr.drying_until)}"` : "";
-  const bypassActionHtml = df
-    ? `<button class="btn btn-primary btn-sm" title="${pl ? "Zakończ podawanie z suszarki i przywróć szpulę z uchwytu" : "End Dryer Feed and restore parked hub spool"}" onclick="disablePcDryerFeed(${Number(slot.ams_id)}, ${Number(slot.slot_id)})">↩️ ${pl ? "Uchwyt" : "Hub"}</button>`
-    : (!slot.is_external
-      ? `<button class="btn btn-ghost btn-sm" title="${pl ? "Drukuj z suszarki na tym wlocie AMS (bez zdejmowania szpuli z uchwytu)" : "Feed external dryer spool into this AMS inlet (keep parked spool on holder)"}" onclick="openPcDryerFeedForSlot(${Number(slot.ams_id)}, ${Number(slot.slot_id)})">🔌</button>`
-      : "");
   return `
     <div class="slot-card${activeCls}${dueCls}${dfCls}">
       <div class="slot-top"><span class="slot-title">${esc(slotTitleDisp)} ${slot.is_active_extruder ? "⚡" : ""}</span>${badgeHtml}</div>
@@ -2176,10 +2167,8 @@ function renderSingleSlotCard(slot) {
       ${peerPillHtml}${dryerBypassBoxHtml}
       <div class="slot-actions">
         <button class="btn btn-secondary btn-sm" style="flex:1" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slotTitleDisp)}, ${Number(sp.id)})'>${esc(_t("slots.change"))}</button>
-        ${bypassActionHtml}
         <button class="btn btn-secondary btn-sm" title="${esc(_t("slots.dry_title"))}" onclick="openDryModal(${sp.id})">🔥</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.weigh_title"))}" onclick="openWeighModal(${sp.id})">⚖️</button>
-        <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.qr_title"))}" onclick="openQrModal(${sp.id})">🏷️</button>
       </div>
     </div>`;
 }
@@ -2322,7 +2311,6 @@ function renderMountedSingleSpoolHeroHtml(slots, printerCfg) {
         <div class="btn-row wrap">
           <button type="button" class="btn btn-secondary btn-sm" onclick="openWeighModal(${mountedSpool.id})">⚖️ ${pl ? "Zważ" : "Weigh"}</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="openDryModal(${mountedSpool.id})">🔥 ${pl ? "Suszenie" : "Dry"}</button>
-          <button type="button" class="btn btn-ghost btn-sm" onclick="openQrModal(${mountedSpool.id})">🏷️ QR/NFC</button>
         </div>
       </div>
       <div class="muted-line" style="font-size:0.75rem">
@@ -4999,7 +4987,6 @@ function renderSpoolsInventory(allSpools) {
               <summary class="btn btn-ghost btn-sm" title="${pl ? "Więcej akcji" : "More actions"}">⋯</summary>
               <div class="ui-menu-panel">
                 <button class="ui-menu-item" onclick="finishSpool(${sp.id})">🏁 ${pl ? "Skończył się (0 g → Archiwum + Nauka)" : "Finished (0 g → Archive & Learn)"}</button>
-                <button class="ui-menu-item" onclick="openQrModal(${sp.id})">🏷️ QR / NFC</button>
                 <button class="ui-menu-item" onclick="addSpoolToShopping(${sp.id})">🛒 ${pl ? "Do listy zakupów" : "To shopping list"}</button>
                 <button class="ui-menu-item" onclick="duplicateSpool(${sp.id})">➕ ${pl ? "Kup taką samą" : "Same again"}</button>
                 <button class="ui-menu-item" onclick="openSpoolLogsModal(${sp.id})">${esc(_t("spools.logs_btn"))}</button>
@@ -10378,19 +10365,7 @@ async function recalculateQuoteLive() {
 }
 
 /* QR / NFC Modal & Android QR Pairing Modal */
-window.openQrModal = async (spoolId) => {
-  const pl = isPlLang();
-  const sp = (state.dashboard?.spools || []).find((s) => s.id === spoolId);
-  const res = await api(`/api/spools/${spoolId}/qr`);
-  if ($("#qr-modal-title")) $("#qr-modal-title").textContent = sp ? `🏷️ ${sp.material} ${sp.color_name}` : `🏷️ ${pl ? "Szpula" : "Spool"} #${spoolId}`;
-  $("#qr-modal-img").src = res.qr_data_uri;
-  if ($("#qr-modal-url")) $("#qr-modal-url").value = res.quick_url;
-  if ($("#qr-modal-deep")) {
-    if ($("#qr-modal-deep")) $("#qr-modal-deep").value = res.nfc_deep_link || `spoolpilot://spool/${spoolId}`;
-  }
-  $("#qr-open-quick-link").href = `/s/${spoolId}`;
-  openModal("modal-qr");
-};
+window.openQrModal = async () => {};
 
 let _lastPairInfo = null;
 let _pairModalMode = "pair";

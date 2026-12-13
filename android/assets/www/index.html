@@ -1618,8 +1618,8 @@
         <div class="chips" id="sm-slot-btns"></div>
       </div>
 
-      <!-- NFC & QR TAG ROW -->
-      <div class="grid2">
+      <!-- NFC & QR TAG ROW (hidden in v9.x) -->
+      <div class="grid2 hidden">
         <button class="btn btn-c" id="sm-btn-nfc" data-i18n="btn_write_nfc">NFC Tag</button>
         <button class="btn" onclick="toggleSpoolQrPreview()" data-i18n="btn_show_qr">Show QR Code</button>
       </div>
@@ -2549,7 +2549,7 @@
       </div>
     </div>
 
-    <div class="card" id="mob-ai-guard-card">
+    <div class="card hidden" id="mob-ai-guard-card">
       <div class="row" style="gap:8px;align-items:flex-start">
         <div style="flex:1;min-width:0">
           <strong style="font-size:0.88rem">🛡️ AI Spaghetti Guard</strong>
@@ -2637,7 +2637,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.1.0",
+      getAppVersion: () => "9.1.1",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -20644,12 +20644,12 @@
       pollDirectMultiVendorLan();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.1.0";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.1.1";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.1.0";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.1.1";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21824,7 +21824,7 @@
       showMobToast(pl ? "✅ Zbudowano Spool-Finisher .gcode.3mf!" : "✅ Built Spool-Finisher .gcode.3mf!", "ok");
     }
 
-    // Virtual RFID, AMS Lite Unlock & Dryer Feed removed in v9.1.0
+    // Virtual RFID, AMS Lite Unlock & Dryer Feed removed in v9.1.1
     async function activateMobSmartAutoRefill() {}
     async function enableMobDryerFeed() {}
     async function disableMobDryerFeed() {}
