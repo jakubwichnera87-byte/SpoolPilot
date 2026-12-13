@@ -162,10 +162,9 @@ def test_pc_android_and_java_online_offline_ui_contracts():
         "function mobFmtLastSeen(",
         'st === "broker_connected"',
         'st === "printer_offline"',
-        "&webhooks",
     ):
         assert token in mob_html, f"Missing Android HTML token: {token}"
-    assert mob_html.count("st_OFFLINE:") == 6
+    assert mob_html.count("st_OFFLINE:") == 2
 
     svc_java = (REPO_ROOT / "android" / "src" / "app" / "bambuspool" / "PrintProgressService.java").read_text(encoding="utf-8")
     for token in (

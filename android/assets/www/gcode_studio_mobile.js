@@ -828,12 +828,13 @@
   };
 
   window.mobGsSetView = function (v) {
-    ms.subView = v;
+    const allowed = ["presets", "melodies", "wizard", "tools"];
+    ms.subView = allowed.includes(v) ? v : "presets";
     renderMobGcodeStudio();
-    if (v === "wizard") {
+    if (ms.subView === "wizard") {
       if (ms.online && !ms.wizPreview) mobGsRefreshWizard();
     }
-    if (v === "tools" && ms.online && (!ms.mgrData || ms.mgrData.isCached)) mobGsLoadProfiles();
+    if (ms.subView === "tools" && ms.online && (!ms.mgrData || ms.mgrData.isCached)) mobGsLoadProfiles();
   };
 
   function badgeCls(b) {
@@ -857,20 +858,24 @@
       ? `<span class="badge">🟢 ${esc(tr("Online (PC)", "Online (PC)"))}</span>`
       : `<span class="badge warn">📴 ${esc(tr("Offline", "Offline"))}</span>`;
 
-    const pCnt = (ms.catalog?.presets || []).length || 97;
-        const tabs = [
+    const pCnt = (ms.catalog?.presets || []).length || 81;
+    const mCnt = Array.isArray(ms.catalog?.melodies)
+      ? ms.catalog.melodies.length
+      : (ms.catalog?.melodies && typeof ms.catalog.melodies === "object" ? Object.keys(ms.catalog.melodies).length : 14);
+    const tabs = [
       { id: "presets", lbl: `🎛️ ${tr("Presety", "Presets")}` },
       { id: "melodies", lbl: `🎵 ${tr("Melodie", "Melodies")}` },
       { id: "wizard", lbl: `🧙 ${tr("Kreator", "Wizard")}` },
       { id: "tools", lbl: `🔧 ${tr("Profile & Narzędzia", "Profiles & Tools")}` },
     ];
+    if (!tabs.some((t) => t.id === ms.subView)) ms.subView = "presets";
 
     root.innerHTML = `
       <div class="card" style="border-color:rgba(0,174,66,0.42)">
         <div class="row" style="gap:8px;margin-bottom:10px;align-items:center">
           <div style="min-width:0;flex:1">
             <strong style="font-size:0.94rem;display:block">⚙️ ${esc(tr("G-code & Profile Studio", "G-code & Profile Studio"))}</strong>
-            <div class="muted" style="font-size:0.71rem">${esc(tr(`${pCnt} presetów • ${nCnt} profili dysz • Narzędzia v8.4`, `${pCnt} presets • ${nCnt} nozzle profiles • v8.4 Tools`))}</div>
+            <div class="muted" style="font-size:0.71rem">${esc(tr(`${pCnt} presetów G-code • ${mCnt} melodii M1006 • Narzędzia v9.1`, `${pCnt} G-code presets • ${mCnt} M1006 melodies • v9.1 Tools`))}</div>
           </div>
           ${statusBadge}
           <button type="button" class="btn btn-sm" onclick="initMobGcodeStudio(true)">🔄</button>
@@ -889,7 +894,7 @@
     const body = document.getElementById("mob-gs-body");
     if (!body) return;
     if (ms.subView === "presets") renderMobPresets(body);
-        else if (ms.subView === "melodies") renderMobMelodies(body);
+    else if (ms.subView === "melodies") renderMobMelodies(body);
     else if (ms.subView === "wizard") renderMobWizard(body);
     else if (ms.subView === "tools") renderMobTools(body);
   }
@@ -1261,15 +1266,8 @@
       renderMobGcodeStudio();
     } catch (err) { mobToast(err.message, true); }
   };
-  window.mobGsInstallFil = async function (pid) {
-    try {
-      await apiPc("/api/gcode-studio/install-filament", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "single", preset_id: pid }),
-      });
-      mobToast(tr("Zainstalowano profil filamentu na PC!", "Installed filament profile on PC!"));
-    } catch (err) { mobToast(err.message, true); }
+  window.mobGsInstallFil = async function () {
+    mobToast(tr("Profile filamentów usunięto w SpoolPilot v9.x.", "Tuned filament profiles were removed in SpoolPilot v9.x."), true);
   };
 
   // --- SUBVIEW 2: 120 NOZZLE PROFILES & 24 FILAMENTS ---

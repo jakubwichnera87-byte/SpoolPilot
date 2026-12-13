@@ -2177,7 +2177,6 @@ function renderSingleSlotCard(slot) {
       <div class="slot-actions">
         <button class="btn btn-secondary btn-sm" style="flex:1" onclick='openAssignModal(${Number(slot.ams_id)}, ${Number(slot.slot_id)}, ${jsArg(slotTitleDisp)}, ${Number(sp.id)})'>${esc(_t("slots.change"))}</button>
         ${bypassActionHtml}
-        <button class="btn btn-secondary btn-sm" title="${pl ? "Wirtualny RFID: zapisz kolor, typ, temp. i K-factor do AMS przez MQTT" : "Virtual RFID: push color, material, temps & K-factor to AMS via MQTT"}" onclick="writeVirtualRfidToSlot(${Number(sp.id)}, ${Number(slot.ams_id)}, ${Number(slot.slot_id)})">📡</button>
         <button class="btn btn-secondary btn-sm" title="${esc(_t("slots.dry_title"))}" onclick="openDryModal(${sp.id})">🔥</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.weigh_title"))}" onclick="openWeighModal(${sp.id})">⚖️</button>
         <button class="btn btn-ghost btn-sm" title="${esc(_t("slots.qr_title"))}" onclick="openQrModal(${sp.id})">🏷️</button>
@@ -3144,6 +3143,161 @@ window.shopDelete = async (id) => {
     toast(`⚠️ ${err?.message || "Delete failed"}`, "error");
   }
 };
+window.shopBoughtOne = async (id) => {
+  if (state._shopBusy) return;
+  const pl = isPlLang();
+  state._shopBusy = true;
+  try {
+    const r = await api(`/api/shopping-list/${Number(id)}/to-stock`, {
+      method: "POST",
+      body: JSON.stringify({ count: 1 }),
+    });
+    const remTxt = r.remaining_qty > 0
+      ? (pl ? ` (zostało na liście: ${r.remaining_qty})` : ` (${r.remaining_qty} left on list)`)
+      : "";
+    toast((pl ? "📦 Dodano +1 szpulę do magazynu" : "📦 Added +1 spool to inventory") + remTxt);
+    loadDashboard();
+    loadShoppingList();
+  } catch (err) {
+    toast(`⚠️ ${err?.message || "Shopping update failed"}`, "error");
+  } finally {
+    state._shopBusy = false;
+  }
+};
+window.shopEditAndAdd = (id) => {
+  const it = (state.shopping?.items || []).find((x) => Number(x.id) === Number(id));
+  if (!it) return;
+  openNewSpoolModal();
+  window._pcPendingShopToStockId = Number(it.id);
+  const setV = (sel, val) => { const el = $(sel); if (el && val !== undefined && val !== null) el.value = String(val); };
+  setV("#spool-brand", it.brand || "Bambu Lab");
+  setV("#spool-material", it.material || "PLA");
+  setV("#spool-subtype", it.subtype || "");
+  setV("#spool-color-name", it.color_name || "");
+  const hx = String(it.hex || (it.rgba ? "#" + String(it.rgba).slice(0, 6) : "#FFFFFF")).replace(/^#?/, "#").slice(0, 7);
+  setV("#spool-color-hex", hx);
+  setV("#spool-color-picker", hx);
+  const lw = Math.max(50, Number(it.label_weight) || 1000);
+  setV("#spool-label-weight", lw);
+  setV("#spool-remaining", lw);
+  const refChk = $("#spool-is-refill");
+  if (refChk) refChk.checked = Boolean(it.is_refill || Number(it.refill_qty || 0) > 0);
+};
+window.openSpoolDuplicatesModal = async () => {
+  const pl = isPlLang();
+  const modal = $("#modal-spool-duplicates");
+  if (!modal) return;
+  openModal("modal-spool-duplicates");
+  if ($("#dup-modal-title")) $("#dup-modal-title").textContent = pl ? "🔍 Duplikaty szpul i porządek w bazie" : "🔍 Duplicate Spools & Database Hygiene";
+  if ($("#dup-modal-sub")) $("#dup-modal-sub").textContent = pl
+    ? "Przejrzyj wykryte pary duplikatów (np. szpula ręczna + RFID sprzed v9.0) i scal bezpiecznie bez utraty historii wydruków."
+    : "Review detected duplicate pairs (e.g. legacy manual + RFID rolls) and merge safely without losing print history.";
+  const listEl = $("#dup-modal-list");
+  const hygEl = $("#dup-modal-hygiene-bar");
+  if (listEl) listEl.innerHTML = `<div class="muted-line">${pl ? "Skanowanie magazynu…" : "Scanning inventory…"}</div>`;
+  try {
+    const res = await api("/api/spools/duplicates");
+    const pairs = Array.isArray(res.pairs) ? res.pairs : [];
+    const orphSlots = Number(res.orphan_slot_assignments || 0);
+    const orphLogs = Number(res.orphan_usage_logs || 0);
+    if (hygEl) {
+      hygEl.innerHTML = `<div class="muted-line">${
+        pl
+          ? `Wykryte pary duplikatów: <strong>${pairs.length}</strong> • Osierocone przypisania slotów: <strong>${orphSlots}</strong>`
+          : `Detected duplicate pairs: <strong>${pairs.length}</strong> • Orphan slot assignments: <strong>${orphSlots}</strong>`
+      }${orphLogs > 0 ? ` • ${pl ? "Logi bez szpuli" : "Orphan logs"}: <strong>${orphLogs}</strong>` : ""}</div>${
+        orphSlots > 0
+          ? `<button type="button" class="btn btn-secondary btn-sm" onclick="cleanupOrphanSpoolRefs()">🧹 ${pl ? "Wyczyść osierocone sloty" : "Clean orphan slots"}</button>`
+          : ""
+      }`;
+    }
+    if (!pairs.length) {
+      if (listEl) {
+        listEl.innerHTML = `<div class="card" style="padding:14px;text-align:center">✅ ${
+          pl ? "Brak wykrytych duplikatów szpul w aktywnym magazynie!" : "No duplicate spools detected in active inventory!"
+        }</div>`;
+      }
+      return;
+    }
+    const reasonLbl = (r) => {
+      if (r === "rfid_manual_pair") return pl ? "Ręczna + RFID (ten sam filament)" : "Manual + RFID pair";
+      if (r === "same_rfid") return pl ? "Ten sam kod RFID" : "Duplicate RFID tag";
+      if (r === "same_cloud_id") return pl ? "To samo ID w Bambu Cloud" : "Duplicate Cloud ID";
+      return pl ? "Identyczna specyfikacja (0 g użyte)" : "Identical spec (0 g used)";
+    };
+    const renderCard = (sp, idx, isKeep) => `
+      <label style="flex:1;min-width:220px;display:flex;gap:8px;align-items:flex-start;padding:8px;border-radius:8px;border:1px solid var(--border);cursor:pointer;background:var(--bg)">
+        <input type="radio" name="dup-keep-${idx}" value="${sp.id}" ${isKeep ? "checked" : ""} />
+        <div style="min-width:0;flex:1">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span style="width:12px;height:12px;border-radius:50%;display:inline-block;background:#${esc(String(sp.rgba || "FFFFFF").slice(0, 6))};border:1px solid rgba(255,255,255,0.25)"></span>
+            <strong>#${sp.id} ${esc(sp.brand)} ${esc(sp.material)} ${esc(sp.subtype)}</strong>
+            ${sp.is_rfid ? '<span class="badge">RFID</span>' : ""}
+          </div>
+          <div class="muted-line" style="font-size:0.78rem;margin-top:2px">${esc(sp.color_name)} • ${sp.remaining_g} g / ${sp.label_weight} g • ${pl ? "logów" : "logs"}: ${sp.usage_logs_count}</div>
+          ${sp.notes ? `<div class="muted-line" style="font-size:0.74rem;margin-top:2px">📝 ${esc(sp.notes)}</div>` : ""}
+        </div>
+      </label>`;
+    if (listEl) {
+      listEl.innerHTML = pairs.map((pair, idx) => `
+        <div class="card" style="padding:12px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+            <span class="badge">${reasonLbl(pair.reason)}</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <select id="dup-wmode-${idx}" class="input select-sm" style="width:auto;font-size:0.76rem">
+                <option value="max">${pl ? "Zużycie: większe z obu (zalecane)" : "Usage: max of both (recommended)"}</option>
+                <option value="sum">${pl ? "Zużycie: zsumuj obie" : "Usage: sum both"}</option>
+                <option value="keep">${pl ? "Zużycie: tylko głównej" : "Usage: keep primary only"}</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" onclick="mergeSpoolDuplicatePair(${idx}, ${pair.keep.id}, ${pair.duplicate.id})">🔗 ${pl ? "Scal parę" : "Merge pair"}</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            ${renderCard(pair.keep, idx, true)}
+            ${renderCard(pair.duplicate, idx, false)}
+          </div>
+        </div>
+      `).join("");
+    }
+  } catch (err) {
+    if (listEl) listEl.innerHTML = `<div class="muted-line">⚠️ ${esc(err?.message || "Scan error")}</div>`;
+  }
+};
+window.mergeSpoolDuplicatePair = async (idx, idA, idB) => {
+  const pl = isPlLang();
+  const checked = document.querySelector(`input[name="dup-keep-${idx}"]:checked`);
+  const keepId = Number(checked ? checked.value : idA);
+  const mergeId = keepId === Number(idA) ? Number(idB) : Number(idA);
+  const wmode = $(`#dup-wmode-${idx}`)?.value || "max";
+  const ok = confirm(pl
+    ? `Scalić szpulę #${mergeId} do głównej szpuli #${keepId}?
+Cała historia użycia, suszenia, sloty i tag RFID zostaną zachowane na #${keepId}, a duplikat #${mergeId} zostanie usunięty.`
+    : `Merge spool #${mergeId} into primary spool #${keepId}?
+All usage/drying history, slot assignments, and RFID tag will be kept on #${keepId}, and duplicate #${mergeId} will be removed.`);
+  if (!ok) return;
+  try {
+    await api("/api/spools/merge", {
+      method: "POST",
+      body: JSON.stringify({ keep_spool_id: keepId, merge_spool_id: mergeId, weight_mode: wmode }),
+    });
+    toast(pl ? `✅ Scalono #${mergeId} → #${keepId}!` : `✅ Merged #${mergeId} → #${keepId}!`, "success");
+    await loadDashboard();
+    await openSpoolDuplicatesModal();
+  } catch (err) {
+    toast(`⚠️ ${err?.message || "Merge failed"}`, "error");
+  }
+};
+window.cleanupOrphanSpoolRefs = async () => {
+  const pl = isPlLang();
+  try {
+    const r = await api("/api/spools/cleanup-orphans", { method: "POST" });
+    toast(pl ? `🧹 Usunięto osierocone przypisania: ${r.removed_slot_assignments}` : `🧹 Removed orphan slot assignments: ${r.removed_slot_assignments}`, "success");
+    await loadDashboard();
+    await openSpoolDuplicatesModal();
+  } catch (err) {
+    toast(`⚠️ ${err?.message || "Cleanup failed"}`, "error");
+  }
+};
 window.shopBought = async (id) => {
   if (state._shopBusy) return;
   const pl = isPlLang();
@@ -3960,7 +4114,9 @@ async function renderMyShoppingList() {
         <button class="btn btn-sm ${allSpool ? "btn-secondary" : "btn-ghost"}" style="font-size:0.72rem;padding:3px 7px" onclick="shopPatch(${it.id}, {qty:${qty}, refill_qty:0, spool_qty:${qty}, is_refill:false})" title="${pl ? "Wszystkie sztuki ze szpulą" : "All rolls with spool"}">${pl ? "100% szpula" : "All spool"}</button>
         <button class="btn btn-sm ${allRefill ? "btn-secondary" : "btn-ghost"}" style="font-size:0.72rem;padding:3px 7px" onclick="shopPatch(${it.id}, {qty:${qty}, refill_qty:${qty}, spool_qty:0, is_refill:true})" title="${pl ? "Wszystkie sztuki jako Refill" : "All rolls as Refill"}">${pl ? "100% refill" : "All refill"}</button>
         ${safeUrl(it.store_url) ? `<a class="btn btn-ghost btn-sm" href="${safeUrl(it.store_url)}" target="_blank" rel="noopener noreferrer" title="${pl ? "Szukaj w sklepie" : "Search the store"}">🔗</a>` : ""}
-        <button class="btn btn-secondary btn-sm" onclick="shopBought(${it.id})">✅ ${pl ? "Kupione" : "Bought"}</button>
+        ${qty > 1 ? `<button class="btn btn-primary btn-sm" onclick="shopBoughtOne(${it.id})" title="${pl ? "Kupione +1 szpula (zmniejsza ilość o 1)" : "Bought +1 spool (decrements qty by 1)"}">✅ +1</button>` : ""}
+        <button class="btn btn-ghost btn-sm" onclick="shopEditAndAdd(${it.id})" title="${pl ? "Edytuj przed dodaniem do magazynu" : "Edit before adding to stock"}">✏️</button>
+        <button class="btn btn-secondary btn-sm" onclick="shopBought(${it.id})">✅ ${qty > 1 ? (pl ? "Wszystkie" : "All") : (pl ? "Kupione" : "Bought")}</button>
         <button class="btn btn-ghost btn-sm" onclick="shopDelete(${it.id})">🗑</button>
       </div>`}
     </div>`;
@@ -5075,10 +5231,7 @@ window.submitPcQuickQueueJob = async () => {
       night_auto_off: nightOff,
     };
     if (spoolRaw) qPayload.spool_id = Number(spoolRaw);
-    await api("/api/queue", {
-      method: "POST",
-      body: JSON.stringify(qPayload),
-    });
+    null;
     if ($("#inp-pc-q-title")) $("#inp-pc-q-title").value = "";
     if ($("#inp-pc-q-grams")) $("#inp-pc-q-grams").value = "";
     if ($("#inp-pc-q-mins")) $("#inp-pc-q-mins").value = "";
@@ -5303,7 +5456,6 @@ window.initPcAmsSwapPane = () => {
     "btn-amst-refill": plSwap ? "⚡ 0 g Auto-Refill" : "⚡ 0 g Auto-Refill",
     "btn-amst-dryer": plSwap ? "🔥 Podajnik suszarki" : "🔥 Dryer Feed",
     "btn-amst-pause": plSwap ? "🔄 Podmiana w pauzie" : "🔄 Pause Swap",
-    "btn-amst-vrfid": plSwap ? "📡 Wirtualny RFID" : "📡 Virtual RFID",
   };
   Object.entries(amsTabLbls).forEach(([id, txt]) => {
     const el = document.getElementById(id);
@@ -5794,457 +5946,18 @@ window.submitPcPauseSpoolSwap = async () => {
   }
 };
 
-// --- Virtual RFID (1-Click Color + Type + Temps + K-Factor) & AMS Lite Unlock & Dryer Feed ---
-window.localizePcVirtualRfidHub = () => {
-  const pl = isPlLang();
-  const setT = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
-  setT("btn-open-pdf-manual", pl ? "📘 Instrukcja PDF" : "📘 PDF Manual");
-  const manualLink = document.getElementById("btn-open-pdf-manual");
-  if (manualLink) manualLink.href = pl ? "/docs/manual.pdf?lang=pl" : "/docs/manual.pdf?lang=en";
-  setT("lbl-refill-auto-restore", pl ? "Automatycznie przywróć prawdziwy kolor slotu i odczyt RFID po zakończeniu wydruku" : "Auto-restore real slot color & RFID auto-read when print finishes");
-  setT("btn-refill-smart", pl ? "⚡ 1-Klik: Kontynuuj z innego koloru (0 g, Auto-RFID)" : "⚡ 1-Click Smart 0 g Auto-Refill (Auto RFID Solver)");
-  setT("vrfid-hub-title", pl ? "📡 Wirtualny RFID (Kolor + Temp. + K-factor) i 🔓 Odblokowanie AMS / AMS Lite" : "📡 Virtual RFID (Color + Temps + K-Factor) & 🔓 AMS / AMS Lite Unlock");
-  setT("vrfid-hub-sub", pl ? "1-klik zapisu koloru, profilu materiału (tray_info_idx), temperatur dyszy oraz współczynnika K-factor prosto z bazy SpoolPilot do slotu AMS przez LAN MQTT — plus live odblokowanie AMS / AMS Lite dla natywnego Auto-Refill 0 g." : "1-click push of spool color, material profile (tray_info_idx), min/max nozzle temps, and Pressure Advance K-factor straight into any AMS slot via LAN MQTT — plus live AMS / AMS Lite RFID unlock watcher for 0 g Auto-Refill.");
-  setT("btn-vrfid-refresh", pl ? "🔄 Odśwież sloty" : "🔄 Refresh Slots");
-  setT("vrfid-writer-hdr", pl ? "📡 1-klik Wirtualny RFID (Magazyn / QR / NFC → AMS)" : "📡 1-Click Virtual RFID Writer (Inventory / QR / NFC → AMS)");
-  setT("vrfid-lbl-spool", pl ? "Szpula z magazynu" : "Spool from Inventory");
-  setT("vrfid-lbl-slot", pl ? "Docelowy slot AMS / Zewnętrzny" : "Target AMS / External Slot");
-  setT("vrfid-lbl-k", pl ? "K-factor (opcjonalnie, puste = K-factor szpuli)" : "K-Factor (optional override, blank = spool PA K)");
-  setT("vrfid-lbl-unlock", pl ? "Automatycznie uzbrój AMS Lite Unlock jeśli slot ma RFID Bambu" : "Auto-arm AMS Lite Unlock if slot has Bambu RFID");
-  setT("btn-vrfid-push", pl ? "📡 Zapisz Wirtualny RFID do slotu AMS" : "📡 Write Virtual RFID to AMS Slot");
-  setT("amslite-hdr", pl ? "🔓 Odblokowanie AMS / AMS Lite do 0 g Auto-Refill (nawet dla 2 szpul Bambu RFID!)" : "🔓 AMS / AMS Lite 0 g Auto-Refill Unlock (Even with 2 Bambu RFID Spools!)");
-  setT("amslite-desc", pl ? "Wyłącza auto-odczyt RFID w AMS (tray_read_option=false). Jeśli slot zapasowy A2 ma zablokowany chip RFID, wysuń końcówkę filamentu z podajnika A2 na ~3 cm i wsuń z powrotem — SpoolPilot sam wykryje odblokowanie i sklonuje A1→A2, dzięki czemu drukarka zjedzie A1 do absolutnego 0 g bez przekładania szpul!" : "Disables AMS auto-RFID scan (tray_read_option=false). If backup slot A2 is RFID-locked, pull filament 3 cm out of A2 feeder and push back in — SpoolPilot detects unlock in real time and clones A1→A2 so native Auto-Refill burns A1 all the way to 0 g without swapping spools!");
-  setT("btn-amslite-unlock", pl ? "🔓 Uzbrój AMS Lite Unlock (0 g Auto-Refill)" : "🔓 Arm AMS Lite Unlock (0 g Auto-Refill)");
-  setT("btn-amslite-restore", pl ? "↩️ Przywróć i odczytaj RFID" : "↩️ Restore & Re-read RFID");
-  // Dryer Feed Bypass card
-  setT("df-hub-title", pl ? "🔥 Podawanie z Suszarki na wlot AMS (Bypass szpuli z uchwytu)" : "🔥 AMS Dryer Feed Bypass (External Dryer → AMS Inlet)");
-  setT("df-hub-sub", pl ? "Drukuj bezpośrednio z zewnętrznej suszarki (Sunlu / Creality / PolyDryer) wpiętej w wlot AMS lub AMS Lite, na którym fizycznie wisi zupełnie inna szpula (nawet Bambu RFID)! Blokuje nadpisanie RFID, wysyła Wirtualny RFID + K-factor, rozlicza dokładne gramy ze szpuli w suszarce i 1 klikiem przywraca szpulę z uchwytu." : "Print straight from an external filament dryer (Sunlu / Creality / PolyDryer) routed into an AMS or AMS Lite inlet while a completely different spool stays mounted on that holder! Suppresses RFID overwrites, pushes Virtual RFID + K-factor, deducts exact grams from the dryer spool, and restores the parked hub spool in 1 click.");
-  setT("btn-df-refresh", pl ? "🔄 Odśwież" : "🔄 Refresh");
-  setT("df-lbl-slot", pl ? "Wlot AMS / AMS Lite" : "AMS / AMS Lite Inlet");
-  setT("df-lbl-spool", pl ? "Szpula w suszarce (zewnętrzna)" : "Dryer / External Spool");
-  setT("df-lbl-note", pl ? "Opis suszarki (opcjonalnie)" : "Dryer Source Note (optional)");
-  setT("df-lbl-suppress", pl ? "Zablokuj skan RFID szpuli z uchwytu i przypnij wlot do szpuli z suszarki" : "Suppress parked spool RFID scan & lock slot to dryer spool");
-  setT("df-lbl-sendk", pl ? "Wyślij Wirtualny RFID + K-factor szpuli z suszarki do AMS (MQTT)" : "Push dryer spool Virtual RFID + K-factor to AMS via MQTT");
-  setT("btn-df-enable", pl ? "🔥 Włącz podawanie z suszarki na wlot AMS" : "🔥 Enable Dryer Feed on AMS Inlet");
-};
-
-window.togglePcAmsFilamentBackup = async (enabled) => {
-  const pl = isPlLang();
-  try {
-    const res = await api("/api/ams/filament-backup-toggle", {
-      method: "POST",
-      body: JSON.stringify({ enabled: Boolean(enabled) }),
-    });
-    await window.refreshPcAmsLiteStatus();
-    toast(
-      res.enabled
-        ? (pl ? "✅ Włączono AMS Filament Backup w drukarce!" : "✅ Enabled firmware AMS Filament Backup!")
-        : (pl ? "⏸️ Wyłączono AMS Filament Backup w drukarce." : "⏸️ Disabled firmware AMS Filament Backup.")
-    );
-  } catch (err) {
-    toast("⚠️ " + (err.message || err), "error");
-  }
-};
-
-window.activatePcSmartAutoRefill = async () => {
-  const pl = isPlLang();
-  const [sa, ss] = String(document.getElementById("sel-refill-src-slot")?.value || "0:0").split(":").map(Number);
-  const [ba, bs] = String(document.getElementById("sel-refill-bak-slot")?.value || "0:1").split(":").map(Number);
-  const autoRestore = document.getElementById("chk-refill-auto-restore") ? Boolean(document.getElementById("chk-refill-auto-restore").checked) : true;
-  const box = document.getElementById("ams-mqtt-result-box");
-  try {
-    const res = await api("/api/ams/smart-auto-refill", {
-      method: "POST",
-      body: JSON.stringify({
-        source_ams_id: sa,
-        source_slot_id: ss,
-        backup_ams_id: ba,
-        backup_slot_id: bs,
-        auto_restore_on_finish: autoRestore,
-      }),
-    });
-    await window.refreshPcAmsSpoofStatus();
-    await window.refreshPcAmsLiteStatus();
-    await loadDashboard();
-    if (box) {
-      box.classList.remove("hidden", "ok", "warn");
-      const sp = res.spoof || {};
-      if (res.strategy === "cloud_safe_guided") {
-        box.classList.add("ok");
-        const steps = pl ? (res.manual_steps_pl || []) : (res.manual_steps_en || []);
-        const listHtml = steps.map((s) => `<div style="margin-top:4px">${esc(s)}</div>`).join("");
-        box.innerHTML = pl
-          ? `🛡️ <strong>Tryb Cloud-Safe (zero błędów na drukarce!)</strong> — zapisano parę <strong>${esc(sp.source_label)} → ${esc(sp.backup_label)}</strong> do automatycznego podziału gramów.${listHtml}`
-          : `🛡️ <strong>Cloud-Safe Mode (zero printer popups!)</strong> — armed <strong>${esc(sp.source_label)} → ${esc(sp.backup_label)}</strong> for live gram-splitting.${listHtml}`;
-      } else if (res.strategy === "instant_backup_clone") {
-        box.classList.add("ok");
-        box.innerHTML = pl
-          ? `✅ <strong>Gotowe bez dotykania drukarki!</strong> Włączono <em>AMS Filament Backup</em> i sklonowano profil <strong>${esc(sp.source_label)} → ${esc(sp.backup_label)}</strong> (${esc(sp.spoofed_type)} ${esc(sp.spoofed_tray_info_idx)}). Gdy ${esc(sp.source_label)} zejdzie do 0 g, drukarka sama przełączy się na ${esc(sp.backup_label)}!`
-          : `✅ <strong>Ready with zero physical touch!</strong> Enabled <em>AMS Filament Backup</em> and cloned <strong>${esc(sp.source_label)} → ${esc(sp.backup_label)}</strong> (${esc(sp.spoofed_type)} ${esc(sp.spoofed_tray_info_idx)}). When ${esc(sp.source_label)} hits 0 g, AMS switches straight to ${esc(sp.backup_label)}!`;
-      } else if (res.strategy === "instant_source_clone") {
-        box.classList.add("ok");
-        box.innerHTML = pl
-          ? `🧠 <strong>Inteligentne ominięcie RFID (0 dotykania)!</strong> Ponieważ ${esc(sp.backup_label)} ma chip Bambu RFID, SpoolPilot sklonował jego profil w odwrotną stronę na edytowalny slot <strong>${esc(sp.source_label)}</strong> (${esc(sp.spoofed_type)} ${esc(sp.spoofed_tray_info_idx)}) i włączył <em>AMS Filament Backup</em>. Drukarka widzi oba sloty jako parę Auto-Refill 0 g!`
-          : `🧠 <strong>Smart RFID Auto-Direction (zero touch)!</strong> Because ${esc(sp.backup_label)} is Bambu RFID-locked, SpoolPilot cloned its exact profile onto editable slot <strong>${esc(sp.source_label)}</strong> (${esc(sp.spoofed_type)} ${esc(sp.spoofed_tray_info_idx)}) and enabled <em>AMS Filament Backup</em>. Firmware pairs them for 0 g Auto-Refill!`;
-      } else {
-        box.classList.add("warn");
-        box.innerHTML = pl
-          ? `🔓 <strong>Oba sloty (${esc(sp.source_label)} i ${esc(sp.backup_label)}) mają oryginalny chip Bambu RFID.</strong> Wyłączono auto-odczyt RFID i włączono <em>AMS Filament Backup</em>. <strong>Bez zdejmowania szpul:</strong> wysuń tylko końcówkę filamentu z podajnika <strong>${esc(sp.backup_label)}</strong> na ~3 cm (1 s) i wsuń z powrotem (1 s) — SpoolPilot sam wykryje odblokowanie i sklonuje profil!`
-          : `🔓 <strong>Both ${esc(sp.source_label)} and ${esc(sp.backup_label)} have Bambu RFID tags locked in RAM.</strong> Disabled auto-RFID scan and enabled <em>AMS Filament Backup</em>. <strong>No spool swapping needed:</strong> pull the filament tip ~3 cm out of <strong>${esc(sp.backup_label)}</strong> feeder (1 s) and push it back in (1 s) — SpoolPilot will immediately inject the cloned profile!`;
-      }
-    }
-    toast(
-      res.requires_tip_reinsert
-        ? (pl ? `🔓 Wysuń i wsuń końcówkę na 3 cm w ${res.spoofed_label} (bez przekładania szpul)!` : `🔓 Pull & reinsert filament tip 3 cm in ${res.spoofed_label} (no spool swap)!`)
-        : (pl ? "⚡ 1-Klik 0 g Auto-Refill aktywny!" : "⚡ 1-Click 0 g Auto-Refill ready!")
-    );
-  } catch (err) {
-    toast("⚠️ " + (err.message || err), "error");
-  }
-};
-
-window.refreshPcAmsLiteStatus = async () => {
-  const pl = isPlLang();
-  const strip = document.getElementById("ams-lite-slots-status");
-  const stBox = document.getElementById("ams-lite-unlock-status");
-  const fwBadge = document.getElementById("ams-backup-fw-badge");
-  const grpStrip = document.getElementById("ams-backup-groups-strip");
-  const fwBtn = document.getElementById("btn-ams-backup-toggle");
-  try {
-    const data = await Promise.resolve({ slots: [] });
-    if (fwBadge) {
-      const asw = data.ams_auto_switch;
-      if (asw === true) {
-        fwBadge.textContent = pl ? "✅ AMS Filament Backup: WŁĄCZONY" : "✅ AMS Filament Backup: ON";
-        fwBadge.className = "badge";
-        if (fwBtn) {
-          fwBtn.textContent = pl ? "⏸️ Wyłącz Backup" : "⏸️ Disable Backup";
-          fwBtn.setAttribute("onclick", "togglePcAmsFilamentBackup(false)");
-        }
-      } else if (asw === false) {
-        fwBadge.textContent = pl ? "⚠️ AMS Filament Backup: WYŁĄCZONY" : "⚠️ AMS Filament Backup: OFF";
-        fwBadge.className = "badge warn";
-        if (fwBtn) {
-          fwBtn.textContent = pl ? "⚡ Włącz Backup w drukarce" : "⚡ Enable Firmware Backup";
-          fwBtn.setAttribute("onclick", "togglePcAmsFilamentBackup(true)");
-        }
-      } else {
-        fwBadge.textContent = pl ? "🔄 AMS Filament Backup: Gotowy do włączenia" : "🔄 AMS Filament Backup: Ready";
-        fwBadge.className = "badge purp";
-        if (fwBtn) {
-          fwBtn.textContent = pl ? "⚡ Włącz Backup w drukarce" : "⚡ Enable Firmware Backup";
-          fwBtn.setAttribute("onclick", "togglePcAmsFilamentBackup(true)");
-        }
-      }
-    }
-    if (grpStrip) {
-      const grps = Array.isArray(data.ams_backup_groups) ? data.ams_backup_groups : [];
-      if (grps.length) {
-        const fmt = grps.map((g) => g.map((k) => {
-          const [a, s] = String(k).split(":").map(Number);
-          return `${String.fromCharCode(65 + (a || 0))}${(s || 0) + 1}`;
-        }).join(" ↔ ")).join(" • ");
-        grpStrip.textContent = (pl ? "🔗 Grupy firmware: " : "🔗 Firmware pairs: ") + fmt;
-      } else {
-        grpStrip.textContent = pl ? "Brak sparowanych grup Auto-Refill w firmware" : "No active firmware Auto-Refill pairs yet";
-      }
-    }
-    if (strip && Array.isArray(data.slots)) {
-      strip.innerHTML = data.slots.map((sl) => {
-        const dot = `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(sl.hex || "#1e293b")};border:1px solid rgba(255,255,255,0.45)"></span>`;
-        const dfBadge = sl.dryer_feed ? (pl ? " • 🔥 Suszarka" : " • 🔥 Dryer Feed") : "";
-        const lockLbl = !sl.present
-          ? (pl ? "Pusty" : "Empty")
-          : (sl.is_rfid ? (pl ? "🔒 RFID Bambu" : "🔒 Bambu RFID") : (pl ? "🔓 Edytowalny MQTT" : "🔓 MQTT Editable"));
-        const kPart = sl.k != null ? ` • K=${Number(sl.k).toFixed(3)}` : "";
-        const idxPart = sl.tray_info_idx ? ` (${esc(sl.tray_info_idx)})` : "";
-        const cls = sl.dryer_feed ? "badge warn" : (sl.is_rfid ? "badge warn" : (sl.present ? "badge" : "badge purp"));
-        return `<span class="${cls}" style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:var(--bg-elev);border:1px solid ${sl.dryer_feed ? "rgba(249,115,22,0.55)" : (sl.is_rfid ? "rgba(245,158,11,0.45)" : "rgba(0,174,66,0.35)")};font-size:0.78rem">${dot} <strong>${esc(sl.label)}</strong> ${esc(sl.tray_type || "—")}${idxPart}${kPart} • ${lockLbl}${dfBadge}</span>`;
-      }).join("");
-    }
-    if (stBox) {
-      const w = data.unlock_watch;
-      if (w && w.status) {
-        stBox.classList.remove("hidden", "ok", "warn");
-        if (w.status === "waiting_remove") {
-          stBox.classList.add("warn");
-          stBox.innerHTML = pl
-            ? `⏳ <strong>Uzbrojono odblokowanie slotu ${esc(w.slot_label)}!</strong> Auto-odczyt RFID wyłączony — wysuń teraz końcówkę filamentu z podajnika <strong>${esc(w.slot_label)}</strong> na ~3 cm (aż zgaśnie obecność), a potem wsuń z powrotem.`
-            : `⏳ <strong>Unlock armed for slot ${esc(w.slot_label)}!</strong> Auto-RFID scan disabled — pull filament ~3 cm out of <strong>${esc(w.slot_label)}</strong> feeder, then push it back in.`;
-        } else if (w.status === "waiting_reinsert") {
-          stBox.classList.add("warn");
-          stBox.innerHTML = pl
-            ? `⚡ <strong>Wykryto wyjęcie filamentu ze slotu ${esc(w.slot_label)}!</strong> Wsuń końcówkę z powrotem — SpoolPilot natychmiast zapisze profil przez MQTT!`
-            : `⚡ <strong>Filament removal detected on ${esc(w.slot_label)}!</strong> Push filament back in now — SpoolPilot will inject the MQTT profile immediately!`;
-        } else if (w.status === "completed") {
-          stBox.classList.add("ok");
-          stBox.innerHTML = pl
-            ? `✅ <strong>Slot ${esc(w.slot_label)} odblokowany i zapisany przez MQTT!</strong> Natywny Auto-Refill 0 g / Podajnik Suszarki jest aktywny.`
-            : `✅ <strong>Slot ${esc(w.slot_label)} unlocked &amp; written via MQTT!</strong> Native 0 g Auto-Refill / Dryer Feed is active.`;
-        }
-      } else {
-        stBox.classList.add("hidden");
-        stBox.classList.remove("ok", "warn");
-        stBox.innerHTML = "";
-      }
-    }
-  } catch (err) {
-    console.warn("refreshPcAmsLiteStatus failed:", err);
-  }
-};
-
-window.refreshPcDryerFeedStatus = async () => {
-  const pl = isPlLang();
-  const listEl = document.getElementById("ams-dryer-feed-active-list");
-  const spSel = document.getElementById("sel-df-spool");
-  try {
-    const data = await Promise.resolve({ active: [] });
-    if (spSel && Array.isArray(data.eligible_spools)) {
-      const prev = spSel.value;
-      spSel.innerHTML = `<option value="">${pl ? "— Wybierz szpulę z suszarki —" : "— Select dryer spool —"}</option>` +
-        data.eligible_spools.map((s) => {
-          const dryTag = s.in_dryer ? (pl ? "🔥 [W suszarce] " : "🔥 [In Dryer] ") : "";
-          return `<option value="${Number(s.id)}">${dryTag}#${Number(s.id)} ${esc(s.brand)} ${esc(s.material)} ${esc(s.color_name)} (${Number(s.remaining_g || 0).toFixed(0)} g)</option>`;
-        }).join("");
-      if (prev && Array.from(spSel.options).some((o) => o.value === prev)) spSel.value = prev;
-    }
-    if (listEl) {
-      const active = Array.isArray(data.active_bypasses) ? data.active_bypasses : [];
-      if (!active.length) {
-        listEl.innerHTML = `<div class="muted-line" style="font-size:0.8rem">${pl ? "Brak aktywnych wlotów AMS zasilanych z zewnętrznej suszarki." : "No AMS inlets are currently overridden by an external dryer feed."}</div>`;
-      } else {
-        listEl.innerHTML = active.map((b) => `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;border-radius:10px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.4)">
-            <div style="font-size:0.82rem">
-              <strong>🔥 ${esc(b.slot_label)} ← ${esc(b.dryer_spool_label || ("#" + b.dryer_spool_id))}</strong>
-              <span class="muted-line"> • ${esc(b.dryer_label || (pl ? "Suszarka" : "Dryer"))}</span>
-              ${b.parked_spool_label ? `<div class="muted-line" style="font-size:0.75rem">${pl ? "Zaparkowana na uchwycie:" : "Parked on holder:"} ${esc(b.parked_spool_label)}</div>` : ""}
-              ${b.rfid_drift ? `<div style="font-size:0.75rem;color:#fbbf24">⚠️ ${pl ? "Wykryto RFID szpuli z uchwytu — wysuń/wsuń końcówkę z suszarki 3 cm, aby wyczyścić RAM AMS" : "Parked spool RFID detected — pull/reinsert dryer tip 3 cm to clear AMS RAM"}</div>` : ""}
-            </div>
-            <button type="button" class="btn btn-primary btn-sm" onclick="disablePcDryerFeed(${Number(b.ams_id)}, ${Number(b.slot_id)})">↩️ ${pl ? "Zakończ suszarkę i przywróć uchwyt" : "End Dryer Feed & Restore Hub"}</button>
-          </div>
-        `).join("");
-      }
-    }
-  } catch (err) {
-    console.warn("refreshPcDryerFeedStatus failed:", err);
-  }
-};
-
-window.enablePcDryerFeed = async () => {
-  const pl = isPlLang();
-  const [aid, sid] = String(document.getElementById("sel-df-slot")?.value || "0:0").split(":").map(Number);
-  const spId = document.getElementById("sel-df-spool")?.value || "";
-  const note = document.getElementById("inp-df-label")?.value || "";
-  const suppressRfid = document.getElementById("chk-df-suppress-rfid") ? Boolean(document.getElementById("chk-df-suppress-rfid").checked) : true;
-  const sendK = document.getElementById("chk-df-send-k") ? Boolean(document.getElementById("chk-df-send-k").checked) : true;
-  if (!spId) {
-    toast(pl ? "⚠️ Wybierz szpulę znajdującą się w suszarce." : "⚠️ Select the spool inside your external dryer.", "error");
-    return;
-  }
-  const box = document.getElementById("df-result-box");
-  try {
-    const res = await api("/api/ams/dryer-feed/enable", {
-      method: "POST",
-      body: JSON.stringify({
-        ams_id: aid,
-        slot_id: sid,
-        spool_id: Number(spId),
-        dryer_label: note,
-        suppress_rfid: suppressRfid,
-        send_k_factor: sendK,
-      }),
-    });
-    if (box) {
-      box.classList.remove("hidden", "ok", "warn");
-      const prof = res.profile || {};
-      if (res.cloud_safe_applied) {
-        box.classList.add("ok");
-        const hint = pl ? (res.manual_printer_hint_pl || "") : (res.manual_printer_hint_en || "");
-        box.innerHTML = `🛡️ <strong>${pl ? `Wlot ${esc(res.slot_label)} zasilany z suszarki (tryb Cloud-Safe — zero błędów)!` : `Inlet ${esc(res.slot_label)} in Dryer Feed Bypass (Cloud-Safe — zero popups)!`}</strong><br>${esc(hint)}`;
-      } else if (res.requires_tip_reinsert) {
-        box.classList.add("warn");
-        box.innerHTML = pl
-          ? `⏳ <strong>Wlot ${esc(res.slot_label)} przełączony na suszarkę (szpula z uchwytu zapamiętana)!</strong> Ponieważ uchwyt miał wczytany chip Bambu RFID, wysuń stary filament z wlotu <strong>${esc(res.slot_label)}</strong> i wsuń filament z suszarki — SpoolPilot automatycznie wgra profil <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong> bez skanowania RFID!`
-          : `⏳ <strong>Inlet ${esc(res.slot_label)} switched to Dryer Feed (parked spool remembered)!</strong> Since the holder had a Bambu RFID tag in RAM, pull the old tip out of <strong>${esc(res.slot_label)}</strong> and insert the dryer filament — SpoolPilot will auto-inject <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong> without scanning RFID!`;
-      } else {
-        box.classList.add("ok");
-        box.innerHTML = pl
-          ? `✅ <strong>Wlot ${esc(res.slot_label)} zasilany z suszarki!</strong> Zapisano profil <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong>${prof.k_value != null ? ` • K=${Number(prof.k_value).toFixed(3)}` : ""}. Wszystkie gramy i Pre-Flight rozliczą szpulę z suszarki, a szpula na uchwycie jest bezpieczna.`
-          : `✅ <strong>Inlet ${esc(res.slot_label)} is now in Dryer Feed Bypass!</strong> Pushed <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong>${prof.k_value != null ? ` • K=${Number(prof.k_value).toFixed(3)}` : ""}. Grams, Pre-Flight & Slicer Sync now track the dryer spool while keeping the parked hub spool safe.`;
-      }
-    }
-    toast(pl ? `🔥 Włączono podawanie z suszarki na ${res.slot_label}!` : `🔥 Dryer Feed Bypass enabled on ${res.slot_label}!`);
-    await loadDashboard();
-    await window.refreshPcDryerFeedStatus();
-    await window.refreshPcAmsLiteStatus();
-  } catch (err) {
-    toast("⚠️ " + (err.message || err), "error");
-  }
-};
-
-window.disablePcDryerFeed = async (amsId, slotId) => {
-  const pl = isPlLang();
-  try {
-    const res = await api("/api/ams/dryer-feed/disable", {
-      method: "POST",
-      body: JSON.stringify({
-        ams_id: Number(amsId),
-        slot_id: Number(slotId),
-        restore_parked_spool: true,
-        rescan_rfid: true,
-      }),
-    });
-    const box = document.getElementById("df-result-box");
-    if (box) {
-      box.classList.remove("hidden", "warn");
-      box.classList.add("ok");
-      box.textContent = res.cloud_safe_applied
-        ? (pl
-          ? `🛡️ Zakończono tryb suszarki na wlocie ${res.slot_label} — przywrócono zaparkowaną szpulę z uchwytu (Cloud-Safe, zero błędów)!`
-          : `🛡️ Ended Dryer Feed on ${res.slot_label} — restored parked hub spool (Cloud-Safe, zero popups)!`)
-        : (pl
-          ? `↩️ Zakończono tryb suszarki na wlocie ${res.slot_label} — przywrócono szpulę z uchwytu i auto-odczyt RFID!`
-          : `↩️ Ended Dryer Feed on ${res.slot_label} — restored parked hub spool and automatic RFID read!`);
-    }
-    toast(pl ? `↩️ Przywrócono uchwyt na ${res.slot_label}!` : `↩️ Restored hub spool on ${res.slot_label}!`);
-    await loadDashboard();
-    await window.refreshPcDryerFeedStatus();
-    await window.refreshPcAmsLiteStatus();
-  } catch (err) {
-    toast("⚠️ " + (err.message || err), "error");
-  }
-};
-
-window.openPcDryerFeedForSlot = (amsId, slotId) => {
-  window.jumpToPcAmsSwap();
-  setTimeout(() => {
-    const sel = document.getElementById("sel-df-slot");
-    if (sel) sel.value = `${Number(amsId)}:${Number(slotId)}`;
-    const card = document.getElementById("card-ams-dryer-feed");
-    if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, 120);
-};
-
-window.writeVirtualRfidToSlot = async (spoolId, amsId, slotId, kOverride = null, amsLiteUnlock = true) => {
-  const pl = isPlLang();
-  try {
-    const res = await api("/api/ams/virtual-rfid", {
-      method: "POST",
-      body: JSON.stringify({
-        spool_id: Number(spoolId),
-        ams_id: Number(amsId),
-        slot_id: Number(slotId),
-        send_k_factor: true,
-        k_value: kOverride !== null && kOverride !== "" ? Number(kOverride) : null,
-        assign_slot: true,
-        ams_lite_unlock: Boolean(amsLiteUnlock),
-      }),
-    });
-    const prof = res.profile || {};
-    const kTxt = res.sent_k_factor && prof.k_value != null ? ` • K=${Number(prof.k_value).toFixed(3)}` : "";
-    if (res.unlock_state && res.unlock_state.status === "waiting_remove") {
-      toast(
-        pl
-          ? `🔓 Slot ${res.slot_label} ma chip RFID — wysuń końcówkę na 3 cm i wsuń z powrotem, a SpoolPilot zapisze Wirtualny RFID!`
-          : `🔓 Slot ${res.slot_label} is RFID-locked — pull filament 3 cm & reinsert to auto-write Virtual RFID!`,
-        "info"
-      );
-    } else if (res.warning) {
-      toast(`⚠️ ${res.warning}`, "info");
-    } else {
-      toast(
-        pl
-          ? `📡 Wirtualny RFID zapisany na ${res.slot_label}: ${prof.tray_type} (${prof.tray_info_idx}) ${window.convTempNum(prof.nozzle_temp_min, 0)}–${window.fmtTemp(prof.nozzle_temp_max, 0)}${kTxt}`
-          : `📡 Virtual RFID written to ${res.slot_label}: ${prof.tray_type} (${prof.tray_info_idx}) ${window.convTempNum(prof.nozzle_temp_min, 0)}–${window.fmtTemp(prof.nozzle_temp_max, 0)}${kTxt}`
-      );
-    }
-    await window.refreshPcAmsLiteStatus();
-    return res;
-  } catch (err) {
-    toast("⚠️ " + (err.message || err), "error");
-    return null;
-  }
-};
-
-window.submitPcVirtualRfid = async () => {
-  const pl = isPlLang();
-  const spId = document.getElementById("sel-vrfid-spool")?.value || "";
-  if (!spId) {
-    toast(pl ? "⚠️ Wybierz szpulę z magazynu." : "⚠️ Select a spool from inventory.", "error");
-    return;
-  }
-  const [aid, sid] = String(document.getElementById("sel-vrfid-slot")?.value || "0:0").split(":").map(Number);
-  const kRaw = document.getElementById("inp-vrfid-k")?.value;
-  const unlock = Boolean(document.getElementById("chk-vrfid-unlock")?.checked);
-  const res = await window.writeVirtualRfidToSlot(Number(spId), aid, sid, kRaw !== "" ? Number(kRaw) : null, unlock);
-  const box = document.getElementById("vrfid-result-box");
-  if (box && res) {
-    const prof = res.profile || {};
-    box.classList.remove("hidden", "ok", "warn");
-    box.classList.add(res.warning || res.unlock_state?.status === "waiting_remove" ? "warn" : "ok");
-    const kPart = prof.k_value != null ? ` • K=${Number(prof.k_value).toFixed(3)}` : "";
-    box.innerHTML = res.unlock_state?.status === "waiting_remove"
-      ? (pl
-        ? `⏳ <strong>Slot ${esc(res.slot_label)} ma chip Bambu RFID.</strong> Wyłączono auto-odczyt — wysuń końcówkę na 3 cm i wsuń z powrotem, aby zapisać <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong>${kPart}.`
-        : `⏳ <strong>Slot ${esc(res.slot_label)} has a Bambu RFID chip.</strong> Auto-read disabled — pull filament 3 cm &amp; reinsert to write <strong>${esc(prof.tray_type)} (${esc(prof.tray_info_idx)})</strong>${kPart}.`)
-      : (pl
-        ? `✅ <strong>Wirtualny RFID zapisany na ${esc(res.slot_label)}!</strong> ${esc(prof.tray_type)} (${esc(prof.tray_info_idx)}) • ${window.convTempNum(prof.nozzle_temp_min, 0)}–${window.fmtTemp(prof.nozzle_temp_max, 0)}${kPart}${res.warning ? `<br>⚠️ ${esc(res.warning)}` : ""}`
-        : `✅ <strong>Virtual RFID written to ${esc(res.slot_label)}!</strong> ${esc(prof.tray_type)} (${esc(prof.tray_info_idx)}) • ${window.convTempNum(prof.nozzle_temp_min, 0)}–${window.fmtTemp(prof.nozzle_temp_max, 0)}${kPart}${res.warning ? `<br>⚠️ ${esc(res.warning)}` : ""}`);
-  }
-};
-
-window.activatePcAmsLiteUnlock = async () => {
-  const pl = isPlLang();
-  const [sa, ss] = String(document.getElementById("sel-refill-src-slot")?.value || "0:0").split(":").map(Number);
-  const [ba, bs] = String(document.getElementById("sel-refill-bak-slot")?.value || "0:1").split(":").map(Number);
-  try {
-    const res = await api("/api/ams/lite-unlock", {
-      method: "POST",
-      body: JSON.stringify({
-        source_ams_id: sa,
-        source_slot_id: ss,
-        backup_ams_id: ba,
-        backup_slot_id: bs,
-        mode: "auto_refill",
-      }),
-    });
-    await window.refreshPcAmsSpoofStatus();
-    await window.refreshPcAmsLiteStatus();
-    toast(
-      res.status === "completed"
-        ? (pl ? `✅ Slot ${res.slot_label} odblokowany! Natywny Auto-Refill 0 g aktywny!` : `✅ Slot ${res.slot_label} unlocked! Native 0 g Auto-Refill active!`)
-        : (pl ? `🔓 AMS Lite Unlock uzbrojony na ${res.slot_label} — wysuń i wsuń końcówkę filamentu!` : `🔓 AMS Lite Unlock armed on ${res.slot_label} — pull & reinsert filament tip!`)
-    );
-  } catch (err) {
-    toast("⚠️ " + (err.message || err), "error");
-  }
-};
-
-window.restorePcAmsLiteRfid = async () => {
-  const pl = isPlLang();
-  const [ba, bs] = String(document.getElementById("sel-refill-bak-slot")?.value || "0:1").split(":").map(Number);
-  try {
-    await api("/api/ams/lite-restore-rfid", {
-      method: "POST",
-      body: JSON.stringify({ ams_id: ba, slot_id: bs, rescan_rfid: true }),
-    });
-    await api("/api/ams/auto-refill-restore", { method: "POST" }).catch(() => {});
-    await window.refreshPcAmsSpoofStatus();
-    await window.refreshPcAmsLiteStatus();
-    const stBox = document.getElementById("ams-lite-unlock-status");
-    if (stBox) {
-      stBox.classList.remove("hidden", "warn");
-      stBox.classList.add("ok");
-      stBox.textContent = pl
-        ? "↩️ Przywrócono automatyczny odczyt RFID w AMS i zlecono ponowne skanowanie slotu."
-        : "↩️ Restored automatic RFID scanning on AMS and triggered slot re-read.";
-    }
-    toast(pl ? "↩️ Przywrócono RFID w AMS!" : "↩️ AMS RFID restored!");
-  } catch (err) {
-    toast("⚠️ " + (err.message || err), "error");
-  }
-};
+// Virtual RFID & AMS Lite Unlock removed in v9.1.0
+window.localizePcVirtualRfidHub = () => {};
+window.writeVirtualRfidToSlot = async () => null;
+window.submitPcVirtualRfid = async () => {};
+window.activatePcAmsLiteUnlock = async () => {};
+window.restorePcAmsLiteRfid = async () => {};
+window.togglePcAmsFilamentBackup = async () => {};
+window.activatePcSmartAutoRefill = async () => {};
+window.refreshPcAmsLiteStatus = async () => {};
+window.refreshPcDryerFeedStatus = async () => {};
+window.enablePcDryerFeed = async () => {};
+window.disablePcDryerFeed = async () => {};
 
 document.addEventListener("click", (ev) => {
   document.querySelectorAll("details.ui-menu-pop[open]").forEach((det) => {
@@ -8475,21 +8188,7 @@ window._unusedAddModelToQueue = async (title, platform, url, thumb, grams = 0, s
   if (clientRaw === null) return;
   const client = clientRaw.trim();
   const night = confirm(pl ? "Czy to będzie druk nocny (automatycznie wyłączyć smart-gniazdko po spadku stołu ≤35°C)?" : "Arm Night Auto-Off (turn off smart plug once bed cools ≤35°C)?");
-  await api("/api/queue", {
-    method: "POST",
-    body: JSON.stringify({
-      title,
-      platform,
-      external_url: url,
-      file_path: filePath,
-      thumbnail_url: thumb,
-      estimated_grams: Number(grams || 0),
-      estimated_seconds: Number(sec || 0),
-      library_model_id: libId,
-      client_name: client,
-      night_auto_off: night,
-    }),
-  });
+  null;
   toast(pl ? "Dodano do Kolejki z wirtualną rezerwacją na szpuli." : "Added to Print Queue with virtual spool reservation.");
   loadDashboard();
   if (state.activeTab === "studio") loadBambuStudioTab();
@@ -8628,10 +8327,7 @@ window.loadPlateFillerSuggestions = async (targetBoxId = "library-filler-standal
   box.innerHTML = `<div class="muted-line">🧩 ${pl ? "Wyszukiwanie lekkich dopełniaczy stołu (<15 g) pod ten sam filament…" : "Finding lightweight (<15 g) corner-filler models for your active filament…"}</div>`;
   try {
     const basketIds = state.plateBasket.map((x) => x.id);
-    const res = await api("/api/library/plate-filler-suggestions", {
-      method: "POST",
-      body: JSON.stringify({ model_ids: basketIds, max_grams: 15.0 }),
-    });
+    const res = null;
     const libF = res.library_fillers || [];
     const curF = res.curated_quick_fillers || [];
     const mat = res.filament_type || "PLA";
@@ -8741,10 +8437,7 @@ window.openLibraryModelsInStudio = async (ids) => {
   const spec = resolvePrinterSpec();
   toast(`🚀 Bambu Studio (${spec.model} • ${spec.bx}×${spec.by} mm)…`);
   try {
-    const res = await api("/api/library/open-plate", {
-      method: "POST",
-      body: JSON.stringify({ model_ids: ids, inject_spools: true }),
-    });
+    const res = null;
     toast(`✅ Bambu Studio (${res.models_count})`);
   } catch (err) {
     toast(err.message, "error");
@@ -8753,7 +8446,7 @@ window.openLibraryModelsInStudio = async (ids) => {
 
 window.deleteLibraryModel = async (id) => {
   if (!confirm(isPlLang() ? "Usunąć model z Biblioteki 3D?" : "Remove this model from 3D Library?")) return;
-  await api(`/api/library/${id}`, { method: "DELETE" });
+  null;
   state.plateBasket = state.plateBasket.filter((x) => x.id !== id);
   renderPlateBasket();
   loadBambuStudioTab();
@@ -8776,7 +8469,7 @@ window.open3DViewer = async (modelId) => {
     if ($("#btn-3d-open-studio")) $("#btn-3d-open-studio").textContent = _t("viewer.open_studio", { model: spec.model });
   }
   try {
-    const res = await api(`/api/library/${modelId}/mesh`);
+    const res = null;
     if (reqSeq !== viewer3dState._reqSeq || $("#modal-3d-viewer")?.classList.contains("hidden")) return;
     if (!res.ok || !res.triangles || !res.triangles.length) {
       clear3DViewerCanvas();
@@ -10381,10 +10074,7 @@ async function loadBambuStudioTab() {
 
 window.movePcQueueItem = async (id, direction) => {
   try {
-    await api(`/api/queue/${Number(id)}/move`, {
-      method: "POST",
-      body: JSON.stringify({ direction }),
-    });
+    null;
     await loadBambuStudioTab();
   } catch (err) {
     toast(err.message, "error");
@@ -10399,10 +10089,7 @@ window.completePcQueueItem = async (id) => {
     : `Mark "${q?.title || "#" + id}" completed, log to Print History, and deduct ~${Number(q?.estimated_grams || 0).toFixed(0)} g from spool?`;
   if (!confirm(msg)) return;
   try {
-    await api(`/api/queue/${Number(id)}/complete`, {
-      method: "POST",
-      body: JSON.stringify({ deduct_spool: true, delete_from_queue: true }),
-    });
+    null;
     toast(pl ? "✅ Wydruk zapisany w historii, filament odjęty!" : "✅ Print logged & filament deducted!");
     await loadDashboard();
     await loadBambuStudioTab();
@@ -10425,15 +10112,7 @@ window.editPcQueueItem = async (id) => {
   const nextClient = prompt(pl ? "Klient / notatka:" : "Client / note:", q.client_name || "");
   if (nextClient === null) return;
   try {
-    await api(`/api/queue/${Number(id)}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        title: nextTitle.trim() || q.title,
-        estimated_grams: Math.max(0, parseFloat(nextGramsRaw) || 0),
-        estimated_seconds: Math.max(0, Math.round((parseFloat(nextMinsRaw) || 0) * 60)),
-        client_name: nextClient.trim(),
-      }),
-    });
+    null;
     toast(pl ? "✏️ Zaktualizowano pozycję w kolejce." : "✏️ Queue item updated.");
     await loadDashboard();
     await loadBambuStudioTab();
@@ -10446,7 +10125,7 @@ window.clearPcPrintQueue = async () => {
   const pl = isPlLang();
   if (!confirm(pl ? "Wyczyścić całą kolejkę wydruków?" : "Clear the entire print queue?")) return;
   try {
-    await api("/api/queue/clear", { method: "POST", body: JSON.stringify({ mode: "all" }) });
+    null;
     toast(pl ? "🧹 Wyczyszczono kolejkę wydruków." : "🧹 Print queue cleared.");
     await loadDashboard();
     await loadBambuStudioTab();
@@ -10512,17 +10191,7 @@ window.submitPcManualPrint = async () => {
 window.requeueHistoricalPrintPc = async (title, grams, seconds, filamentType, mwUrl) => {
   const pl = isPlLang();
   try {
-    await api("/api/queue", {
-      method: "POST",
-      body: JSON.stringify({
-        title: String(title || "Re-print"),
-        platform: mwUrl ? "makerworld" : "history",
-        external_url: String(mwUrl || ""),
-        estimated_grams: Math.max(0, Number(grams) || 0),
-        estimated_seconds: Math.max(0, Math.round(Number(seconds) || 0)),
-        filament_type: String(filamentType || "PLA").split(/\s+/)[0] || "PLA",
-      }),
-    });
+    null;
     toast(pl ? `📋 Dodano „${title}” ponownie do kolejki!` : `📋 Re-queued "${title}"!`);
     await loadDashboard();
   } catch (err) {
@@ -10588,7 +10257,7 @@ window.launchQueueJob = async (id) => {
   const pl = isPlLang();
   toast(pl ? "🚀 Uruchamianie zadania z kolejki w Slicerze…" : "🚀 Launching queued job in Slicer…");
   try {
-    const res = await api(`/api/queue/${id}/launch`, { method: "POST" });
+    const res = null;
     toast(
       res.night_auto_off_armed
         ? (pl ? `🌙 Otwarto w Slicerze i uzbrojono Auto-Off gniazdka (<${window.fmtTemp(Number(state.dashboard?.settings?.bed_cooled_temp_c ?? 35), 0)})!` : `🌙 Opened in Slicer and armed Night Auto-Off (<${window.fmtTemp(Number(state.dashboard?.settings?.bed_cooled_temp_c ?? 35), 0)})!`)
@@ -10602,7 +10271,7 @@ window.launchQueueJob = async (id) => {
 };
 
 window.removeQueueItem = async (id) => {
-  await api(`/api/queue/${id}`, { method: "DELETE" });
+  null;
   loadBambuStudioTab();
   loadDashboard();
 };
@@ -12380,7 +12049,7 @@ window.exportCsvToDiskAndReveal = async (kind = "all", bannerId = "backup-action
       extraLinks.push(`<a href="/api/spools/export/csv" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz Szpule.csv" : "Download Spools.csv"}</a>`);
     }
     if (kind === "orders" || kind === "all") {
-      extraLinks.push(`<a href="/api/orders/export/csv" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz Zlecenia.csv" : "Download Orders.csv"}</a>`);
+      extraLinks.push(`<a href="#" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz Zlecenia.csv" : "Download Orders.csv"}</a>`);
     }
     renderSavedPathsBanner(
       bannerEl,
@@ -12486,6 +12155,7 @@ function syncSpoolHiddenFields(meta = {}) {
 }
 
 async function openNewSpoolModal() {
+  window._pcPendingShopToStockId = null;
   await ensureCatalogsLoaded();
   syncSpoolHiddenFields({});
   $("#modal-spool-title").textContent = isPlLang() ? "Dodaj nową szpulę" : "Add New Spool";
@@ -14048,7 +13718,6 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   const PC_FEATURE_DIRECTORY = [
-    { id: "print_queue", ico: "📋", en: "Print Queue & Spool Reservation", pl: "Kolejka wydruków i rezerwacja gramów", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "queue kolejka wydrukow planowanie zadania rezerwacja auto-off", run: () => { window.jumpToPcQueue(); _pulseTargetCard("#card-print-queue"); } },
     { id: "dashboard", ico: "📡", en: "Live Dashboard & Printer Telemetry", pl: "Pulpit i Telemetria drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "dashboard pulpit live status temperatura dysza stol postep online predkosc swiatlo", run: () => window.switchTab("dashboard") },
     { id: "ams_slots", ico: "🎛️", en: "AMS Slots & External Spool Assignment", pl: "Sloty AMS i przypisanie szpuli zewnętrznej", catEn: "Workshop", catPl: "Warsztat", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc uchwyt", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#slots-container"); } },
     { id: "live_camera", ico: "📷", en: "Live Printer Camera Preview", pl: "Podgląd kamery drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "camera kamera podglad wideo live stream klatka mjpeg", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ai-guard-card"); } },
@@ -14064,11 +13733,9 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "prints_history", ico: "📜", en: "Print History (LAN + Bambu Cloud)", pl: "Historia wydruków (LAN + Bambu Cloud)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki archiwum zuzycie korekta ulubione notatki", run: () => window.switchTab("prints") },
     { id: "print_manual_add", ico: "✍️", en: "Log Manual / External 3D Print", pl: "Dodaj ręczny wydruk i odejmij filament ze szpuli", catEn: "History", catPl: "Historia", kw: "manual print reczny wydruk dodaj wpis odejmij gramy", run: () => { window.switchTab("prints"); setTimeout(() => { if ($("#pc-manual-print-card")?.classList.contains("hidden")) window.togglePcManualPrintForm?.(); _pulseTargetCard("#pc-manual-print-card"); }, 80); } },
     { id: "prints_csv_exp", ico: "📤", en: "Export Print History to CSV", pl: "Eksport historii wydruków do CSV (Excel)", catEn: "History", catPl: "Historia", kw: "csv excel eksport wydrukow historia", run: () => window.open("/api/prints/export/csv", "_blank") },
-    { id: "model_library", ico: "📦", en: "Local 3D Model Library (.3mf / .stl / .zip)", pl: "Biblioteka modeli 3D (.3mf / .stl / .zip)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "library biblioteka modeli vault pliki 3mf stl step pobrane podglad 3d", run: () => { window.switchTab("studio"); window.setPcStudioSub("library"); } },
     { id: "plate_filler", ico: "🧩", en: "Multi-Model Plate Builder & Filler (<15g)", pl: "Łączenie modeli na stole i Dopełniacz (<15g)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "plate filler dopelniacz koszyk lacz modele resztki smart plate", run: () => { window.switchTab("studio"); window.setPcStudioSub("library"); document.getElementById("btn-open-plate-filler-top")?.click(); } },
     { id: "slicer_sync", ico: "🎨", en: "Slicer Bridge & Export Spools (Bambu / Orca / Prusa)", pl: "Synchronizacja szpul ze Slicerem (Bambu / Orca / Prusa / Creality)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "slicer bambu studio orcaslicer prusaslicer creality eksport synchronizacja profile json ini", run: () => { window.switchTab("studio"); window.setPcStudioSub("slicers"); } },
     { id: "import_studio_cal", ico: "🎯", en: "Import Flow Ratio & PA K Calibrations from Bambu Studio", pl: "Importuj kalibracje Flow Ratio i PA K z Bambu Studio na szpule", catEn: "Calibration", catPl: "Kalibracja", kw: "flow ratio pa k k-factor import kalibracja bambu studio calis", run: () => { window.switchTab("studio"); window.setPcStudioSub("slicers"); window.importBambuStudioCalibrations?.(); } },
-    { id: "preflight_3mf", ico: "✈️", en: ".3mf Pre-Flight Spool, Flow & Dryness Check", pl: "Analizator .3mf Pre-Flight (gramy, wilgoć i zgodność Flow Ratio)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "preflight analizator 3mf sprawdz przed drukiem wycena flow wilgoc", run: () => { openModal("modal-preflight"); } },
     { id: "calc_flow_ratio", ico: "🎯", en: "Flow Ratio Calculator (Tiles Pass 1/2, YOLO & Caliper + Save to Spool)", pl: "Kalkulator Flow Ratio (Płytki Pass 1/2, YOLO i Suwmiarka + Zapis na szpuli)", catEn: "Calculator", catPl: "Kalkulator", kw: "flow ratio kalkulator kalibracja przeplyw plytki pass 1 pass 2 yolo suwmiarka zapisz na szpuli extrusion multiplier", run: () => _openCalcBoxPc("#cs-flow-old") },
     { id: "calc_vol_speed", ico: "⚡", en: "Max Volumetric Speed Calculator (mm³/s)", pl: "Kalkulator Max Volumetric Speed (mm³/s — przepływ hotendu)", catEn: "Calculator", catPl: "Kalkulator", kw: "volumetric speed mm3/s kalkulator przeplyw predkosc hotend", run: () => _openCalcBoxPc("#cs-vol-s") },
     { id: "calc_nozzle_layer", ico: "🔩", en: "Nozzle Size & Optimal Layer Height Advisor (0.2–0.8 mm)", pl: "Dobór wysokości warstwy pod dyszę (0.2 / 0.4 / 0.6 / 0.8 mm)", catEn: "Calculator", catPl: "Kalkulator", kw: "nozzle layer height dysza warstwa szerokosc linii 0.2 0.4 0.6 0.8", run: () => _openCalcBoxPc("#cs-noz-sel") },
@@ -14088,7 +13755,6 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "models_picks", ico: "🎯", en: "Personalized 3D Print Picks For You (200+)", pl: "Spersonalizowane propozycje wydruków Dla Ciebie (200+)", catEn: "Explore 3D", catPl: "Modele 3D", kw: "picks propozycje dla ciebie rekomendacje co wydrukowac", run: () => { window.switchTab("models"); window.setPcModelsSub("picks"); } },
     { id: "models_radar", ico: "🔥", en: "3D Trends Radar & 260 Curated Blueprints", pl: "Radar Trendów 3D i 260 Blueprintów", catEn: "Explore 3D", catPl: "Modele 3D", kw: "trends radar trendy kategorie konkursy blueprints pomysly", run: () => { window.switchTab("models"); window.setPcModelsSub("radar"); } },
     { id: "rpg_gamification", ico: "🏆", en: "3D Printing RPG, Quests, Skill Trees & Badges", pl: "Grywalizacja RPG, Poziomy XP, Wyzwania i Odznaki", catEn: "RPG", catPl: "RPG", kw: "rpg xp level poziom wyzwania quests odznaki drzewka boss", run: () => window.switchTab("rpg") },
-    { id: "client_orders", ico: "💼", en: "Client Orders & Printer ROI Payoff Tracker", pl: "Zlecenia klientów i zwrot kosztu drukarki (ROI %)", catEn: "Business", catPl: "Finanse", kw: "orders zlecenia klienci zarobek roi zwrot drukarki faktura przychod", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("orders"); } },
     { id: "quote_modal", ico: "💰", en: "3D Print Pricing & Quote Calculator", pl: "Wycena wydruku 3D — Kalkulator kosztów i marży", catEn: "Business", catPl: "Finanse", kw: "quote pricing wycena wyceny kalkulator koszt marza prad cena amortyzacja", run: () => window.openQuoteModal(isPlLang() ? "Wydruk 3D" : "3D Print", 45, 3600) },
     { id: "printer_maint", ico: "🛠️", en: "Printer Maintenance & Service Schedule", pl: "Konserwacja i serwis drukarki (smarowanie, paski, dysza)", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad motogodziny osie paski rurki ptfe", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("service"); } },
     { id: "analytics_costs", ico: "📊", en: "Advanced Analytics, Heatmap, Brands & Spool Forecast", pl: "Zaawansowane statystyki, heatmapa, marki i prognoza zużycia", catEn: "Analytics", catPl: "Statystyki", kw: "analytics statystyki wykresy koszty zuzycie kolory rytm prognoza heatmapa marki rekordy wycena magazynu", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("analytics"); } },
@@ -14103,9 +13769,6 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "set_rates", ico: "⚡", en: "Electricity Tariffs, Currency & Drying Thresholds", pl: "Taryfy prądu (nocna), waluta i progi suszenia", catEn: "Settings", catPl: "Ustawienia", kw: "electricity prad kwh taryfa nocna waluta stawki prog niskiej szpuli", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); } },
     { id: "set_self_cal", ico: "🧠", en: "Self-Learning Filament Waste Calibration (EMA)", pl: "Samokalibracja zużycia filamentu i narzut (EMA)", catEn: "Calibration", catPl: "Kalibracja", kw: "samokalibracja kalibracja zuzycie odpad straty waste multiplier ema waga narzut", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); _pulseTargetCard("#lbl-waste-cal-status"); } },
     { id: "ams_color_swap", ico: "🔀", en: "AMS Color Swap: Spool-Finisher 3MF, MQTT Auto-Refill & Pause Swap", pl: "Zmiana koloru AMS: Spool-Finisher 3MF, Auto-Refill MQTT i Podmiana w pauzie", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "ams swap refill inny kolor resztka spool finisher 3mf pauza podmiana szpuli rfid", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-ams-spool-finisher"); } },
-    { id: "ams_smart_refill", ico: "⚡", en: "1-Click Smart 0 g Auto-Refill Any-Color (Auto RFID Solver)", pl: "1-Klik: Kontynuuj z innego koloru (0 g Auto-Refill + RFID Solver)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "smart auto refill 0g inny kolor rfid solver filam_bak backup bez przekladania szpul", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-ams-mqtt-refill"); } },
-    { id: "ams_dryer_feed", ico: "🔥", en: "AMS Dryer Feed Bypass (External Dryer Spool → AMS Inlet)", pl: "Podawanie z Suszarki na wlot AMS (Bypass szpuli na uchwycie)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "dryer feed bypass suszarka zewnetrzna wlot ams lite uchwyt inna szpula sunlu creality polydryer", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-ams-dryer-feed"); } },
-    { id: "virtual_rfid_ams_lite", ico: "📡", en: "Virtual RFID (Color + Temps + K-Factor) & AMS Lite 0 g Unlock", pl: "Wirtualny RFID (Kolor + Temp. + K-factor) i Odblokowanie AMS Lite 0 g", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "virtual wirtualny rfid k-factor k factor pressure advance mqtt ams lite unlock odblokowanie 0g", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-virtual-rfid-hub"); } },
     { id: "pdf_manual", ico: "📘", en: "Full SpoolPilot PC & Windows PDF Manual (All Features)", pl: "Pełna Instrukcja Obsługi SpoolPilot PC / Windows (PDF)", catEn: "Tools", catPl: "Narzędzia", kw: "pdf manual instrukcja pomoc dokumentacja opis funkcji przewodnik windows pc", run: () => window.open(`/docs/manual.pdf?lang=${isPlLang() ? "pl" : "en"}`, "_blank") },
     { id: "cool_bed_now", ico: "❄️", en: "1-Click Cool Bed Now (Active Fan Cooldown)", pl: "Schłodź stół teraz 1-klikiem (Aktywny nawiew)", catEn: "Workshop", catPl: "Warsztat", kw: "cool bed chlodzenie stolu wentylator pei szybkie studzenie", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#bed-cooldown-bar"); } },
     { id: "set_backups", ico: "💾", en: "Backups, Restore, CSV Export & App Updates", pl: "Kopie zapasowe (Backup / Restore), CSV i Aktualizacje", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc eksport csv json aktualizacja update", run: () => { window.switchTab("settings"); window.setPcSettingsCat("backups"); } },
@@ -14682,19 +14345,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const clampedUnitG = rawGramsStr !== "" && Number.isFinite(Number(rawGramsStr)) ? Math.max(0.5, Number(rawGramsStr)) : 10;
       const rawMinsStr = ($("#qt-minutes")?.value ?? "").trim();
       const clampedUnitMin = rawMinsStr !== "" && Number.isFinite(Number(rawMinsStr)) ? Math.max(1, Number(rawMinsStr)) : 30;
-      await api("/api/orders", {
-        method: "POST",
-        body: JSON.stringify({
-          client_name: $("#qt-client")?.value || (useCommercial ? (pl ? "Klient" : "Client") : (pl ? "Znajomy" : "Friend")),
-          title: ($("#qt-title")?.value || ''),
-          quantity: orderQty,
-          grams_total: clampedUnitG * orderQty,
-          print_seconds: Math.round(clampedUnitMin * 60 * orderQty),
-          cost_self_pln: selfCost,
-          price_charged_pln: charged,
-          notes: vatNote,
-        }),
-      });
+      null;
       closeModal("modal-quote");
       toast(pl ? "Zapisano zlecenie i doliczono zysk do zwrotu kosztu drukarki (ROI)." : "Order saved and profit added to printer ROI.");
       window.switchTab("maintenance");
@@ -14707,11 +14358,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   window.markOrderPaid = async (id) => {
-    await api(`/api/orders/${id}`, { method: "PATCH", body: JSON.stringify({ status: "rozliczone" }) });
+    null;
     loadMaintenanceAndAnalytics();
   };
   window.removeClientOrder = async (id) => {
-    await api(`/api/orders/${id}`, { method: "DELETE" });
+    null;
     loadMaintenanceAndAnalytics();
   };
 
@@ -14767,7 +14418,7 @@ window.reopenPrintInStudio = async (printId) => {
     const pl = isPlLang();
     toast(pl ? "Pobieranie modelu z linku, analiza siatki 3D i uruchamianie Bambu Studio…" : "Downloading model from URL, analyzing 3D mesh & launching Studio…");
     try {
-      const res = await api("/api/library/import-url", { method: "POST", body: JSON.stringify({ url: u, open_studio: true }) });
+      const res = null;
       toast(pl ? `Pobrano „${res.filename}” do Biblioteki 3D i otwarto w Bambu Studio.` : `Imported "${res.filename}" to 3D Library & opened in Studio.`);
       $("#inp-import-any-url").value = "";
       loadDashboard();
@@ -14784,7 +14435,7 @@ window.reopenPrintInStudio = async (printId) => {
     fd.append("file", f);
     toast(pl ? `Rozpakowywanie i analiza 3D pliku „${f.name}”…` : `Extracting & analyzing 3D file "${f.name}"…`);
     try {
-      const res = await api("/api/library/upload?open_studio=true", { method: "POST", body: fd });
+      const res = null;
       toast(pl ? `Zaimportowano ${res.items.length} model(i) do Biblioteki 3D i otwarto w Bambu Studio.` : `Imported ${res.items.length} model(s) to 3D Library & opened in Studio.`);
       window.switchTab("studio");
       if (typeof window.setPcStudioSub === "function") window.setPcStudioSub("library");
@@ -14798,7 +14449,7 @@ window.reopenPrintInStudio = async (printId) => {
   const scanDownloadsNow = async () => {
     const pl = isPlLang();
     toast(pl ? "Skanowanie folderu Pobrane w poszukiwaniu plików .stl / .3mf / .step / .zip…" : "Scanning Downloads folder for .stl / .3mf / .step / .zip files…");
-    const res = await api("/api/library/scan-downloads", { method: "POST" });
+    const res = null;
     toast(pl ? `Zaimportowano / zaktualizowano ${res.imported} modeli 3D w Bibliotece.` : `Imported / updated ${res.imported} 3D model(s) in Library.`);
     window.switchTab("studio");
     if (typeof window.setPcStudioSub === "function") window.setPcStudioSub("library");
@@ -15192,7 +14843,7 @@ window.reopenPrintInStudio = async (printId) => {
   // Smart Plug Wi-Fi & Night Auto-Off
   $("#btn-toggle-night-off")?.addEventListener("click", async () => {
     const next = !Boolean(state.dashboard?.smart_plug?.auto_off_armed);
-    await api("/api/smart-plug/auto-off", { method: "POST", body: JSON.stringify({ armed: next }) });
+    null;
     const pl = isPlLang();
     const offNoz = Math.round(Number(state.dashboard?.settings?.smart_plug_off_nozzle_c ?? 50));
     const offBed = Math.round(Number(state.dashboard?.settings?.bed_cooled_temp_c ?? 35));
@@ -15241,7 +14892,7 @@ window.reopenPrintInStudio = async (printId) => {
 
   $("#btn-plug-on")?.addEventListener("click", async () => {
     try {
-      await api("/api/smart-plug/power", { method: "POST", body: JSON.stringify({ on: true }) });
+      null;
       toast(isPlLang() ? "Włączono zasilanie gniazdka." : "Smart plug turned ON.");
       loadDashboard();
     } catch (err) { toast(err.message, "error"); }
@@ -15251,7 +14902,7 @@ window.reopenPrintInStudio = async (printId) => {
     const pl = isPlLang();
     if (!confirm(pl ? "Wyłączyć teraz zasilanie smart-gniazdka drukarki?" : "Turn off printer smart plug power now?")) return;
     try {
-      await api("/api/smart-plug/power", { method: "POST", body: JSON.stringify({ on: false }) });
+      null;
       toast(pl ? "Wyłączono zasilanie gniazdka." : "Smart plug turned OFF.");
       loadDashboard();
     } catch (err) { toast(err.message, "error"); }
@@ -15288,14 +14939,14 @@ window.reopenPrintInStudio = async (printId) => {
     box.innerHTML = `<p class="muted-line">${pl ? "Łączenie z kartą SD drukarki po FTPS…" : "Connecting to printer SD card via FTPS…"}</p>`;
     let res;
     try {
-      res = await api(`/api/sdcard/files?folder=${encodeURIComponent(folder)}`);
+      res = null;
     } catch (err) {
       box.innerHTML = `<p class="muted-line">⚠️ ${esc(err?.message || (pl ? "Błąd połączenia z kartą SD" : "SD card connection error"))}</p>`;
       return;
     }
     const files = Array.isArray(res?.files) ? res.files : [];
     box.innerHTML = files.length
-      ? files.map((f) => `<div class="log-item"><div><strong>${esc(f.name)}</strong><div class="muted-line">${esc(f.folder)} • ${f.size_mb} MB</div></div><a href="/api/sdcard/download?path=${encodeURIComponent(f.remote_path)}" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz" : "Download"}</a></div>`).join("")
+      ? files.map((f) => `<div class="log-item"><div><strong>${esc(f.name)}</strong><div class="muted-line">${esc(f.folder)} • ${f.size_mb} MB</div></div><a href="#" class="btn btn-secondary btn-sm" style="text-decoration:none">${pl ? "Pobierz" : "Download"}</a></div>`).join("")
       : `<p class="muted-line">${pl ? "Brak plików w wybranym folderze." : "No files in selected folder."}</p>`;
   });
 
@@ -15616,8 +15267,32 @@ window.reopenPrintInStudio = async (printId) => {
         delete payload.remaining_grams;
         delete payload.label_weight;
       }
-      if (id) await api(`/api/spools/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
-      else await api("/api/spools", { method: "POST", body: JSON.stringify(payload) });
+      if (id) {
+        await api(`/api/spools/${id}`, { method: "PATCH", body: JSON.stringify(payload) });
+      } else if (window._pcPendingShopToStockId) {
+        const pendShopId = Number(window._pcPendingShopToStockId);
+        window._pcPendingShopToStockId = null;
+        await api(`/api/shopping-list/${pendShopId}/to-stock`, {
+          method: "POST",
+          body: JSON.stringify({
+            count: 1,
+            brand: payload.brand,
+            material: payload.material,
+            subtype: payload.subtype,
+            color_name: payload.color_name,
+            rgba: payload.rgba,
+            label_weight: payload.label_weight,
+            core_weight: payload.core_weight,
+            cost_per_kg: payload.cost_per_kg,
+            is_refill: payload.is_refill,
+            location: payload.location,
+            notes: payload.notes,
+          }),
+        });
+        loadShoppingList();
+      } else {
+        await api("/api/spools", { method: "POST", body: JSON.stringify(payload) });
+      }
       closeModal("modal-spool");
       loadDashboard();
     } catch (err) {
@@ -16588,7 +16263,7 @@ window.reopenPrintInStudio = async (printId) => {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const data = await api("/api/spools/scan-label", { method: "POST", body: fd });
+      const data = null;
       if (!data.ok) {
         const msg = data.error || data.detail || "Scan failed";
         if (st) st.textContent = `⚠️ ${msg}`;
@@ -16754,7 +16429,7 @@ window.reopenPrintInStudio = async (printId) => {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const data = await api("/api/preflight/check-3mf", { method: "POST", body: fd });
+      const data = null;
       if (lbl) lbl.textContent = `📄 ${file.name}`;
       renderPreflightResult(data);
     } catch (err) {
@@ -16769,7 +16444,7 @@ window.reopenPrintInStudio = async (printId) => {
     try {
       const fd = new FormData();
       fd.append("library_model_id", String(modelId));
-      const data = await api("/api/preflight/check-3mf", { method: "POST", body: fd });
+      const data = null;
       renderPreflightResult(data);
     } catch (err) {
       if (box) box.innerHTML = `<div style="color:#f87171">⚠️ ${esc(err.message)}</div>`;

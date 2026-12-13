@@ -257,21 +257,19 @@ public class PrinterAppWidget extends AppWidgetProvider {
             d.meta = (d.meta == null ? "" : d.meta + " · ") + (d.pl ? "⏱ dane z " : "⏱ as of ") + d.timeHHMM;
         }
 
-        // AI Spaghetti Guard status from synced PC store
-        JSONObject aiObj = store.optJSONObject("ai_guard");
-        String aiStatus = aiObj != null ? aiObj.optString("status", "ok").toLowerCase(Locale.ROOT) : "ok";
-        boolean aiEnabled = aiObj == null || aiObj.optBoolean("enabled", true);
-        if (!aiEnabled || "disabled".equals(aiStatus)) {
-            d.aiBadge = "🛡️ OFF";
+        // v9.1.0: Live transport badge (LAN / Cloud / Offline) replacing removed AI Guard status
+        String connMode = snap.optString("connMode", "").trim();
+        if ("OFFLINE".equals(d.state)) {
+            d.aiBadge = "⚫ Offline";
             d.aiColor = Color.parseColor("#8B9BB0");
-        } else if ("alert".equals(aiStatus)) {
-            d.aiBadge = "🚨 AI ALERT";
-            d.aiColor = Color.parseColor("#F87171");
-        } else if ("warning".equals(aiStatus)) {
-            d.aiBadge = "⚠️ AI WARN";
-            d.aiColor = Color.parseColor("#FBBF24");
+        } else if (connMode.toLowerCase(Locale.ROOT).contains("cloud")) {
+            d.aiBadge = "☁️ Cloud";
+            d.aiColor = Color.parseColor("#60A5FA");
+        } else if (connMode.toLowerCase(Locale.ROOT).contains("lan") || connMode.toLowerCase(Locale.ROOT).contains("mqtt")) {
+            d.aiBadge = "📡 LAN";
+            d.aiColor = Color.parseColor("#4ADE80");
         } else {
-            d.aiBadge = "🛡️ OK";
+            d.aiBadge = "🟢 Online";
             d.aiColor = Color.parseColor("#4ADE80");
         }
 

@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
 import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -480,6 +481,19 @@ public class PrintProgressService extends Service {
         }
     }
 
+    private void handleTransportChange(boolean forceCloseSocket) {
+        String cur = MqttHelper.getNetworkTransportName(PrintProgressService.this);
+        if (!running) return;
+        boolean changed = forceCloseSocket || !cur.equals(lastTransport);
+        lastTransport = cur;
+        mqttFailStreak = 0;
+        SSLSocket s = mqttSocket;
+        if (changed && s != null) {
+            try { s.close(); } catch (Exception ignored) {}
+        }
+        wakeBackoff();
+    }
+
     private void registerNetworkHandoff() {
         try {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -488,17 +502,21 @@ public class PrintProgressService extends Service {
             netCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
+                    handleTransportChange(false);
+                }
+
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    if (caps == null) return;
                     String cur = MqttHelper.getNetworkTransportName(PrintProgressService.this);
-                    if (running) {
-                        boolean changed = !cur.equals(lastTransport);
-                        lastTransport = cur;
-                        mqttFailStreak = 0;
-                        SSLSocket s = mqttSocket;
-                        if (changed && s != null) {
-                            try { s.close(); } catch (Exception ignored) {}
-                        }
-                        wakeBackoff();
+                    if (!cur.equals(lastTransport)) {
+                        handleTransportChange(true);
                     }
+                }
+
+                @Override
+                public void onLost(Network network) {
+                    handleTransportChange(true);
                 }
             };
             cm.registerDefaultNetworkCallback(netCallback);
@@ -760,13 +778,19 @@ public class PrintProgressService extends Service {
         return etaEndMs;
     }
 
+    private volatile long lastWidgetPushMs = 0L;
+    private volatile String lastWidgetSig = "";
+
     private void persistSnapshotAndUpdateWidget() {
         try {
+            long nowMs = System.currentTimeMillis();
+            String effState = printerOnline ? gcodeState : "OFFLINE";
+            String connLbl = activeConnModeLabel != null ? activeConnModeLabel : "";
             JSONObject snap = new JSONObject();
             snap.put("printerName", printerName);
             snap.put("online", printerOnline);
-            snap.put("state", printerOnline ? gcodeState : "OFFLINE");
-            snap.put("connMode", activeConnModeLabel != null ? activeConnModeLabel : "");
+            snap.put("state", effState);
+            snap.put("connMode", connLbl);
             snap.put("job", jobName);
             snap.put("pct", pct);
             snap.put("layer", layer);
@@ -778,9 +802,20 @@ public class PrintProgressService extends Service {
             snap.put("bedTargetCooldownC", bedTargetCooldownC);
             snap.put("nextCcShort", nextColorChangeShort(isPolishPref()));
             snap.put("lastSeenMs", lastPrinterDataMs);
-            snap.put("savedAtMs", System.currentTimeMillis());
+            snap.put("savedAtMs", nowMs);
             MqttHelper.saveLiveSnapshot(this, snap);
-            PrinterAppWidget.updateAllWidgets(this);
+
+            // Smart state-aware widget refresh: instant on any state/progress/layer/mode change,
+            // every 15s while printing or cooling PEI bed, and every 5 min while IDLE/OFFLINE to save battery.
+            boolean activeOrCooling = "RUNNING".equals(effState) || "PREPARE".equals(effState) || "PAUSE".equals(effState)
+                || (bedCooldownArmed && bedTemp > bedTargetCooldownC);
+            long minIntervalMs = activeOrCooling ? 15000L : 300000L;
+            String sig = effState + "|" + pct + "|" + layer + "|" + connLbl + "|" + (jobName != null ? jobName : "");
+            if (!sig.equals(lastWidgetSig) || (nowMs - lastWidgetPushMs) >= minIntervalMs) {
+                lastWidgetSig = sig;
+                lastWidgetPushMs = nowMs;
+                PrinterAppWidget.updateAllWidgets(this);
+            }
         } catch (Exception ignored) {}
     }
 

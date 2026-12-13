@@ -258,7 +258,7 @@ def test_capabilities_api_and_ui_parity(cloud_safe_env):
     assert 'id="mqtt-auth-lock-banner"' in pc_html
     assert 'id="sel-mqtt-cloud-safe-mode"' in pc_html
     assert "openInBambuConnect" in pc_js
-    assert "cloud_safe_guided" in pc_js
+    assert "mqtt_cloud_safe_mode" in pc_js
     assert 'id="mob-mqtt-auth-lock-banner"' in mob_html
     assert "MOB_MQTT_WHITELIST" in mob_html
-    assert "cloud_safe_guided" in mob_html
+    assert "isMobMqttWriteRestricted" in mob_html

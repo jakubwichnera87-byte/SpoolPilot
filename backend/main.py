@@ -334,7 +334,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="9.0.0", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.1.0", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -6944,9 +6944,37 @@ async def delete_shopping_item(item_id: int):
     return {"ok": True}
 
 
+class ShoppingToStockRequest(BaseModel):
+    count: int | None = Field(default=None, ge=1, le=50)
+    prefer_refill: bool | None = None
+    brand: str | None = Field(default=None, max_length=80)
+    material: str | None = Field(default=None, max_length=60)
+    subtype: str | None = Field(default=None, max_length=60)
+    color_name: str | None = Field(default=None, max_length=80)
+    rgba: str | None = Field(default=None, max_length=16)
+    label_weight: float | None = Field(default=None, gt=0.0, le=20000.0)
+    core_weight: float | None = Field(default=None, ge=0.0, le=10000.0)
+    cost_per_kg: float | None = Field(default=None, ge=0.0, le=10000.0)
+    is_refill: bool | None = None
+    notes: str | None = Field(default=None, max_length=500)
+
+
+def _brand_default_tare(brand: str | None, fallback: float = 250.0) -> float:
+    from .filament_catalog import REFILL_BRANDS
+
+    b_low = str(brand or "").strip().lower()
+    if b_low in REFILL_BRANDS:
+        return float(REFILL_BRANDS[b_low].get("default_tare_g") or fallback)
+    for k, meta in REFILL_BRANDS.items():
+        if k and (k in b_low or b_low in k):
+            return float(meta.get("default_tare_g") or fallback)
+    return fallback
+
+
 @app.post("/api/shopping-list/{item_id}/to-stock")
-async def shopping_item_to_stock(item_id: int):
-    """Bought: adds `refill_qty` refill spools + `spool_qty` with-spool rolls to inventory, drops the item."""
+async def shopping_item_to_stock(item_id: int, payload: ShoppingToStockRequest | None = None):
+    """Bought: adds 1..qty spools (respecting refill/with-spool split & brand tare) to inventory.
+    When `count < qty`, atomically decrements the shopping item instead of deleting it."""
     conn = await get_db()
     try:
         await conn.execute("BEGIN IMMEDIATE")
@@ -6955,37 +6983,432 @@ async def shopping_item_to_stock(item_id: int):
         if not row:
             await conn.rollback()
             raise HTTPException(status_code=404, detail="Item not found")
-        # Claim & delete the item atomically first so concurrent double-clicks never create duplicate spools
-        cur_del = await conn.execute("DELETE FROM shopping_list WHERE id = ?", (item_id,))
-        if cur_del.rowcount != 1:
-            await conn.rollback()
-            raise HTTPException(status_code=404, detail="Item not found")
-        core_w = 250.0
-        cost_kg = None
+
+        tot_qty = max(1, int(row["qty"] or 1))
+        rq = _row_refill_qty(row)
+        sq = max(0, tot_qty - rq)
+        req_count = tot_qty if (payload is None or payload.count is None) else min(tot_qty, max(1, int(payload.count)))
+        remaining_qty = tot_qty - req_count
+
+        # Decide which rolls are fulfilled in this batch (with-spool vs refill)
+        flags_to_create: list[int] = []
+        if payload is not None and payload.is_refill is not None:
+            flags_to_create = [1 if payload.is_refill else 0] * req_count
+            new_rq = max(0, min(remaining_qty, rq - (req_count if payload.is_refill else 0)))
+        else:
+            pref_refill = payload.prefer_refill if payload is not None else None
+            if pref_refill is True:
+                take_rq = min(rq, req_count)
+                take_sq = req_count - take_rq
+            elif pref_refill is False:
+                take_sq = min(sq, req_count)
+                take_rq = req_count - take_sq
+            else:
+                take_sq = min(sq, req_count)
+                take_rq = req_count - take_sq
+            flags_to_create = ([0] * take_sq) + ([1] * take_rq)
+            new_rq = max(0, min(remaining_qty, rq - take_rq))
+
+        if remaining_qty <= 0:
+            cur_del = await conn.execute("DELETE FROM shopping_list WHERE id = ?", (item_id,))
+            if cur_del.rowcount != 1:
+                await conn.rollback()
+                raise HTTPException(status_code=404, detail="Item not found")
+            item_deleted = True
+        else:
+            await conn.execute(
+                "UPDATE shopping_list SET qty = ?, refill_qty = ?, is_refill = ? WHERE id = ?",
+                (remaining_qty, new_rq, 1 if new_rq > 0 else 0, item_id),
+            )
+            item_deleted = False
+
+        eff_brand = (payload.brand.strip() if (payload and payload.brand) else str(row["brand"] or "Bambu Lab"))
+        eff_material = (payload.material.strip() if (payload and payload.material) else str(row["material"] or "PLA"))
+        eff_subtype = (payload.subtype.strip() if (payload and payload.subtype is not None) else str(row["subtype"] or ""))
+        eff_color = (payload.color_name.strip() if (payload and payload.color_name) else str(row["color_name"] or ""))
+        eff_rgba = normalize_rgba(payload.rgba if (payload and payload.rgba) else row["rgba"])
+        eff_label_w = float(payload.label_weight if (payload and payload.label_weight is not None) else (row["label_weight"] or 1000.0))
+        eff_notes = (payload.notes.strip() if (payload and payload.notes is not None) else "")
+
+        core_w = _brand_default_tare(eff_brand, 250.0)
+        cost_kg = payload.cost_per_kg if (payload and payload.cost_per_kg is not None) else None
         if row["source_spool_id"]:
             cur_s = await conn.execute("SELECT core_weight, cost_per_kg FROM spools WHERE id = ?", (int(row["source_spool_id"]),))
             src = await cur_s.fetchone()
             if src:
                 core_w = _core_weight_or_default(src["core_weight"])
-                cost_kg = src["cost_per_kg"]
-        tot_qty = max(1, int(row["qty"] or 1))
-        rq = _row_refill_qty(row)
-        sq = max(0, tot_qty - rq)
+                if cost_kg is None:
+                    cost_kg = src["cost_per_kg"]
+        if payload and payload.core_weight is not None:
+            core_w = float(payload.core_weight)
+
         new_ids = []
-        # Create `spool_qty` with-spool rolls (is_refill=0) followed by `refill_qty` refills (is_refill=1)
-        for is_ref_flag in ([0] * sq) + ([1] * rq):
+        refill_added = 0
+        with_spool_added = 0
+        for is_ref_flag in flags_to_create:
             cur_i = await conn.execute(
                 """INSERT INTO spools (brand, material, subtype, color_name, rgba, label_weight, core_weight, weight_used,
-                                       cost_per_kg, is_rfid, is_refill)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?)""",
-                (row["brand"], row["material"], row["subtype"], row["color_name"], row["rgba"], float(row["label_weight"] or 1000.0), core_w, cost_kg, is_ref_flag),
+                                       cost_per_kg, is_rfid, is_refill, notes)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?)""",
+                (eff_brand, eff_material, eff_subtype, eff_color, eff_rgba, eff_label_w, core_w, cost_kg, is_ref_flag, eff_notes),
             )
             new_ids.append(int(cur_i.lastrowid))
+            if is_ref_flag:
+                refill_added += 1
+            else:
+                with_spool_added += 1
         await conn.commit()
     finally:
         await conn.close()
     await hub.broadcast("refresh")
-    return {"ok": True, "spool_ids": new_ids, "refill_added": rq, "with_spool_added": sq}
+    return {
+        "ok": True,
+        "spool_ids": new_ids,
+        "refill_added": refill_added,
+        "with_spool_added": with_spool_added,
+        "remaining_qty": remaining_qty,
+        "deleted": item_deleted,
+    }
+
+
+def _clean_rfid_norm(val: Any) -> str:
+    s = str(val or "").strip().upper()
+    return s if (len(s) >= 8 and any(ch != "0" for ch in s)) else ""
+
+
+@app.get("/api/spools/duplicates")
+async def detect_spool_duplicates():
+    """Detect likely duplicate active spools (e.g. legacy manual + RFID pairs) and orphaned DB references.
+    Read-only preview — merging ALWAYS requires explicit user confirmation via POST /api/spools/merge."""
+    from .filament_catalog import resolve_bambu_rfid_color_name, resolve_bambu_rfid_line
+
+    conn = await get_db()
+    try:
+        cur_s = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
+        rows = [dict(r) for r in await cur_s.fetchall()]
+
+        cur_logs = await conn.execute(
+            "SELECT spool_id, COUNT(*) AS cnt FROM spool_usage_logs WHERE spool_id IS NOT NULL GROUP BY spool_id"
+        )
+        log_counts = {int(r["spool_id"]): int(r["cnt"]) for r in await cur_logs.fetchall()}
+
+        cur_asgn = await conn.execute("SELECT spool_id, COUNT(*) AS cnt FROM slot_assignments WHERE spool_id IS NOT NULL GROUP BY spool_id")
+        slot_counts = {int(r["spool_id"]): int(r["cnt"]) for r in await cur_asgn.fetchall()}
+
+        cur_orph_slots = await conn.execute(
+            """SELECT COUNT(*) AS c FROM slot_assignments sa
+               LEFT JOIN spools s ON s.id = sa.spool_id
+               WHERE sa.spool_id IS NOT NULL AND (s.id IS NULL OR s.archived = 1)"""
+        )
+        orphan_slots = int((await cur_orph_slots.fetchone())["c"] or 0)
+
+        cur_orph_logs = await conn.execute(
+            """SELECT COUNT(*) AS c FROM spool_usage_logs ul
+               LEFT JOIN spools s ON s.id = ul.spool_id
+               WHERE ul.spool_id IS NOT NULL AND s.id IS NULL"""
+        )
+        orphan_logs = int((await cur_orph_logs.fetchone())["c"] or 0)
+
+        def _spool_summary(sp: dict[str, Any]) -> dict[str, Any]:
+            sid = int(sp["id"])
+            lw = float(sp.get("label_weight") or 1000.0)
+            wu = float(sp.get("weight_used") or 0.0)
+            return {
+                "id": sid,
+                "brand": sp.get("brand") or "",
+                "material": sp.get("material") or "",
+                "subtype": sp.get("subtype") or "",
+                "color_name": sp.get("color_name") or "",
+                "rgba": normalize_rgba(sp.get("rgba")),
+                "label_weight": lw,
+                "weight_used": round(wu, 1),
+                "remaining_g": round(max(0.0, lw - wu), 1),
+                "is_rfid": bool(sp.get("is_rfid") or _clean_rfid_norm(sp.get("tray_uuid")) or _clean_rfid_norm(sp.get("tag_uid"))),
+                "tray_uuid": _clean_rfid_norm(sp.get("tray_uuid")),
+                "cloud_spool_id": sp.get("cloud_spool_id"),
+                "usage_logs_count": log_counts.get(sid, 0),
+                "assigned_slots_count": slot_counts.get(sid, 0),
+                "notes": sp.get("notes") or "",
+            }
+
+        def _keep_rank(sp: dict[str, Any]) -> tuple[int, int, int, float, int]:
+            sid = int(sp["id"])
+            has_rfid = 1 if (sp.get("is_rfid") or _clean_rfid_norm(sp.get("tray_uuid")) or _clean_rfid_norm(sp.get("tag_uid"))) else 0
+            return (
+                has_rfid,
+                1 if slot_counts.get(sid, 0) > 0 else 0,
+                log_counts.get(sid, 0),
+                float(sp.get("weight_used") or 0.0),
+                -sid,
+            )
+
+        pairs: list[dict[str, Any]] = []
+        seen_pairs: set[tuple[int, int]] = set()
+        n = len(rows)
+        for i in range(n):
+            a = rows[i]
+            aid = int(a["id"])
+            a_rfid = _clean_rfid_norm(a.get("tray_uuid")) or _clean_rfid_norm(a.get("tag_uid"))
+            a_cid = a.get("cloud_spool_id")
+            a_brand = str(a.get("brand") or "").strip().lower()
+            a_mat, a_sub, _ = resolve_bambu_rfid_line(str(a.get("material") or ""), str(a.get("subtype") or ""))
+            a_lw = float(a.get("label_weight") or 1000.0)
+            a_rgba = normalize_rgba(a.get("rgba"))
+            a_cname = str(a.get("color_name") or "").strip().lower()
+
+            for j in range(i + 1, n):
+                b = rows[j]
+                bid = int(b["id"])
+                if (aid, bid) in seen_pairs:
+                    continue
+                b_rfid = _clean_rfid_norm(b.get("tray_uuid")) or _clean_rfid_norm(b.get("tag_uid"))
+                b_cid = b.get("cloud_spool_id")
+                reason = ""
+
+                if a_rfid and b_rfid and a_rfid == b_rfid:
+                    reason = "same_rfid"
+                elif a_cid is not None and b_cid is not None and int(a_cid) == int(b_cid):
+                    reason = "same_cloud_id"
+                else:
+                    # Check material/subtype/brand/weight/color compatibility
+                    b_brand = str(b.get("brand") or "").strip().lower()
+                    b_mat, b_sub, _ = resolve_bambu_rfid_line(str(b.get("material") or ""), str(b.get("subtype") or ""))
+                    b_lw = float(b.get("label_weight") or 1000.0)
+                    if a_mat.upper() != b_mat.upper() or abs(a_lw - b_lw) > 150.0:
+                        continue
+                    a_sub_n = a_sub.strip().lower().rstrip("+")
+                    b_sub_n = b_sub.strip().lower().rstrip("+")
+                    if a_sub_n and b_sub_n and a_sub_n != b_sub_n:
+                        continue
+
+                    b_rgba = normalize_rgba(b.get("rgba"))
+                    b_cname = str(b.get("color_name") or "").strip().lower()
+                    cdist = color_distance(a_rgba, b_rgba)
+                    a_canon = resolve_bambu_rfid_color_name(a_rgba, material=a_mat, subtype=a_sub or b_sub).strip().lower()
+                    b_canon = resolve_bambu_rfid_color_name(b_rgba, material=b_mat, subtype=b_sub or a_sub).strip().lower()
+                    color_match = (
+                        cdist <= 28.0
+                        or (bool(a_cname) and a_cname == b_cname and not a_cname.startswith("#"))
+                        or (bool(a_canon) and a_canon == b_canon and not a_canon.startswith("#"))
+                    )
+                    if not color_match:
+                        continue
+
+                    # Case 1: One is RFID Bambu spool and the other is an unlinked manual Bambu spool (classic pre-v9 duplicate!)
+                    if bool(a_rfid) != bool(b_rfid):
+                        brands_ok = (not a_brand or "bambu" in a_brand) and (not b_brand or "bambu" in b_brand)
+                        if brands_ok:
+                            reason = "rfid_manual_pair"
+                    # Case 2: Both non-RFID identical brand+spec where at least one is untouched (0g used & unassigned)
+                    elif not a_rfid and not b_rfid:
+                        if a_brand == b_brand and (
+                            (float(a.get("weight_used") or 0.0) <= 0.1 and slot_counts.get(aid, 0) == 0)
+                            or (float(b.get("weight_used") or 0.0) <= 0.1 and slot_counts.get(bid, 0) == 0)
+                        ):
+                            reason = "identical_spec"
+
+                if reason:
+                    seen_pairs.add((aid, bid))
+                    keep_row = a if _keep_rank(a) >= _keep_rank(b) else b
+                    merge_row = b if keep_row is a else a
+                    pairs.append(
+                        {
+                            "reason": reason,
+                            "recommended_keep_id": int(keep_row["id"]),
+                            "recommended_merge_id": int(merge_row["id"]),
+                            "keep": _spool_summary(keep_row),
+                            "duplicate": _spool_summary(merge_row),
+                        }
+                    )
+        return {
+            "ok": True,
+            "pairs": pairs,
+            "duplicate_count": len(pairs),
+            "orphan_slot_assignments": orphan_slots,
+            "orphan_usage_logs": orphan_logs,
+        }
+    finally:
+        await conn.close()
+
+
+class SpoolMergeRequest(BaseModel):
+    keep_spool_id: int
+    merge_spool_id: int
+    weight_mode: str = Field(default="max")  # "max" | "sum" | "keep"
+
+
+@app.post("/api/spools/merge")
+async def merge_duplicate_spools(payload: SpoolMergeRequest):
+    """Atomically merge `merge_spool_id` into `keep_spool_id`, preserving all print/usage/drying history,
+    slot assignments, RFID tags & Cloud tombstones, then permanently removing `merge_spool_id`."""
+    keep_id = int(payload.keep_spool_id)
+    merge_id = int(payload.merge_spool_id)
+    if keep_id == merge_id:
+        raise HTTPException(status_code=400, detail="keep_spool_id and merge_spool_id must be different.")
+    wmode = str(payload.weight_mode or "max").strip().lower()
+    if wmode not in ("max", "sum", "keep"):
+        raise HTTPException(status_code=422, detail="weight_mode must be 'max', 'sum', or 'keep'.")
+
+    conn = await get_db()
+    try:
+        await conn.execute("BEGIN IMMEDIATE")
+        cur_k = await conn.execute("SELECT * FROM spools WHERE id = ?", (keep_id,))
+        keep_row = await cur_k.fetchone()
+        cur_m = await conn.execute("SELECT * FROM spools WHERE id = ?", (merge_id,))
+        merge_row = await cur_m.fetchone()
+        if not keep_row or not merge_row:
+            await conn.rollback()
+            raise HTTPException(status_code=404, detail="One or both spools were not found.")
+
+        # 1. Reassign usage logs, drying logs, and shopping_list references
+        c_ul = await conn.execute("UPDATE spool_usage_logs SET spool_id = ? WHERE spool_id = ?", (keep_id, merge_id))
+        moved_usage_logs = c_ul.rowcount
+        c_dl = await conn.execute("UPDATE spool_drying_logs SET spool_id = ? WHERE spool_id = ?", (keep_id, merge_id))
+        moved_drying_logs = c_dl.rowcount
+        await conn.execute("UPDATE shopping_list SET source_spool_id = ? WHERE source_spool_id = ?", (keep_id, merge_id))
+
+        # 2. Rewrite prints.slot_breakdown_json references so print history always links to keep_id
+        updated_prints = 0
+        cur_pr = await conn.execute("SELECT id, slot_breakdown_json FROM prints WHERE slot_breakdown_json LIKE ?", (f"%{merge_id}%",))
+        for pr_row in await cur_pr.fetchall():
+            try:
+                bd = json.loads(pr_row["slot_breakdown_json"] or "[]")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(bd, list):
+                continue
+            changed = False
+            for item in bd:
+                if isinstance(item, dict) and item.get("spool_id") is not None:
+                    try:
+                        if int(item["spool_id"]) == merge_id:
+                            item["spool_id"] = keep_id
+                            changed = True
+                    except (TypeError, ValueError):
+                        pass
+            if changed:
+                await conn.execute(
+                    "UPDATE prints SET slot_breakdown_json = ? WHERE id = ?",
+                    (json.dumps(bd, ensure_ascii=False), int(pr_row["id"])),
+                )
+                updated_prints += 1
+
+        # 3. Safely move slot assignments from merge_id -> keep_id
+        cur_sa = await conn.execute(
+            "SELECT printer_id, ams_id, slot_id, manual_lock FROM slot_assignments WHERE spool_id = ?",
+            (merge_id,),
+        )
+        merge_slots = await cur_sa.fetchall()
+        cur_keep_sa = await conn.execute("SELECT printer_id, ams_id, slot_id FROM slot_assignments WHERE spool_id = ?", (keep_id,))
+        keep_has_slot = (await cur_keep_sa.fetchone()) is not None
+        for sa in merge_slots:
+            if not keep_has_slot:
+                await conn.execute(
+                    "UPDATE slot_assignments SET spool_id = ?, updated_at = datetime('now') WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
+                    (keep_id, int(sa["printer_id"]), int(sa["ams_id"]), int(sa["slot_id"])),
+                )
+                keep_has_slot = True
+            else:
+                await conn.execute(
+                    "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ? AND spool_id = ?",
+                    (int(sa["printer_id"]), int(sa["ams_id"]), int(sa["slot_id"]), merge_id),
+                )
+
+        # 4. Merge metadata (RFID, Cloud ID, weight_used, subtype, brand, color_name, notes, location, cost_per_kg)
+        keep_tu = _clean_rfid_norm(keep_row["tray_uuid"])
+        merge_tu = _clean_rfid_norm(merge_row["tray_uuid"])
+        eff_tu = keep_tu or merge_tu or None
+
+        keep_tag = _clean_rfid_norm(keep_row["tag_uid"])
+        merge_tag = _clean_rfid_norm(merge_row["tag_uid"])
+        eff_tag = keep_tag or merge_tag or None
+        eff_is_rfid = 1 if (keep_row["is_rfid"] or merge_row["is_rfid"] or eff_tu or eff_tag) else 0
+
+        keep_cid = keep_row["cloud_spool_id"]
+        merge_cid = merge_row["cloud_spool_id"]
+        eff_cid = keep_cid if keep_cid is not None else merge_cid
+        if keep_cid is not None and merge_cid is not None and int(keep_cid) != int(merge_cid):
+            await conn.execute(
+                "INSERT INTO deleted_cloud_spools (cloud_spool_id, cloud_deleted) VALUES (?, 0) "
+                "ON CONFLICT(cloud_spool_id) DO NOTHING",
+                (int(merge_cid),),
+            )
+
+        keep_lw = float(keep_row["label_weight"] or 1000.0)
+        keep_wu = float(keep_row["weight_used"] or 0.0)
+        merge_wu = float(merge_row["weight_used"] or 0.0)
+        if wmode == "sum":
+            eff_wu = round(min(keep_lw, max(0.0, keep_wu + merge_wu)), 2)
+        elif wmode == "keep":
+            eff_wu = round(min(keep_lw, max(0.0, keep_wu)), 2)
+        else:
+            eff_wu = round(min(keep_lw, max(0.0, keep_wu, merge_wu)), 2)
+
+        keep_brand = str(keep_row["brand"] or "").strip() or str(merge_row["brand"] or "").strip() or "Bambu Lab"
+        keep_sub = str(keep_row["subtype"] or "").strip() or str(merge_row["subtype"] or "").strip()
+        keep_cname = str(keep_row["color_name"] or "").strip()
+        merge_cname = str(merge_row["color_name"] or "").strip()
+        eff_cname = keep_cname if (keep_cname and not keep_cname.startswith("#")) else (merge_cname or keep_cname)
+        eff_cost = keep_row["cost_per_kg"] if keep_row["cost_per_kg"] is not None else merge_row["cost_per_kg"]
+        keep_notes = str(keep_row["notes"] or "").strip()
+        merge_notes = str(merge_row["notes"] or "").strip()
+        if keep_notes and merge_notes and merge_notes.lower() not in keep_notes.lower():
+            eff_notes = f"{keep_notes} | {merge_notes}"[:500]
+        else:
+            eff_notes = keep_notes or merge_notes
+
+        # Delete duplicate FIRST if it holds a unique cloud_spool_id/RFID index, then update keep_row
+        await conn.execute("DELETE FROM spools WHERE id = ?", (merge_id,))
+        await conn.execute(
+            """UPDATE spools
+               SET brand = ?, subtype = ?, color_name = ?, weight_used = ?,
+                   tray_uuid = ?, tag_uid = ?, is_rfid = ?, cloud_spool_id = ?,
+                   cost_per_kg = ?, notes = ?, updated_at = datetime('now')
+               WHERE id = ?""",
+            (
+                keep_brand,
+                keep_sub,
+                eff_cname,
+                eff_wu,
+                eff_tu,
+                eff_tag,
+                eff_is_rfid,
+                eff_cid,
+                eff_cost,
+                eff_notes,
+                keep_id,
+            ),
+        )
+        await conn.commit()
+    finally:
+        await conn.close()
+    await hub.broadcast("refresh")
+    return {
+        "ok": True,
+        "keep_spool_id": keep_id,
+        "deleted_spool_id": merge_id,
+        "moved_usage_logs": moved_usage_logs,
+        "moved_drying_logs": moved_drying_logs,
+        "updated_prints": updated_prints,
+        "weight_used": eff_wu,
+    }
+
+
+@app.post("/api/spools/cleanup-orphans")
+async def cleanup_orphan_spool_refs():
+    """Remove stale slot_assignments pointing to missing or archived spools."""
+    conn = await get_db()
+    try:
+        cur = await conn.execute(
+            """DELETE FROM slot_assignments
+               WHERE spool_id IS NOT NULL AND spool_id NOT IN (SELECT id FROM spools WHERE archived = 0)"""
+        )
+        removed = cur.rowcount
+        await conn.commit()
+    finally:
+        await conn.close()
+    await hub.broadcast("refresh")
+    return {"ok": True, "removed_slot_assignments": removed}
 
 
 class UsageCorrectionEntry(BaseModel):
@@ -7500,6 +7923,9 @@ class MobilePendingOp(BaseModel):
     queue_data: dict[str, Any] | None = None
     maint_data: dict[str, Any] | None = None
     print_data: dict[str, Any] | None = None
+    shop_item_id: int | None = None
+    shop_count: int | None = None
+    shop_data: dict[str, Any] | None = None
     platform: str | None = None
     external_id: str | None = None
 
@@ -8198,6 +8624,17 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     applied += 1
                 else:
                     skipped_duplicates += 1
+            elif op.kind == "shop_to_stock" and op.shop_item_id:
+                sdata = op.shop_data if isinstance(op.shop_data, dict) else {}
+                req_dict = {k: v for k, v in sdata.items() if k in ShoppingToStockRequest.model_fields}
+                if op.shop_count is not None and "count" not in req_dict:
+                    req_dict["count"] = int(op.shop_count)
+                await shopping_item_to_stock(int(op.shop_item_id), ShoppingToStockRequest(**req_dict) if req_dict else None)
+                applied += 1
+            elif str(op.kind or "").startswith(("queue_", "order_", "smart_plug_", "ai_", "ams_swap_")):
+                # Retired v8.x feature op from an upgraded Android offline queue: discard cleanly so it never retries forever.
+                logger.info("Retiring obsolete v8 mobile sync op %s (kind=%r)", op_id or "?", op.kind)
+                skipped_duplicates += 1
             else:
                 logger.warning("Mobile sync op %s has unsupported/incomplete kind=%r — not marking processed", op_id or "?", op.kind)
                 if op_id:
@@ -11624,38 +12061,8 @@ class SpoolFinisherBuildAutoPayload(BaseModel):
 
 
 # ==============================================================================
-# VIRTUAL RFID (1-CLICK MQTT COLOR + TYPE + TEMPS + K-FACTOR) & AMS LITE UNLOCK
+# AMS SLOT OVERRIDES & RFID LOCK HELPERS
 # ==============================================================================
-
-
-class VirtualRfidWriteRequest(BaseModel):
-    spool_id: int
-    ams_id: int = Field(0, ge=0, le=255)
-    slot_id: int = Field(0, ge=0, le=3)
-    send_k_factor: bool = True
-    k_value: float | None = Field(default=None, ge=0.0, le=0.3)
-    assign_slot: bool = True
-    ams_lite_unlock: bool = False
-
-    @field_validator("k_value")
-    @classmethod
-    def _val_k_value(cls, v: float | None) -> float | None:
-        return _check_finite_float(v, 0.0, 0.3, "k_value")
-
-
-class AmsLiteUnlockRequest(BaseModel):
-    source_ams_id: int = Field(0, ge=0, le=3)
-    source_slot_id: int = Field(0, ge=0, le=3)
-    backup_ams_id: int = Field(0, ge=0, le=3)
-    backup_slot_id: int = Field(1, ge=0, le=3)
-    spool_id: int | None = None
-    mode: str = "auto_refill"  # "auto_refill" | "virtual_rfid"
-
-
-class AmsLiteRestoreRequest(BaseModel):
-    ams_id: int = Field(0, ge=0, le=3)
-    slot_id: int | None = Field(default=None, ge=0, le=3)
-    rescan_rfid: bool = True
 
 
 def _tray_is_rfid_locked(tray: dict[str, Any] | None) -> bool:
@@ -11665,8 +12072,6 @@ def _tray_is_rfid_locked(tray: dict[str, Any] | None) -> bool:
         return True
     uid = str(tray.get("tag_uid") or tray.get("tray_uuid") or "").strip().strip("0")
     return bool(uid)
-
-
 
 
 async def _load_ams_slot_overrides(conn) -> dict[str, dict[str, Any]]:
@@ -11686,39 +12091,6 @@ async def _save_ams_slot_overrides(conn, overrides: dict[str, dict[str, Any]]) -
     clean = {str(k): dict(v) for k, v in (overrides or {}).items() if isinstance(v, dict)}
     await set_setting(conn, "ams_slot_overrides", json.dumps(clean, ensure_ascii=False))
     hub.set_slot_overrides(clean)
-
-
-
-
-
-
-class AmsFilamentBackupToggleRequest(BaseModel):
-    enabled: bool = True
-
-
-class SmartAutoRefillRequest(BaseModel):
-    source_ams_id: int = Field(0, ge=0, le=3)
-    source_slot_id: int = Field(0, ge=0, le=3)
-    backup_ams_id: int = Field(0, ge=0, le=3)
-    backup_slot_id: int = Field(1, ge=0, le=3)
-    auto_restore_on_finish: bool = True
-
-
-class DryerFeedEnableRequest(BaseModel):
-    ams_id: int = Field(0, ge=0, le=3)
-    slot_id: int = Field(0, ge=0, le=3)
-    spool_id: int
-    dryer_label: str = Field(default="", max_length=80)
-    send_k_factor: bool = True
-    suppress_rfid: bool = True
-    cloud_safe_only: bool = False
-
-
-class DryerFeedDisableRequest(BaseModel):
-    ams_id: int = Field(0, ge=0, le=3)
-    slot_id: int = Field(0, ge=0, le=3)
-    restore_parked_spool: bool = True
-    rescan_rfid: bool = True
 
 
 

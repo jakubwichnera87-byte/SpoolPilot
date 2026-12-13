@@ -1278,6 +1278,7 @@
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0">
           <button class="btn btn-sm" onclick="openQrScannerModal()" id="btn-spools-scan-qr">QR</button>
+          <button class="btn btn-sm" onclick="mobOpenDuplicatesCheck()" title="Duplicates">🔍</button>
           <button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)" data-i18n="btn_add_spool">+ Spool</button>
         </div>
       </div>
@@ -1611,14 +1612,10 @@
         <label class="btn btn-sm" style="flex:1;justify-content:center;gap:6px"><input type="checkbox" id="sm-is-refill" onchange="mobSetRefill(activeSpoolModalId, this.checked)"> ♻️ Refill</label>
       </div>
 
-      <!-- MULTI-AMS ASSIGNMENT + VIRTUAL RFID MQTT PUSH -->
+      <!-- MULTI-AMS ASSIGNMENT -->
       <div class="card" style="background:var(--elev)">
         <div class="muted" style="margin-bottom:6px" data-i18n="lbl_assign_slot">Load into AMS slot / External:</div>
         <div class="chips" id="sm-slot-btns"></div>
-        <label class="chk-row" style="margin-top:8px;margin-bottom:0;background:var(--card);font-size:0.74rem">
-          <span id="sm-auto-vrfid-lbl">📡 Virtual RFID: also push color, temps &amp; K-factor to AMS via MQTT</span>
-          <input type="checkbox" id="sm-auto-vrfid" checked />
-        </label>
       </div>
 
       <!-- NFC & QR TAG ROW -->
@@ -2640,7 +2637,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.0.0",
+      getAppVersion: () => "9.1.0",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3762,1230 +3759,7 @@
         lbl_print_overhead: "Per-print overhead (g)",
         lbl_auto_cal_waste: "🎯 Auto-calibrate waste factor on weigh-in / empty spool (≥150 g)"
       },
-      de: {
-        hdr_sub: "360°-Ökosystem (WLAN + 4G/5G LTE + Multi-AMS + NFC)",
-        btn_sync: "Sync",
-        net_lte: "🌍 LTE/5G Cloud", net_vpn: "🛡️ VPN / Tailscale", net_wifi: "🏠 WLAN + Cloud",
-        nav_live: "Live", nav_trends: "3D-Trends", nav_lib: "Bibliothek", nav_spools: "Spulen", nav_quote: "Kalkulator", nav_cfg: "Verlauf",
-        connecting: "Verbinde…", live_conn: "Live: {mode}", ready_job: "Druckbereit", remote_mon: "Fernüberwachung aktiv",
-        st_IDLE: "BEREIT", st_RUNNING: "DRUCKT", st_PREPARE: "VORBEREITUNG", st_PAUSE: "PAUSE", st_FINISH: "FERTIG ✓", st_FAILED: "FEHLER", st_OFFLINE: "OFFLINE",
-        finish_ready_hdr: "✅ Druck beendet — Druckbett kalt, bereit für nächsten Druck!",
-        btn_clear_plate: "Vom Bett entfernt (Leeren)",
-        hdr_workshop: "🧰 Werkstatt-Tools & XYZ-Steuerung",
-        ws_hint: "Vorheizen, Cold Pull & sichere XYZ-Bewegung über MQTT (während Druck gesperrt):",
-        lbl_layer: "Schicht", lbl_fan: "Lüfter", lbl_nozzle: "🔥 Düse", lbl_nozzle1: "🔥 Düse 1", lbl_nozzle2: "🔥 Düse 2", lbl_bed: "🛏️ Druckbett", lbl_chamber: "🌡️ Bauraum",
-        btn_cam: "📷 Kamera", btn_pause: "⏸️ Pause", btn_resume: "▶️ Weiter", btn_stop: "⏹️ Stopp", btn_active: "❄️ Aktiv", lbl_speed: "⚡ Tempo:",
-        card_lock_sd: "📱 Sperrbildschirm + Widget + SD-Karte", btn_timelapse: "🎬 SD-Zeitraffer", btn_lockbar: "📱 Fortschritt auf Sperrbildschirm", btn_hide: "✖ Ausblenden",
-        card_ai_plug: "🤖 KI-Wächter & 🔌 Smart-Steckdose", btn_status: "🔄 Status", ai_hint: "KI-Kamera prüfen oder Nachtabschaltung umschalten.",
-        btn_ai_scan: "🔍 KI-Prüfung",
-        ams_slots_hdr: "{ams} Slots + Extern", empty_slot: "Leerer Slot", ext_spool: "Extern", ext_left: "Ext. L (254)", ext_right: "Ext. R (255)",
-        dry_alert_hdr: "💧 Filament trocknen ({n}):", dry_now: "{mat} trocknen!", dry_due_days: "Trocknen! ({d}T)", dried_ago: "Vor {d}T getrocknet", dry_snoozed: "🔕 Stumm",
-        btn_spin_idea: "🎲 Was drucken?", xp_sub: "{xp} / {next} XP • Aufgaben: {done}/{tot}", xp_tip: "Sammle XP für Drucke, Mehrfarben-AMS, Trocknung & Aufträge!",
-        pill_trend: "🔥 Live-Trends", pill_ch: "🏆 Challenges ({done}/{tot})", pill_ideas: "💡 Ideen (18)", pill_search: "🔍 6-Suche",
-        hdr_hot_trends: "🔥 Heiße 3D-Trends (MakerWorld + Printables)", hdr_3d_search: "🌐 6-Quellen 3D-Modellsuche",
-        search_share_hint: "Durchsucht 6 Plattformen über PC oder 4G/5G LTE!",
-        ph_search: "z.B. gridfinity, kopfhörerhalter, flexi dragon...", btn_search: "🔍 Suchen",
-        hdr_paste_url: "⚡ 3D-Link einfügen → In Bambu Studio (PC) öffnen", ph_url: "MakerWorld / Printables / GitHub / .stl / .zip Link", btn_send_pc: "🚀 Senden",
-        lbl_shared_plate: "Sammelplatte", btn_open_studio_all: "🚀 Gemeinsam öffnen", hdr_library: "🧊 3D-Bibliothek", btn_refresh_pc: "🔄 Vom PC laden",
-        lib_desc_dyn: "Tippe auf 🧊 3D für die 360°-Vorschau auf dem {printer} ({bed} mm) Druckbett!",
-        lib_empty: "Keine Modelle in der Bibliothek — vom PC aktualisieren.",
-        m3d_meta_dyn: "Mit dem Finger um 360° auf dem {printer} ({bed} mm) Druckbett drehen",
-        hdr_nfc_tags: "🏷️ Spulenlager + NFC / QR", nfc_active: "NFC Aktiv", nfc_qr: "QR-Modus",
-        nfc_hint: "NFC-Sticker ans Smartphone halten — Gewicht, Trocknung oder AMS-Slot speichern!",
-        hdr_spool_inv: "Spulenlager", btn_add_spool: "Neue Spule", rem_lbl: "Rest", in_queue_lbl: "reserviert",
-        nfc_tap_prompt: "📡 Leeren NFC-Tag an die Rückseite des Smartphones halten…",
-        lbl_assign_slot: "🎯 AMS- / Extern-Slot zuweisen:", btn_write_nfc: "📲 NFC-Tag",
-        roi_hdr_dyn: "💼 Amortisation {printer} (ROI)", roi_line_dyn: "Reingewinn: +{profit} {cur} / {cost} {cur} ({pct}% abbezahlt)",
-        hdr_quote_calc: "💰 Preiskalkulator (Freund vs. Kunde)", lbl_pick_history: "Aus Druckhistorie wählen", pick_print_opt: "— Druck auswählen —",
-        lbl_q_model: "Modellname", lbl_q_client: "Kunde / Freund", lbl_q_grams: "Gewicht (g)", lbl_q_hours: "Zeit (Std.)",
-        lbl_q_kg: "Spule (/kg)", lbl_q_waste: "AMS-Abfall (%)", lbl_q_prep: "Nacharbeit (Min)", lbl_q_margin: "Marge Kunde (%)",
-        lbl_friend_tier: "🤝 Freund", lbl_client_tier: "💼 Kunde", q_self_cost: "Selbstkosten", q_mat: "Material", q_elec: "Strom+Verschleiß",
-        btn_copy_quote: "📋 Kopieren",
-        hdr_fleet_hw: "🖨️ Bambu Lab Druckerflotte & AMS-Module", btn_add_printer: "Drucker",
-        lbl_pr_name: "Druckername", lbl_pr_model: "Bambu Lab Modell", lbl_ams_type: "AMS-Typ", lbl_ams_cnt: "AMS-Anzahl", lbl_ht_cnt: "HT-Anzahl",
-        maint_hdr_dyn: "🛠️ Wartungsheft ({printer})", maint_hint: "Schmierung oder PEI-Reinigung direkt am Drucker abhaken:",
-        btn_done: "✅ Erledigt", maint_empty: "Mit PC synchronisieren, um Wartungsplan zu laden.",
-        lbl_lan_url: "Heim-PC Serveradresse (WLAN)", lbl_rem_url: "Fernadresse PC (Tailscale / VPN)",
-        btn_pull_pc: "🔄 Alles vom PC synchronisieren",
-        lbl_pr_ip: "Drucker-IP (LAN)", cfg_saved: "✅ Pro-Einstellungen gespeichert & MQTT verbunden!",
-        switched_msg: "🖨️ Aktiver Drucker gewechselt zu: {name}",
-        tts_on_voice: "SpoolPilot Sprachassistent aktiviert.",
-        tts_print_done: "Der Druck auf {printer} ist abgeschlossen.",
-        tts_bed_cooled: "Das Druckbett ist abgekühlt, du kannst das Modell abnehmen.",
-        ready_to_print: "Druckbereit",
-        live_ro_sub: "Live-Statusüberwachung (nur Lesen)",
-        cool_pei_title: "PEI-Druckplatte kühlt ab…",
-        lbl_noz: "Düse",
-        lbl_noz2: "Düse 2",
-        lane_all: "Alle (Mega-Pool)",
-        lane_for_you: "Dein Stil",
-        lane_recent: "Zuletzt gedruckt",
-        lane_xp: "XP-Quests",
-        lane_spools: "Spulen-Match",
-        lane_mech: "Mechanik",
-        lane_explore: "Neu entdecken",
-        btn_load_more_recs: "~120+ weitere Vorschläge laden (Seite 2)",
-        ph_cat_filter: "48 Kategorien filtern (z.B. BMW, Gridfinity, DUMMY 13, Drohnen, Küche)…",
-        rsub_near: "Fast 100%",
-        rsub_trees: "16 Bäume (96)",
-        rsub_ch: "60 Challenges",
-        rsub_ranks: "50 Ränge & 10 Ligen",
-        rsub_badges: "12 Abzeichen",
-        ph_ch_search: "Challenge suchen (z.B. PETG, BMW, Nacht, Mehrfarbig)…",
-        ideas_hdr: "Bewährter Ideenkatalog (260)",
-        ideas_cnt_badge: "260 Projekte",
-        ph_ideas_filter: "260 Ideen filtern (z.B. BMW, Gridfinity, DUMMY 13, Lampe, PETG)…",
-        btn_global_top: "Allzeit-TOP",
-        ttl_global_top: "Globale Allzeit-Rangliste (leere Suche)",
-        eng_all: "Alle 6 Suchmaschinen",
-        eng_bookmarks: "Lesezeichen",
-        og_ai_printer: "KI & Mein Drucker (7)",
-        og_time: "Zeit & Sicherheit (5)",
-        og_cost: "Kosten, Gewicht & ROI (6)",
-        og_community: "Community & Entdecken (10)",
-        sort_smart_match: "Beste KI-Übereinstimmung",
-        sort_taste: "Geschmackstreffer",
-        sort_ams: "AMS-Farbabgleich",
-        sort_remnant: "Ideal für Spulenreste",
-        sort_xp: "Max +XP / Stunde",
-        sort_bed: "Optimal für Druckbett",
-        sort_safe: "Zuverlässigster Druck (ohne Stützen)",
-        sort_fast: "Schnellste Sprints (Min ↑)",
-        sort_long: "Nachtmarathons (Min ↓)",
-        sort_deadline: "Vor Zielzeit fertig",
-        sort_sweet: "Deine optimale Druckzeit",
-        sort_weekend: "Große Wochenendprojekte",
-        sort_light: "Leichtestes Gewicht (g ↑)",
-        sort_heavy: "Schwerste / massiv (g ↓)",
-        sort_cheap: "Geringste Filamentkosten (↑)",
-        sort_roi: "Höchster Gewinn / Stunde",
-        sort_wow: "Bester Effekt pro Gramm",
-        sort_low_purge: "Wenig AMS-Farbwechselabfall",
-        sort_dl: "Meiste Downloads (↓)",
-        sort_likes: "Community-Likes (↓)",
-        sort_trend: "Am schnellsten im Trend",
-        sort_gems: "Geheimtipps (hohe Like/DL-Quote)",
-        sort_rated: "Beste Bewertung",
-        sort_makes: "Meiste Community-Makes",
-        sort_new: "Neueste Veröffentlichungen",
-        sort_3mf: "Fertige Bambu-.3mf-Profile",
-        sort_cc: "Offene CC- / Remix-Lizenz",
-        sort_rand: "Zufällig entdecken",
-        flt_have_spool: "Spule vorhanden",
-        flt_remnant: "Restspule",
-        pro_filters_hdr: "PRO-Filter (24 Kriterien: Uhr, AMS, Gewicht, Kosten)",
-        lbl_finish_by: "Fertig vor (-12m Aufheizen)",
-        lbl_target_mat: "Zielmaterial",
-        opt_any_mat: "Beliebiges Material",
-        lbl_specific_spool: "Bestimmte Spule aus Lager",
-        opt_any_spool: "Beliebige Spule",
-        mpf_ams: "AMS-Palette",
-        mpf_nosup: "Ohne Stützen",
-        mpf_nohw: "Ohne Schrauben",
-        mpf_multi: "Mehrfarbig",
-        mpf_single: "1-Farbig",
-        mpf_vase: "Vasenmodus",
-        mpf_bed: "Passt aufs Druckbett",
-        mpf_hide: "Gedruckte ausblenden",
-        mpf_inspect: "Dateivorschau",
-        mpf_open: "Offene Lizenz",
-        btn_clear_pro: "PRO-Filter löschen",
-        btn_apply_search: "Anwenden & Suchen",
-        btn_load_more_models: "Weitere Modelle laden (Seite 2)",
-        sub_lib_3d: "3D-Bibliothek",
-        sub_lib_queue: "Druckwarteschlange",
-        sub_lib_sd: "SD-Karte",
-        lib_3d_hint: "Tippe auf 3D, um das Modell-Mesh um 360° auf dem Druckbett des aktiven Druckers zu drehen.",
-        q_add_hdr: "Auftrag zur Warteschlange hinzufügen",
-        q_lbl_title: "Modell- / Projektname",
-        q_ph_title: "z.B. Sensorgehäuse",
-        lbl_material: "Material",
-        q_lbl_grams: "Gesch. Gewicht (g)",
-        q_lbl_hours: "Gesch. Zeit (Std.)",
-        q_lbl_autooff: "Smart-Steckdose Auto-Off nach Druck aktivieren",
-        q_btn_add: "Zur Warteschlange",
-        q_list_hdr: "Auftragswarteschlange",
-        btn_refresh: "Aktualisieren",
-        sd_hdr: "Drucker-microSD-Karte (FTPS)",
-        sd_btn_cache: "3MF/Cache-Dateien",
-        sd_desc: "Lade Zeitraffer und Dateien von der SD-Karte direkt in Downloads/SpoolPilot oder Google Drive.",
-        sd_empty_hint: "Tippe auf „Zeitraffer“ oder „3MF/Cache-Dateien“, um Dateien vom Drucker zu laden.",
-        ph_spool_search: "Marke, Material, Farbe, #ID suchen…",
-        flt_all: "Alle",
-        roi_hdr: "Drucker-Amortisation (ROI)",
-        btn_rates: "Tarife",
-        lbl_night_tariff: "Nachtstromtarif verwenden",
-        btn_save_friend: "Speichern (Freund)",
-        btn_save_client: "Auftrag speichern",
-        btn_share_quote: "Angebot teilen",
-        hdr_orders: "Kundenaufträge",
-        orders_tap_hint: "Status antippen zum Weiterschalten",
-        sub_hist_csv: "Verlauf & CSV",
-        sub_maint_fleet: "Service & Flotte",
-        sub_backup_drive: "Backup & Drive",
-        hdr_14d_chart: "14-Tage-Diagramm & Statistik",
-        btn_csv_dl: "CSV-Downloads",
-        kpi_ok: "Erfolg",
-        kpi_used: "Verbraucht",
-        kpi_cost: "Kosten + kWh",
-        ph_hist_search: "Drucke nach Name, Material, Notiz suchen…",
-        flt_ok: "Erfolgreich",
-        flt_fail: "Fehlgeschlagen",
-        flt_fav: "Favoriten",
-        hdr_maint: "Wartungsprotokoll",
-        hdr_full_cfg: "Vollständige Konfiguration & Backups",
-        btn_open_pro_settings: "Pro-Einstellungen öffnen",
-        full_cfg_desc: "Druckerflotte, AMS-Module, Bambu Cloud, Strom-/ROI-Tarife sowie .json/.csv/.db-Exporte nach Downloads und Google Drive sind in den Einstellungen verfügbar.",
-        lbl_spool: "Spule",
-        btn_edit: "Bearbeiten",
-        weigh_hdr: "Küchenwaage (Brutto − Tara = Netto)",
-        lbl_gross_w: "Bruttogewicht auf Waage (g)",
-        lbl_tare_w: "Leerspulen-Tara (g)",
-        lbl_calc_net: "Berechnetes Netto",
-        lbl_net_direct: "…oder direkt eingeben, wie viel Filament übrig ist (g)",
-        btn_save_weight: "Gewicht speichern",
-        dry_hdr: "Filamenttrocknung",
-        btn_snooze_3d: "3 Tage schlummern",
-        lbl_hours: "Dauer (Std.)",
-        lbl_temp_c: "Temperatur (°C)",
-        btn_log_dry: "Trocknung speichern",
-        btn_show_qr: "QR-Code zeigen",
-        se_new_hdr: "Neue Filamentspule",
-        se_brand_cat: "Marken- & Leertara-Katalog",
-        se_other_brand: "Andere Marke (unten eingeben)",
-        lbl_brand: "Marke",
-        lbl_variant: "Variante (Basic, Matte, HF, Silk)",
-        ph_variant: "z.B. Basic / Matte",
-        lbl_color_name: "Farbname",
-        lbl_palette: "18-Farben-Palette + eigenes HEX:",
-        se_cat_hdr: "🎨 Farbkatalog (Bambu Lab & andere)",
-        lbl_init_net: "Anfangsnettogewicht (g)",
-        lbl_rem_net: "Verbleibendes Netto (g)",
-        lbl_spool_price: "Spulenpreis (/kg)",
-        lbl_notes: "Notizen (z.B. Drucktemp., Charge, Vakuumbeutel)",
-        ph_notes: "Optionale Notizen…",
-        btn_save_spool: "Spule speichern",
-        btn_dup_spool: "Spule duplizieren",
-        btn_del_spool: "Archivieren / Löschen",
-        btn_finish_spool: "🏁 Spule leer (0 g → Archiv & Lernen)",
-        pd_hdr: "Druckdetails",
-        st_modal_hdr: "Einstellungen, Flotte & Backups",
-        sec_backup_hdr: "Backup & CSV-Export (Downloads / Google Drive / Dropbox)",
-        sec_backup_desc: "Dateien werden in Downloads/SpoolPilot gespeichert oder per 1-Klick an Google Drive / Dropbox / OneDrive geteilt:",
-        btn_save_full_bak: "Vollbackup (.json) in Downloads/SpoolPilot speichern",
-        btn_share_bak: "Backup teilen (Drive / Dropbox)",
-        btn_pick_saf: "Ordner wählen (SAF)",
-        sec_csv_desc: "Excel-CSV-Export (UTF-8 mit BOM + Semikolon `;`):",
-        btn_hist_csv_dl: "Verlauf (.csv) → Downloads",
-        btn_hist_csv_drv: "Verlauf (.csv) → Drive",
-        btn_spools_csv_dl: "Spulen (.csv) → Downloads",
-        btn_spools_csv_drv: "Spulen (.csv) → Drive",
-        sec_db_desc: "PC-SQLite-Datenbank & Wiederherstellung:",
-        btn_dl_db: ".db vom PC herunterladen",
-        btn_db_drv: "Datenbank .db → Google Drive",
-        btn_restore_bak: "Backup laden / wiederherstellen (.json)",
-        lbl_auto_bak: "Automatisches tägliches Backup in Downloads/SpoolPilot (beim Start)",
-        sec_rates_hdr: "Preise, Strom & Währungskurse",
-        lbl_def_fil: "Standard-Filament (/kg)",
-        lbl_currency: "Währung",
-        lbl_kwh_day: "Tagstrom (/kWh)",
-        lbl_pr_price: "Drucker-Kaufpreis (ROI)",
-        adv_rates_sum: "Erweitert: Nachttarif, Abschreibung & Arbeit",
-        lbl_kwh_night: "Nachttarif (/kWh)",
-        lbl_avg_watts: "Ø Druckerleistung (W)",
-        lbl_depr: "Abschreibung (/Std.)",
-        lbl_labor: "Arbeit (/Std.)",
-        sec_alerts_hdr: "Werkstattalarme, PEI-Bett, NFC & Automation",
-        lbl_bed_cool: "Kaltes PEI-Bett Schwellwert (°C)",
-        lbl_low_spool: "Niedriger Spulenstand (g)",
-        lbl_reorder_days: "Lieferzeit Spule (Tage für „Bestellen bis“)",
-        lbl_gamif_on: "Gamification aktivieren (RPG, Ränge, Challenges & +XP)",
-        lbl_haptic: "Haptisches Feedback bei Aktionen & NFC-Scan",
-        lbl_studio_sync: "Auto-Sync Spulen zu Desktop-Slicern am PC",
-        btn_export_spools: "Spulen exportieren",
-        adv_ai_sum: "Erweitert: KI Spaghetti Guard, Smart Plug & Trockentage",
-        lbl_ai_on: "KI-Kamera-Wächter auf PC aktiv",
-        lbl_ai_pause: "Auto-Pause Sicherheitsabschaltung bei KI-Spaghetti-Erkennung",
-        lbl_quiet_night: "Ruhezeiten für Sprachalarme (22:00 – 07:00)",
-        lbl_dry_petg: "PETG/TPU-Trocknung (Tage)",
-        lbl_dry_pla: "PLA-Trocknung (Tage)",
-        lbl_plug_type: "Smart-Steckdosentyp",
-        lbl_plug_ip: "Smart-Steckdosen-IP",
-        sec_fleet_hdr: "Universelle Druckerflotte, QR-Kopplung & Netzwerkmodi",
-        sec_upd_hdr: "Updates & Release-Kanal",
-        lbl_upd_channel: "Release-Kanal",
-        opt_ch_stable: "Stable (Empfohlen)",
-        opt_ch_alpha: "Alpha (Vorabversion)",
-        upd_ch_hint: "Stable erhält offizielle getestete Releases. Alpha erhält fortlaufende Vorab-Builds aus auto-alpha.",
-        btn_check_upd: "Nach Updates suchen",
-        btn_switch_stable: "Zurück zu Stable wechseln",
-        btn_save_all: "Alle Einstellungen speichern & verbinden",
-        se_edit_hdr: "Spule #{id} bearbeiten",
-        dry_state_dry: "Trocken",
-        dry_state_drying: "Trocknet",
-        dry_state_soon: "Bald trocknen",
-        dry_state_wet: "Feucht",
-        btn_start_dryer: "Trockner starten",
-        btn_stop_dryer: "Stoppen & abschließen",
-        btn_cancel_timer: "Timer abbrechen",
-        cal_hdr: "Kalibrierungsprofil (Optional)",
-        cal_flow: "Flow Ratio",
-        cal_pa_k: "PA K-Faktor",
-        cal_nozzle: "Düse (°C)",
-        cal_bed: "Bett (°C)",
-        waste_purge: "Spülung",
-        waste_scrap: "Ausschuss",
-        waste_pct: "Abfall %",
-        waste_cost: "Ausschusskosten",
-        ph_top_search: "3D-Modelle suchen…",
-        sub_stats: "Statistik",
-        btn_to_shop: "Zur Einkaufsliste",
-        sub_spools_inv: "Lager",
-        sub_spools_shop: "Einkauf",
-        sub_spools_dry: "Trocknung",
-        disc_prefs_fold: "Präferenzen & Filter (Ziel • Zeit • Spule)",
-        lbl_bg_watch: "Drucker überwachen, wenn App geschlossen",
-        lbl_bg_watch_hint: "Leise minimierte Benachrichtigung — ein vom PC/Studio/Handy gestarteter Druck erhält Fortschrittsbalken und Endalarm.",
-        lib_import_url_hdr: "➕ 3D-Modell per URL importieren",
-        btn_import_url: "Importieren",
-        q_btn_clear: "🧹 Leeren",
-        btn_add_manual_print: "➕ Druck manuell erfassen",
-        btn_export_csv_top: "📥 CSV exportieren",
-        hdr_manual_print: "➕ Manueller Druckeintrag",
-        lbl_time_min: "Druckzeit (Min)",
-        opt_cancelled: "Abgebrochen",
-        lbl_deduct_spool: "Gramm von ausgewählter Spule abziehen",
-        btn_save_manual_print: "💾 Druck speichern",
-        maint_add_hdr: "➕ Wartungsaufgabe hinzufügen",
-        maint_lbl_name: "Aufgabenname",
-        maint_ph_name: "z.B. X/Y-Führungen schmieren",
-        maint_lbl_interval: "Intervall (Stunden)",
-        maint_btn_add: "➕ Aufgabe hinzufügen",
-        q_adv_sum: "Preise, Abfall, Marge & Nachttarif",
-        se_adv_sum: "⚙️ Erweitert: Tara, Preis/kg, Kalibrierung & Notizen",
-        hdr_waste_cal: "🎯 Filamentgenauigkeit & Selbstkalibrierung",
-        lbl_waste_mult: "Filament-Verlustfaktor (%)",
-        lbl_print_overhead: "Zusatzverbrauch pro Druck (g)",
-        lbl_auto_cal_waste: "🎯 Verlustfaktor beim Wiegen / leerer Spule automatisch kalibrieren (≥150 g)"
-      },
-      es: {
-        hdr_sub: "Ecosistema 360° (Wi-Fi + 4G/5G LTE + Multi-AMS + NFC)",
-        btn_sync: "Sync",
-        net_lte: "🌍 Nube LTE/5G", net_vpn: "🛡️ VPN / Tailscale", net_wifi: "🏠 Wi-Fi + Nube",
-        nav_live: "En vivo", nav_trends: "Tendencias", nav_lib: "Biblioteca", nav_spools: "Bobinas", nav_quote: "Cotizar", nav_cfg: "Historial",
-        connecting: "Conectando…", live_conn: "En vivo: {mode}", ready_job: "Lista para imprimir", remote_mon: "Monitoreo remoto activo",
-        st_IDLE: "LISTA", st_RUNNING: "IMPRIMIENDO", st_PREPARE: "PREPARANDO", st_PAUSE: "PAUSA", st_FINISH: "FINALIZADO ✓", st_FAILED: "ERROR", st_OFFLINE: "OFFLINE",
-        finish_ready_hdr: "✅ Impresión terminada — cama fría, lista para imprimir!",
-        btn_clear_plate: "Retirado de la cama (Limpiar)",
-        hdr_workshop: "🧰 Taller y Movimiento XYZ",
-        ws_hint: "Precalentamiento, Cold Pull y movimiento seguro XYZ vía MQTT:",
-        lbl_layer: "Capa", lbl_fan: "Ventilador", lbl_nozzle: "🔥 Boquilla", lbl_nozzle1: "🔥 Boquilla 1", lbl_nozzle2: "🔥 Boquilla 2", lbl_bed: "🛏️ Cama PEI", lbl_chamber: "🌡️ Cámara",
-        btn_cam: "📷 Cámara", btn_pause: "⏸️ Pausa", btn_resume: "▶️ Reanudar", btn_stop: "⏹️ Parar", btn_active: "❄️ Activo", lbl_speed: "⚡ Velocidad:",
-        card_lock_sd: "📱 Pantalla de bloqueo + Widget + SD", btn_timelapse: "🎬 Timelapse SD", btn_lockbar: "📱 Barra en bloqueo", btn_hide: "✖ Ocultar",
-        card_ai_plug: "🤖 Guardia IA y 🔌 Enchufe Smart", btn_status: "🔄 Estado", ai_hint: "Revisa cámara IA o cambia apagado automático.",
-        btn_ai_scan: "🔍 Escaneo IA",
-        ams_slots_hdr: "Ranuras {ams} + Externa", empty_slot: "Ranura vacía", ext_spool: "Externa", ext_left: "Ext. I (254)", ext_right: "Ext. D (255)",
-        dry_alert_hdr: "💧 Secar filamento ({n}):", dry_now: "¡Secar {mat}!", dry_due_days: "¡Secar! ({d}d)", dried_ago: "Secado hace {d}d", dry_snoozed: "🔕 Silenciado",
-        btn_spin_idea: "🎲 ¿Qué imprimir?", xp_sub: "{xp} / {next} XP • Retos: {done}/{tot}", xp_tip: "¡Gana XP por impresiones, multicolor AMS, secado y pedidos!",
-        pill_trend: "🔥 Tendencias", pill_ch: "🏆 Retos ({done}/{tot})", pill_ideas: "💡 Ideas (18)", pill_search: "🔍 6 Motores",
-        hdr_hot_trends: "🔥 Tendencias 3D (MakerWorld + Printables)", hdr_3d_search: "🌐 Buscador 3D de 6 Motores",
-        search_share_hint: "Busca modelos en 6 bases 3D vía PC o 4G/5G LTE.",
-        ph_search: "ej. gridfinity, soporte auriculares, dragon...", btn_search: "🔍 Buscar",
-        hdr_paste_url: "⚡ Pegar enlace 3D → Abrir en Bambu Studio (PC)", ph_url: "Enlace MakerWorld / Printables / GitHub / .stl / .zip", btn_send_pc: "🚀 Enviar",
-        lbl_shared_plate: "Cama compartida", btn_open_studio_all: "🚀 Abrir juntos en Studio", hdr_library: "🧊 Biblioteca 3D", btn_refresh_pc: "🔄 Actualizar de PC",
-        lib_desc_dyn: "¡Pulsa 🧊 3D para girar la malla 360° sobre la cama de {printer} ({bed} mm)!",
-        lib_empty: "Sin modelos en la biblioteca — actualiza desde el PC.",
-        m3d_meta_dyn: "Gira con el dedo en 360° sobre la cama real de {printer} ({bed} mm)",
-        hdr_nfc_tags: "🏷️ Bobinas + Etiquetas NFC / QR", nfc_active: "NFC Activo", nfc_qr: "Modo QR",
-        nfc_hint: "Acerca el móvil al sticker NFC — registra peso, secado o ranura AMS.",
-        hdr_spool_inv: "Inventario de bobinas", btn_add_spool: "Nueva bobina", rem_lbl: "Restante", in_queue_lbl: "en cola",
-        nfc_tap_prompt: "📡 Acerca una etiqueta NFC vacía a la parte trasera del teléfono…",
-        lbl_assign_slot: "🎯 Asignar a ranura AMS / Externa:", btn_write_nfc: "📲 NFC Tag",
-        roi_hdr_dyn: "💼 Retorno de inversión {printer} (ROI)", roi_line_dyn: "Beneficio neto: +{profit} {cur} / {cost} {cur} ({pct}% amortizado)",
-        hdr_quote_calc: "💰 Calculadora de presupuesto (Amigo vs Cliente)", lbl_pick_history: "Elegir del historial", pick_print_opt: "— Elegir impresión —",
-        lbl_q_model: "Modelo", lbl_q_client: "Cliente / Amigo", lbl_q_grams: "Peso (g)", lbl_q_hours: "Tiempo (h)",
-        lbl_q_kg: "Bobina (/kg)", lbl_q_waste: "Purga AMS (%)", lbl_q_prep: "Post-proc (min)", lbl_q_margin: "Margen Cliente (%)",
-        lbl_friend_tier: "🤝 Amigo", lbl_client_tier: "💼 Cliente", q_self_cost: "Costo base", q_mat: "material", q_elec: "luz+desgaste",
-        btn_copy_quote: "📋 Copiar",
-        hdr_fleet_hw: "🖨️ Flota Bambu Lab y Módulos AMS", btn_add_printer: "Impresora",
-        lbl_pr_name: "Nombre", lbl_pr_model: "Modelo Bambu Lab", lbl_ams_type: "Tipo AMS", lbl_ams_cnt: "Unidades AMS", lbl_ht_cnt: "Unidades HT",
-        maint_hdr_dyn: "🛠️ Mantenimiento ({printer})", maint_hint: "Marca lubricación o limpieza de cama junto a la impresora:",
-        btn_done: "✅ Hecho", maint_empty: "Sincroniza con el PC para cargar mantenimiento.",
-        lbl_lan_url: "URL servidor PC local (Wi-Fi)", lbl_rem_url: "URL remota PC (Tailscale / VPN)",
-        btn_pull_pc: "🔄 Sincronizar todo con PC",
-        lbl_pr_ip: "IP de impresora (LAN)", cfg_saved: "✅ ¡Ajustes Pro guardados y MQTT conectado!",
-        switched_msg: "🖨️ Impresora activa cambiada a: {name}",
-        tts_on_voice: "Asistente de voz SpoolPilot activado.",
-        tts_print_done: "La impresión en {printer} ha finalizado.",
-        tts_bed_cooled: "La cama se ha enfriado, ya puedes retirar la pieza.",
-        ready_to_print: "Lista para imprimir",
-        live_ro_sub: "Monitoreo en vivo (solo lectura)",
-        cool_pei_title: "Enfriando placa PEI…",
-        lbl_noz: "Boquilla",
-        lbl_noz2: "Boquilla 2",
-        lane_all: "Todos (Mega-Pool)",
-        lane_for_you: "Tu estilo",
-        lane_recent: "De recientes",
-        lane_xp: "Misiones XP",
-        lane_spools: "Por bobina",
-        lane_mech: "Mecánica",
-        lane_explore: "Explorar nuevos",
-        btn_load_more_recs: "Cargar ~120+ sugerencias más (Página 2)",
-        ph_cat_filter: "Filtrar 48 categorías (ej. BMW, Gridfinity, DUMMY 13, drones, cocina)…",
-        rsub_near: "Cerca del 100%",
-        rsub_trees: "16 Árboles (96)",
-        rsub_ch: "60 Retos",
-        rsub_ranks: "50 Rangos y 10 Ligas",
-        rsub_badges: "12 Insignias",
-        ph_ch_search: "Buscar reto (ej. PETG, BMW, nocturno, multicolor)…",
-        ideas_hdr: "Catálogo de Ideas Probadas (260)",
-        ideas_cnt_badge: "260 proyectos",
-        ph_ideas_filter: "Filtrar 260 ideas (ej. BMW, Gridfinity, DUMMY 13, lámpara, PETG)…",
-        btn_global_top: "TOP Histórico",
-        ttl_global_top: "Ranking Global Histórico (búsqueda vacía)",
-        eng_all: "Los 6 motores",
-        eng_bookmarks: "Marcadores",
-        og_ai_printer: "IA y Mi Impresora (7)",
-        og_time: "Tiempo y Seguridad (5)",
-        og_cost: "Costo, Peso y ROI (6)",
-        og_community: "Comunidad y Descubrimiento (10)",
-        sort_smart_match: "Mejor coincidencia IA",
-        sort_taste: "Afinidad de gusto",
-        sort_ams: "Coincidencia colores AMS",
-        sort_remnant: "Ideal para restos de bobina",
-        sort_xp: "Máx. +XP / hora",
-        sort_bed: "Óptimo para la cama",
-        sort_safe: "Más fiable (sin soportes)",
-        sort_fast: "Sprints más rápidos (min ↑)",
-        sort_long: "Maratones nocturnos (min ↓)",
-        sort_deadline: "Terminar antes de hora",
-        sort_sweet: "Tu duración ideal",
-        sort_weekend: "Proyectos grandes de fin de semana",
-        sort_light: "Menor peso (g ↑)",
-        sort_heavy: "Más pesado / sólido (g ↓)",
-        sort_cheap: "Menor costo de filamento (↑)",
-        sort_roi: "Mayor beneficio / hora",
-        sort_wow: "Mayor impacto por gramo",
-        sort_low_purge: "Baja purga multicolor AMS",
-        sort_dl: "Descargas históricas (↓)",
-        sort_likes: "Me gusta comunidad (↓)",
-        sort_trend: "Tendencia más rápida",
-        sort_gems: "Joyas ocultas (alto ratio like/dl)",
-        sort_rated: "Mejor valoración",
-        sort_makes: "Más Makes de comunidad",
-        sort_new: "Estrenos más recientes",
-        sort_3mf: "Perfiles Bambu .3mf listos",
-        sort_cc: "Licencia abierta CC / Remix",
-        sort_rand: "Descubrimiento aleatorio",
-        flt_have_spool: "Tengo bobina",
-        flt_remnant: "Resto",
-        pro_filters_hdr: "Filtros PRO (24 criterios: Reloj, AMS, Peso, Costo)",
-        lbl_finish_by: "Terminar antes (-12m calentamiento)",
-        lbl_target_mat: "Material objetivo",
-        opt_any_mat: "Cualquier material",
-        lbl_specific_spool: "Bobina específica del inventario",
-        opt_any_spool: "Cualquier bobina",
-        mpf_ams: "Paleta AMS",
-        mpf_nosup: "Sin soportes",
-        mpf_nohw: "Sin tornillos",
-        mpf_multi: "Multicolor",
-        mpf_single: "1 Color",
-        mpf_vase: "Modo jarrón",
-        mpf_bed: "Cabe en cama",
-        mpf_hide: "Ocultar impresos",
-        mpf_inspect: "Vista de archivos",
-        mpf_open: "Licencia abierta",
-        btn_clear_pro: "Limpiar filtros PRO",
-        btn_apply_search: "Aplicar y Buscar",
-        btn_load_more_models: "Cargar más modelos (Página 2)",
-        sub_lib_3d: "Biblioteca 3D",
-        sub_lib_queue: "Cola de impresión",
-        sub_lib_sd: "Tarjeta SD",
-        lib_3d_hint: "Pulsa 3D para girar la malla del modelo en 360° sobre la cama de la impresora activa.",
-        q_add_hdr: "Añadir trabajo a la cola",
-        q_lbl_title: "Nombre del modelo / proyecto",
-        q_ph_title: "ej. Caja de sensor",
-        lbl_material: "Material",
-        q_lbl_grams: "Peso est. (g)",
-        q_lbl_hours: "Tiempo est. (h)",
-        q_lbl_autooff: "Armar Auto-Off del enchufe al terminar",
-        q_btn_add: "Añadir a la cola",
-        q_list_hdr: "Cola de trabajos",
-        btn_refresh: "Actualizar",
-        sd_hdr: "Tarjeta microSD de impresora (FTPS)",
-        sd_btn_cache: "Archivos 3MF/Caché",
-        sd_desc: "Descarga timelapses y archivos de la SD directamente a Descargas/SpoolPilot o Google Drive.",
-        sd_empty_hint: "Pulsa \"Timelapse\" o \"Archivos 3MF/Caché\" para cargar archivos.",
-        ph_spool_search: "Buscar marca, material, color, #ID…",
-        flt_all: "Todas",
-        roi_hdr: "Amortización impresora (ROI)",
-        btn_rates: "Tarifas",
-        lbl_night_tariff: "Usar tarifa eléctrica nocturna",
-        btn_save_friend: "Guardar (Amigo)",
-        btn_save_client: "Guardar Pedido",
-        btn_share_quote: "Compartir",
-        hdr_orders: "Pedidos de Clientes",
-        orders_tap_hint: "Toca el estado para avanzar etapa",
-        sub_hist_csv: "Historial y CSV",
-        sub_maint_fleet: "Servicio y Flota",
-        sub_backup_drive: "Copia y Drive",
-        hdr_14d_chart: "Gráfico 14 días y Estadísticas",
-        btn_csv_dl: "Descargas CSV",
-        kpi_ok: "Éxito",
-        kpi_used: "Usado",
-        kpi_cost: "Costo + kWh",
-        ph_hist_search: "Buscar impresiones por nombre, material, nota…",
-        flt_ok: "Completadas",
-        flt_fail: "Fallidas",
-        flt_fav: "Favoritas",
-        hdr_maint: "Registro de Mantenimiento",
-        hdr_full_cfg: "Configuración Completa y Copias",
-        btn_open_pro_settings: "Abrir Ajustes Pro",
-        full_cfg_desc: "Flota de impresoras, módulos AMS, Bambu Cloud, tarifas y exportaciones .json/.csv/.db están disponibles en Ajustes.",
-        lbl_spool: "Bobina",
-        btn_edit: "Editar",
-        weigh_hdr: "Pesaje en báscula (Bruto − Tara = Neto)",
-        lbl_gross_w: "Peso bruto en báscula (g)",
-        lbl_tare_w: "Tara de bobina vacía (g)",
-        lbl_calc_net: "Neto calculado",
-        lbl_net_direct: "…o escribe directamente cuánto filamento queda (g)",
-        btn_save_weight: "Guardar Peso",
-        dry_hdr: "Secado de Filamento",
-        btn_snooze_3d: "Posponer 3 días",
-        lbl_hours: "Tiempo (h)",
-        lbl_temp_c: "Temperatura (°C)",
-        btn_log_dry: "Registrar Secado",
-        btn_show_qr: "Mostrar Código QR",
-        se_new_hdr: "Nueva Bobina de Filamento",
-        se_brand_cat: "Catálogo de marcas y taras vacías",
-        se_other_brand: "Otra marca (escribir abajo)",
-        lbl_brand: "Marca",
-        lbl_variant: "Variante (Basic, Matte, HF, Silk)",
-        ph_variant: "ej. Basic / Matte",
-        lbl_color_name: "Nombre del color",
-        lbl_palette: "Paleta de 18 colores + HEX propio:",
-        se_cat_hdr: "🎨 Catálogo de colores (Bambu Lab y otros)",
-        lbl_init_net: "Peso neto inicial (g)",
-        lbl_rem_net: "Neto restante (g)",
-        lbl_spool_price: "Precio bobina (/kg)",
-        lbl_notes: "Notas (ej. temp., lote, bolsa vacío)",
-        ph_notes: "Notas opcionales…",
-        btn_save_spool: "Guardar Bobina",
-        btn_dup_spool: "Duplicar Bobina",
-        btn_del_spool: "Archivar / Eliminar",
-        btn_finish_spool: "🏁 Bobina agotada (0 g → Archivo + Aprendizaje)",
-        pd_hdr: "Detalles de Impresión",
-        st_modal_hdr: "Ajustes, Flota y Copias",
-        sec_backup_hdr: "Copia de Seguridad y CSV (Descargas / Drive / Dropbox)",
-        sec_backup_desc: "Los archivos se guardan en Descargas/SpoolPilot o se comparten en 1 toque a Google Drive / Dropbox / OneDrive:",
-        btn_save_full_bak: "Guardar copia completa (.json) en Descargas/SpoolPilot",
-        btn_share_bak: "Compartir copia (Drive / Dropbox)",
-        btn_pick_saf: "Elegir Carpeta (SAF)",
-        sec_csv_desc: "Exportación CSV Excel (UTF-8 BOM + punto y coma `;`):",
-        btn_hist_csv_dl: "Historial (.csv) → Descargas",
-        btn_hist_csv_drv: "Historial (.csv) → Drive",
-        btn_spools_csv_dl: "Bobinas (.csv) → Descargas",
-        btn_spools_csv_drv: "Bobinas (.csv) → Drive",
-        sec_db_desc: "Base SQLite del PC y restauración:",
-        btn_dl_db: "Descargar .db del PC",
-        btn_db_drv: "Base .db → Google Drive",
-        btn_restore_bak: "Cargar / Restaurar copia (.json)",
-        lbl_auto_bak: "Copia diaria automática en Descargas/SpoolPilot (al iniciar)",
-        sec_rates_hdr: "Tarifas, Electricidad y Moneda",
-        lbl_def_fil: "Filamento por defecto (/kg)",
-        lbl_currency: "Moneda",
-        lbl_kwh_day: "Electricidad diurna (/kWh)",
-        lbl_pr_price: "Precio compra impresora (ROI)",
-        adv_rates_sum: "Avanzado: Tarifa nocturna, Amortización y Mano de obra",
-        lbl_kwh_night: "Tarifa nocturna (/kWh)",
-        lbl_avg_watts: "Potencia media (W)",
-        lbl_depr: "Amortización (/h)",
-        lbl_labor: "Mano de obra (/h)",
-        sec_alerts_hdr: "Alertas de Taller, Cama PEI, NFC y Automatización",
-        lbl_bed_cool: "Umbral de cama PEI fría (°C)",
-        lbl_low_spool: "Umbral de bobina baja (g)",
-        lbl_reorder_days: "Plazo entrega bobina (días para \"Pedir antes de\")",
-        lbl_gamif_on: "Activar gamificación (RPG, rangos, retos e insignias +XP)",
-        lbl_haptic: "Vibración háptica en acciones y NFC",
-        lbl_studio_sync: "Auto-Sync bobinas a Slicers en PC",
-        btn_export_spools: "Exportar Bobinas",
-        adv_ai_sum: "Avanzado: Guardia IA, Enchufe Smart y Días de secado",
-        lbl_ai_on: "Guardia IA de cámara activo en PC",
-        lbl_ai_pause: "Auto-Pausa de seguridad al detectar espagueti IA",
-        lbl_quiet_night: "Horas de silencio para voz (22:00 – 07:00)",
-        lbl_dry_petg: "Secado PETG/TPU (días)",
-        lbl_dry_pla: "Secado PLA (días)",
-        lbl_plug_type: "Tipo de Enchufe Smart",
-        lbl_plug_ip: "IP de Enchufe Smart",
-        sec_fleet_hdr: "Flota Universal, Emparejamiento QR y Modos de Red",
-        sec_upd_hdr: "Actualizaciones y Canal",
-        lbl_upd_channel: "Canal de versiones",
-        opt_ch_stable: "Stable (Recomendado)",
-        opt_ch_alpha: "Alpha (Pre-release)",
-        upd_ch_hint: "Stable recibe versiones oficiales probadas. Alpha recibe compilaciones continuas de auto-alpha.",
-        btn_check_upd: "Buscar actualizaciones",
-        btn_switch_stable: "Volver a Stable",
-        btn_save_all: "Guardar ajustes y conectar",
-        se_edit_hdr: "Editar Bobina #{id}",
-        dry_state_dry: "Seco",
-        dry_state_drying: "Secando",
-        dry_state_soon: "Secar pronto",
-        dry_state_wet: "Húmedo",
-        btn_start_dryer: "Iniciar secador",
-        btn_stop_dryer: "Detener y completar",
-        btn_cancel_timer: "Cancelar temporizador",
-        cal_hdr: "Perfil de Calibración (Opcional)",
-        cal_flow: "Flow Ratio",
-        cal_pa_k: "PA K-Factor",
-        cal_nozzle: "Boquilla (°C)",
-        cal_bed: "Cama (°C)",
-        waste_purge: "Purga",
-        waste_scrap: "Desperdicio",
-        waste_pct: "Desperdicio %",
-        waste_cost: "Costo fallo",
-        ph_top_search: "Buscar modelos 3D…",
-        sub_stats: "Estadísticas",
-        btn_to_shop: "A lista de compras",
-        sub_spools_inv: "Inventario",
-        sub_spools_shop: "Compras",
-        sub_spools_dry: "Secado",
-        disc_prefs_fold: "Preferencias y Filtros (Meta • Tiempo • Bobina)",
-        lbl_bg_watch: "Vigilar impresora con la app cerrada",
-        lbl_bg_watch_hint: "Notificación silenciosa — impresiones iniciadas desde PC/Studio/Handy reciben barra y alerta al terminar.",
-        lib_import_url_hdr: "➕ Importar modelo 3D desde URL",
-        btn_import_url: "Importar",
-        q_btn_clear: "🧹 Vaciar",
-        btn_add_manual_print: "➕ Registrar Impresión Manual",
-        btn_export_csv_top: "📥 Exportar CSV",
-        hdr_manual_print: "➕ Entrada de Impresión Manual",
-        lbl_time_min: "Tiempo (min)",
-        opt_cancelled: "Cancelado",
-        lbl_deduct_spool: "Descontar gramos de bobina seleccionada",
-        btn_save_manual_print: "💾 Guardar Impresión",
-        maint_add_hdr: "➕ Añadir tarea de mantenimiento",
-        maint_lbl_name: "Nombre de tarea",
-        maint_ph_name: "ej. Lubricar guías X/Y",
-        maint_lbl_interval: "Intervalo (horas)",
-        maint_btn_add: "➕ Añadir tarea",
-        q_adv_sum: "Tarifas, Desperdicio, Margen y Tarifa Nocturna",
-        se_adv_sum: "⚙️ Avanzado: Tara, Precio/kg, Calibración y Notas",
-        hdr_waste_cal: "🎯 Precisión de Filamento y Autocalibración",
-        lbl_waste_mult: "Factor de pérdida de filamento (%)",
-        lbl_print_overhead: "Gasto fijo por impresión (g)",
-        lbl_auto_cal_waste: "🎯 Autocalibrar factor de pérdida al pesar / agotar bobina (≥150 g)"
-      },
-      fr: {
-        hdr_sub: "Écosystème 360° (Wi-Fi + 4G/5G LTE + Multi-AMS + NFC)",
-        btn_sync: "Sync",
-        net_lte: "🌍 Cloud LTE/5G", net_vpn: "🛡️ VPN / Tailscale", net_wifi: "🏠 Wi-Fi + Cloud",
-        nav_live: "En direct", nav_trends: "Tendances", nav_lib: "Biblio 3D", nav_spools: "Bobines", nav_quote: "Devis", nav_cfg: "Historique",
-        connecting: "Connexion…", live_conn: "En direct : {mode}", ready_job: "Prête à imprimer", remote_mon: "Suivi à distance actif",
-        st_IDLE: "PRÊTE", st_RUNNING: "IMPRESSION", st_PREPARE: "PRÉPARATION", st_PAUSE: "PAUSE", st_FINISH: "TERMINÉ ✓", st_FAILED: "ERREUR", st_OFFLINE: "OFFLINE",
-        finish_ready_hdr: "✅ Impression terminée — plateau froid, prête à relancer !",
-        btn_clear_plate: "Retiré du plateau (Effacer)",
-        hdr_workshop: "🧰 Outils Atelier & Mouvement XYZ",
-        ws_hint: "Préchauffage, Cold Pull et déplacement XYZ sécurisé via MQTT :",
-        lbl_layer: "Couche", lbl_fan: "Ventilo", lbl_nozzle: "🔥 Buse", lbl_nozzle1: "🔥 Buse 1", lbl_nozzle2: "🔥 Buse 2", lbl_bed: "🛏️ Plateau", lbl_chamber: "🌡️ Chambre",
-        btn_cam: "📷 Caméra", btn_pause: "⏸️ Pause", btn_resume: "▶️ Reprendre", btn_stop: "⏹️ Stop", btn_active: "❄️ Actif", lbl_speed: "⚡ Vitesse :",
-        card_lock_sd: "📱 Écran verrouillé + Widget + Carte SD", btn_timelapse: "🎬 Timelapse SD", btn_lockbar: "📱 Barre écran verrouillé", btn_hide: "✖ Masquer",
-        card_ai_plug: "🤖 Gardien IA & 🔌 Prise Connectée", btn_status: "🔄 État", ai_hint: "Vérifiez la caméra IA ou basculez l'arrêt auto.",
-        btn_ai_scan: "🔍 Scan IA",
-        ams_slots_hdr: "Emplacements {ams} + Externe", empty_slot: "Emplacement vide", ext_spool: "Externe", ext_left: "Ext. G (254)", ext_right: "Ext. D (255)",
-        dry_alert_hdr: "💧 Sécher le filament ({n}) :", dry_now: "Sécher {mat} !", dry_due_days: "Sécher ! ({d}j)", dried_ago: "Séché il y a {d}j", dry_snoozed: "🔕 Ignoré",
-        btn_spin_idea: "🎲 Quoi imprimer ?", xp_sub: "{xp} / {next} XP • Défis : {done}/{tot}", xp_tip: "Gagnez des XP pour vos impressions, l'AMS multicolore et le séchage !",
-        pill_trend: "🔥 Tendances", pill_ch: "🏆 Défis ({done}/{tot})", pill_ideas: "💡 Idées (18)", pill_search: "🔍 6 Moteurs",
-        hdr_hot_trends: "🔥 Tendances 3D (MakerWorld + Printables)", hdr_3d_search: "🌐 Recherche 3D à 6 Moteurs",
-        search_share_hint: "Cherchez sur 6 bases 3D via PC ou 4G/5G LTE !",
-        ph_search: "ex. gridfinity, support casque, flexi dragon...", btn_search: "🔍 Chercher",
-        hdr_paste_url: "⚡ Coller un lien 3D → Ouvrir dans Bambu Studio (PC)", ph_url: "Lien MakerWorld / Printables / GitHub / .stl / .zip", btn_send_pc: "🚀 Envoyer",
-        lbl_shared_plate: "Plateau groupé", btn_open_studio_all: "🚀 Ouvrir dans Studio", hdr_library: "🧊 Bibliothèque 3D", btn_refresh_pc: "🔄 Actualiser du PC",
-        lib_desc_dyn: "Touchez 🧊 3D pour tourner le modèle à 360° sur le plateau {printer} ({bed} mm) !",
-        lib_empty: "Aucun modèle en bibliothèque — actualisez depuis le PC.",
-        m3d_meta_dyn: "Faites pivoter à 360° sur le plateau réel {printer} ({bed} mm)",
-        hdr_nfc_tags: "🏷️ Stock Bobines + NFC / QR", nfc_active: "NFC Actif", nfc_qr: "Mode QR",
-        nfc_hint: "Approchez le téléphone du tag NFC — pesée, séchage ou slot AMS !",
-        hdr_spool_inv: "Stock de bobines", btn_add_spool: "Nouvelle bobine", rem_lbl: "Restant", in_queue_lbl: "en file",
-        nfc_tap_prompt: "📡 Approchez un tag NFC vierge au dos du téléphone…",
-        lbl_assign_slot: "🎯 Assigner au slot AMS / Externe :", btn_write_nfc: "📲 Tag NFC",
-        roi_hdr_dyn: "💼 Rentabilité {printer} (ROI)", roi_line_dyn: "Bénéfice net : +{profit} {cur} / {cost} {cur} ({pct}% remboursé)",
-        hdr_quote_calc: "💰 Calculateur de devis (Ami vs Client)", lbl_pick_history: "Choisir depuis l'historique", pick_print_opt: "— Choisir une impression —",
-        lbl_q_model: "Nom du modèle", lbl_q_client: "Client / Ami", lbl_q_grams: "Poids (g)", lbl_q_hours: "Temps (h)",
-        lbl_q_kg: "Bobine (/kg)", lbl_q_waste: "Purge AMS (%)", lbl_q_prep: "Finition (min)", lbl_q_margin: "Marge Client (%)",
-        lbl_friend_tier: "🤝 Ami", lbl_client_tier: "💼 Client", q_self_cost: "Coût de revient", q_mat: "matière", q_elec: "élec+usure",
-        btn_copy_quote: "📋 Copier",
-        hdr_fleet_hw: "🖨️ Flotte Bambu Lab & Modules AMS", btn_add_printer: "Imprimante",
-        lbl_pr_name: "Nom", lbl_pr_model: "Modèle Bambu Lab", lbl_ams_type: "Type d'AMS", lbl_ams_cnt: "Unités AMS", lbl_ht_cnt: "Unités HT",
-        maint_hdr_dyn: "🛠️ Carnet d'entretien ({printer})", maint_hint: "Validez le graissage ou le nettoyage du plateau près de l'imprimante :",
-        btn_done: "✅ Fait", maint_empty: "Synchronisez avec le PC pour charger l'entretien.",
-        lbl_lan_url: "URL serveur PC maison (Wi-Fi)", lbl_rem_url: "URL PC distante (Tailscale / VPN)",
-        btn_pull_pc: "🔄 Tout synchroniser depuis le PC",
-        lbl_pr_ip: "IP imprimante (LAN)", cfg_saved: "✅ Paramètres Pro enregistrés et MQTT connecté !",
-        switched_msg: "🖨️ Imprimante active basculée sur : {name}",
-        tts_on_voice: "Assistant vocal SpoolPilot activé.",
-        tts_print_done: "L'impression sur {printer} est terminée.",
-        tts_bed_cooled: "Le plateau a refroidi, vous pouvez retirer l'impression.",
-        ready_to_print: "Prête à imprimer",
-        live_ro_sub: "Suivi d'état en direct (lecture seule)",
-        cool_pei_title: "Refroidissement du plateau PEI…",
-        lbl_noz: "Buse",
-        lbl_noz2: "Buse 2",
-        lane_all: "Tout (Méga-Pool)",
-        lane_for_you: "Votre Style",
-        lane_recent: "Récents",
-        lane_xp: "Quêtes XP",
-        lane_spools: "Selon bobines",
-        lane_mech: "Mécanique",
-        lane_explore: "Explorer",
-        btn_load_more_recs: "Charger ~120+ suggestions (Page 2)",
-        ph_cat_filter: "Filtrer 48 catégories (ex. BMW, Gridfinity, DUMMY 13, drones, cuisine)…",
-        rsub_near: "Proche de 100%",
-        rsub_trees: "16 Arbres (96)",
-        rsub_ch: "60 Défis",
-        rsub_ranks: "50 Rangs & 10 Ligues",
-        rsub_badges: "12 Badges",
-        ph_ch_search: "Chercher un défi (ex. PETG, BMW, nuit, multicolore)…",
-        ideas_hdr: "Catalogue d'Idées Éprouvées (260)",
-        ideas_cnt_badge: "260 projets",
-        ph_ideas_filter: "Filtrer 260 idées (ex. BMW, Gridfinity, DUMMY 13, lampe, PETG)…",
-        btn_global_top: "TOP Historique",
-        ttl_global_top: "Classement Global Historique (requête vide)",
-        eng_all: "Les 6 moteurs",
-        eng_bookmarks: "Favoris",
-        og_ai_printer: "IA & Mon Imprimante (7)",
-        og_time: "Temps & Sécurité (5)",
-        og_cost: "Coût, Poids & ROI (6)",
-        og_community: "Communauté & Découverte (10)",
-        sort_smart_match: "Meilleure correspondance IA",
-        sort_taste: "Affinité de style",
-        sort_ams: "Correspondance couleurs AMS",
-        sort_remnant: "Idéal fins de bobine",
-        sort_xp: "Max +XP / heure",
-        sort_bed: "Adapté au plateau",
-        sort_safe: "Plus fiable (sans supports)",
-        sort_fast: "Sprints rapides (min ↑)",
-        sort_long: "Marathons nocturnes (min ↓)",
-        sort_deadline: "Finir avant l'heure cible",
-        sort_sweet: "Votre durée idéale",
-        sort_weekend: "Grands projets week-end",
-        sort_light: "Plus léger (g ↑)",
-        sort_heavy: "Plus lourd / solide (g ↓)",
-        sort_cheap: "Coût filament min. (↑)",
-        sort_roi: "Meilleur profit / heure",
-        sort_wow: "Meilleur impact par gramme",
-        sort_low_purge: "Faible purge AMS",
-        sort_dl: "Téléchargements (↓)",
-        sort_likes: "J'aime communauté (↓)",
-        sort_trend: "Tendances rapides",
-        sort_gems: "Pépites cachées (ratio like/dl)",
-        sort_rated: "Mieux notés",
-        sort_makes: "Plus de Makes",
-        sort_new: "Nouveautés",
-        sort_3mf: "Profils Bambu .3mf prêts",
-        sort_cc: "Licence ouverte CC / Remix",
-        sort_rand: "Découverte aléatoire",
-        flt_have_spool: "En stock",
-        flt_remnant: "Fin de bobine",
-        pro_filters_hdr: "Filtres PRO (24 critères : Heure, AMS, Poids, Coût)",
-        lbl_finish_by: "Finir avant (-12m préchauffage)",
-        lbl_target_mat: "Matériau cible",
-        opt_any_mat: "Tout matériau",
-        lbl_specific_spool: "Bobine spécifique du stock",
-        opt_any_spool: "Toute bobine",
-        mpf_ams: "Palette AMS",
-        mpf_nosup: "Sans supports",
-        mpf_nohw: "Sans visserie",
-        mpf_multi: "Multicolore",
-        mpf_single: "1-Couleur",
-        mpf_vase: "Mode vase",
-        mpf_bed: "Tient sur plateau",
-        mpf_hide: "Masquer imprimés",
-        mpf_inspect: "Aperçu fichiers",
-        mpf_open: "Licence libre",
-        btn_clear_pro: "Effacer filtres PRO",
-        btn_apply_search: "Appliquer & Chercher",
-        btn_load_more_models: "Charger plus de modèles (Page 2)",
-        sub_lib_3d: "Biblio 3D",
-        sub_lib_queue: "File d'attente",
-        sub_lib_sd: "Carte SD",
-        lib_3d_hint: "Touchez 3D pour inspecter le maillage à 360° sur le plateau de l'imprimante active.",
-        q_add_hdr: "Ajouter une tâche à la file",
-        q_lbl_title: "Nom du modèle / projet",
-        q_ph_title: "ex. Boîtier capteur",
-        lbl_material: "Matériau",
-        q_lbl_grams: "Poids est. (g)",
-        q_lbl_hours: "Durée est. (h)",
-        q_lbl_autooff: "Armer l'arrêt auto prise après impression",
-        q_btn_add: "Ajouter à la file",
-        q_list_hdr: "File des tâches",
-        btn_refresh: "Actualiser",
-        sd_hdr: "Carte microSD imprimante (FTPS)",
-        sd_btn_cache: "Fichiers 3MF/Cache",
-        sd_desc: "Téléchargez timelapses et fichiers SD vers Téléchargements/SpoolPilot ou Google Drive.",
-        sd_empty_hint: "Touchez « Timelapse » ou « Fichiers 3MF/Cache » pour charger la liste.",
-        ph_spool_search: "Chercher marque, matériau, couleur, #ID…",
-        flt_all: "Toutes",
-        roi_hdr: "Rentabilité imprimante (ROI)",
-        btn_rates: "Tarifs",
-        lbl_night_tariff: "Utiliser le tarif de nuit",
-        btn_save_friend: "Enregistrer (Ami)",
-        btn_save_client: "Enregistrer Commande",
-        btn_share_quote: "Partager Devis",
-        hdr_orders: "Commandes Clients",
-        orders_tap_hint: "Touchez le statut pour avancer",
-        sub_hist_csv: "Historique & CSV",
-        sub_maint_fleet: "Entretien & Flotte",
-        sub_backup_drive: "Sauvegarde & Drive",
-        hdr_14d_chart: "Graphique 14j & Stats",
-        btn_csv_dl: "CSV Téléchargements",
-        kpi_ok: "Réussies",
-        kpi_used: "Utilisé",
-        kpi_cost: "Coût + kWh",
-        ph_hist_search: "Chercher impressions par nom, matériau, note…",
-        flt_ok: "Réussies",
-        flt_fail: "Échouées",
-        flt_fav: "Favorites",
-        hdr_maint: "Carnet d'Entretien",
-        hdr_full_cfg: "Configuration Complète & Sauvegardes",
-        btn_open_pro_settings: "Ouvrir Paramètres Pro",
-        full_cfg_desc: "Flotte, modules AMS, Bambu Cloud, tarifs et exports .json/.csv/.db sont disponibles dans Paramètres.",
-        lbl_spool: "Bobine",
-        btn_edit: "Modifier",
-        weigh_hdr: "Pesée balance cuisine (Brut − Tare = Net)",
-        lbl_gross_w: "Poids brut sur balance (g)",
-        lbl_tare_w: "Tare bobine vide (g)",
-        lbl_calc_net: "Net calculé",
-        lbl_net_direct: "…ou saisissez directement le filament restant (g)",
-        btn_save_weight: "Enregistrer Poids",
-        dry_hdr: "Séchage du Filament",
-        btn_snooze_3d: "Reporter 3 jours",
-        lbl_hours: "Durée (h)",
-        lbl_temp_c: "Température (°C)",
-        btn_log_dry: "Enregistrer Séchage",
-        btn_show_qr: "Afficher Code QR",
-        se_new_hdr: "Nouvelle Bobine",
-        se_brand_cat: "Catalogue marques & tares vides",
-        se_other_brand: "Autre marque (saisir ci-dessous)",
-        lbl_brand: "Marque",
-        lbl_variant: "Variante (Basic, Matte, HF, Silk)",
-        ph_variant: "ex. Basic / Matte",
-        lbl_color_name: "Nom de couleur",
-        lbl_palette: "Palette 18 couleurs + HEX perso :",
-        se_cat_hdr: "🎨 Catalogue couleurs (Bambu Lab & autres)",
-        lbl_init_net: "Poids net initial (g)",
-        lbl_rem_net: "Net restant (g)",
-        lbl_spool_price: "Prix bobine (/kg)",
-        lbl_notes: "Notes (ex. temp., lot, sac sous vide)",
-        ph_notes: "Notes optionnelles…",
-        btn_save_spool: "Enregistrer Bobine",
-        btn_dup_spool: "Dupliquer Bobine",
-        btn_del_spool: "Archiver / Supprimer",
-        btn_finish_spool: "🏁 Bobine vide (0 g → Archive + Calibration)",
-        pd_hdr: "Détails de l'impression",
-        st_modal_hdr: "Paramètres, Flotte & Sauvegardes",
-        sec_backup_hdr: "Sauvegarde & Export CSV (Téléchargements / Drive / Dropbox)",
-        sec_backup_desc: "Fichiers enregistrés dans Téléchargements/SpoolPilot ou partagés en 1 clic vers Google Drive / Dropbox / OneDrive :",
-        btn_save_full_bak: "Sauvegarde complète (.json) dans Téléchargements/SpoolPilot",
-        btn_share_bak: "Partager sauvegarde (Drive / Dropbox)",
-        btn_pick_saf: "Choisir Dossier (SAF)",
-        sec_csv_desc: "Export CSV Excel (UTF-8 BOM + points-virgules `;`) :",
-        btn_hist_csv_dl: "Historique (.csv) → Téléchargements",
-        btn_hist_csv_drv: "Historique (.csv) → Drive",
-        btn_spools_csv_dl: "Bobines (.csv) → Téléchargements",
-        btn_spools_csv_drv: "Bobines (.csv) → Drive",
-        sec_db_desc: "Base SQLite PC & restauration :",
-        btn_dl_db: "Télécharger .db du PC",
-        btn_db_drv: "Base .db → Google Drive",
-        btn_restore_bak: "Charger / Restaurer sauvegarde (.json)",
-        lbl_auto_bak: "Sauvegarde quotidienne auto dans Téléchargements/SpoolPilot (au démarrage)",
-        sec_rates_hdr: "Tarifs, Électricité & Devise",
-        lbl_def_fil: "Filament par défaut (/kg)",
-        lbl_currency: "Devise",
-        lbl_kwh_day: "Tarif jour (/kWh)",
-        lbl_pr_price: "Prix d'achat imprimante (ROI)",
-        adv_rates_sum: "Avancé : Tarif nuit, Amortissement & Main-d'œuvre",
-        lbl_kwh_night: "Tarif nuit (/kWh)",
-        lbl_avg_watts: "Puissance moy. (W)",
-        lbl_depr: "Amortissement (/h)",
-        lbl_labor: "Main-d'œuvre (/h)",
-        sec_alerts_hdr: "Alertes Atelier, Plateau PEI, NFC & Automatisation",
-        lbl_bed_cool: "Seuil plateau PEI refroidi (°C)",
-        lbl_low_spool: "Seuil bobine faible (g)",
-        lbl_reorder_days: "Délai livraison bobine (jours pour « Commander avant »)",
-        lbl_gamif_on: "Activer gamification (RPG, rangs, défis & +XP)",
-        lbl_haptic: "Vibration haptique aux actions & NFC",
-        lbl_studio_sync: "Auto-Sync bobines vers Slicers sur PC",
-        btn_export_spools: "Exporter Bobines",
-        adv_ai_sum: "Avancé : Gardien IA, Prise Connectée & Séchage",
-        lbl_ai_on: "Gardien IA caméra actif sur PC",
-        lbl_ai_pause: "Auto-Pause de sécurité si spaghetti IA détecté",
-        lbl_quiet_night: "Heures calmes alertes vocales (22:00 – 07:00)",
-        lbl_dry_petg: "Séchage PETG/TPU (jours)",
-        lbl_dry_pla: "Séchage PLA (jours)",
-        lbl_plug_type: "Type de Prise Connectée",
-        lbl_plug_ip: "IP Prise Connectée",
-        sec_fleet_hdr: "Flotte Universelle, Appairage QR & Modes Réseau",
-        sec_upd_hdr: "Mises à jour & Canal",
-        lbl_upd_channel: "Canal de diffusion",
-        opt_ch_stable: "Stable (Recommandé)",
-        opt_ch_alpha: "Alpha (Pré-version)",
-        upd_ch_hint: "Stable reçoit les versions officielles. Alpha reçoit les builds continus de auto-alpha.",
-        btn_check_upd: "Vérifier les mises à jour",
-        btn_switch_stable: "Revenir à Stable",
-        btn_save_all: "Enregistrer & Connecter",
-        se_edit_hdr: "Modifier Bobine #{id}",
-        dry_state_dry: "Sec",
-        dry_state_drying: "Séchage",
-        dry_state_soon: "À sécher bientôt",
-        dry_state_wet: "Humide",
-        btn_start_dryer: "Démarrer séchoir",
-        btn_stop_dryer: "Arrêter & terminer",
-        btn_cancel_timer: "Annuler minuteur",
-        cal_hdr: "Profil de Calibration (Optionnel)",
-        cal_flow: "Flow Ratio",
-        cal_pa_k: "PA K-Factor",
-        cal_nozzle: "Buse (°C)",
-        cal_bed: "Plateau (°C)",
-        waste_purge: "Purge",
-        waste_scrap: "Rebut",
-        waste_pct: "Pertes %",
-        waste_cost: "Coût rebut",
-        ph_top_search: "Chercher des modèles 3D…",
-        sub_stats: "Statistiques",
-        btn_to_shop: "À la liste d'achats",
-        sub_spools_inv: "Stock",
-        sub_spools_shop: "Achats",
-        sub_spools_dry: "Séchage",
-        disc_prefs_fold: "Préférences & Filtres (But • Durée • Bobine)",
-        lbl_bg_watch: "Surveiller l'imprimante app fermée",
-        lbl_bg_watch_hint: "Notification silencieuse — toute impression lancée depuis PC/Studio/Handy reçoit la barre et l'alerte de fin.",
-        lib_import_url_hdr: "➕ Importer modèle 3D par URL",
-        btn_import_url: "Importer",
-        q_btn_clear: "🧹 Vider",
-        btn_add_manual_print: "➕ Ajouter Impression Manuelle",
-        btn_export_csv_top: "📥 Export CSV",
-        hdr_manual_print: "➕ Saisie d'Impression Manuelle",
-        lbl_time_min: "Durée (min)",
-        opt_cancelled: "Annulée",
-        lbl_deduct_spool: "Déduire les grammes de la bobine choisie",
-        btn_save_manual_print: "💾 Enregistrer",
-        maint_add_hdr: "➕ Ajouter tâche d'entretien",
-        maint_lbl_name: "Nom de la tâche",
-        maint_ph_name: "ex. Graisser axes X/Y",
-        maint_lbl_interval: "Intervalle (heures)",
-        maint_btn_add: "➕ Ajouter",
-        q_adv_sum: "Tarifs, Pertes, Marge & Tarif Nuit",
-        se_adv_sum: "⚙️ Avancé : Tare, Prix/kg, Calibration & Notes",
-        hdr_waste_cal: "🎯 Précision Filament & Auto-Calibration",
-        lbl_waste_mult: "Facteur de pertes filament (%)",
-        lbl_print_overhead: "Surcoût par impression (g)",
-        lbl_auto_cal_waste: "🎯 Auto-calibrer pertes lors de pesée / fin de bobine (≥150 g)"
-      },
-      cs: {
-        hdr_sub: "360° Ekosystém (Wi-Fi + 4G/5G LTE + Multi-AMS + NFC)",
-        btn_sync: "Sync",
-        net_lte: "🌍 LTE/5G Cloud", net_vpn: "🛡️ VPN / Tailscale", net_wifi: "🏠 Wi-Fi + Cloud",
-        nav_live: "Živě", nav_trends: "3D Trendy", nav_lib: "Knihovna", nav_spools: "Cívky", nav_quote: "Kalkulace", nav_cfg: "Historie",
-        connecting: "Připojování…", live_conn: "Živě: {mode}", ready_job: "Připravena k tisku", remote_mon: "Vzdálený monitoring aktivní",
-        st_IDLE: "PŘIPRAVENA", st_RUNNING: "TISKNE", st_PREPARE: "PŘÍPRAVA", st_PAUSE: "PAUZA", st_FINISH: "DOKONČENO ✓", st_FAILED: "CHYBA", st_OFFLINE: "OFFLINE",
-        finish_ready_hdr: "✅ Tisk dokončen — podložka chladná, připravena na další tisk!",
-        btn_clear_plate: "Sundáno z podložky (Vyčistit)",
-        hdr_workshop: "🧰 Dílenské nástroje a posuv XYZ",
-        ws_hint: "Předehřev, Cold Pull a bezpečný pohyb os XYZ přes MQTT:",
-        lbl_layer: "Vrstva", lbl_fan: "Ofuk", lbl_nozzle: "🔥 Tryska", lbl_nozzle1: "🔥 Tryska 1", lbl_nozzle2: "🔥 Tryska 2", lbl_bed: "🛏️ Podložka", lbl_chamber: "🌡️ Komora",
-        btn_cam: "📷 Kamera", btn_pause: "⏸️ Pauza", btn_resume: "▶️ Pokračovat", btn_stop: "⏹️ Stop", btn_active: "❄️ Aktivní", lbl_speed: "⚡ Rychlost:",
-        card_lock_sd: "📱 Zamykací obrazovka + Widget + SD", btn_timelapse: "🎬 SD Timelapse", btn_lockbar: "📱 Lišta na uzamčení", btn_hide: "✖ Skrýt",
-        card_ai_plug: "🤖 AI Strážce & 🔌 Chytrá zásuvka", btn_status: "🔄 Stav", ai_hint: "Zkontrolujte AI kameru nebo přepněte noční vypnutí.",
-        btn_ai_scan: "🔍 AI Sken",
-        ams_slots_hdr: "Sloty {ams} + Externí", empty_slot: "Prázdný slot", ext_spool: "Externí", ext_left: "Ext. L (254)", ext_right: "Ext. P (255)",
-        dry_alert_hdr: "💧 Vysušte filament ({n}):", dry_now: "Vysušit {mat}!", dry_due_days: "Vysušit! ({d}d)", dried_ago: "Sušeno před {d}d", dry_snoozed: "🔕 Ztlumeno",
-        btn_spin_idea: "🎲 Co tisknout?", xp_sub: "{xp} / {next} XP • Výzvy: {done}/{tot}", xp_tip: "Získejte XP za výtisky, vícebarevný AMS, sušení a zakázky!",
-        pill_trend: "🔥 Živé trendy", pill_ch: "🏆 Výzvy ({done}/{tot})", pill_ideas: "💡 Nápady (18)", pill_search: "🔍 6 Databází",
-        hdr_hot_trends: "🔥 Žhavé 3D trendy (MakerWorld + Printables)", hdr_3d_search: "🌐 6-Motorový 3D Vyhledávač",
-        search_share_hint: "Hledejte v 6 databázích přes PC nebo 4G/5G LTE!",
-        ph_search: "např. gridfinity, držák sluchátek, flexi dragon...", btn_search: "🔍 Hledat",
-        hdr_paste_url: "⚡ Vložit 3D odkaz → Otevřít v Bambu Studiu (PC)", ph_url: "Odkaz MakerWorld / Printables / GitHub / .stl / .zip", btn_send_pc: "🚀 Odeslat",
-        lbl_shared_plate: "Společná podložka", btn_open_studio_all: "🚀 Otevřít společně ve Studiu", hdr_library: "🧊 3D Knihovna", btn_refresh_pc: "🔄 Obnovit z PC",
-        lib_desc_dyn: "Klepněte na 🧊 3D pro 360° náhled modelu na podložce {printer} ({bed} mm)!",
-        lib_empty: "Žádné modely v knihovně — obnovte data z PC.",
-        m3d_meta_dyn: "Otáčejte prstem o 360° na skutečné podložce {printer} ({bed} mm)",
-        hdr_nfc_tags: "🏷️ Sklad cívek + NFC / QR", nfc_active: "NFC Aktivní", nfc_qr: "QR Režim",
-        nfc_hint: "Přiložte telefon k NFC nálepce — zvažte cívku, zapište sušení nebo slot AMS!",
-        hdr_spool_inv: "Sklad cívek", btn_add_spool: "Nová cívka", rem_lbl: "Zbývá", in_queue_lbl: "ve frontě",
-        nfc_tap_prompt: "📡 Přiložte prázdný NFC štítek k zadní straně telefonu…",
-        lbl_assign_slot: "🎯 Přiřadit do slotu AMS / Externí:", btn_write_nfc: "📲 NFC štítek",
-        roi_hdr_dyn: "💼 Návratnost tiskárny {printer} (ROI)", roi_line_dyn: "Čistý zisk ze zakázek: +{profit} {cur} / {cost} {cur} ({pct}% splaceno)",
-        hdr_quote_calc: "💰 Kalkulačka ceny („Kamarád vs Klient“)", lbl_pick_history: "Vybrat z historie tisků", pick_print_opt: "— Vyberte výtisk —",
-        lbl_q_model: "Název modelu", lbl_q_client: "Klient / Kamarád", lbl_q_grams: "Hmotnost (g)", lbl_q_hours: "Čas (hod.)",
-        lbl_q_kg: "Cívka (/kg)", lbl_q_waste: "Odpad AMS (%)", lbl_q_prep: "Opracování (min)", lbl_q_margin: "Marže Klient (%)",
-        lbl_friend_tier: "🤝 Kamarád", lbl_client_tier: "💼 Klient", q_self_cost: "Vlastní náklad", q_mat: "materiál", q_elec: "proud+opotřebení",
-        btn_copy_quote: "📋 Kopírovat",
-        hdr_fleet_hw: "🖨️ Flotila tiskáren Bambu Lab a moduly AMS", btn_add_printer: "Tiskárna",
-        lbl_pr_name: "Název tiskárny", lbl_pr_model: "Model Bambu Lab", lbl_ams_type: "Typ AMS", lbl_ams_cnt: "Jednotky AMS", lbl_ht_cnt: "Jednotky HT",
-        maint_hdr_dyn: "🛠️ Servisní knížka ({printer})", maint_hint: "Přímo u tiskárny odškrtněte promazání pojezdů nebo mytí podložky:",
-        btn_done: "✅ Hotovo", maint_empty: "Synchronizujte s PC pro načtení plánu údržby.",
-        lbl_lan_url: "Adresa domácího PC serveru (Wi-Fi)", lbl_rem_url: "Vzdálená adresa PC (Tailscale / VPN)",
-        btn_pull_pc: "🔄 Synchronizovat vše z PC",
-        lbl_pr_ip: "IP tiskárny (LAN)", cfg_saved: "✅ Nastavení Pro uloženo a MQTT připojeno!",
-        switched_msg: "🖨️ Aktivní tiskárna přepnuta na: {name}",
-        tts_on_voice: "Hlasový asistent SpoolPilot zapnut.",
-        tts_print_done: "Tisk na tiskárně {printer} byl dokončen.",
-        tts_bed_cooled: "Podložka tiskárny vychladla, můžete výtisk sundat.",
-        ready_to_print: "Připravena k tisku",
-        live_ro_sub: "Živé sledování stavu (pouze pro čtení)",
-        cool_pei_title: "Chlazení PEI podložky…",
-        lbl_noz: "Tryska",
-        lbl_noz2: "Tryska 2",
-        lane_all: "Vše (Mega-Fond)",
-        lane_for_you: "Tvůj styl",
-        lane_recent: "Z posledních",
-        lane_xp: "XP Výzvy",
-        lane_spools: "Podle cívek",
-        lane_mech: "Mechanika",
-        lane_explore: "Nové obzory",
-        btn_load_more_recs: "Načíst dalších ~120+ tipů (Strana 2)",
-        ph_cat_filter: "Filtrovat 48 kategorií (např. BMW, Gridfinity, DUMMY 13, drony, kuchyně)…",
-        rsub_near: "Blízko 100%",
-        rsub_trees: "16 Stromů (96)",
-        rsub_ch: "60 Výzev",
-        rsub_ranks: "50 Hodností & 10 Lig",
-        rsub_badges: "12 Odznaků",
-        ph_ch_search: "Hledat výzvu (např. PETG, BMW, noční, vícebarevný)…",
-        ideas_hdr: "Katalog ověřených nápadů (260)",
-        ideas_cnt_badge: "260 projektů",
-        ph_ideas_filter: "Filtrovat 260 nápadů (např. BMW, Gridfinity, DUMMY 13, lampa, PETG)…",
-        btn_global_top: "TOP všech dob",
-        ttl_global_top: "Globální žebříček všech dob (prázdný dotaz)",
-        eng_all: "Všech 6 vyhledávačů",
-        eng_bookmarks: "Záložky",
-        og_ai_printer: "AI a Moje tiskárna (7)",
-        og_time: "Čas a Bezpečnost (5)",
-        og_cost: "Cena, Hmotnost a ROI (6)",
-        og_community: "Komunita a Objevování (10)",
-        sort_smart_match: "Nejlepší AI shoda",
-        sort_taste: "Podle vkusu",
-        sort_ams: "Shoda barev AMS",
-        sort_remnant: "Ideální pro zbytky cívek",
-        sort_xp: "Max +XP / hod",
-        sort_bed: "Optimální na podložku",
-        sort_safe: "Nejspolehlivější (bez podpor)",
-        sort_fast: "Nejrychlejší sprinty (min ↑)",
-        sort_long: "Noční maratony (min ↓)",
-        sort_deadline: "Stihnout do zvoleného času",
-        sort_sweet: "Tvůj oblíbený čas tisku",
-        sort_weekend: "Velké víkendové projekty",
-        sort_light: "Nejlehčí (g ↑)",
-        sort_heavy: "Nejtěžší / masivní (g ↓)",
-        sort_cheap: "Nejlevnější filament (↑)",
-        sort_roi: "Nejvyšší zisk / hod",
-        sort_wow: "Nejlepší efekt na gram",
-        sort_low_purge: "Nízký odpad změn AMS",
-        sort_dl: "Stažení celkem (↓)",
-        sort_likes: "Oblíbenost v komunitě (↓)",
-        sort_trend: "Nejrychleji rostoucí",
-        sort_gems: "Skryté klenoty (vysoké like/dl)",
-        sort_rated: "Nejvyšší hodnocení",
-        sort_makes: "Nejvíce výtisků (Makes)",
-        sort_new: "Nejnovější modely",
-        sort_3mf: "Hotové Bambu .3mf profily",
-        sort_cc: "Otevřená licence CC / Remix",
-        sort_rand: "Náhodné objevování",
-        flt_have_spool: "Mám cívku",
-        flt_remnant: "Zbytek",
-        pro_filters_hdr: "PRO filtry (24 kritérií: Čas, AMS, Hmotnost, Cena)",
-        lbl_finish_by: "Dokončit do (-12m ohřev)",
-        lbl_target_mat: "Cílový materiál",
-        opt_any_mat: "Jakýkoli materiál",
-        lbl_specific_spool: "Konkrétní cívka ze skladu",
-        opt_any_spool: "Jakákoli cívka",
-        mpf_ams: "Paleta AMS",
-        mpf_nosup: "Bez podpor",
-        mpf_nohw: "Bez šroubků",
-        mpf_multi: "Vícebarevný",
-        mpf_single: "1-Barevný",
-        mpf_vase: "Režim vázy",
-        mpf_bed: "Vejde se na podložku",
-        mpf_hide: "Skrýt vytištěné",
-        mpf_inspect: "Náhled souborů",
-        mpf_open: "Otevřená licence",
-        btn_clear_pro: "Vymazat PRO filtry",
-        btn_apply_search: "Použít a hledat",
-        btn_load_more_models: "Načíst další modely (Strana 2)",
-        sub_lib_3d: "3D Knihovna",
-        sub_lib_queue: "Fronta tisku",
-        sub_lib_sd: "SD Karta",
-        lib_3d_hint: "Klepnutím na 3D prohlédnete síť modelu ve 360° na podložce aktivní tiskárny.",
-        q_add_hdr: "Přidat úlohu do fronty tisku",
-        q_lbl_title: "Název modelu / projektu",
-        q_ph_title: "např. Kryt senzoru",
-        lbl_material: "Materiál",
-        q_lbl_grams: "Odhad hmotnosti (g)",
-        q_lbl_hours: "Odhad času (hod.)",
-        q_lbl_autooff: "Aktivovat Auto-Off zásuvky po tisku",
-        q_btn_add: "Přidat do fronty",
-        q_list_hdr: "Fronta úloh",
-        btn_refresh: "Obnovit",
-        sd_hdr: "microSD karta tiskárny (FTPS)",
-        sd_btn_cache: "Soubory 3MF/Cache",
-        sd_desc: "Stahujte timelapsy a soubory z SD karty přímo do Stažené/SpoolPilot nebo Google Drive.",
-        sd_empty_hint: "Klepněte na \"Timelapse\" nebo \"Soubory 3MF/Cache\" pro načtení z tiskárny.",
-        ph_spool_search: "Hledat značku, materiál, barvu, #ID…",
-        flt_all: "Všechny",
-        roi_hdr: "Návratnost tiskárny (ROI)",
-        btn_rates: "Sazby",
-        lbl_night_tariff: "Použít noční tarif elektřiny",
-        btn_save_friend: "Uložit (Kamarád)",
-        btn_save_client: "Uložit zakázku",
-        btn_share_quote: "Sdílet kalkulaci",
-        hdr_orders: "Zakázky klientů",
-        orders_tap_hint: "Klepnutím na stav posunete fázi",
-        sub_hist_csv: "Historie a CSV",
-        sub_maint_fleet: "Servis a Flotila",
-        sub_backup_drive: "Záloha a Drive",
-        hdr_14d_chart: "14denní graf a statistiky",
-        btn_csv_dl: "CSV Stažené",
-        kpi_ok: "Úspěšné",
-        kpi_used: "Spotřebováno",
-        kpi_cost: "Cena + kWh",
-        ph_hist_search: "Hledat výtisky podle názvu, materiálu, poznámky…",
-        flt_ok: "Úspěšné",
-        flt_fail: "Nezdařené",
-        flt_fav: "Oblíbené",
-        hdr_maint: "Servisní knížka",
-        hdr_full_cfg: "Kompletní konfigurace a zálohy",
-        btn_open_pro_settings: "Otevřít Pro Nastavení",
-        full_cfg_desc: "Flotila tiskáren, moduly AMS, Bambu Cloud, sazby a exporty .json/.csv/.db jsou dostupné v Nastavení.",
-        lbl_spool: "Cívka",
-        btn_edit: "Upravit",
-        weigh_hdr: "Vážení na kuchyňské váze (Brutto − Táry = Netto)",
-        lbl_gross_w: "Hrubá hmotnost na váze (g)",
-        lbl_tare_w: "Tára prázdné cívky (g)",
-        lbl_calc_net: "Vypočtené netto",
-        lbl_net_direct: "…nebo zadejte rovnou zbývající filament (g)",
-        btn_save_weight: "Uložit hmotnost",
-        dry_hdr: "Sušení filamentu",
-        btn_snooze_3d: "Odložit o 3 dny",
-        lbl_hours: "Čas (hod.)",
-        lbl_temp_c: "Teplota (°C)",
-        btn_log_dry: "Zapsat sušení cívky",
-        btn_show_qr: "Zobrazit QR kód",
-        se_new_hdr: "Nová cívka filamentu",
-        se_brand_cat: "Katalog značek a tár prázdných cívek",
-        se_other_brand: "Jiná značka (zadejte níže)",
-        lbl_brand: "Značka",
-        lbl_variant: "Varianta (Basic, Matte, HF, Silk)",
-        ph_variant: "např. Basic / Matte",
-        lbl_color_name: "Název barvy",
-        lbl_palette: "Paleta 18 barev + vlastní HEX:",
-        se_cat_hdr: "🎨 Katalog barev (Bambu Lab a další)",
-        lbl_init_net: "Počáteční netto hmotnost (g)",
-        lbl_rem_net: "Zbývající netto (g)",
-        lbl_spool_price: "Cena cívky (/kg)",
-        lbl_notes: "Poznámky (např. teplota, šarže, vakuový sáček)",
-        ph_notes: "Volitelné poznámky…",
-        btn_save_spool: "Uložit cívku",
-        btn_dup_spool: "Duplikovat cívku",
-        btn_del_spool: "Archivovat / Smazat",
-        btn_finish_spool: "🏁 Cívka prázdná (0 g → Archiv + Učení)",
-        pd_hdr: "Detaily výtisku",
-        st_modal_hdr: "Nastavení, Flotila a Zálohy",
-        sec_backup_hdr: "Záloha a Export CSV (Stažené / Google Drive / Dropbox)",
-        sec_backup_desc: "Soubory se ukládají do Stažené/SpoolPilot nebo jedním klepnutím na Google Drive / Dropbox / OneDrive:",
-        btn_save_full_bak: "Uložit plnou zálohu (.json) do Stažené/SpoolPilot",
-        btn_share_bak: "Sdílet zálohu (Drive / Dropbox)",
-        btn_pick_saf: "Vybrat složku (SAF)",
-        sec_csv_desc: "Excel CSV export (UTF-8 s BOM + středníky `;`):",
-        btn_hist_csv_dl: "Historie (.csv) → Stažené",
-        btn_hist_csv_drv: "Historie (.csv) → Drive",
-        btn_spools_csv_dl: "Cívky (.csv) → Stažené",
-        btn_spools_csv_drv: "Cívky (.csv) → Drive",
-        sec_db_desc: "PC SQLite databáze a obnova:",
-        btn_dl_db: "Stáhnout .db z PC",
-        btn_db_drv: "Databáze .db → Google Drive",
-        btn_restore_bak: "Načíst / Obnovit zálohu (.json)",
-        lbl_auto_bak: "Automatická denní záloha do Stažené/SpoolPilot (při startu)",
-        sec_rates_hdr: "Ceny, Elektřina a Měna",
-        lbl_def_fil: "Výchozí filament (/kg)",
-        lbl_currency: "Měna",
-        lbl_kwh_day: "Denní elektřina (/kWh)",
-        lbl_pr_price: "Pořizovací cena tiskárny (ROI)",
-        adv_rates_sum: "Pokročilé: Noční tarif, Amortizace a Práce",
-        lbl_kwh_night: "Noční tarif (/kWh)",
-        lbl_avg_watts: "Prům. příkon tiskárny (W)",
-        lbl_depr: "Amortizace (/hod.)",
-        lbl_labor: "Práce (/hod.)",
-        sec_alerts_hdr: "Dílenské alarmy, PEI podložka, NFC a Automatizace",
-        lbl_bed_cool: "Práh chladné PEI podložky (°C)",
-        lbl_low_spool: "Práh docházející cívky (g)",
-        lbl_reorder_days: "Dodací lhůta cívky (dny pro „Objednat do“)",
-        lbl_gamif_on: "Povolit gamifikaci (RPG, hodnosti, výzvy a +XP)",
-        lbl_haptic: "Haptická odezva při akcích a NFC",
-        lbl_studio_sync: "Auto-Sync cívek do slicerů na PC",
-        btn_export_spools: "Exportovat cívky",
-        adv_ai_sum: "Pokročilé: AI Strážce, Chytrá zásuvka a Sušení",
-        lbl_ai_on: "AI kamerový strážce aktivní na PC",
-        lbl_ai_pause: "Auto-Pauza pojistka při detekci špaget AI",
-        lbl_quiet_night: "Noční klid pro hlasová upozornění (22:00 – 07:00)",
-        lbl_dry_petg: "Sušení PETG/TPU (dny)",
-        lbl_dry_pla: "Sušení PLA (dny)",
-        lbl_plug_type: "Typ chytré zásuvky",
-        lbl_plug_ip: "IP chytré zásuvky",
-        sec_fleet_hdr: "Univerzální flotila tiskáren, QR párování a Režimy sítě",
-        sec_upd_hdr: "Aktualizace a Kanál vydání",
-        lbl_upd_channel: "Kanál vydání",
-        opt_ch_stable: "Stable (Doporučeno)",
-        opt_ch_alpha: "Alpha (Předběžná verze)",
-        upd_ch_hint: "Stable dostává oficiální otestovaná vydání. Alpha dostává průběžné buildy z auto-alpha.",
-        btn_check_upd: "Zkontrolovat aktualizace",
-        btn_switch_stable: "Zpět na kanál Stable",
-        btn_save_all: "Uložit nastavení a připojit",
-        se_edit_hdr: "Upravit cívku #{id}",
-        dry_state_dry: "Suchý",
-        dry_state_drying: "Sušení",
-        dry_state_soon: "Brzy vysušit",
-        dry_state_wet: "Vlhký",
-        btn_start_dryer: "Spustit sušičku",
-        btn_stop_dryer: "Zastavit a dokončit",
-        btn_cancel_timer: "Zrušit časovač",
-        cal_hdr: "Kalibrační profil (Volitelné)",
-        cal_flow: "Flow Ratio",
-        cal_pa_k: "PA K-Factor",
-        cal_nozzle: "Tryska (°C)",
-        cal_bed: "Podložka (°C)",
-        waste_purge: "Proplach",
-        waste_scrap: "Zmetky",
-        waste_pct: "Odpad %",
-        waste_cost: "Cena zmetků",
-        ph_top_search: "Hledat 3D modely…",
-        sub_stats: "Statistiky",
-        btn_to_shop: "Na nákupní seznam",
-        sub_spools_inv: "Sklad",
-        sub_spools_shop: "Nákupy",
-        sub_spools_dry: "Sušení",
-        disc_prefs_fold: "Předvolby a Filtry (Cíl • Čas • Cívka)",
-        lbl_bg_watch: "Sledovat tiskárnu i při zavřené aplikaci",
-        lbl_bg_watch_hint: "Tiché minimalizované oznámení — tisk spuštěný z PC/Studia/Handy dostane lištu postupu a upozornění na konec.",
-        lib_import_url_hdr: "➕ Importovat 3D model z URL",
-        btn_import_url: "Importovat",
-        q_btn_clear: "🧹 Vyčistit",
-        btn_add_manual_print: "➕ Zapsat ruční tisk",
-        btn_export_csv_top: "📥 Export CSV",
-        hdr_manual_print: "➕ Ruční zápis tisku",
-        lbl_time_min: "Doba tisku (min)",
-        opt_cancelled: "Zrušeno",
-        lbl_deduct_spool: "Odečíst gramy z vybrané cívky",
-        btn_save_manual_print: "💾 Uložit výtisk",
-        maint_add_hdr: "➕ Přidat úkol údržby",
-        maint_lbl_name: "Název úkolu",
-        maint_ph_name: "např. Promazat pojezdy X/Y",
-        maint_lbl_interval: "Interval (hodiny)",
-        maint_btn_add: "➕ Přidat úkol",
-        q_adv_sum: "Sazby, Odpad AMS, Marže a Noční tarif",
-        se_adv_sum: "⚙️ Pokročilé: Tára, Cena/kg, Kalibrace a Poznámky",
-        hdr_waste_cal: "🎯 Přesnost filamentu a Autokalibrace",
-        lbl_waste_mult: "Faktor ztrát filamentu (%)",
-        lbl_print_overhead: "Režie na jeden tisk (g)",
-        lbl_auto_cal_waste: "🎯 Autokalibrovat ztráty při vážení / prázdné cívce (≥150 g)"
-      }
+
     };
 
     // --- Persistent Mobile Store ---
@@ -5872,6 +4646,16 @@
     // Replays ALL queued offline operations idempotently (`op_id` + `client_temp_id` remapping + `ts` stale guard)!
     let _flushPendingOpsPromise = null;
     async function flushPendingOpsToPc(force = false) {
+      if (Array.isArray(store.pending_ops) && store.pending_ops.length) {
+        const beforePrune = store.pending_ops.length;
+        store.pending_ops = store.pending_ops.filter(op => {
+          if (!op) return false;
+          const k = String(op.kind || "");
+          if (/^(?:queue_|order_|smart_plug_|ai_|ams_swap_)/.test(k)) return false;
+          return true;
+        });
+        if (store.pending_ops.length !== beforePrune) persist();
+      }
       if (!Array.isArray(store.pending_ops) || !store.pending_ops.length) return true;
       if (_flushPendingOpsPromise) return _flushPendingOpsPromise;
       _flushPendingOpsPromise = (async () => {
@@ -5957,7 +4741,7 @@
             if (opObj.queue_id != null && queueIdMap[String(opObj.queue_id)]) {
               opObj.queue_id = Number(queueIdMap[String(opObj.queue_id)]);
             }
-            if (typeof opObj._path === "string" && opObj._path.includes("/api/queue/")) {
+            if (false) {
               opObj._path = opObj._path.replace(/(\/api\/queue\/)(-?\d+)(?=\/|\?|$)/g, (full, pfx, oldId) => {
                 return queueIdMap[String(oldId)] ? `${pfx}${queueIdMap[String(oldId)]}` : full;
               });
@@ -5967,7 +4751,7 @@
             if (opObj.order_id != null && orderIdMap[String(opObj.order_id)]) {
               opObj.order_id = Number(orderIdMap[String(opObj.order_id)]);
             }
-            if (typeof opObj._path === "string" && opObj._path.includes("/api/orders/")) {
+            if (false) {
               opObj._path = opObj._path.replace(/(\/api\/orders\/)(-?\d+)(?=\/|\?|$)/g, (full, pfx, oldId) => {
                 return orderIdMap[String(oldId)] ? `${pfx}${orderIdMap[String(oldId)]}` : full;
               });
@@ -6679,29 +5463,7 @@
     }
 
     // --- Multi-Vendor Presets, QR Pairing & Fleet Helpers (Windows v8.1 Parity!) ---
-    const MOB_MULTIVENDOR_PRESETS = {
-      "Creality K1C":           { brand: "Creality",       driver: "moonraker", port: 7125, bed: [220, 220, 250] },
-      "Creality K1 Max":        { brand: "Creality",       driver: "moonraker", port: 7125, bed: [300, 300, 300] },
-      "Creality K2 Plus":       { brand: "Creality",       driver: "moonraker", port: 7125, bed: [350, 350, 350] },
-      "Ender-3 V3 KE":          { brand: "Creality",       driver: "moonraker", port: 7125, bed: [220, 220, 240] },
-      "Voron 2.4 350":          { brand: "Voron Design",   driver: "moonraker", port: 7125, bed: [350, 350, 330] },
-      "Voron Trident 300":      { brand: "Voron Design",   driver: "moonraker", port: 7125, bed: [300, 300, 250] },
-      "Voron V0.2":             { brand: "Voron Design",   driver: "moonraker", port: 7125, bed: [120, 120, 120] },
-      "Elegoo Neptune 4 Pro":   { brand: "Elegoo",         driver: "moonraker", port: 7125, bed: [225, 225, 265] },
-      "Elegoo Centauri Carbon": { brand: "Elegoo",         driver: "moonraker", port: 7125, bed: [256, 256, 256] },
-      "QIDI Plus4":             { brand: "QIDI Tech",      driver: "moonraker", port: 7125, bed: [305, 305, 280] },
-      "QIDI Q1 Pro":            { brand: "QIDI Tech",      driver: "moonraker", port: 7125, bed: [245, 245, 240] },
-      "Anycubic Kobra S1":      { brand: "Anycubic",       driver: "moonraker", port: 7125, bed: [250, 250, 250] },
-      "Sovol SV08":             { brand: "Sovol",          driver: "moonraker", port: 7125, bed: [350, 350, 345] },
-      "RatRig V-Core 4":        { brand: "RatRig",         driver: "moonraker", port: 7125, bed: [400, 400, 400] },
-      "Prusa MK4S":             { brand: "Prusa Research", driver: "prusalink", port: 80,   bed: [250, 210, 220] },
-      "Prusa Core One":         { brand: "Prusa Research", driver: "prusalink", port: 80,   bed: [250, 220, 270] },
-      "Prusa XL":               { brand: "Prusa Research", driver: "prusalink", port: 80,   bed: [360, 360, 360] },
-      "Prusa MINI+":            { brand: "Prusa Research", driver: "prusalink", port: 80,   bed: [180, 180, 180] },
-      "Creality Ender-3 V2":    { brand: "Creality",       driver: "octoprint", port: 80,   bed: [220, 220, 250] },
-      "Prusa i3 MK3S+":         { brand: "Prusa Research", driver: "octoprint", port: 80,   bed: [250, 210, 210] },
-      "Anycubic Vyper":         { brand: "Anycubic",       driver: "octoprint", port: 80,   bed: [245, 245, 260] }
-    };
+    const MOB_MULTIVENDOR_PRESETS = {};
 
     function syncCfgDriverVisibility(drvRaw) {
       const drv = String(drvRaw || "bambu").toLowerCase();
@@ -7335,26 +6097,7 @@
       return { ok: false, reason: "unsupported_direct_type" };
     }
 
-    async function toggleMobPlugPowerNow(turnOn) {
-      const pl = isMobPl();
-      if (!turnOn && !confirm(pl ? "Wyłączyć zasilanie na gniazdku Smart Plug?" : "Cut power on the Smart Plug now?")) return;
-      const rPc = await callPcIfReachable("POST", "/api/smart-plug/power", { on: Boolean(turnOn) }, { force: true });
-      if (rPc && rPc.ok) {
-        pcExtrasState.plugOn = Boolean(turnOn);
-        vibrateIfEnabled();
-        Bridge.notifyUser && Bridge.notifyUser("🔌 Smart Plug", turnOn ? (pl ? "Zasilanie WŁĄCZONE (PC)" : "Power ON (PC)") : (pl ? "Zasilanie WYŁĄCZONE (PC)" : "Power OFF (PC)"));
-        pollPcExtras();
-        return;
-      }
-      const rDir = await mobDirectSmartPlugSwitch(Boolean(turnOn));
-      if (rDir && rDir.ok) {
-        pcExtrasState.plugOn = Boolean(turnOn);
-        vibrateIfEnabled();
-        Bridge.notifyUser && Bridge.notifyUser("🔌 Smart Plug (Wi-Fi)", turnOn ? (pl ? "Zasilanie WŁĄCZONE bezpośrednio" : "Power ON directly") : (pl ? "Zasilanie WYŁĄCZONE bezpośrednio" : "Power OFF directly"));
-        return;
-      }
-      alert(pl ? "Nie udało się sterować gniazdkiem — bezpośrednie Wi-Fi bez PC obsługuje Shelly i Tasmota." : "Could not control smart plug — direct Wi-Fi without PC supports Shelly and Tasmota.");
-    }
+    async function toggleMobPlugPowerNow() { return null; }
 
     async function toggleMobChamberLed() {
       const pl = isMobPl();
@@ -9082,37 +7825,9 @@
     }
 
     let lastSdFilesCache = [];
-    async function loadSdTimelapseMobile() {
-      const box = document.getElementById("mob-sd-box") || document.getElementById("mob-sd-full-list");
-      if (!box) return;
-      box.classList.remove("hidden");
-      box.innerHTML = `<div class="muted">${escM(tM("connecting"))}</div>`;
-      const r = await callPcIfReachable("GET", "/api/sdcard/files?folder=timelapse", null, { force: true });
-      if (!r.ok) { box.innerHTML = `<div class="muted">${isMobPl() ? "Karta SD (FTPS) wymaga domowego Wi-Fi lub Tailscale." : "SD Card (FTPS) requires home Wi-Fi or Tailscale."}</div>`; return; }
-      lastSdFilesCache = (safeJsonParse(r.body, {}).files) || [];
-      box.innerHTML = lastSdFilesCache.length
-        ? lastSdFilesCache.slice(0, 6).map((f, idx) => `
-          <div class="row" style="margin-top:6px">
-            <span class="muted" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">🎬 ${escM(f.name)} (${escM(f.size_mb)} MB)</span>
-            <button class="btn btn-sm" onclick="downloadSdFileIdx(${idx}, false)">📥 ${isMobPl() ? "Pobrane" : "Save"}</button>
-            <button class="btn btn-sm btn-c" onclick="downloadSdFileIdx(${idx}, true)">☁️ Drive</button>
-          </div>`).join("")
-        : `<div class="muted">— /timelapse (0) —</div>`;
-    }
+    async function loadSdTimelapseMobile() { return null; }
 
-    function downloadSdFileIdx(idx, shareToCloud) {
-      const f = lastSdFilesCache[idx];
-      if (!f) return;
-      const base = getReachablePcBase();
-      if (!base) {
-        const pl = isMobPl();
-        Bridge.notifyUser("SpoolPilot", pl ? "Pobieranie z karty SD wymaga połączenia z PC (LAN / Tailscale)." : "Downloading from SD card requires PC connection (LAN / Tailscale).");
-        return;
-      }
-      const dlUrl = `${base}/api/sdcard/download?path=${encodeURIComponent(f.remote_path || "")}`;
-      const mime = /\.mp4$/i.test(f.name || "") ? "video/mp4" : (/\.avi$/i.test(f.name || "") ? "video/x-msvideo" : "application/octet-stream");
-      Bridge.downloadBinaryToDownloads(dlUrl, f.name || "timelapse.mp4", mime, Boolean(shareToCloud));
-    }
+    async function downloadSdFileIdx() { return null; }
 
     // --- Tab 3: Library | Print Queue | SD Card ---
     function setMobLibSub(sub) {
@@ -9124,17 +7839,7 @@
       if (sub === "sd" && !lastSdFilesCache.length) browseSdFolderMobile("timelapse");
     }
 
-    async function refreshLibraryMobile() {
-      const r = await callPcIfReachable("GET", "/api/library", null, { force: true });
-      if (r.ok) {
-        const parsedLib = safeJsonParse(r.body, null);
-        if (parsedLib && Array.isArray(parsedLib.items)) {
-          store.library = parsedLib.items;
-          persist();
-        }
-      }
-      renderMobileLibrary();
-    }
+    async function refreshLibraryMobile() { return null; }
 
     function renderMobileLibrary() {
       const spec = getActivePrinterSpec();
@@ -9195,27 +7900,7 @@
       setMobLibSub("queue");
     }
 
-    async function refreshQueueMobile() {
-      if (Array.isArray(store.pending_ops) && store.pending_ops.length) {
-        try { await flushPendingOpsToPc(true); } catch (_) {}
-      }
-      const hasPendingQueueOps = (store.pending_ops || []).some(
-        op => op && (String(op.kind || "").startsWith("queue_") || String(op._path || "").includes("/api/queue"))
-      );
-      if (hasPendingQueueOps) {
-        renderMobileQueue();
-        return;
-      }
-      const r = await callPcIfReachable("GET", "/api/queue", null, { force: true });
-      if (r.ok) {
-        const parsedQ = safeJsonParse(r.body, null);
-        if (parsedQ && Array.isArray(parsedQ.items)) {
-          store.queue = parsedQ.items;
-          persist();
-        }
-      }
-      renderMobileQueue();
-    }
+    async function refreshQueueMobile() { return null; }
 
     let _mobTempIdSeq = 0;
     function _nextMobTempId() {
@@ -9223,61 +7908,9 @@
       return -(Date.now() * 1000 + _mobTempIdSeq);
     }
 
-    function pushJobToMobileQueue(itemPayload) {
-      if (!Array.isArray(store.queue)) store.queue = [];
-      const tempId = _nextMobTempId();
-      const localItem = { id: tempId, status: "queued", ...itemPayload };
-      store.queue.unshift(localItem);
-      persist();
-      queueOrPushOp({ kind: "queue_add", _temp_queue_id: tempId, queue_data: { ...itemPayload } }, "POST", "/api/queue", { ...itemPayload })
-        .then(r => {
-          if (r && r.ok && r.body) {
-            try {
-              const srv = JSON.parse(r.body);
-              const realId = Number(srv.id || (srv.item && srv.item.id));
-              if (realId > 0) {
-                localItem.id = realId;
-                persist();
-              }
-            } catch (_) {}
-          }
-        });
-      document.getElementById("cnt-queue-sub").textContent = store.queue.length;
-      vibrateIfEnabled();
-    }
+    async function pushJobToMobileQueue() { return null; }
 
-    async function importUrlFromLibraryMobile() {
-      const inp = document.getElementById("mob-lib-any-url");
-      const url = (inp?.value || "").trim();
-      const pl = isMobPl();
-      if (!url) {
-        alert(pl ? "Wklej link URL do modelu (MakerWorld, Printables, GitHub, .3mf, .stl)." : "Paste a 3D model URL first.");
-        return;
-      }
-      const r = await callPcIfReachable("POST", "/api/library/import-url", { url, open_studio: false }, { force: true });
-      if (r && r.ok) {
-        if (inp) inp.value = "";
-        await refreshLibraryMobile();
-        alert(pl ? "✅ Zaimportowano model z linku do Biblioteki 3D!" : "✅ Model imported to 3D Library!");
-      } else {
-        pushJobToMobileQueue({
-          title: url.split("/").filter(Boolean).pop() || "Imported 3D Link",
-          platform: "web",
-          external_url: url,
-          file_path: "",
-          thumbnail_url: "",
-          estimated_grams: 45,
-          estimated_seconds: 3600,
-          filament_type: "PLA",
-          client_name: "",
-          quoted_price_pln: 0,
-          night_auto_off: false,
-          notes: pl ? "Dodano z linku URL (offline)" : "Added from URL (offline)"
-        });
-        if (inp) inp.value = "";
-        alert(pl ? "📋 PC niedostępny — zapisano link w Kolejce Druku do uruchomienia po połączeniu!" : "📋 PC offline — saved URL to Print Queue!");
-      }
-    }
+    async function importUrlFromLibraryMobile() { return null; }
 
     function addMobileQueueItem() {
       const title = document.getElementById("qadd-title").value.trim();
@@ -9327,232 +7960,19 @@
       }).join("");
     }
 
-    function moveQueueItemMobile(idx, direction) {
-      const list = store.queue || [];
-      if (idx < 0 || idx >= list.length) return;
-      const swapIdx = direction === "up" ? idx - 1 : idx + 1;
-      if (swapIdx < 0 || swapIdx >= list.length) return;
-      const q = list[idx];
-      const tmp = list[idx];
-      list[idx] = list[swapIdx];
-      list[swapIdx] = tmp;
-      persist();
-      if (Number(q.id) > 0) {
-        queueOrPushOp(
-          { kind: "queue_move", queue_id: Number(q.id), direction },
-          "POST",
-          `/api/queue/${encodeURIComponent(q.id)}/move`,
-          { direction }
-        );
-      }
-      vibrateIfEnabled();
-      renderMobileQueue();
-    }
+    async function moveQueueItemMobile() { return null; }
 
-    function editQueueItemMobile(idx) {
-      const pl = isMobPl();
-      const q = (store.queue || [])[idx];
-      if (!q) return;
-      const nextTitle = prompt(pl ? "Nazwa zadania w kolejce:" : "Queue job title:", q.title || "");
-      if (nextTitle === null) return;
-      const nextGrams = prompt(pl ? "Szacowana waga (g):" : "Estimated weight (g):", String(q.estimated_grams || 0));
-      if (nextGrams === null) return;
-      const curHrs = (Number(q.estimated_seconds || 0) / 3600).toFixed(1);
-      const nextHrs = prompt(pl ? "Szacowany czas (h):" : "Estimated time (h):", String(curHrs));
-      if (nextHrs === null) return;
-      q.title = nextTitle.trim() || q.title;
-      q.estimated_grams = Math.max(0, parseFloat(nextGrams) || 0);
-      q.estimated_seconds = Math.max(0, Math.round((parseFloat(nextHrs) || 0) * 3600));
-      const patchBody = { title: q.title, estimated_grams: q.estimated_grams, estimated_seconds: q.estimated_seconds };
-      if (Number(q.id) > 0) {
-        persist();
-        queueOrPushOp(
-          { kind: "queue_patch", queue_id: Number(q.id), queue_data: patchBody },
-          "PATCH",
-          `/api/queue/${encodeURIComponent(q.id)}`,
-          patchBody
-        );
-      } else {
-        // Update queued offline queue_add payload in place so edits made offline aren't lost on PC reconnect!
-        const pendingAdd = (store.pending_ops || []).find(
-          op => op && op.kind === "queue_add" && Number(op._temp_queue_id) === Number(q.id)
-        );
-        if (pendingAdd) {
-          if (pendingAdd._payload && typeof pendingAdd._payload === "object") Object.assign(pendingAdd._payload, patchBody);
-          if (pendingAdd.queue_data && typeof pendingAdd.queue_data === "object") Object.assign(pendingAdd.queue_data, patchBody);
-        }
-        persist(true);
-      }
-      renderMobileQueue();
-    }
+    async function editQueueItemMobile() { return null; }
 
-    async function completeQueueItemMobile(idx) {
-      const pl = isMobPl();
-      const q = (store.queue || [])[idx];
-      if (!q) return;
-      const grams = Math.max(0, Number(q.estimated_grams || 0));
-      if (!confirm(pl ? `Oznaczyć „${q.title}” jako wydrukowane i zapisać w historii (${grams.toFixed(0)} g)?` : `Mark "${q.title}" completed and log to history (${grams.toFixed(0)} g)?`)) return;
-      const qid = Number(q.id);
-      store.queue.splice(idx, 1);
-      const sp = q.spool_id ? (store.spools || []).find(s => Number(s.id) === Number(q.spool_id)) : null;
-      if (sp && grams > 0) {
-        sp.weight_used = Number((Number(sp.weight_used || 0) + grams).toFixed(2));
-        sp.grams_used_since_last_weigh = Number((Number(sp.grams_used_since_last_weigh || 0) + grams).toFixed(2));
-        const rem = Math.max(0, Number(sp.label_weight || 1000) - sp.weight_used);
-        sp.remaining_g = Number(rem.toFixed(1));
-        sp.remaining_grams = sp.remaining_g;
-      }
-      if (!Array.isArray(store.prints)) store.prints = [];
-      const nowIso = new Date().toISOString().replace("T", " ").slice(0, 19);
-      const defKg = Number(store.settings?.default_cost_per_kg ?? 60);
-      const filCost = Number(((grams / 1000) * Number(sp?.cost_per_kg ?? defKg)).toFixed(2));
-      store.prints.unshift({
-        id: _nextMobTempId(),
-        title: q.title,
-        status: "completed",
-        source: "manual",
-        filament_grams: grams,
-        planned_grams: grams,
-        filament_type: q.filament_type || "PLA",
-        cost_pln: filCost,
-        total_cost_pln: filCost,
-        duration_seconds: Number(q.estimated_seconds || 0),
-        grams_deducted: sp ? 1 : 0,
-        completed_at: nowIso
-      });
-      persist();
-      if (qid > 0) {
-        await queueOrPushOp(
-          { kind: "queue_complete", queue_id: qid, complete: true, deduct_grams: grams },
-          "POST",
-          `/api/queue/${encodeURIComponent(qid)}/complete`,
-          { deduct_spool: true, delete_from_queue: true, actual_grams: grams }
-        );
-      } else {
-        store.pending_ops = (store.pending_ops || []).filter(op => !(op && op.kind === "queue_add" && Number(op._temp_queue_id) === qid));
-        await queueOrPushOp(
-          { kind: "print_manual", spool_id: q.spool_id || null, print_data: { title: q.title, spool_id: q.spool_id || null, filament_grams: grams, duration_minutes: Math.round(Number(q.estimated_seconds || 0) / 60), status: "completed", deduct_spool: true } },
-          "POST",
-          "/api/prints/manual",
-          { title: q.title, spool_id: q.spool_id || null, filament_grams: grams, duration_minutes: Math.round(Number(q.estimated_seconds || 0) / 60), status: "completed", deduct_spool: true }
-        );
-      }
-      vibrateIfEnabled();
-      renderMobileQueue();
-      renderSpoolsInventory();
-      renderPrintsHistoryList();
-    }
+    async function completeQueueItemMobile() { return null; }
 
-    async function clearMobileQueueAll() {
-      const pl = isMobPl();
-      if (!(store.queue || []).length) return;
-      if (!confirm(pl ? "Wyczyścić całą kolejkę wydruków?" : "Clear the entire print queue?")) return;
-      store.queue = [];
-      store.pending_ops = (store.pending_ops || []).filter(op => !(op && String(op.kind || "").startsWith("queue_")));
-      persist();
-      await queueOrPushOp({ kind: "queue_clear", mode: "all" }, "POST", "/api/queue/clear", { mode: "all" });
-      vibrateIfEnabled();
-      renderMobileQueue();
-    }
+    async function clearMobileQueueAll() { return null; }
 
-    async function launchQueueItemMobile(idx) {
-      let q = (store.queue || [])[idx];
-      if (!q) return;
-      if (Number(q.id) < 0) {
-        await flushPendingOpsToPc(true);
-        q = (store.queue || [])[idx] || q;
-        if (Number(q.id) < 0) {
-          alert(isMobPl() ? "Uruchomienie Slicera wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Launching Slicer requires connection to your home PC (Wi-Fi or Tailscale).");
-          return;
-        }
-      }
-      const r = await callPcIfReachable("POST", `/api/queue/${encodeURIComponent(q.id)}/launch`, {}, { force: true });
-      if (r.ok) {
-        q.status = "done";
-        persist();
-        renderMobileQueue();
-        alert(`${isMobPl() ? "Otwarto w Studio" : "Opened in Slicer"}: ${q.title}`);
-      } else {
-        alert(isMobPl() ? "Uruchomienie Slicera wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Launching Slicer requires connection to your home PC (Wi-Fi or Tailscale).");
-      }
-    }
+    async function launchQueueItemMobile() { return null; }
 
-    function deleteQueueItemMobile(idx) {
-      const q = (store.queue || [])[idx];
-      if (!q) return;
-      const qid = Number(q.id);
-      store.queue.splice(idx, 1);
-      if (qid < 0) {
-        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
-        if (_flushPendingOpsPromise) {
-          store.pending_ops.push({
-            op_id: makeMobOpId(),
-            ts: new Date().toISOString(),
-            kind: "queue_del",
-            queue_id: qid,
-            _method: "DELETE",
-            _path: `/api/queue/${encodeURIComponent(qid)}`,
-            _payload: null,
-            _ts: Date.now()
-          });
-        } else {
-          store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "queue_add" && Number(op._temp_queue_id) === qid));
-        }
-        persist();
-      } else {
-        persist();
-        queueOrPushOp({ kind: "queue_del", queue_id: qid }, "DELETE", `/api/queue/${encodeURIComponent(qid)}`, null);
-      }
-      renderMobileQueue();
-    }
+    async function deleteQueueItemMobile() { return null; }
 
-    async function browseSdFolderMobile(folder) {
-      const box = document.getElementById("mob-sd-full-list");
-      if (!box) return;
-      const pl = isMobPl();
-      box.innerHTML = `<div class="muted">⏳ ${pl ? "Łączenie z kartą microSD" : "Connecting to microSD"} (/${escM(folder)})…</div>`;
-      let r = null;
-      try {
-        r = await Promise.race([
-          callPcIfReachable("GET", `/api/sdcard/files?folder=${encodeURIComponent(folder)}`, null, { force: true }),
-          new Promise(resolve => setTimeout(() => resolve({ ok: false, timeout: true }), 6000))
-        ]);
-      } catch (err) {
-        r = { ok: false, error: String(err) };
-      }
-      if (!r || !r.ok) {
-        let detail = "";
-        try {
-          if (r && r.body) {
-            const jb = JSON.parse(r.body);
-            detail = String(jb.detail || jb.error || "").trim();
-          }
-        } catch (_) {}
-        const msg = r && r.timeout
-          ? (pl ? "Przekroczono czas połączenia FTPS z drukarką (drukarka wyłączona lub poza siecią LAN)." : "Printer FTPS connection timed out (printer offline or outside LAN).")
-          : (detail || (pl ? "Odczyt FTPS z karty microSD wymaga włączonego PC i drukarki w sieci Wi-Fi LAN lub Tailscale." : "microSD FTPS browsing requires PC & printer online via Wi-Fi LAN or Tailscale."));
-        box.innerHTML = `<div class="empty-mob-box" style="text-align:left">
-          <div style="font-weight:700;font-size:0.8rem;color:#fde68a;margin-bottom:4px">⚠️ ${pl ? "Karta microSD niedostępna" : "microSD Card Offline"}</div>
-          <div class="muted" style="margin-bottom:8px">${escM(msg)}</div>
-          <button type="button" class="btn btn-sm btn-c" onclick='browseSdFolderMobile(${jsArgM(folder)})'>🔄 ${pl ? "Ponów próbę" : "Retry"}</button>
-        </div>`;
-        return;
-      }
-      let filesArr = [];
-      try { filesArr = (JSON.parse(r.body || "{}").files) || []; } catch (_) {}
-      lastSdFilesCache = filesArr;
-      box.innerHTML = lastSdFilesCache.length
-        ? lastSdFilesCache.map((f, idx) => `
-          <div class="spool">
-            <div style="flex:1;min-width:0">
-              <strong style="font-size:0.82rem;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escM(f.name)}</strong>
-              <div class="muted">${escM(f.size_mb)} MB • /${escM(folder)}</div>
-            </div>
-            <button class="btn btn-sm" onclick="downloadSdFileIdx(${idx}, false)">${pl ? "Pobrane" : "Save"}</button>
-            <button class="btn btn-sm btn-c" onclick="downloadSdFileIdx(${idx}, true)">Drive</button>
-          </div>`).join("")
-        : `<div class="empty-mob-box"><div class="muted">${pl ? "Brak plików w katalogu" : "0 files in"} /${escM(folder)}.</div></div>`;
-    }
+    async function browseSdFolderMobile() { return null; }
 
     function toggleMobBasket(id) {
       const m = (store.library || []).find(x => Number(x.id) === Number(id));
@@ -9562,32 +7982,11 @@
       renderMobileLibrary();
     }
 
-    async function openSingleLibOnPc(id) {
-      const r = await callPcIfReachable("POST", "/api/library/open-plate", { model_ids: [id], inject_spools: store.settings?.studio_inject_ams_spools !== false }, { force: true });
-      alert(r.ok ? `Slicer (${getActivePrinterSpec().model})` : (isMobPl() ? "Wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Requires connection to home PC (Wi-Fi or Tailscale)."));
-    }
+    async function openSingleLibOnPc() { return null; }
 
-    async function launchMobilePlateOnPc() {
-      const ids = mobPlateBasket.map(x => x.id);
-      const r = await callPcIfReachable("POST", "/api/library/open-plate", { model_ids: ids, inject_spools: store.settings?.studio_inject_ams_spools !== false }, { force: true });
-      if (r.ok) { alert(`Slicer (${ids.length})`); mobPlateBasket = []; renderMobileLibrary(); }
-      else alert(isMobPl() ? "Wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Requires connection to home PC (Wi-Fi or Tailscale).");
-    }
+    async function launchMobilePlateOnPc() { return null; }
 
-    async function openMobile3DViewer(id) {
-      const r = await callPcIfReachable("GET", `/api/library/${encodeURIComponent(id)}/mesh`, null, { force: true });
-      if (!r.ok) { alert(isMobPl() ? "Podgląd siatki 3D wymaga domowego Wi-Fi lub Tailscale." : "3D mesh preview requires home Wi-Fi or Tailscale."); return; }
-      const d = safeJsonParse(r.body, {});
-      if (!d.ok || !d.triangles?.length) { alert(isMobPl() ? "Brak siatki trójkątów w tym pliku." : "No triangle mesh found in this file."); return; }
-      m3d.tris = d.triangles;
-      m3d.dims = d.dims || [100, 100, 50];
-      m3d.title = d.title || "3D";
-      const spec = getActivePrinterSpec();
-      document.getElementById("m3d-title").textContent = `🧊 ${m3d.title} (${m3d.dims.join('×')} mm)`;
-      document.getElementById("m3d-meta").textContent = tM("m3d_meta_dyn", { printer: spec.model, bed: spec.bed2d });
-      document.getElementById("mob-3d-modal").classList.remove("hidden");
-      drawMob3D();
-    }
+    async function openMobile3DViewer() { return null; }
 
     function drawMob3D() {
       const c = document.getElementById("m3d-canvas");
@@ -9644,21 +8043,7 @@
         ctx.closePath(); ctx.fill(); ctx.stroke();
       });
     }
-
-    (function bindTouch3D() {
-      const c = document.getElementById("m3d-canvas");
-      if (!c) return;
-      let lx = 0, ly = 0, touching = false;
-      c.addEventListener("touchstart", e => { touching = true; lx = e.touches[0].clientX; ly = e.touches[0].clientY; }, { passive: true });
-      c.addEventListener("touchmove", e => {
-        if (!touching) return;
-        m3d.yaw += (e.touches[0].clientX - lx) * 0.015;
-        m3d.pitch = Math.max(-1.2, Math.min(1.3, m3d.pitch + (e.touches[0].clientY - ly) * 0.015));
-        lx = e.touches[0].clientX; ly = e.touches[0].clientY;
-        drawMob3D();
-      }, { passive: true });
-      c.addEventListener("touchend", () => { touching = false; });
-    })();
+    (function bindTouch3D() { return; })();
 
     function fmtMobDryRem(sec) {
       const s = Math.max(0, Math.floor(Number(sec) || 0));
@@ -9978,9 +8363,7 @@
           const rem = Math.max(0, Number(sp.label_weight || 1000) - Number(sp.weight_used || 0));
           const dr = evalDrying(sp);
           const dfStyle = df ? ` style="border-color:rgba(249,115,22,0.65);background:rgba(249,115,22,0.08)"` : "";
-          const actionBtns = df
-            ? `<button type="button" class="btn btn-sm btn-p" style="min-height:32px;padding:4px 8px;font-size:0.7rem" title="${pl ? "Zakończ suszarkę i przywróć uchwyt" : "End Dryer Feed & restore hub spool"}" onclick="event.stopPropagation();disableMobDryerFeed(${Number(sl.ams_id)}, ${Number(sl.slot_id)})">↩️ ${pl ? "Uchwyt" : "Hub"}</button>`
-            : `<button type="button" class="btn btn-sm btn-c" style="min-height:32px;padding:4px 8px;font-size:0.7rem" title="${pl ? "Wirtualny RFID → AMS (kolor, temp., K-factor)" : "Virtual RFID → AMS (color, temps, K-factor)"}" onclick="event.stopPropagation();pushMobVirtualRfid(${Number(sp.id)}, ${Number(sl.ams_id)}, ${Number(sl.slot_id)})">📡 RFID</button>`;
+          const actionBtns = "";
           html += `<div class="spool"${dfStyle} onclick="openSpoolSheet(${Number(sp.id)})">
             <div class="ring" style="${spoolRingStyle(sp.color_hex || sp.hex)}"></div>
             <div style="flex:1;min-width:0">
@@ -10762,6 +9145,115 @@
       persist();
       renderMobMyShopping();
       if (numId > 0) await queueOrPushOp({ kind: "shop_del", shop_id: numId }, "DELETE", `/api/shopping-list/${numId}`, null);
+    }
+
+    async function mobShopBuyOne(id) {
+      const pl = isMobPl();
+      const numId = Number(id);
+      if (_mobShopBoughtBusy.has(numId)) return;
+      const it = (store.shopping_items || []).find(x => Number(x.id) === numId);
+      if (!it) return;
+      _mobShopBoughtBusy.add(numId);
+      try {
+        let handled = false;
+        if (numId > 0) {
+          const r = await callPcIfReachable("POST", `/api/shopping-list/${numId}/to-stock`, { count: 1 }, { force: true });
+          if (r && r.ok) {
+            handled = true;
+            try { await pullSilentBundleFromPc(true); } catch (_) {}
+          }
+        }
+        if (!handled) {
+          const split = mobShopSplit(it);
+          const isRef = split.spoolQty <= 0 && split.refillQty > 0;
+          const lw = Math.max(50, Number(it.label_weight) || 1000);
+          const localId = _nextMobTempId();
+          const clientUuid = makeMobOpId();
+          const spObj = {
+            id: localId, brand: it.brand || "Bambu Lab", material: it.material || "PLA",
+            subtype: it.subtype || "", color_name: it.color_name || "",
+            color_hex: String(it.hex || it.color_hex || "#FFFFFF").toUpperCase(),
+            rgba: String(it.rgba || "FFFFFFFF"), label_weight: lw, weight_used: 0,
+            remaining_g: lw, remaining_grams: lw, core_weight: 250, is_refill: isRef, client_uuid: clientUuid
+          };
+          if (!Array.isArray(store.spools)) store.spools = [];
+          store.spools.push(spObj);
+          const newQty = Math.max(0, split.qty - 1);
+          if (newQty <= 0) {
+            store.shopping_items = (store.shopping_items || []).filter(x => Number(x.id) !== numId);
+          } else {
+            it.qty = newQty;
+            it.refill_qty = Math.max(0, split.refillQty - (isRef ? 1 : 0));
+            it.spool_qty = Math.max(0, newQty - it.refill_qty);
+            it.is_refill = it.refill_qty > 0;
+          }
+          if (numId > 0) {
+            await queueOrPushOp({ kind: "shop_to_stock", shop_item_id: numId, shop_count: 1 }, "POST", `/api/shopping-list/${numId}/to-stock`, { count: 1 });
+          } else {
+            await queueOrPushOp({ kind: "spool_create", spool_id: localId, client_temp_id: localId, client_uuid: clientUuid, spool_data: spObj }, "POST", "/api/spools", spObj);
+          }
+          persist();
+        }
+        renderMobMyShopping();
+        renderSpoolsInventory();
+        showMobToast(pl ? "✅ Dodano +1 szpulę do magazynu!" : "✅ Added +1 spool to inventory!", "ok");
+      } finally {
+        _mobShopBoughtBusy.delete(numId);
+      }
+    }
+
+    function mobShopEditAndAdd(id) {
+      const it = (store.shopping_items || []).find(x => Number(x.id) === Number(id));
+      if (!it) return;
+      window._mobPendingShopToStockId = Number(it.id);
+      openSpoolEditorModal(null);
+      try {
+        const setV = (eid, val) => { const el = document.getElementById(eid); if (el && val !== undefined && val !== null) el.value = String(val); };
+        setV("se-brand", it.brand || "Bambu Lab");
+        setV("se-mat", String(it.material || "PLA").toUpperCase());
+        setV("se-subtype", it.subtype || "");
+        setV("se-color-name", it.color_name || "");
+        const hx = String(it.hex || it.color_hex || "#FFFFFF").replace(/^#?/, "#").slice(0, 7);
+        setV("se-hex", hx);
+        setV("se-color-picker", hx);
+        const lw = Math.max(50, Number(it.label_weight) || 1000);
+        setV("se-label-w", lw);
+        setV("se-rem-w", lw);
+        const isRef = Boolean(it.is_refill || Number(it.refill_qty || 0) > 0);
+        if (typeof setMobEditorRefill === "function") setMobEditorRefill(isRef);
+        else { const refEl = document.getElementById("se-is-refill"); if (refEl) refEl.checked = isRef; }
+      } catch (_) {}
+    }
+
+    async function mobOpenDuplicatesCheck() {
+      const pl = isMobPl();
+      const r = await callPcIfReachable("GET", "/api/spools/duplicates", null, { force: true });
+      if (!r || !r.ok) {
+        showMobToast(pl ? "Połącz się z PC, aby sprawdzić duplikaty szpul." : "Connect to PC to scan spool duplicates.", "warn");
+        return;
+      }
+      let data = {};
+      try { data = JSON.parse(r.body || "{}"); } catch (_) {}
+      const pairs = Array.isArray(data.pairs) ? data.pairs : [];
+      if (!pairs.length) {
+        showMobToast(pl ? "✅ Brak duplikatów szpul w magazynie!" : "✅ No duplicate spools detected!", "ok");
+        return;
+      }
+      const p0 = pairs[0];
+      const msg = pl
+        ? `Wykryto ${pairs.length} par(y) duplikatów.\n\nScalić pierwszą parę?\nZostaje: #${p0.keep.id} ${p0.keep.material} ${p0.keep.color_name} (${p0.keep.is_rfid ? "RFID" : "ręczna"})\nDuplikat: #${p0.duplicate.id} ${p0.duplicate.material} ${p0.duplicate.color_name}`
+        : `Detected ${pairs.length} duplicate pair(s).\n\nMerge first pair?\nKeep: #${p0.keep.id} ${p0.keep.material} ${p0.keep.color_name} (${p0.keep.is_rfid ? "RFID" : "manual"})\nDuplicate: #${p0.duplicate.id} ${p0.duplicate.material} ${p0.duplicate.color_name}`;
+      if (!confirm(msg)) return;
+      const mr = await callPcIfReachable("POST", "/api/spools/merge", {
+        keep_spool_id: p0.keep.id,
+        merge_spool_id: p0.duplicate.id,
+        weight_mode: "max"
+      }, { force: true });
+      if (mr && mr.ok) {
+        try { await pullSilentBundleFromPc(true); } catch (_) {}
+        renderSpoolsInventory();
+        showMobToast(pl ? "✅ Scalono duplikat szpuli (historia zachowana)!" : "✅ Merged duplicate spool (history preserved)!", "ok");
+      }
     }
 
     const _mobShopBoughtBusy = new Set();
@@ -11950,7 +10442,9 @@
             <button class="btn btn-sm ${allRefill ? "btn-p" : ""}" style="font-size:0.71rem" onclick="mobShopPatch(${Number(it.id)}, {qty:${qty}, refill_qty:${qty}, spool_qty:0, is_refill:true})">${pl ? "100% refill" : "All refill"}</button>
             <span style="flex:1"></span>
             ${it.store_url ? `<button class="btn btn-sm" onclick="Bridge.openExternalUrl && Bridge.openExternalUrl(${escM(JSON.stringify(it.store_url))})">🔗</button>` : ""}
-            <button class="btn btn-sm btn-p" onclick="mobShopBought(${Number(it.id)})">✅ ${pl ? "Kupione" : "Bought"}</button>
+            ${qty > 1 ? `<button class="btn btn-sm btn-c" onclick="mobShopBuyOne(${Number(it.id)})" title="${pl ? "Kupione +1 szpula" : "Bought +1 spool"}">✅ +1</button>` : ""}
+            <button class="btn btn-sm" onclick="mobShopEditAndAdd(${Number(it.id)})" title="${pl ? "Edytuj przed dodaniem" : "Edit before adding"}">✏️</button>
+            <button class="btn btn-sm btn-p" onclick="mobShopBought(${Number(it.id)})">✅ ${qty > 1 ? (pl ? "Wszystkie" : "All") : (pl ? "Kupione" : "Bought")}</button>
             <button class="btn btn-sm" onclick="mobShopDelete(${Number(it.id)})">🗑</button>
           </div>`}
         </div>`;
@@ -12287,7 +10781,7 @@
 
       if (!filtered.length) {
         box.innerHTML = all.length === 0
-          ? `<div class="empty-mob-box"><strong>${pl ? "Twój magazyn szpul jest pusty" : "Your spool inventory is empty"}</strong><div class="muted" style="margin:4px 0 9px">${pl ? "Dodaj pierwszą szpulę (z gotową tarą pustej rolki, kodem QR i tagiem NFC) lub zsynchronizuj z PC." : "Add your first spool (with empty spool tare presets, QR label, and NFC tag) or sync from PC."}</div><button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)">${pl ? "Dodaj pierwszą szpulę" : "Add First Spool"}</button></div>`
+          ? `<div class="empty-mob-box"><strong>${pl ? "Twój magazyn szpul jest pusty" : "Your spool inventory is empty"}</strong><div class="muted" style="margin:4px 0 9px">${pl ? "Dodaj pierwszą szpulę (z gotową tarą pustej rolki, gotową tarą) lub zsynchronizuj z PC." : "Add your first spool (with empty spool tare presets, tare presets) or sync from PC."}</div><button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)">${pl ? "Dodaj pierwszą szpulę" : "Add First Spool"}</button></div>`
           : `<div class="muted">${pl ? "Brak szpul spełniających filtr — wyczyść filtr lub kliknij „Nowa szpula”." : "No spools match this filter — clear the filter or tap New Spool."}</div>`;
         return;
       }
@@ -12797,6 +11291,21 @@
           }
           store.spools.push(newSpool);
           persist(true);
+          if (window._mobPendingShopToStockId) {
+            const pendSid = Number(window._mobPendingShopToStockId);
+            window._mobPendingShopToStockId = null;
+            const shIt = (store.shopping_items || []).find(x => Number(x.id) === pendSid);
+            if (shIt) {
+              const spSplit = mobShopSplit(shIt);
+              if (spSplit.qty > 1) {
+                const newQ = spSplit.qty - 1;
+                const newRq = Math.max(0, Math.min(newQ, spSplit.refillQty - (data.is_refill ? 1 : 0)));
+                mobShopPatch(pendSid, { qty: newQ, refill_qty: newRq, spool_qty: newQ - newRq, is_refill: newRq > 0 });
+              } else {
+                mobShopDelete(pendSid);
+              }
+            }
+          }
         }
         vibrateIfEnabled();
         closeSpoolEditorModal();
@@ -14144,14 +12653,10 @@
           { ams_id: numAms, slot_id: numSlot, spool_id: numSpool, printer_id: pid, manual_lock: true }
         );
       }
-      const wantVrfid = numSpool != null && Boolean(document.getElementById("sm-auto-vrfid")?.checked);
       vibrateIfEnabled();
       renderAll();
       closeSpoolSheet();
       Bridge.notifyUser("🎯 SpoolPilot", numSpool == null ? `${label} — ${isMobPl() ? "pusty" : "empty"}` : `#${numSpool} → ${label}`);
-      if (wantVrfid && typeof pushMobVirtualRfid === "function") {
-        pushMobVirtualRfid(numSpool, numAms, numSlot, { silentAssign: true });
-      }
     }
 
     // --- Tab 6: Print History + 14-Day Chart + Detail Bottom-Sheet ---
@@ -15483,45 +13988,7 @@
       Bridge.shareExportFile(fn, "text/plain", lastQuoteObj.text);
     }
 
-    function saveMobileOrder(tier) {
-      calcQuoteMobile();
-      const pl = isMobPl();
-      const title = document.getElementById("q-title").value.trim() || (pl ? "Wydruk 3D" : "3D Print");
-      const client = document.getElementById("q-client").value.trim() || (tier === "friend" ? (pl ? "Znajomy" : "Friend") : (pl ? "Klient" : "Client"));
-      const price = tier === "friend" ? lastQuoteObj.friend : lastQuoteObj.client;
-      const profit = Number((price - lastQuoteObj.selfCost).toFixed(2));
-      const payload = {
-        client_name: client,
-        title,
-        quantity: Number(lastQuoteObj.qty || 1),
-        grams_total: Number(lastQuoteObj.grams.toFixed(1)),
-        print_seconds: Math.round(lastQuoteObj.hours * 3600),
-        cost_self_pln: Number(lastQuoteObj.selfCost.toFixed(2)),
-        price_charged_pln: price
-      };
-
-      if (!Array.isArray(store.orders)) store.orders = [];
-      let newId = _nextMobTempId();
-      const localOrder = { id: newId, ...payload, profit_pln: profit, status: "wycenione", created_at: new Date().toISOString() };
-      store.orders.unshift(localOrder);
-      persist();
-      queueOrPushOp({ kind: "order_create", _temp_order_id: newId }, "POST", "/api/orders", { ...payload, status: "wycenione" })
-        .then(r => {
-          if (r && r.ok && r.body) {
-            try {
-              const srv = JSON.parse(r.body);
-              const realId = Number(srv.id || (srv.order && srv.order.id));
-              if (realId > 0) {
-                localOrder.id = realId;
-                persist();
-              }
-            } catch (_) {}
-          }
-        });
-      vibrateIfEnabled();
-      renderAll();
-      Bridge.notifyUser(pl ? "Zapisano zlecenie" : "Order Saved", `${title} (+${profit.toFixed(2)} ${getCurrencySuffix()})`);
-    }
+    async function saveMobileOrder() { return null; }
 
     const ORDER_STATES = [
       { id: "wycenione", pl: "Wycenione", en: "Quoted", cls: "info" },
@@ -15530,24 +13997,7 @@
       { id: "rozliczone",pl: "Rozliczone", en: "Paid", cls: "" }
     ];
 
-    function cycleMobileOrderStatus(idx) {
-      const ord = (store.orders || [])[idx];
-      if (!ord) return;
-      const curIdx = ORDER_STATES.findIndex(s => s.id === ord.status);
-      const next = ORDER_STATES[(curIdx + 1) % ORDER_STATES.length];
-      ord.status = next.id;
-      const oid = Number(ord.id);
-      if (oid < 0) {
-        const queued = (store.pending_ops || []).find(op => op && op.kind === "order_create" && Number(op._temp_order_id) === oid);
-        if (queued && queued._payload) queued._payload.status = next.id;
-        persist();
-      } else {
-        persist();
-        queueOrPushOp({ kind: "order_status", order_id: oid }, "PATCH", `/api/orders/${encodeURIComponent(oid)}`, { status: next.id });
-      }
-      vibrateIfEnabled();
-      renderAll();
-    }
+    async function cycleMobileOrderStatus() { return null; }
 
     function shareSavedOrderIdx(idx) {
       const ord = (store.orders || [])[idx];
@@ -15560,35 +14010,7 @@
       Bridge.shareExportFile(`Order_${ord.id}.txt`, "text/plain", txt);
     }
 
-    function deleteSavedOrderIdx(idx) {
-      const ord = (store.orders || [])[idx];
-      if (!ord) return;
-      if (!confirm(isMobPl() ? `Usunąć zlecenie „${ord.title}”?` : `Delete order "${ord.title}"?`)) return;
-      const oid = Number(ord.id);
-      store.orders.splice(idx, 1);
-      if (oid < 0) {
-        if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
-        if (_flushPendingOpsPromise) {
-          store.pending_ops.push({
-            op_id: makeMobOpId(),
-            ts: new Date().toISOString(),
-            kind: "order_delete",
-            order_id: oid,
-            _method: "DELETE",
-            _path: `/api/orders/${encodeURIComponent(oid)}`,
-            _payload: null,
-            _ts: Date.now()
-          });
-        } else {
-          store.pending_ops = store.pending_ops.filter(op => !(op && op.kind === "order_create" && Number(op._temp_order_id) === oid));
-        }
-        persist();
-      } else {
-        persist();
-        queueOrPushOp({ kind: "order_delete", order_id: oid }, "DELETE", `/api/orders/${encodeURIComponent(oid)}`, null);
-      }
-      renderAll();
-    }
+    async function deleteSavedOrderIdx() { return null; }
 
     function renderClientOrdersList() {
       const pl = isMobPl();
@@ -20195,16 +18617,7 @@
       alert(r.ok ? `🚀 Slicer: ${d.title || "Model"}` : (isMobPl() ? "Wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Requires home PC connection (Wi-Fi or Tailscale)."));
     }
 
-    async function sendAnyUrlToPcStudio() {
-      const u = (document.getElementById("m-any-url").value || "").trim();
-      if (!u) return;
-      const r = await callPcIfReachable("POST", "/api/library/import-url", { url: u, open_studio: true }, { force: true });
-      if (r.ok) {
-        const d = safeJsonParse(r.body, {});
-        alert(`🚀 Slicer: ${d.filename || "model"}`);
-        document.getElementById("m-any-url").value = "";
-      } else alert(isMobPl() ? "Brak połączenia z domowym PC — dodaj link do Kolejki lub połącz z Wi-Fi / Tailscale." : "Home PC unreachable — add link to Queue or connect via Wi-Fi / Tailscale.");
-    }
+    async function sendAnyUrlToPcStudio() { return null; }
 
     // --- Upgraded AI Guard & Smart Plug Controls (Real Auto-Off Toggle + Snapshot + Power ON/OFF) ---
     function updateAutoOffToggleUi() {
@@ -20367,46 +18780,7 @@
       }
     }
 
-    async function togglePcNightAutoOff() {
-      const pl = isMobPl();
-      const nextArmed = !pcExtrasState.autoOffArmed;
-      const r = await callPcIfReachable("POST", "/api/smart-plug/auto-off", { armed: nextArmed }, { force: true });
-      if (!r || !r.ok) {
-        const ptype = String(store.settings?.smart_plug_type || "shelly").trim().toLowerCase();
-        const ip = String(store.settings?.smart_plug_ip || "").trim();
-        if ((ptype === "shelly" || ptype === "tasmota") && ip && !isOnMobileData()) {
-          store.local_plug_auto_off = nextArmed;
-          pcExtrasState.autoOffArmed = nextArmed;
-          persist();
-          vibrateIfEnabled();
-          updateAutoOffToggleUi();
-          Bridge.notifyUser && Bridge.notifyUser(
-            "🔌 Smart Plug (Wi-Fi)",
-            nextArmed
-              ? (pl ? "🌙 Auto-Off uzbrojony na telefonie (Shelly/Tasmota) — wyłączy po ostygnięciu dyszy (<50°C) i stołu." : "🌙 Auto-Off armed locally on phone (Shelly/Tasmota) — will power off after nozzle (<50°C) & bed cooldown.")
-              : (pl ? "🌙 Lokalny Auto-Off wyłączony." : "🌙 Local Auto-Off disabled.")
-          );
-          return;
-        }
-        alert(pl ? "Auto-Off bez PC działa dla gniazdek Shelly i Tasmota po Wi-Fi (wpisz IP gniazdka w Ustawieniach); pozostałe wymagają PC." : "Auto-Off without PC works for Shelly & Tasmota over Wi-Fi (set plug IP in Settings); other plug types require PC.");
-        return;
-      }
-      store.local_plug_auto_off = false;
-      try {
-        const d = JSON.parse(r.body || "{}");
-        pcExtrasState.autoOffArmed = d.auto_off_armed !== undefined ? Boolean(d.auto_off_armed) : nextArmed;
-      } catch (_) {
-        pcExtrasState.autoOffArmed = nextArmed;
-      }
-      persist();
-      vibrateIfEnabled();
-      updateAutoOffToggleUi();
-      const el = document.getElementById("pc-extras-status");
-      if (el) {
-        el.innerHTML = `🤖 AI: <strong>${pcExtrasState.aiStatus === 'alert' ? '🚨 ALERT!' : '✅ OK'}</strong> (${escM(pcExtrasState.aiSummary || 'OK')})<br>🔌 Smart Plug: <strong>${pcExtrasState.plugOn ? 'ON' : 'OFF'}</strong> • ${pcExtrasState.powerWatts.toFixed(1)} W • Auto-Off: <strong>${pcExtrasState.autoOffArmed ? 'ON' : 'OFF'}</strong>`;
-      }
-      Bridge.notifyUser("🔌 Smart Plug", pcExtrasState.autoOffArmed ? "🌙 Auto-Off armed" : "🌙 Auto-Off disabled");
-    }
+    async function togglePcNightAutoOff() { return null; }
 
     // --- Extended Bambu Lab MQTT Telemetry Parser (Stages, Targets, Wi-Fi, HMS, Finish Sync) ---
     function decodeBambuTempVal(raw) {
@@ -20583,14 +18957,16 @@
           if (stageTxt) live.stage = stageTxt;
         }
 
-        // Multi-AMS telemetry
+        // Multi-AMS + External vt_tray telemetry (works over Bambu Cloud MQTT without LAN-Only AND Direct LAN)
         const amsArr = Array.isArray(pr.ams?.ams) ? pr.ams.ams : (Array.isArray(pr.ams) ? pr.ams : null);
         let amsChanged = false;
+        const _liveTrayList = [];
         if (amsArr && amsArr.length > 0) {
           if (!live.amsUnits) live.amsUnits = {};
           amsArr.forEach(u => {
             if (u.id === undefined) return;
             const uid = String(u.id);
+            const uNum = Number(u.id);
             const prevU = live.amsUnits[uid] || {};
             const hRaw = u.humidity_raw !== undefined ? Number(u.humidity_raw) : null;
             const hIdx = u.humidity !== undefined ? Number(u.humidity) : null;
@@ -20603,17 +18979,125 @@
             if (Array.isArray(u.tray)) {
               u.tray.forEach(tr => {
                 if (tr.id === undefined) return;
-                const col6 = String(tr.tray_color || "").slice(0, 6);
-                trays[String(tr.id)] = {
-                  type: tr.tray_type || "",
-                  hex: /^[0-9a-fA-F]{6}$/.test(col6) ? ("#" + col6) : "",
-                  remain: tr.remain !== undefined ? Number(tr.remain) : -1
+                const sNum = Number(tr.id);
+                const prevT = trays[String(tr.id)] || {};
+                const keys = Object.keys(tr);
+                const isEmptyReport = keys.length <= 1 && keys[0] === "id";
+                const colRaw = tr.tray_color !== undefined ? String(tr.tray_color) : String(prevT.rgba || "");
+                const col6 = colRaw.replace("#", "").slice(0, 6);
+                const tType = isEmptyReport ? "" : String(tr.tray_type !== undefined ? tr.tray_type : (prevT.type || "")).trim();
+                const tUuid = isEmptyReport ? "" : String(tr.tray_uuid !== undefined ? tr.tray_uuid : (prevT.tray_uuid || "")).trim().toUpperCase();
+                const tTag = isEmptyReport ? "" : String(tr.tag_uid !== undefined ? tr.tag_uid : (prevT.tag_uid || "")).trim().toUpperCase();
+                const tSub = isEmptyReport ? "" : String(tr.tray_sub_brands !== undefined ? tr.tray_sub_brands : (prevT.sub || "")).trim();
+                const hasRealRfid = Boolean((tUuid && !/^0+$/.test(tUuid)) || (tTag && !/^0+$/.test(tTag)));
+                const present = !isEmptyReport && Boolean(tType || hasRealRfid);
+                const tObj = {
+                  type: tType,
+                  sub: tSub,
+                  hex: /^[0-9a-fA-F]{6}$/.test(col6) ? ("#" + col6.toUpperCase()) : (isEmptyReport ? "" : (prevT.hex || "")),
+                  rgba: /^[0-9a-fA-F]{6,8}$/.test(colRaw) ? colRaw.toUpperCase() : "",
+                  remain: tr.remain !== undefined ? Number(tr.remain) : (isEmptyReport ? -1 : (prevT.remain ?? -1)),
+                  tray_uuid: hasRealRfid ? tUuid : "",
+                  tag_uid: hasRealRfid ? tTag : "",
+                  present,
                 };
+                trays[String(tr.id)] = tObj;
+                _liveTrayList.push({ ams_id: uNum, slot_id: sNum, tray: tObj });
               });
             }
-            live.amsUnits[uid] = { id: Number(u.id), humidityPct, humidityIdx, temp, dryTime, dryTempTarget, trays };
+            live.amsUnits[uid] = { id: uNum, humidityPct, humidityIdx, temp, dryTime, dryTempTarget, trays };
             amsChanged = true;
           });
+        }
+        const _vtRaw = Array.isArray(pr.vt_tray) ? pr.vt_tray[0] : (pr.vt_tray && typeof pr.vt_tray === "object" ? pr.vt_tray : null);
+        if (_vtRaw) {
+          const col6 = String(_vtRaw.tray_color || "").replace("#", "").slice(0, 6);
+          const tType = String(_vtRaw.tray_type || "").trim();
+          const tSub = String(_vtRaw.tray_sub_brands || "").trim();
+          const extTray = {
+            type: tType,
+            sub: tSub,
+            hex: /^[0-9a-fA-F]{6}$/.test(col6) ? ("#" + col6.toUpperCase()) : "",
+            remain: _vtRaw.remain !== undefined ? Number(_vtRaw.remain) : -1,
+            tray_uuid: "",
+            tag_uid: "",
+            present: Boolean(tType),
+          };
+          if (!live.amsUnits) live.amsUnits = {};
+          live.amsUnits["255"] = { id: 255, trays: { "0": extTray } };
+          _liveTrayList.push({ ams_id: 255, slot_id: 0, tray: extTray });
+          amsChanged = true;
+        }
+        // Auto-sync unlocked Android store.slots straight from Bambu ecosystem telemetry (Cloud MQTT or LAN)
+        if (_liveTrayList.length && Array.isArray(store.spools) && store.spools.length) {
+          if (!Array.isArray(store.slots)) store.slots = [];
+          const _hexRgb = (hx) => {
+            const c = String(hx || "").replace("#", "").slice(0, 6);
+            if (!/^[0-9a-fA-F]{6}$/.test(c)) return null;
+            return [parseInt(c.slice(0, 2), 16), parseInt(c.slice(2, 4), 16), parseInt(c.slice(4, 6), 16)];
+          };
+          const _rgbDist = (a, b) => {
+            const ra = _hexRgb(a), rb = _hexRgb(b);
+            if (!ra || !rb) return 999;
+            return Math.hypot(ra[0] - rb[0], ra[1] - rb[1], ra[2] - rb[2]);
+          };
+          const _baseMat = (s) => String(s || "").trim().toUpperCase().split(/[\s\-_/]+/)[0] || "";
+          const _isIdle = !["RUNNING", "PAUSE", "PREPARE"].includes(String(live.state || "").toUpperCase());
+          const activeSpools = store.spools.filter(s => !s.archived);
+          let slotsMutated = false;
+          _liveTrayList.forEach(({ ams_id, slot_id, tray }) => {
+            let sl = store.slots.find(x => Number(x.ams_id) === ams_id && Number(x.slot_id) === slot_id);
+            if (sl && sl.manual_lock) return;
+            if (!tray.present) {
+              if (sl && sl.spool_id != null && _isIdle) {
+                sl.spool_id = null;
+                slotsMutated = true;
+              }
+              return;
+            }
+            let matched = null;
+            if (tray.tray_uuid || tray.tag_uid) {
+              matched = activeSpools.find(s =>
+                (tray.tray_uuid && String(s.tray_uuid || "").trim().toUpperCase() === tray.tray_uuid) ||
+                (tray.tag_uid && String(s.tag_uid || "").trim().toUpperCase() === tray.tag_uid)
+              ) || null;
+            }
+            if (!matched && tray.type) {
+              const tMat = _baseMat(tray.type);
+              const tSub = String(tray.sub || "").toLowerCase();
+              const usedByOtherLocked = new Set(
+                store.slots
+                  .filter(x => x.spool_id != null && (Number(x.ams_id) !== ams_id || Number(x.slot_id) !== slot_id))
+                  .map(x => Number(x.spool_id))
+              );
+              let bestScore = 1e9;
+              activeSpools.forEach(s => {
+                if (usedByOtherLocked.has(Number(s.id))) return;
+                if (_baseMat(s.material) !== tMat) return;
+                const d = _rgbDist(s.color_hex || s.hex || s.rgba, tray.hex);
+                if (d > 52) return;
+                const bHit = s.brand && tSub.includes(String(s.brand).toLowerCase()) ? 0 : 100;
+                const score = bHit + d;
+                if (score < bestScore) { bestScore = score; matched = s; }
+              });
+            }
+            if (matched) {
+              if (!sl) {
+                sl = { ams_id, slot_id, spool_id: null, manual_lock: false };
+                store.slots.push(sl);
+              }
+              if (Number(sl.spool_id) !== Number(matched.id)) {
+                store.slots.forEach(x => {
+                  if (!x.manual_lock && Number(x.spool_id) === Number(matched.id) && (Number(x.ams_id) !== ams_id || Number(x.slot_id) !== slot_id)) {
+                    x.spool_id = null;
+                  }
+                });
+                sl.spool_id = Number(matched.id);
+                slotsMutated = true;
+              }
+            }
+          });
+          if (slotsMutated) { persist(false); amsChanged = true; }
         }
 
         if (pr.ams && pr.ams.tray_now !== undefined && pr.ams.tray_now !== null && pr.ams.tray_now !== "") {
@@ -21597,20 +20081,7 @@
       const msgEl = document.getElementById("cfg-cloud-msg");
       if (msgEl) msgEl.textContent = pl ? "Wylogowano z Bambu Cloud na tym telefonie." : "Logged out from Bambu Cloud on this phone.";
     }
-
-    async function exportAllSlicersFromMobile() {
-      const pl = isMobPl();
-      const pref = document.getElementById("st-pref-slicer")?.value || store.settings?.preferred_slicer || "auto";
-      if (store.settings) store.settings.preferred_slicer = pref;
-      queueMobSettingsPatch({ preferred_slicer: pref });
-      const r = await callPcIfReachable("POST", "/api/slicers/export-spools", { include_grams: true }, { force: true });
-      if (r.ok) {
-        vibrateIfEnabled();
-        alert(pl ? "✅ Wyeksportowano szpule do Slicerów na PC (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print)!" : "✅ Exported active spools to PC Slicers (Bambu Studio, OrcaSlicer, PrusaSlicer, Creality Print)!");
-      } else {
-        alert(pl ? "Eksport do Slicerów wymaga połączenia z domowym PC (Wi-Fi lub Tailscale)." : "Slicer preset export requires connection to your home PC (Wi-Fi or Tailscale).");
-      }
-    }
+    async function exportAllSlicersFromMobile() { return false; }
 
     async function importSlicerCalibrationsFromMobile() {
       const pl = isMobPl();
@@ -22136,184 +20607,7 @@
     }
 
     // 100% Non-Blocking Async Direct Wi-Fi LAN / PC Telemetry Poller for Moonraker, PrusaLink & OctoPrint!
-    async function pollDirectMultiVendorLan() {
-      // Multi-vendor drivers and Stream Deck were removed in v9.0.0 (Focused Bambu Lab Edition).
-      return false;
-      const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
-      const pl = isMobPl();
-      const pcSt = await callPcIfReachable("GET", "/api/streamdeck/status", null);
-      if (pcSt && pcSt.ok) {
-        try {
-          const d = safeJsonParse(pcSt.body, {});
-          const p = d.printer;
-          if (p) {
-            const pcOnline = Boolean(
-              (p.printer_online !== undefined ? p.printer_online : p.online !== false)
-              && String(p.gcode_state || "").toUpperCase() !== "OFFLINE"
-            );
-            if (p.last_seen) {
-              const rawLs = String(p.last_seen);
-              const lsMs = Date.parse(rawLs.includes("T") ? rawLs : rawLs.replace(" ", "T") + "Z");
-              if (!Number.isNaN(lsMs) && lsMs > (live.lastSeenMs || 0)) live.lastSeenMs = lsMs;
-            }
-            const directBambuFresh = drv === "bambu" && Boolean(live.online) && live.lastSeenMs > 0 && (Date.now() - live.lastSeenMs < 45000) && !String(live.mode || "").startsWith("PC ");
-            if (drv !== "bambu" || !directBambuFresh) {
-              _directLanFailStreak = 0;
-              live.online = pcOnline;
-              live.brokerConnected = Boolean(p.broker_connected);
-              live.connStatus = pcOnline ? "connected" : "offline";
-              if (!pcOnline) {
-                live.state = "OFFLINE";
-                live.noz = 0; live.nozTarget = 0; live.bed = 0; live.bedTarget = 0;
-                live.mode = pl ? "PC • Drukarka offline" : "PC • Printer offline";
-              } else {
-                const rawPcState = String(p.gcode_state || "IDLE").toUpperCase();
-                if (rawPcState === "RUNNING" || rawPcState === "PREPARE") plateClearedByUser = false;
-                const suppressFin = plateClearedByUser && rawPcState === "FINISH";
-                live.state = suppressFin ? "IDLE" : rawPcState;
-                live.pct = suppressFin ? 0 : Number(p.progress_pct || 0);
-                live.eta = suppressFin ? 0 : Number(p.remaining_minutes || 0);
-                live.layer = suppressFin ? 0 : Number(p.current_layer || 0);
-                live.totLayers = suppressFin ? 0 : Number(p.total_layers || 0);
-                live.job = suppressFin ? "" : (p.job_name || (live.state === "IDLE" ? "" : (live.job || "")));
-                live.noz = Number(p.nozzle_temp || 0);
-                live.nozTarget = Number(p.nozzle_target || 0);
-                live.bed = Number(p.bed_temp || 0);
-                live.bedTarget = Number(p.bed_target || 0);
-                live.lastSeenMs = Date.now();
-                live.mode = `PC • ${drv.toUpperCase()}`;
-              }
-              renderLive();
-              if (drv !== "bambu") pushMultiVendorLiveWidgetSnapshot();
-              return;
-            }
-          }
-        } catch (_) {}
-      }
-      if (drv === "bambu" || isOnMobileData()) return;
-      const ip = String(store.printer?.ip_address || "").trim();
-      if (!ip) return;
-      const port = Number(store.printer?.port || (drv === "moonraker" ? 7125 : 80));
-      const apiKey = String(store.printer?.api_key || "").trim();
-      const xApiKey = apiKey ? ("X-Api-Key:" + apiKey) : "";
-
-      const markDirectOffline = () => {
-        _directLanFailStreak = Math.min(_directLanFailStreak + 1, 10);
-        if (_directLanFailStreak >= 2 || !live.online) {
-          live.online = false;
-          live.connStatus = "offline";
-          live.state = "OFFLINE";
-          live.noz = 0; live.nozTarget = 0; live.bed = 0; live.bedTarget = 0;
-          live.mode = pl ? `LAN • Offline (${drv.toUpperCase()})` : `LAN • Offline (${drv.toUpperCase()})`;
-          renderLive();
-          pushMultiVendorLiveWidgetSnapshot();
-        }
-      };
-
-      try {
-        if (drv === "moonraker") {
-          const r = await httpAsync("GET", `http://${ip}:${port}/printer/objects/query?print_stats&virtual_sdcard&extruder&heater_bed&display_status&webhooks`, "", xApiKey);
-          if (r && r.ok) {
-            const st = (safeJsonParse(r.body, {}).result || {}).status || {};
-            const whState = String(st.webhooks?.state || "").toLowerCase();
-            if (!Object.keys(st).length || whState === "shutdown" || whState === "error" || whState === "disconnected") {
-              markDirectOffline();
-              return;
-            }
-            const pst = String(st.print_stats?.state || "standby").toLowerCase();
-            const rawState = pst === "printing" ? "RUNNING" : (pst === "paused" ? "PAUSE" : (pst === "complete" ? "FINISH" : (pst === "error" ? "FAILED" : "IDLE")));
-            if (rawState === "RUNNING") plateClearedByUser = false;
-            const suppressFin = plateClearedByUser && rawState === "FINISH";
-            _directLanFailStreak = 0;
-            live.online = true;
-            live.connStatus = "connected";
-            live.lastSeenMs = Date.now();
-            live.state = suppressFin ? "IDLE" : rawState;
-            const vsdProg = Number(st.virtual_sdcard?.progress || 0);
-            const dspProg = Number(st.display_status?.progress || 0);
-            const rawProg = vsdProg > 0 ? vsdProg : dspProg;
-            live.pct = suppressFin ? 0 : Math.max(0, Math.min(100, Math.round(rawProg * 100)));
-            const printDurSec = Number(st.print_stats?.print_duration || 0);
-            if ((live.state === "RUNNING" || live.state === "PAUSE") && rawProg > 0.01 && rawProg < 1 && printDurSec > 5) {
-              live.eta = Math.max(1, Math.round((printDurSec * (1 - rawProg) / rawProg) / 60));
-            } else {
-              live.eta = 0;
-            }
-            live.noz = Number(st.extruder?.temperature || 0);
-            live.nozTarget = Number(st.extruder?.target || 0);
-            live.bed = Number(st.heater_bed?.temperature || 0);
-            live.bedTarget = Number(st.heater_bed?.target || 0);
-            live.job = suppressFin ? "" : (st.print_stats?.filename || "");
-            live.layer = suppressFin ? 0 : Number(st.print_stats?.info?.current_layer || 0);
-            live.totLayers = suppressFin ? 0 : Number(st.print_stats?.info?.total_layer || 0);
-            live.mode = `LAN • MOONRAKER`;
-            renderLive();
-            pushMultiVendorLiveWidgetSnapshot();
-          } else {
-            markDirectOffline();
-          }
-        } else if (drv === "prusalink") {
-          const r = await httpAsync("GET", `http://${ip}:${port}/api/v1/status`, "", xApiKey);
-          if (r && r.ok) {
-            const d = safeJsonParse(r.body, {});
-            const pst = String(d.printer?.state || "IDLE").toUpperCase();
-            const rawState = pst === "PRINTING" ? "RUNNING" : (pst === "PAUSED" ? "PAUSE" : (pst === "FINISHED" ? "FINISH" : "IDLE"));
-            if (rawState === "RUNNING") plateClearedByUser = false;
-            const suppressFin = plateClearedByUser && rawState === "FINISH";
-            _directLanFailStreak = 0;
-            live.online = true;
-            live.connStatus = "connected";
-            live.lastSeenMs = Date.now();
-            live.state = suppressFin ? "IDLE" : rawState;
-            live.pct = suppressFin ? 0 : Math.round(Number(d.job?.progress || 0));
-            live.eta = (live.state === "RUNNING" || live.state === "PAUSE") ? Math.round(Number(d.job?.time_remaining || 0) / 60) : 0;
-            live.job = suppressFin ? "" : (d.job?.file?.display_name || d.job?.file?.name || (live.state === "IDLE" ? "" : (live.job || "")));
-            live.noz = Number(d.printer?.temp_nozzle || 0);
-            live.nozTarget = Number(d.printer?.target_nozzle || 0);
-            live.bed = Number(d.printer?.temp_bed || 0);
-            live.bedTarget = Number(d.printer?.target_bed || 0);
-            live.layer = 0;
-            live.totLayers = 0;
-            live.mode = `LAN • PRUSALINK`;
-            renderLive();
-            pushMultiVendorLiveWidgetSnapshot();
-          } else {
-            markDirectOffline();
-          }
-        } else if (drv === "octoprint") {
-          const [r1, r2] = await Promise.all([
-            httpAsync("GET", `http://${ip}:${port}/api/printer`, "", xApiKey),
-            httpAsync("GET", `http://${ip}:${port}/api/job`, "", xApiKey)
-          ]);
-          if (r1 && r1.ok && r2 && r2.ok) {
-            const p = safeJsonParse(r1.body, {});
-            const j = safeJsonParse(r2.body, {});
-            const fl = p.state?.flags || {};
-            _directLanFailStreak = 0;
-            live.online = true;
-            live.connStatus = "connected";
-            live.lastSeenMs = Date.now();
-            live.state = fl.printing ? "RUNNING" : (fl.paused ? "PAUSE" : ((fl.error || fl.closedOrError) ? "FAILED" : "IDLE"));
-            live.pct = Math.round(Number(j.progress?.completion || 0));
-            live.eta = (live.state === "RUNNING" || live.state === "PAUSE") ? Math.round(Number(j.progress?.printTimeLeft || 0) / 60) : 0;
-            live.job = (live.state === "IDLE") ? "" : (j.job?.file?.name || "");
-            live.noz = Number(p.temperature?.tool0?.actual || 0);
-            live.nozTarget = Number(p.temperature?.tool0?.target || 0);
-            live.bed = Number(p.temperature?.bed?.actual || 0);
-            live.bedTarget = Number(p.temperature?.bed?.target || 0);
-            live.layer = 0;
-            live.totLayers = 0;
-            live.mode = `LAN • OCTOPRINT`;
-            renderLive();
-            pushMultiVendorLiveWidgetSnapshot();
-          } else {
-            markDirectOffline();
-          }
-        }
-      } catch (_) {
-        markDirectOffline();
-      }
-    }
+    async function pollDirectMultiVendorLan() { return false; }
 
     async function pullBundleFromPc() {
       const pcInp = document.getElementById("cfg-pc-url");
@@ -22350,12 +20644,12 @@
       pollDirectMultiVendorLan();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.0.0";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.1.0";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.0.0";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.1.0";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -22617,14 +20911,14 @@
         const gemKey = String(store.paired_gemini_api_key || "").trim();
         const pcBase = getReachablePcBase();
 
-        // Path 1: Try PC /api/spools/scan-label when reachable (10s AbortController timeout!)
-        if (pcBase && getPreferredConnMode() !== "standalone") {
+        // Path 1: Try PC /api/spools when reachable (10s AbortController timeout!)
+        if (false && pcBase && getPreferredConnMode() !== "standalone") {
           const ctrl = typeof AbortController === "function" ? new AbortController() : null;
           const abortTimer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 10000) : null;
           try {
             const fd = new FormData();
             fd.append("file", origFile || base64ToJpegBlob(b64), "spool_label.jpg");
-            const resp = await fetch(pcBase + "/api/spools/scan-label", {
+            const resp = await fetch(pcBase + "/api/spools", {
               method: "POST",
               body: fd,
               signal: ctrl ? ctrl.signal : undefined
@@ -23080,8 +21374,7 @@
       { id: "m_calc_vol", ico: "⚡", en: "Volumetric Flow Speed Calculator (mm³/s)", pl: "Kalkulator Max Volumetric Speed (mm³/s)", catEn: "Calc", catPl: "Kalkulator", kw: "volumetric speed mm3/s kalkulator przeplyw hotend", run: () => _openMobCalcFocus("mcs-vol-s") },
       { id: "m_calc_bolts", ico: "📏", en: "Metric Bolts & Heat-Set Inserts (M2–M6)", pl: "Tabela otworów pod śruby i inserty M2–M6", catEn: "Calc", catPl: "Kalkulator", kw: "bolts inserts sruby gwinty inserty m2 m3 m4 m5 m6", run: () => _openMobCalcFocus("mcs-bolt-sel") },
       { id: "m_calc_ams", ico: "🎨", en: "AMS Batch & Purge (Poop) Simulator", pl: "Symulator kosztu odpadu AMS (Poop / Purge)", catEn: "Calc", catPl: "Kalkulator", kw: "ams purge poop odpad kalkulator koszt kopie", run: () => _openMobCalcFocus("mcs-ams-copies") },
-      { id: "m_gs_presets", ico: "🎛️", en: "G-code Studio: 97 Presets & Z-Hop (.3mf / .gcode)", pl: "G-code Studio: 97 Presetów i Z-Hop (.3mf / .gcode)", catEn: "G-code", catPl: "G-code", kw: "gcode studio presety modyfikator turbo start poop saver sport m600 z-offset zhop z-hop spiral slope normal lift", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("presets"); } },
-      { id: "m_gs_nozzles", ico: "🔩", en: "G-code Studio: 124 Nozzle & 27 Filament Profiles", pl: "G-code Studio: 124 Profile dysz i 27 Filamentów", catEn: "G-code", catPl: "G-code", kw: "profile dysz 0.2 0.4 0.6 0.8 filamenty tuned porownanie bambu", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("nozzles"); } },
+      { id: "m_gs_presets", ico: "🎛️", en: "G-code Studio: 81 Presets & Z-Hop (.3mf / .gcode)", pl: "G-code Studio: 81 Presetów i Z-Hop (.3mf / .gcode)", catEn: "G-code", catPl: "G-code", kw: "gcode studio presety modyfikator turbo start poop saver sport m600 z-offset zhop z-hop spiral slope normal lift", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("presets"); } },
       { id: "m_gs_melodies", ico: "🎵", en: "G-code Studio: M1006 Printer Melodies", pl: "G-code Studio: Melodie drukarki M1006", catEn: "G-code", catPl: "G-code", kw: "melodies melodie dzwieki m1006 mario star wars nokia tetris glosnik", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("melodies"); } },
       { id: "m_gs_wizard", ico: "🧙", en: "G-code Studio: Printer Profile Wizard & Z-Hop", pl: "G-code Studio: Kreator profilu drukarki i Z-Hop", catEn: "G-code", catPl: "G-code", kw: "wizard kreator profilu drukarki staly gcode zhop z-hop chlodzenie mqtt", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("wizard"); } },
       { id: "m_gs_dups", ico: "🧹", en: "Profile Manager, Duplicate Cleaner & Temp Tower", pl: "Menedżer profili, Usuwanie duplikatów i Wieża Temp.", catEn: "G-code", catPl: "G-code", kw: "duplikaty duplicates menedzer profili wieza temperatur temp tower", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("tools"); } },
@@ -23091,24 +21384,19 @@
       { id: "m_manual_print", ico: "✍️", en: "Log Manual / External Print", pl: "Dodaj ręczny wydruk i odejmij gramy ze szpuli", catEn: "History", catPl: "Historia", kw: "manual print reczny wydruk dodaj wpis odejmij gramy", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); setTimeout(() => { const mc = document.getElementById("mob-manual-print-card"); if (mc && mc.classList.contains("hidden") && typeof toggleMobManualPrintForm === "function") toggleMobManualPrintForm(); mc?.scrollIntoView({ behavior: "smooth" }); }, 80); } },
       { id: "m_maint", ico: "🛠️", en: "Printer Maintenance & Service", pl: "Konserwacja i serwis drukarki", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad paski ptfe", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("maint"); } },
       { id: "m_stats", ico: "📊", en: "Deep Printing Statistics, Heatmap & Valuation", pl: "Statystyki druku, heatmapa, marki i wycena magazynu", catEn: "Stats", catPl: "Statystyki", kw: "stats statystyki wykresy koszty kolory materialy heatmapa rekordy marki", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("stats"); } },
-      { id: "m_quote", ico: "💰", en: "Print Quote Calculator, Orders & ROI", pl: "Wycena wydruku, Zlecenia i ROI drukarki", catEn: "Business", catPl: "Wycena", kw: "quote wycena wyceny kalkulator zlecenia klienci roi zarobek marza", run: () => { _closeAllMobOverlaysForJump(); mobTab("quote"); } },
       { id: "m_picks", ico: "🎯", en: "3D Print Picks For You (250+)", pl: "Propozycje wydruków Dla Ciebie (250+)", catEn: "3D Picks", catPl: "Modele 3D", kw: "foryou propozycje dla ciebie rekomendacje", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("foryou"); } },
       { id: "m_search3d", ico: "🌐", en: "Search 3D Models (MakerWorld / Printables)", pl: "Wyszukiwarka modeli 3D (MakerWorld / Printables)", catEn: "3D Picks", catPl: "Modele 3D", kw: "search wyszukaj modele makerworld printables zakladki", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("search"); } },
       { id: "m_bookmarks", ico: "⭐", en: "Saved 3D Model Bookmarks", pl: "Zapisane zakładki modeli 3D", catEn: "3D Picks", catPl: "Modele 3D", kw: "bookmarks zakladki ulubione zapisane modele", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("search"); selectSearchEngine("bookmarks"); } },
       { id: "m_ideas", ico: "💡", en: "260 Curated 3D Blueprints & Trends", pl: "260 Pomysłów / Blueprintów i Trendy 3D", catEn: "3D Picks", catPl: "Modele 3D", kw: "ideas blueprints pomysly trendy kategorie", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("ideas"); } },
       { id: "m_rpg", ico: "🏆", en: "3D Printing RPG, Quests & Badges", pl: "Grywalizacja RPG, Wyzwania i Odznaki", catEn: "RPG", catPl: "RPG", kw: "rpg xp wyzwania quests odznaki poziomy", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("ch"); } },
-      { id: "m_cam_ai", ico: "🛡️", en: "Live Camera, AI Spaghetti Guard & Smart Plug", pl: "Kamera na żywo, Strażnik AI i Smart-Gniazdko", catEn: "AI / Cam", catPl: "AI / Kam", kw: "camera kamera ai spaghetti guard smart plug gniazdko shelly tasmota", run: () => { _closeAllMobOverlaysForJump(); mobTab("ai"); } },
+      { id: "m_cam_ai", ico: "📷", en: "Live Printer Camera", pl: "Kamera drukarki na żywo", catEn: "AI / Cam", catPl: "AI / Kam", kw: "camera kamera ai spaghetti guard smart plug gniazdko shelly tasmota", run: () => { _closeAllMobOverlaysForJump(); mobTab("ai"); } },
       { id: "m_guides", ico: "📘", en: "Bambu Studio / OrcaSlicer Guides (52 Categories)", pl: "Ściągawki Bambu Studio / OrcaSlicer (52 kat.)", catEn: "Guides", catPl: "Poradniki", kw: "guides sciagawki poradniki ustawienia tpu petg pla", run: () => { _closeAllMobOverlaysForJump(); mobTab("guides"); } },
-      { id: "m_doctor", ico: "🩺", en: "Print Doctor & Defect Diagnostics (12)", pl: "Print Doctor — Diagnostyka 12 wad wydruku", catEn: "Guides", catPl: "Diagnostyka", kw: "print doctor diagnostyka bledy nitkowanie wady", run: () => { _closeAllMobOverlaysForJump(); mobTab("guides"); setTimeout(() => toggleMobPrintDoctor(true), 80); } },
       { id: "m_qr_pair", ico: "📷", en: "Scan QR Code (Pair PC or Open Spool)", pl: "Skanuj kod QR (Parowanie z PC lub Szpula)", catEn: "QR / NFC", catPl: "QR / NFC", kw: "qr nfc paruj pc skaner kod", run: () => { _closeAllMobOverlaysForJump(); openQrScannerModal(); } },
       { id: "m_conn_mode", ico: "🛜", en: "Connection Mode (Wi-Fi LAN / Tailscale / Cloud)", pl: "Tryb połączenia (Wi-Fi LAN / Tailscale / Chmura)", catEn: "Network", catPl: "Sieć", kw: "wifi lan tailscale vpn lte chmura tryb polaczenia", run: () => { _closeAllMobOverlaysForJump(); openConnModeModal(); } },
       { id: "m_cloud_sync", ico: "☁️", en: "Sync Bambu Cloud & PC Now", pl: "Synchronizuj teraz Bambu Cloud i PC", catEn: "Sync", catPl: "Sync", kw: "sync synchronizuj bambu cloud chmura pc", run: () => { _closeAllMobOverlaysForJump(); syncBambuCloudNow(false, true); } },
       { id: "m_set_fleet", ico: "🖨️", en: "Settings: Printer Fleet, PC Server & Bambu Cloud", pl: "Ustawienia: Drukarki, Serwer PC i Bambu Cloud", catEn: "Settings", catPl: "Ustawienia", kw: "settings ustawienia drukarka ip access code serwer pc chmura jezyk", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("fleet"); } },
       { id: "m_set_alerts", ico: "🔔", en: "Settings: Lock-Screen Bar, Cooldown & Alerts", pl: "Ustawienia: Pasek blokady, chłodzenie stołu i alerty", catEn: "Settings", catPl: "Ustawienia", kw: "alerts powiadomienia pasek ekranu blokady chlodzenie stolu taryfa prad", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("alerts"); } },
       { id: "m_self_cal", ico: "🧠", en: "Self-Learning Filament Waste Calibration (EMA)", pl: "Samokalibracja zużycia filamentu i narzut (EMA)", catEn: "Calibration", catPl: "Kalibracja", kw: "samokalibracja kalibracja zuzycie odpad straty waste multiplier ema waga narzut", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal("alerts"); setTimeout(() => document.getElementById("st-waste-cal-card")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120); } },
-      { id: "m_ams_swap", ico: "🔀", en: "AMS Color Swap, MQTT Auto-Refill & Pause Spool Swap", pl: "Zmiana koloru AMS, Auto-Refill MQTT i Podmiana w pauzie", catEn: "AMS", catPl: "AMS", kw: "ams swap refill inny kolor resztka pauza podmiana szpuli spool finisher rfid", run: () => { _closeAllMobOverlaysForJump(); openMobAmsSwapModal(); } },
-      { id: "m_ams_smart_refill", ico: "⚡", en: "1-Click Smart 0 g Auto-Refill (Auto RFID Solver)", pl: "1-Klik: Kontynuuj z innego koloru (0 g Auto-Refill + RFID)", catEn: "AMS", catPl: "AMS", kw: "smart auto refill 0g inny kolor rfid solver backup bez przekladania", run: () => { _closeAllMobOverlaysForJump(); openMobAmsSwapModal(); } },
-      { id: "m_ams_dryer_feed", ico: "🔥", en: "AMS Dryer Feed Bypass (External Dryer → AMS Inlet)", pl: "Podawanie z Suszarki na wlot AMS (Bypass uchwytu)", catEn: "AMS", catPl: "AMS", kw: "dryer feed bypass suszarka zewnetrzna wlot ams lite uchwyt inna szpula sunlu creality", run: () => { _closeAllMobOverlaysForJump(); openMobAmsSwapModal(); setTimeout(() => document.getElementById("mob-dryer-feed-card")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120); } },
       { id: "m_cool_bed", ico: "❄️", en: "1-Click Cool Bed Now (Active Fan Cooldown)", pl: "Schłodź stół teraz 1-klikiem (Aktywny nawiew)", catEn: "Live", catPl: "Start", kw: "cool bed chlodzenie stolu wentylator pei szybkie studzenie", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); mobCoolBedNow(); } },
       { id: "m_set_backup", ico: "💾", en: "Settings: Backups, Restore & App Updates", pl: "Ustawienia: Kopie zapasowe i aktualizacje APK", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc aktualizacja apk json", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("backup"); } },
     ];
@@ -23255,7 +21543,6 @@
       setT("mams-tab-refill", pl ? "⚡ Refill" : "⚡ Refill");
       setT("mams-tab-dryer", pl ? "🔥 Suszarka" : "🔥 Dryer");
       setT("mams-tab-pause", pl ? "🔄 Pauza" : "🔄 Pause");
-      setT("sm-auto-vrfid-lbl", pl ? "📡 Wirtualny RFID: zapisz kolor, temp. i K-factor do AMS przez MQTT" : "📡 Virtual RFID: also push color, temps & K-factor to AMS via MQTT");
       setT("mob-amslite-btn-unlock", pl ? "🔓 Odblokuj AMS Lite (0 g)" : "🔓 AMS Lite 0 g Unlock");
       setT("mob-amslite-btn-rst", pl ? "↩️ Przywróć RFID" : "↩️ Restore RFID");
       setT("mset-tab-fleet", pl ? "🖨️ Flota" : "🖨️ Fleet");
@@ -23319,7 +21606,7 @@
       const listEl = document.getElementById("mob-df-active-list");
       const spSel = document.getElementById("mob-df-spool");
       try {
-        const r = await callPcIfReachable("GET", "/api/ams/dryer-feed", null, { force: true });
+        const r = null;
         if (r && r.ok && r.body) {
           const d = JSON.parse(r.body);
           if (spSel && Array.isArray(d.eligible_spools)) {
@@ -23359,88 +21646,7 @@
         `).join("");
       }
     }
-
-    async function openMobAmsSwapModal() {
-      _localizeMobMoreAndAmsModal();
-      const pl = isMobPl();
-      const opts = `<option value="">${pl ? "— Wybierz szpulę —" : "— Select spool —"}</option>` +
-        (store.spools || []).map(s => {
-          const rem = Math.round(Number(s.remaining_g ?? Math.max(0, Number(s.label_weight || 1000) - Number(s.weight_used || 0))));
-          return `<option value="${Number(s.id)}">#${Number(s.id)} ${escM(formatMobSpoolFilamentLabel(s))} (${rem} g)</option>`;
-        }).join("");
-      const optsWithRem = `<option value="">${pl ? "— Wybierz szpulę —" : "— Select spool —"}</option>` +
-        (store.spools || []).map(s => {
-          const rem = Math.round(Number(s.remaining_g ?? Math.max(0, Number(s.label_weight || 1000) - Number(s.weight_used || 0))));
-          return `<option value="${Number(s.id)}" data-rem="${rem}">#${Number(s.id)} ${escM(formatMobSpoolFilamentLabel(s))} (${rem} g)</option>`;
-        }).join("");
-      ["mob-pswap-old", "mob-pswap-new", "mob-df-spool", "mob-sf-src-spool", "mob-sf-tgt-spool"].forEach(id => {
-        const el = document.getElementById(id);
-        if (!el) return;
-        const prev = el.value;
-        el.innerHTML = optsWithRem;
-        if (prev && Array.from(el.options).some(o => o.value === prev)) el.value = prev;
-      });
-      const mobSfSrcSpool = document.getElementById("mob-sf-src-spool");
-      if (mobSfSrcSpool && !mobSfSrcSpool.dataset.wiredSf) {
-        mobSfSrcSpool.dataset.wiredSf = "1";
-        mobSfSrcSpool.addEventListener("change", () => {
-          const opt = mobSfSrcSpool.options[mobSfSrcSpool.selectedIndex];
-          const rem = opt?.dataset?.rem;
-          const remInp = document.getElementById("mob-sf-rem-g");
-          if (rem !== undefined && rem !== "" && remInp) remInp.value = rem;
-        });
-      }
-      // Dynamically populate all AMS slot selectors from store.slots (supports multi-AMS B1..D4 & AMS HT!)
-      const allSlotsM = Array.isArray(store.slots) ? store.slots : [];
-      const amsSlotsM = allSlotsM.filter(sl => !sl.is_external);
-      if (amsSlotsM.length > 0) {
-        const buildOptM = sl => `<option value="${Number(sl.ams_id)}:${Number(sl.slot_id)}">${escM(formatSlotDisplayTitle(sl))}</option>`;
-        const amsOptsM = amsSlotsM.map(buildOptM).join("");
-        const allOptsM = allSlotsM.map(buildOptM).join("");
-        ["mob-refill-src", "mob-refill-bak", "mob-df-slot", "mob-sf-src-slot", "mob-sf-tgt-slot"].forEach(id => {
-          const el = document.getElementById(id);
-          if (!el) return;
-          const prev = el.value;
-          el.innerHTML = amsOptsM;
-          if (prev && Array.from(el.options).some(o => o.value === prev)) el.value = prev;
-        });
-        const mSfS = document.getElementById("mob-sf-src-slot");
-        const mSfT = document.getElementById("mob-sf-tgt-slot");
-        if (mSfS && mSfT && mSfS.value === mSfT.value && mSfT.options.length > 1) mSfT.selectedIndex = 1;
-        const psEl = document.getElementById("mob-pswap-slot");
-        if (psEl) {
-          const prev = psEl.value;
-          psEl.innerHTML = allOptsM || amsOptsM;
-          if (prev && Array.from(psEl.options).some(o => o.value === prev)) psEl.value = prev;
-        }
-      }
-      const pctEl = document.getElementById("mob-pswap-pct");
-      const livePctVal = Number(live?.pct ?? live?.progress ?? 0);
-      if (pctEl && livePctVal > 0 && livePctVal < 100) {
-        pctEl.value = String(Math.round(livePctVal));
-      }
-      document.getElementById("mob-ams-swap-modal")?.classList.remove("hidden");
-      setMobAmsSwapTool(window._mobAmsSwapTool || "finisher");
-      refreshMobDryerFeedList();
-      refreshMobSpoolFinisherCandidates(false);
-      try {
-        const r = await callPcIfReachable("GET", "/api/ams/auto-refill-status", null, { force: true });
-        const box = document.getElementById("mob-refill-active-box");
-        if (r && r.ok && r.body && box) {
-          const d = JSON.parse(r.body);
-          if (d?.active && d?.spoof) {
-            const spLbl = d.spoof.spoofed_label || d.spoof.backup_label || "A2";
-            const peerLbl = d.spoof.spoofed_side === "source" ? (d.spoof.backup_label || "A2") : (d.spoof.source_label || "A1");
-            box.textContent = pl
-              ? `⚡ Aktywny 0 g Auto-Refill: ${spLbl} udaje ${peerLbl} (${d.spoof.spoofed_type}).`
-              : `⚡ Active 0 g Auto-Refill: ${spLbl} mirrors ${peerLbl} (${d.spoof.spoofed_type}).`;
-            box.classList.remove("hidden");
-          } else {
-            box.classList.add("hidden");
-          }
-        }
-      } catch (_) {}
-    }
+    async function openMobAmsSwapModal() { return; }
 
     function closeMobAmsSwapModal() {
       document.getElementById("mob-ams-swap-modal")?.classList.add("hidden");
@@ -23618,442 +21824,12 @@
       showMobToast(pl ? "✅ Zbudowano Spool-Finisher .gcode.3mf!" : "✅ Built Spool-Finisher .gcode.3mf!", "ok");
     }
 
-    async function activateMobSmartAutoRefill() {
-      const pl = isMobPl();
-      const [sa, ss] = String(document.getElementById("mob-refill-src")?.value || "0:0").split(":").map(Number);
-      const [ba, bs] = String(document.getElementById("mob-refill-bak")?.value || "0:1").split(":").map(Number);
-      const autoRestore = document.getElementById("mob-refill-auto-restore") ? Boolean(document.getElementById("mob-refill-auto-restore").checked) : true;
-      const box = document.getElementById("mob-amslite-unlock-box");
-      if (sa === ba && ss === bs) {
-        showMobToast(pl ? "⚠️ Wybierz dwa różne sloty AMS." : "⚠️ Select two different AMS slots.", "err");
-        return;
-      }
-      const r = await callPcIfReachable("POST", "/api/ams/smart-auto-refill", {
-        source_ams_id: sa,
-        source_slot_id: ss,
-        backup_ams_id: ba,
-        backup_slot_id: bs,
-        auto_restore_on_finish: autoRestore,
-      }, { force: true });
-      if (r && r.ok) {
-        let d = {};
-        try { d = JSON.parse(r.body || "{}"); } catch (_) {}
-        if (box) {
-          box.classList.remove("hidden");
-          if (d.strategy === "cloud_safe_guided") {
-            const steps = pl ? (d.manual_steps_pl || []) : (d.manual_steps_en || []);
-            box.textContent = (pl ? "🛡️ Tryb Cloud-Safe (zero błędów na drukarce): " : "🛡️ Cloud-Safe mode (zero printer popups): ") + steps.join(" ");
-          } else if (d.strategy === "rfid_tip_unlock") {
-            box.textContent = pl
-              ? `🔓 Oba sloty mają RFID Bambu. Bez przekładania szpul: wysuń końcówkę filamentu z ${d.spoofed_label} na 3 cm i wsuń z powrotem — SpoolPilot sam sklonuje profil!`
-              : `🔓 Both slots have Bambu RFID. No spool swap: pull filament tip 3 cm out of ${d.spoofed_label} and reinsert — SpoolPilot will auto-clone!`;
-          } else {
-            box.textContent = pl
-              ? `✅ Gotowe bez dotykania drukarki! Włączono AMS Filament Backup i sparowano sloty (${d.strategy === "instant_source_clone" ? "auto-kierunek RFID" : "klonowanie A1→A2"}).`
-              : `✅ Ready with zero touch! Enabled AMS Filament Backup and paired slots (${d.strategy === "instant_source_clone" ? "smart RFID auto-direction" : "backup clone"}).`;
-          }
-        }
-        showMobToast(d.requires_tip_reinsert ? (pl ? `🔓 Wysuń/wsuń końcówkę 3 cm w ${d.spoofed_label}!` : `🔓 Pull/reinsert tip 3 cm in ${d.spoofed_label}!`) : (d.strategy === "cloud_safe_guided" ? (pl ? "🛡️ Cloud-Safe Auto-Refill gotowy (zero błędów)!" : "🛡️ Cloud-Safe Auto-Refill armed (zero popups)!") : (pl ? "⚡ 1-Klik 0 g Auto-Refill aktywny!" : "⚡ 1-Click 0 g Auto-Refill active!")), d.requires_tip_reinsert ? "warn" : "ok");
-        openMobAmsSwapModal();
-        return;
-      }
-      if (isMobMqttWriteRestricted()) {
-        showMobToast(pl ? "🛡️ Tryb Cloud-Safe: ustaw identyczny kolor w Bambu Handy i włącz AMS Filament Backup (zero popupów)." : "🛡️ Cloud-Safe: match color in Bambu Handy & enable AMS Filament Backup (zero popups).", "warn");
-        return;
-      }
-      // Standalone Direct LAN MQTT fallback: enable auto_switch_filament + mirror source spool onto backup
-      const okOpt = sendBambuMqttDirect({
-        print: { sequence_id: String(Date.now() % 900000), command: "print_option", auto_switch_filament: true },
-      });
-      const srcSlotObj = (store.slots || []).find(x => Number(x.ams_id) === sa && Number(x.slot_id) === ss);
-      if (srcSlotObj && srcSlotObj.spool_id) {
-        await pushMobVirtualRfid(srcSlotObj.spool_id, ba, bs, { silentAssign: true });
-      }
-      showMobToast(okOpt ? (pl ? "⚡ Wysłano Auto-Refill (Direct LAN)!" : "⚡ Sent Auto-Refill (Direct LAN)!") : (pl ? "⚠️ Brak połączenia LAN MQTT." : "⚠️ LAN MQTT unreachable."), okOpt ? "ok" : "err");
-    }
-
-    async function enableMobDryerFeed() {
-      const pl = isMobPl();
-      const [aid, sid] = String(document.getElementById("mob-df-slot")?.value || "0:0").split(":").map(Number);
-      const spIdRaw = document.getElementById("mob-df-spool")?.value || "";
-      const note = document.getElementById("mob-df-label")?.value || "";
-      const box = document.getElementById("mob-df-res-box");
-      if (!spIdRaw) {
-        showMobToast(pl ? "⚠️ Wybierz szpulę w suszarce." : "⚠️ Select the dryer spool.", "err");
-        return;
-      }
-      const r = await callPcIfReachable("POST", "/api/ams/dryer-feed/enable", {
-        ams_id: aid,
-        slot_id: sid,
-        spool_id: Number(spIdRaw),
-        dryer_label: note,
-        suppress_rfid: true,
-        send_k_factor: true,
-      }, { force: true });
-      if (r && r.ok) {
-        let d = {};
-        try { d = JSON.parse(r.body || "{}"); } catch (_) {}
-        if (box) {
-          box.classList.remove("hidden");
-          if (d.cloud_safe_applied) {
-            box.textContent = "🛡️ " + (pl ? (d.manual_printer_hint_pl || `Wlot ${d.slot_label} zasilany z suszarki (Cloud-Safe, zero błędów)!`) : (d.manual_printer_hint_en || `Inlet ${d.slot_label} in Dryer Feed Bypass (Cloud-Safe, zero popups)!`));
-          } else {
-            box.textContent = d.requires_tip_reinsert
-              ? (pl ? `⏳ Wlot ${d.slot_label} przełączony na suszarkę! Wyjmij końcówkę starego filamentu i wsuń filament z suszarki — SpoolPilot sam wgra profil!` : `⏳ Inlet ${d.slot_label} switched to Dryer Feed! Pull old tip out & insert dryer filament — SpoolPilot will auto-inject profile!`)
-              : (pl ? `✅ Wlot ${d.slot_label} zasilany z suszarki! Gramy i Pre-Flight rozliczą szpulę z suszarki.` : `✅ Inlet ${d.slot_label} now uses Dryer Feed! Grams & Pre-Flight now track the dryer spool.`);
-          }
-        }
-        showMobToast(pl ? `🔥 Włączono suszarkę na ${d.slot_label}!` : `🔥 Dryer Feed enabled on ${d.slot_label}!`, "ok");
-        refreshMobDryerFeedList();
-        pullSilentBundleFromPc(true);
-        return;
-      }
-      // Standalone Direct LAN / Cloud-Safe software fallback
-      const slObj = (store.slots || []).find(x => Number(x.ams_id) === aid && Number(x.slot_id) === sid);
-      if (slObj) {
-        const parkedId = slObj.spool_id && Number(slObj.spool_id) !== Number(spIdRaw) ? Number(slObj.spool_id) : (slObj.dryer_feed?.parked_spool_id || null);
-        slObj.dryer_feed = { mode: "dryer_feed", dryer_spool_id: Number(spIdRaw), parked_spool_id: parkedId, dryer_label: note || "External Dryer", cloud_safe: isMobMqttWriteRestricted() };
-        slObj.spool_id = Number(spIdRaw);
-        persist(true);
-        renderAll();
-      }
-      if (!isMobMqttWriteRestricted()) {
-        sendBambuMqttDirect({
-          print: { sequence_id: String(Date.now() % 900000), command: "ams_user_setting", ams_id: aid, tray_read_option: false, startup_read_option: false },
-        });
-        await pushMobVirtualRfid(Number(spIdRaw), aid, sid, { silentAssign: true });
-      } else {
-        showMobToast(pl ? "🛡️ Włączono podawanie z suszarki (Cloud-Safe, zero błędów)!" : "🛡️ Dryer Feed enabled (Cloud-Safe, zero popups)!", "ok");
-      }
-      refreshMobDryerFeedList();
-    }
-
-    async function disableMobDryerFeed(amsId, slotId) {
-      const pl = isMobPl();
-      const aid = Number(amsId);
-      const sid = Number(slotId);
-      const r = await callPcIfReachable("POST", "/api/ams/dryer-feed/disable", {
-        ams_id: aid,
-        slot_id: sid,
-        restore_parked_spool: true,
-        rescan_rfid: true,
-      }, { force: true });
-      if (r && r.ok) {
-        showMobToast(pl ? "↩️ Zakończono suszarkę i przywrócono szpulę z uchwytu!" : "↩️ Ended Dryer Feed and restored hub spool!", "ok");
-        refreshMobDryerFeedList();
-        pullSilentBundleFromPc(true);
-        return;
-      }
-      // Standalone Direct LAN / Cloud-Safe fallback
-      const slObj = (store.slots || []).find(x => Number(x.ams_id) === aid && Number(x.slot_id) === sid);
-      if (slObj) {
-        const parkedId = slObj.dryer_feed?.parked_spool_id || null;
-        slObj.dryer_feed = null;
-        slObj.spool_id = parkedId;
-        persist(true);
-        renderAll();
-      }
-      if (!isMobMqttWriteRestricted()) {
-        sendBambuMqttDirect({
-          print: { sequence_id: String(Date.now() % 900000), command: "ams_user_setting", ams_id: aid, tray_read_option: true, startup_read_option: true },
-        });
-      }
-      showMobToast(pl ? "↩️ Przywrócono uchwyt!" : "↩️ Restored hub spool!", "ok");
-      refreshMobDryerFeedList();
-    }
-
-    async function activateMobAmsAutoRefill() {
-      const pl = isMobPl();
-      const [sa, ss] = String(document.getElementById("mob-refill-src")?.value || "0:0").split(":").map(Number);
-      const [ba, bs] = String(document.getElementById("mob-refill-bak")?.value || "0:1").split(":").map(Number);
-      const disableRfid = Boolean(document.getElementById("mob-refill-disable-rfid")?.checked);
-      const r = await callPcIfReachable("POST", "/api/ams/auto-refill-bridge", {
-        source_ams_id: sa,
-        source_slot_id: ss,
-        backup_ams_id: ba,
-        backup_slot_id: bs,
-        disable_rfid_read: disableRfid,
-      }, { force: true });
-      if (!r || !r.ok) {
-        showMobToast(pl ? "⚠️ Brak połączenia z PC LAN lub ten sam slot." : "⚠️ PC LAN unreachable or same slot selected.", "err");
-        return;
-      }
-      let d = {};
-      try { d = JSON.parse(r.body || "{}"); } catch (_) {}
-      showMobToast(d.warning ? `⚠️ ${d.warning}` : (pl ? "⚡ Mostek AMS Auto-Refill aktywny!" : "⚡ AMS Auto-Refill bridge active!"), d.warning ? "warn" : "ok");
-      openMobAmsSwapModal();
-    }
-
-    async function restoreMobAmsAutoRefill() {
-      const pl = isMobPl();
-      const r = await callPcIfReachable("POST", "/api/ams/auto-refill-restore", {}, { force: true });
-      if (!r || !r.ok) {
-        showMobToast(pl ? "⚠️ Brak połączenia z PC LAN." : "⚠️ PC LAN unreachable.", "err");
-        return;
-      }
-      showMobToast(pl ? "↩️ Przywrócono prawdziwy kolor slotu AMS!" : "↩️ Restored real AMS slot color!", "ok");
-      document.getElementById("mob-refill-active-box")?.classList.add("hidden");
-    }
-
-    async function submitMobPauseSpoolSwap() {
-      const pl = isMobPl();
-      const [aid, sid] = String(document.getElementById("mob-pswap-slot")?.value || "0:0").split(":").map(Number);
-      const oldRaw = document.getElementById("mob-pswap-old")?.value || "";
-      const newRaw = document.getElementById("mob-pswap-new")?.value || "";
-      const pct = Number(document.getElementById("mob-pswap-pct")?.value || 50);
-      const finishOld = Boolean(document.getElementById("mob-pswap-finish-old")?.checked);
-      if (!newRaw) {
-        showMobToast(pl ? "⚠️ Wybierz nową szpulę." : "⚠️ Select the replacement spool.", "err");
-        return;
-      }
-      const r = await callPcIfReachable("POST", "/api/printer/pause-spool-swap", {
-        ams_id: aid,
-        slot_id: sid,
-        old_spool_id: oldRaw ? Number(oldRaw) : null,
-        new_spool_id: Number(newRaw),
-        finish_old_spool: finishOld,
-        progress_pct: pct,
-      }, { force: true });
-      if (!r || !r.ok) {
-        showMobToast(pl ? "⚠️ Wymagane połączenie z serwerem PC, aby zapisać podmianę w pauzie." : "⚠️ PC server connection required to record mid-print swap.", "err");
-        return;
-      }
-      showMobToast(pl ? "🔄 Podmiana szpuli w pauzie zapisana!" : "🔄 Mid-print spool swap saved!", "ok");
-      closeMobAmsSwapModal();
-      pullSilentBundleFromPc(true);
-    }
-
-    function _mobResolveTrayInfoIdx(sp) {
-      const ex = String(sp?.tray_info_idx || "").trim().toUpperCase();
-      if (/^GF[A-Z0-9]{3,6}$/.test(ex)) return ex;
-      const br = String(sp?.brand || "").toLowerCase();
-      const mat = String(sp?.material || "PLA").toUpperCase();
-      const sub = String(sp?.subtype || "").toUpperCase();
-      const combo = `${mat} ${sub}`;
-      if (br.includes("bambu")) {
-        if (mat.startsWith("PLA") && combo.includes("MATTE")) return "GFA01";
-        if (mat.startsWith("PLA") && combo.includes("SILK")) return "GFA05";
-        if (mat.startsWith("PLA") && combo.includes("CF")) return "GFA50";
-        if (mat.startsWith("PLA")) return "GFA00";
-        if (mat.startsWith("PETG") && combo.includes("HF")) return "GFG02";
-        if (mat.startsWith("PETG") && combo.includes("CF")) return "GFG50";
-        if (mat.startsWith("PETG")) return "GFG00";
-        if (mat.startsWith("ASA")) return "GFB01";
-        if (mat.startsWith("ABS")) return "GFB00";
-        if (mat.startsWith("TPU")) return "GFU01";
-      }
-      if (mat.includes("PLA") && combo.includes("CF")) return "GFL98";
-      if (mat.includes("PLA") && combo.includes("SILK")) return "GFL96";
-      if (mat.includes("PETG") && combo.includes("CF")) return "GFG98";
-      if (mat.includes("PETG")) return "GFG99";
-      if (mat.includes("ASA")) return "GFB98";
-      if (mat.includes("ABS")) return "GFB99";
-      if (mat.includes("TPU") || mat.includes("TPE")) return "GFU99";
-      if (mat.includes("PA")) return combo.includes("CF") ? "GFN98" : "GFN99";
-      if (mat.startsWith("PC")) return "GFC99";
-      return "GFL99";
-    }
-
-    async function pushMobVirtualRfid(spoolId, amsId, slotId, opts = {}) {
-      const pl = isMobPl();
-      const sp = (store.spools || []).find(s => Number(s.id) === Number(spoolId));
-      if (!sp) return;
-      const numAms = Number(amsId || 0);
-      const numSlot = Number(slotId || 0);
-      const slotLbl = numAms >= 254 ? "External" : `${String.fromCharCode(65 + numAms)}${numSlot + 1}`;
-
-      // 1. Try PC server endpoint first (handles AMS Lite unlock watch + full MQTT)
-      const r = await callPcIfReachable("POST", "/api/ams/virtual-rfid", {
-        spool_id: Number(spoolId),
-        ams_id: numAms,
-        slot_id: numSlot,
-        send_k_factor: true,
-        assign_slot: !opts.silentAssign,
-        ams_lite_unlock: true,
-      }, { force: true });
-      if (r && r.ok) {
-        let d = {};
-        try { d = JSON.parse(r.body || "{}"); } catch (_) {}
-        const prof = d.profile || {};
-        const kTxt = d.sent_k_factor && prof.k_value != null ? ` • K=${Number(prof.k_value).toFixed(3)}` : "";
-        if (d.unlock_state && d.unlock_state.status === "waiting_remove") {
-          showMobToast(
-            pl
-              ? `🔓 ${slotLbl} ma chip RFID — wysuń końcówkę na 3 cm i wsuń z powrotem!`
-              : `🔓 ${slotLbl} has RFID — pull filament 3 cm & reinsert!`,
-            "warn"
-          );
-        } else if (d.warning) {
-          showMobToast(`⚠️ ${d.warning}`, "warn");
-        } else {
-          showMobToast(
-            pl
-              ? `📡 Wirtualny RFID → ${slotLbl}: ${prof.tray_type || sp.material} (${prof.tray_info_idx || "GFL99"})${kTxt}`
-              : `📡 Virtual RFID → ${slotLbl}: ${prof.tray_type || sp.material} (${prof.tray_info_idx || "GFL99"})${kTxt}`,
-            "ok"
-          );
-        }
-        return;
-      }
-
-      // 2. Standalone fallback: send Bambu LAN MQTT directly from Android!
-      const rawHex = String(sp.rgba || sp.color_hex || sp.hex || "FFFFFFFF").replace("#", "").toUpperCase();
-      const rgba8 = rawHex.length === 6 ? `${rawHex}FF` : (rawHex.length === 8 ? rawHex : "FFFFFFFF");
-      const matUp = String(sp.material || "PLA").toUpperCase();
-      const trayType =
-        (matUp.includes("PA") || matUp.includes("NYLON")) && !matUp.includes("PVA") ? "PA"
-        : (matUp === "PC" || matUp.startsWith("PC-") || matUp.startsWith("PC ")) ? "PC"
-        : matUp.includes("PVA") ? "PVA"
-        : matUp.includes("HIPS") ? "HIPS"
-        : matUp.includes("PETG") ? "PETG"
-        : matUp.includes("ASA") ? "ASA"
-        : matUp.includes("ABS") ? "ABS"
-        : (matUp.includes("TPU") || matUp.includes("TPE")) ? "TPU"
-        : "PLA";
-      const defTemps = {
-        PA: [260, 300],
-        PC: [260, 290],
-        ABS: [240, 275],
-        ASA: [240, 275],
-        PETG: [220, 260],
-        HIPS: [220, 250],
-        TPU: [200, 240],
-        PVA: [190, 220],
-        PLA: [190, 230],
-      }[trayType] || [190, 230];
-      const tMin = Number(sp.nozzle_temp_min || defTemps[0]);
-      const tMax = Number(sp.nozzle_temp_max || defTemps[1]);
-      const idx = _mobResolveTrayInfoIdx(sp);
-      if (isMobMqttWriteRestricted()) {
-        showMobToast(
-          pl
-            ? `🛡️ Tryb Cloud-Safe: przypisano szpulę do ${slotLbl} w SpoolPilot (bez wysyłania zablokowanego zapisu MQTT).`
-            : `🛡️ Cloud-Safe: assigned spool to ${slotLbl} in SpoolPilot (no blocked MQTT write sent).`,
-          "ok"
-        );
-        return;
-      }
-      const wireAms = (numAms === 255 || numAms === 254) ? 255 : numAms;
-      const wireTray = numAms === 255 ? 254 : (numAms === 254 ? 253 : numSlot);
-      const sent1 = sendBambuMqttDirect({
-        print: {
-          sequence_id: String(Date.now() % 900000),
-          command: "ams_filament_setting",
-          ams_id: wireAms,
-          tray_id: wireTray,
-          tray_info_idx: idx,
-          tray_color: rgba8,
-          nozzle_temp_min: tMin,
-          nozzle_temp_max: tMax,
-          tray_type: trayType,
-        },
-      });
-      let kSent = false;
-      if (sp.pa_k != null && Number.isFinite(Number(sp.pa_k)) && Number(sp.pa_k) >= 0) {
-        const gTray = numAms === 255 ? 254 : (numAms === 254 ? 253 : (numAms >= 128 ? numAms : (numAms * 4 + numSlot)));
-        kSent = sendBambuMqttDirect({
-          print: {
-            sequence_id: String((Date.now() + 7) % 900000),
-            command: "extrusion_cali_set",
-            tray_id: gTray,
-            k_value: Number(Number(sp.pa_k).toFixed(4)),
-            n_coef: 1.4,
-            nozzle_temp: Number(sp.nozzle_temp || Math.round((tMin + tMax) / 2)),
-          },
-        });
-      }
-      if (sent1) {
-        const kPart = kSent ? ` • K=${Number(sp.pa_k).toFixed(3)}` : "";
-        showMobToast(
-          pl
-            ? `📡 Wirtualny RFID (Direct LAN) → ${slotLbl}: ${trayType} (${idx})${kPart}`
-            : `📡 Virtual RFID (Direct LAN) → ${slotLbl}: ${trayType} (${idx})${kPart}`,
-          "ok"
-        );
-      } else {
-        showMobToast(pl ? "⚠️ Brak połączenia LAN MQTT (PC i drukarka offline)." : "⚠️ LAN MQTT unavailable (PC & printer offline).", "err");
-      }
-    }
-
-    async function activateMobAmsLiteUnlock() {
-      const pl = isMobPl();
-      const [sa, ss] = String(document.getElementById("mob-refill-src")?.value || "0:0").split(":").map(Number);
-      const [ba, bs] = String(document.getElementById("mob-refill-bak")?.value || "0:1").split(":").map(Number);
-      const box = document.getElementById("mob-amslite-unlock-box");
-      const r = await callPcIfReachable("POST", "/api/ams/lite-unlock", {
-        source_ams_id: sa,
-        source_slot_id: ss,
-        backup_ams_id: ba,
-        backup_slot_id: bs,
-        mode: "auto_refill",
-      }, { force: true });
-      if (r && r.ok) {
-        let d = {};
-        try { d = JSON.parse(r.body || "{}"); } catch (_) {}
-        if (box) {
-          box.classList.remove("hidden");
-          box.textContent = d.status === "completed"
-            ? (pl ? `✅ Slot ${d.slot_label} odblokowany! Natywny Auto-Refill 0 g aktywny.` : `✅ Slot ${d.slot_label} unlocked! Native 0 g Auto-Refill active.`)
-            : (pl ? `🔓 Auto-odczyt RFID wyłączony! Wysuń końcówkę filamentu ze slotu ${d.slot_label} na ~3 cm i wsuń z powrotem — SpoolPilot sam sklonuje profil!` : `🔓 Auto-RFID scan OFF! Pull filament 3 cm out of ${d.slot_label} and reinsert — SpoolPilot will auto-clone the profile!`);
-        }
-        showMobToast(pl ? "🔓 AMS Lite Unlock aktywny!" : "🔓 AMS Lite Unlock active!", "ok");
-        return;
-      }
-      // Standalone direct MQTT fallback: disable RFID auto-read on AMS Lite
-      const ok = sendBambuMqttDirect({
-        print: {
-          sequence_id: String(Date.now() % 900000),
-          command: "ams_user_setting",
-          ams_id: ba,
-          tray_read_option: false,
-          startup_read_option: false,
-        },
-      });
-      if (ok && box) {
-        box.classList.remove("hidden");
-        box.textContent = pl
-          ? "🔓 Wyłączono auto-odczyt RFID (Direct LAN). Wysuń końcówkę z zapasowego slotu na 3 cm i wsuń z powrotem, po czym wyślij Wirtualny RFID."
-          : "🔓 Auto-RFID disabled (Direct LAN). Pull backup filament 3 cm & reinsert, then tap Virtual RFID.";
-      }
-      showMobToast(ok ? (pl ? "🔓 Wyłączono auto-odczyt RFID (Direct LAN)" : "🔓 Auto-RFID disabled (Direct LAN)") : (pl ? "⚠️ Brak połączenia LAN MQTT." : "⚠️ LAN MQTT unreachable."), ok ? "ok" : "err");
-    }
-
-    async function restoreMobAmsLiteRfid() {
-      const pl = isMobPl();
-      const [ba, bs] = String(document.getElementById("mob-refill-bak")?.value || "0:1").split(":").map(Number);
-      const r = await callPcIfReachable("POST", "/api/ams/lite-restore-rfid", {
-        ams_id: ba,
-        slot_id: bs,
-        rescan_rfid: true,
-      }, { force: true });
-      let restoredOk = Boolean(r && r.ok);
-      if (!restoredOk) {
-        const ok1 = sendBambuMqttDirect({
-          print: {
-            sequence_id: String(Date.now() % 900000),
-            command: "ams_user_setting",
-            ams_id: ba,
-            tray_read_option: true,
-            startup_read_option: true,
-          },
-        });
-        const ok2 = sendBambuMqttDirect({
-          print: {
-            sequence_id: String((Date.now() + 9) % 900000),
-            command: "ams_get_rfid",
-            ams_id: ba,
-            slot_id: bs,
-          },
-        });
-        restoredOk = Boolean(ok1 || ok2);
-      }
-      if (!restoredOk) {
-        showMobToast(pl ? "⚠️ Brak połączenia z PC i LAN MQTT — nie udało się przywrócić odczytu RFID." : "⚠️ PC & LAN MQTT unreachable — could not restore RFID scan.", "err");
-        return;
-      }
-      document.getElementById("mob-amslite-unlock-box")?.classList.add("hidden");
-      showMobToast(pl ? "↩️ Przywrócono odczyt RFID i zlecono skanowanie slotu!" : "↩️ Restored RFID scan and triggered slot re-read!", "ok");
-    }
+    // Virtual RFID, AMS Lite Unlock & Dryer Feed removed in v9.1.0
+    async function activateMobSmartAutoRefill() {}
+    async function enableMobDryerFeed() {}
+    async function disableMobDryerFeed() {}
+    async function activateMobAmsLiteUnlock() {}
+    async function restoreMobAmsLiteRfid() {}
 
     const _buildDynamicMobOmniboxEntries = (rawTrimmed) => {
       const dyn = [];

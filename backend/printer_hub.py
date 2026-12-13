@@ -584,6 +584,7 @@ class PrinterHub:
         # last full raw dict per tray and merge, so a partial report never blanks the slot's material and colour.
         self._raw_trays: dict[str, dict[str, Any]] = {}
         self._last_rfid_sig: dict[tuple[int, int], str] = {}
+        self._last_bambu_slot_sig: dict[tuple[int, int], str] = {}
         self._last_hum_logged: dict[int, tuple[float, float | None]] = {}
         self._last_broadcast_mono: float = 0.0
         self._last_orphan_reconcile_mono: float = 0.0
@@ -1022,6 +1023,7 @@ class PrinterHub:
             self._initial_state_seen = False
             self._last_gcode_state = "OFFLINE"
             self._last_rfid_sig.clear()
+            self._last_bambu_slot_sig.clear()
             self._raw_trays.clear()
             self._last_hum_logged.clear()
             self.state.pop("ams_mapping", None)
@@ -4227,7 +4229,7 @@ class PrinterHub:
                         tray_info = self._build_tray_dict(ams_id, slot_id, t, present=present)
                         self.state["ams_trays"][f"{ams_id}:{slot_id}"] = tray_info
                         trays_updated = True
-                        await self._sync_rfid_slot(ams_id, slot_id, tray_info)
+                        await self._sync_bambu_slot(ams_id, slot_id, tray_info)
 
                     unit_slots = 1 if ams_id >= AMS_HT_BASE_ID else 4
                     for slot_id in range(unit_slots):
@@ -4235,7 +4237,8 @@ class PrinterHub:
                             key = f"{ams_id}:{slot_id}"
                             self._raw_trays.pop(key, None)
                             self._last_rfid_sig.pop((ams_id, slot_id), None)
-                            self.state["ams_trays"][key] = {
+                            self._last_bambu_slot_sig.pop((ams_id, slot_id), None)
+                            empty_info = {
                                 "ams_id": ams_id,
                                 "slot_id": slot_id,
                                 "present": False,
@@ -4248,6 +4251,8 @@ class PrinterHub:
                                 "is_rfid": False,
                                 "remain": -1,
                             }
+                            self.state["ams_trays"][key] = empty_info
+                            await self._sync_bambu_slot(ams_id, slot_id, empty_info)
 
         # Two sources, two encodings, one normalised form (global tray index list, -1 = unused):
         #  * the echoed print command (command == project_file) "ams_mapping": plain global indices
@@ -4291,6 +4296,7 @@ class PrinterHub:
             ext_info = self._build_tray_dict(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, vt, present=has_type)
             self.state["ams_trays"][f"{EXTERNAL_AMS_ID}:{EXTERNAL_SLOT_ID}"] = ext_info
             trays_updated = True
+            await self._sync_bambu_slot(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, ext_info)
         elif isinstance(vt, list) and vt:
             if isinstance(vt[0], dict):
                 vt0 = self._merge_raw_tray(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, vt[0])
@@ -4298,12 +4304,14 @@ class PrinterHub:
                 ext_info = self._build_tray_dict(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, vt0, present=has_type)
                 self.state["ams_trays"][f"{EXTERNAL_AMS_ID}:{EXTERNAL_SLOT_ID}"] = ext_info
                 trays_updated = True
+                await self._sync_bambu_slot(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, ext_info)
             if len(vt) >= 2 and isinstance(vt[1], dict):
                 vt1 = self._merge_raw_tray(EXTERNAL_AMS_ID_2, 0, vt[1])
                 has_type_2 = bool((vt1.get("tray_type") or "").strip())
                 ext_info_2 = self._build_tray_dict(EXTERNAL_AMS_ID_2, 0, vt1, present=has_type_2)
                 self.state["ams_trays"][f"{EXTERNAL_AMS_ID_2}:0"] = ext_info_2
                 trays_updated = True
+                await self._sync_bambu_slot(EXTERNAL_AMS_ID_2, 0, ext_info_2)
 
         if trays_updated:
             if self._ws_clients:
@@ -4499,6 +4507,223 @@ class PrinterHub:
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Firmware notification failed: %s", exc)
+
+    async def _sync_bambu_slot(self, ams_id: int, slot_id: int, tray_info: dict[str, Any]) -> None:
+        """Read-only Bambu ecosystem slot sync (works over Bambu Cloud MQTT without LAN-Only AND LAN MQTT):
+        - Empty slot (present=False): clears stale auto-synced (manual_lock=0) assignment when idle.
+        - Bambu RFID spool: delegates to _sync_rfid_slot (deduplicates manual Bambu spools & accurate color name).
+        - Non-RFID spool set in Bambu Studio / Handy (AMS or External vt_tray): matches existing inventory spool
+          by material + color (+ brand/subtype), assigns slot_assignments (manual_lock=0), and clears stale slots.
+        """
+        printer_id = self.state.get("printer_id")
+        if not printer_id or not isinstance(tray_info, dict):
+            return
+        if self.is_slot_bypassed(printer_id, ams_id, slot_id):
+            return
+
+        # 1. Physically unloaded / empty slot -> clear stale auto-synced slot assignment (never mid-print!)
+        if not tray_info.get("present"):
+            self._last_rfid_sig.pop((ams_id, slot_id), None)
+            prev_empty = self._last_bambu_slot_sig.get((ams_id, slot_id)) == "__EMPTY__"
+            if prev_empty:
+                return
+            gstate = str(self.state.get("gcode_state") or "").upper()
+            if gstate in ("RUNNING", "PAUSE", "PREPARE"):
+                return
+            conn = await get_db()
+            try:
+                cur_del = await conn.execute(
+                    "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ? AND manual_lock = 0",
+                    (printer_id, ams_id, slot_id),
+                )
+                await conn.commit()
+                self._last_bambu_slot_sig[(ams_id, slot_id)] = "__EMPTY__"
+                if cur_del.rowcount and self._ws_clients:
+                    await self.broadcast("slots_updated")
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Bambu empty slot clear failed: %s", exc)
+            finally:
+                await conn.close()
+            return
+
+        # 2. Bambu RFID spool -> full RFID dedup + color naming pipeline
+        if tray_info.get("is_rfid"):
+            self._last_bambu_slot_sig.pop((ams_id, slot_id), None)
+            await self._sync_rfid_slot(ams_id, slot_id, tray_info)
+            return
+
+        # 3. Non-RFID spool configured in Bambu Studio / Bambu Handy / printer screen (AMS or External vt_tray)
+        tray_type = str(tray_info.get("tray_type") or "").strip()
+        if not tray_type:
+            return
+        tray_sub = str(tray_info.get("tray_sub_brands") or "").strip()
+        tray_idx = str(tray_info.get("tray_info_idx") or "").strip()
+        tray_rgba = normalize_rgba(tray_info.get("rgba") or "")
+        sig = f"nonrfid|{tray_type.upper()}|{tray_sub.lower()}|{tray_idx.upper()}|{tray_rgba}"
+        if self._last_bambu_slot_sig.get((ams_id, slot_id)) == sig:
+            return
+
+        material, subtype, _ = resolve_bambu_rfid_line(tray_type, tray_sub, tray_idx)
+        mat_up = (material or tray_type).strip().upper()
+        sub_norm = (subtype or "").strip().lower().rstrip("+")
+        sub_low = tray_sub.lower()
+        idx_up = tray_idx.upper()
+        is_ext_slot = ams_id in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2)
+
+        conn = await get_db()
+        try:
+            cur_lock = await conn.execute(
+                "SELECT spool_id, manual_lock FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
+                (printer_id, ams_id, slot_id),
+            )
+            lock_row = await cur_lock.fetchone()
+            prev_spool_id: int | None = None
+            if lock_row is not None:
+                if lock_row["spool_id"] is not None:
+                    prev_spool_id = int(lock_row["spool_id"])
+                if int(lock_row["manual_lock"] or 0) == 1:
+                    self._last_bambu_slot_sig[(ams_id, slot_id)] = sig
+                    return
+
+            # Canonical Bambu color name (helps match e.g. PLA Matte #000000 -> Charcoal #1E293B)
+            bambu_cname_low = ""
+            if idx_up.startswith(("GFA", "GFB", "GFC", "GFG", "GFN", "GFS", "GFU")) or "bambu" in sub_low:
+                bambu_cname_low = _guess_color_name(
+                    tray_rgba, material=mat_up, subtype=subtype or "", tray_info_idx=tray_idx
+                ).strip().lower()
+
+            # Check if currently auto-assigned spool in this slot ALREADY matches Bambu tray -> keep it stable!
+            if prev_spool_id is not None:
+                cur_prev = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (prev_spool_id,))
+                prev_sp = await cur_prev.fetchone()
+                if prev_sp is not None:
+                    p_mat, p_sub, _ = resolve_bambu_rfid_line(str(prev_sp["material"] or ""), str(prev_sp["subtype"] or ""))
+                    if p_mat.strip().upper() == mat_up:
+                        p_dist = color_distance(normalize_rgba(prev_sp["rgba"]), tray_rgba)
+                        p_cname = str(prev_sp["color_name"] or "").strip().lower()
+                        if p_dist <= 48.0 or (bambu_cname_low and not bambu_cname_low.startswith("#") and p_cname == bambu_cname_low):
+                            self._last_bambu_slot_sig[(ams_id, slot_id)] = sig
+                            return
+
+            # Build set of spools occupied elsewhere (manual_lock=1 or live-present in another slot)
+            live_trays = self.state.get("ams_trays") or {}
+            live_present_slots: set[tuple[int, int]] = set()
+            for tk, tv in live_trays.items():
+                if isinstance(tv, dict) and tv.get("present"):
+                    try:
+                        a_s, s_s = tk.split(":", 1)
+                        live_present_slots.add((int(a_s), int(s_s)))
+                    except (TypeError, ValueError):
+                        pass
+
+            occupied_elsewhere: set[int] = set()
+            cur_asgn = await conn.execute(
+                "SELECT printer_id, ams_id, slot_id, spool_id, manual_lock FROM slot_assignments WHERE spool_id IS NOT NULL"
+            )
+            for ar in await cur_asgn.fetchall():
+                a_pid, a_aid, a_sid = int(ar["printer_id"]), int(ar["ams_id"]), int(ar["slot_id"])
+                a_spool = int(ar["spool_id"])
+                if (a_pid, a_aid, a_sid) == (int(printer_id), int(ams_id), int(slot_id)):
+                    continue
+                if int(ar["manual_lock"] or 0) == 1 or (
+                    a_pid == int(printer_id) and (a_aid, a_sid) in live_present_slots
+                ):
+                    occupied_elsewhere.add(a_spool)
+
+            # Match against active user inventory spools (never auto-creating fake generic spools!)
+            cur_cands = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
+            best_match: tuple[tuple[int, int, int, float, int], int] | None = None
+            for cand in await cur_cands.fetchall():
+                cid = int(cand["id"])
+                if cid in occupied_elsewhere:
+                    continue
+                c_mat, c_sub, _ = resolve_bambu_rfid_line(str(cand["material"] or ""), str(cand["subtype"] or ""))
+                if c_mat.strip().upper() != mat_up:
+                    continue
+                c_brand_low = str(cand["brand"] or "").strip().lower()
+                c_sub_norm = c_sub.strip().lower().rstrip("+")
+                # Strip candidate's own brand prefix from Bambu's tray_sub_brands (e.g. "Sunlu PLA Matte" -> "matte")
+                eff_sub_norm = sub_norm
+                if c_brand_low and eff_sub_norm.startswith(c_brand_low):
+                    eff_sub_norm = eff_sub_norm[len(c_brand_low):].strip(" -_/")
+                sub_compat = (
+                    not c_sub_norm
+                    or not eff_sub_norm
+                    or c_sub_norm == eff_sub_norm
+                    or c_sub_norm in eff_sub_norm
+                    or eff_sub_norm in c_sub_norm
+                )
+                if not sub_compat:
+                    continue
+                c_rgba = normalize_rgba(cand["rgba"])
+                cdist = color_distance(c_rgba, tray_rgba)
+                c_cname = str(cand["color_name"] or "").strip().lower()
+                cname_match = bool(bambu_cname_low and not bambu_cname_low.startswith("#") and c_cname == bambu_cname_low)
+                if cdist > 48.0 and not cname_match:
+                    continue
+
+                brand_hit = bool(c_brand_low and (c_brand_low in sub_low or (c_brand_low.startswith("bambu") and (idx_up.startswith(("GFA", "GFB", "GFC", "GFG", "GFN", "GFS", "GFU")) or "bambu" in sub_low))))
+                brand_rank = 0 if brand_hit else (1 if ("generic" in sub_low or not sub_low) else 2)
+                sub_rank = 0 if (c_sub_norm and eff_sub_norm and (c_sub_norm == eff_sub_norm or c_sub_norm in eff_sub_norm)) else 1
+                rfid_rank = 0 if (is_ext_slot or not (_is_real_rfid(cand["tray_uuid"]) or _is_real_rfid(cand["tag_uid"]))) else 1
+                rank = (brand_rank, sub_rank, rfid_rank, round(cdist if not cname_match else min(cdist, 5.0), 2), cid)
+                if best_match is None or rank < best_match[0]:
+                    best_match = (rank, cid)
+
+            if best_match is not None:
+                matched_id = best_match[1]
+                await conn.execute(
+                    """
+                    INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
+                    VALUES (?, ?, ?, ?, 0, datetime('now'))
+                    ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE
+                    SET spool_id = excluded.spool_id, manual_lock = 0, updated_at = datetime('now')
+                    WHERE slot_assignments.manual_lock = 0
+                    """,
+                    (printer_id, ams_id, slot_id, matched_id),
+                )
+                cur_chk = await conn.execute(
+                    "SELECT spool_id FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
+                    (printer_id, ams_id, slot_id),
+                )
+                row_chk = await cur_chk.fetchone()
+                if row_chk is not None and int(row_chk["spool_id"] or 0) == matched_id:
+                    await conn.execute(
+                        "DELETE FROM slot_assignments WHERE spool_id = ? AND manual_lock = 0 "
+                        "AND NOT (printer_id = ? AND ams_id = ? AND slot_id = ?)",
+                        (matched_id, printer_id, ams_id, slot_id),
+                    )
+                    sess = self._active_session
+                    gstate_now = str(self.state.get("gcode_state") or "").upper()
+                    if (
+                        sess is not None
+                        and not getattr(sess, "finalized", True)
+                        and int(getattr(sess, "printer_id", 0) or 0) == int(printer_id)
+                        and gstate_now in ("RUNNING", "PAUSE")
+                        and prev_spool_id is not None
+                        and prev_spool_id != matched_id
+                    ):
+                        cur_layer_now = int(self.state.get("current_layer") or 0)
+                        if not sess.assign_log or sess.assign_log[-1][1:] != ((ams_id, slot_id), matched_id):
+                            sess.assign_log.append((cur_layer_now, (ams_id, slot_id), matched_id))
+                await conn.commit()
+                self._last_bambu_slot_sig[(ams_id, slot_id)] = sig
+                if self._ws_clients:
+                    await self.broadcast("slots_updated")
+            else:
+                # No matching spool in inventory: clear stale mismatched auto-assignment when idle
+                gstate_now = str(self.state.get("gcode_state") or "").upper()
+                if prev_spool_id is not None and gstate_now not in ("RUNNING", "PAUSE", "PREPARE"):
+                    await conn.execute(
+                        "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ? AND manual_lock = 0",
+                        (printer_id, ams_id, slot_id),
+                    )
+                    await conn.commit()
+                self._last_bambu_slot_sig[(ams_id, slot_id)] = sig
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Bambu non-RFID slot sync failed: %s", exc)
+        finally:
+            await conn.close()
 
     async def _sync_rfid_slot(self, ams_id: int, slot_id: int, tray_info: dict[str, Any]) -> None:
         printer_id = self.state.get("printer_id")

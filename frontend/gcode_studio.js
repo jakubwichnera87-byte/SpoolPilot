@@ -804,22 +804,7 @@
       showToast(err.message, "error");
     }
   };
-  window.gsInstallSingleFilament = async function (pid) {
-    try {
-      const res = await gsFetch("/api/gcode-studio/install-filament", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "single", preset_id: pid }),
-      });
-      showToast(tr("Zainstalowano profil filamentu w Bambu Studio!", "Installed filament profile to Bambu Studio!") + (res.bambu_running ? tr(" (Zrestartuj Bambu Studio)", " (Restart Bambu Studio)") : ""));
-    } catch (err) {
-      showToast(err.message, "error");
-    }
-  };
 
-  // =========================================================================
-  // VIEW 2: 120 NOZZLE PROCESS PROFILES & 24 TUNED FILAMENTS
-  // =========================================================================
   // =========================================================================
   // VIEW 3: PERMANENT G-CODE WIZARD
   // =========================================================================
@@ -3190,4 +3175,48 @@
     setTimeout(() => URL.revokeObjectURL(url), 1500);
     showToast(tr(`⬇️ Pobrano ${fname}`, `⬇️ Downloaded ${fname}`));
   };
+
+  // v9.1.0: Full-panel drag-and-drop for .gcode / .3mf files onto G-code Studio
+  (function bindStudioGlobalDropzone() {
+    const pane = document.getElementById("studio-pane-gcode");
+    if (!pane || pane.dataset.v91DropBound) return;
+    pane.dataset.v91DropBound = "1";
+    let dragDepth = 0;
+    pane.addEventListener("dragenter", (e) => {
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+      e.preventDefault();
+      dragDepth += 1;
+      pane.style.outline = "2px dashed var(--accent, #22c55e)";
+      pane.style.outlineOffset = "-4px";
+    });
+    pane.addEventListener("dragover", (e) => {
+      if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+      e.preventDefault();
+    });
+    pane.addEventListener("dragleave", () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) pane.style.outline = "";
+    });
+    pane.addEventListener("drop", (e) => {
+      dragDepth = 0;
+      pane.style.outline = "";
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (!files || !files.length) return;
+      const f = files[0];
+      if (!/\.(gcode|3mf)$/i.test(f.name || "")) return;
+      e.preventDefault();
+      const targetInp =
+        document.getElementById("gs-file-input") ||
+        document.getElementById("gs-xray-file") ||
+        document.getElementById("gs-layer-file") ||
+        pane.querySelector('input[type="file"]');
+      if (targetInp && typeof DataTransfer === "function") {
+        const dt = new DataTransfer();
+        dt.items.add(f);
+        targetInp.files = dt.files;
+        targetInp.dispatchEvent(new Event("change", { bubbles: true }));
+        showToast(tr(`📂 Wczytano plik: ${f.name}`, `📂 Loaded file: ${f.name}`));
+      }
+    });
+  })();
 })();

@@ -1782,7 +1782,19 @@ async def _run_engines_for_single_query(
         coros["thingiverse"] = search_thingiverse_official(q_text, thingiverse_token, page=page, per_page=20)
 
     keys = list(coros.keys())
-    results = await asyncio.gather(*[coros[k] for k in keys], return_exceptions=True)
+
+    async def _guarded(coro: Any, plat_name: str) -> list[dict[str, Any]]:
+        try:
+            res_p = await asyncio.wait_for(coro, timeout=9.0)
+            return res_p if isinstance(res_p, list) else []
+        except asyncio.TimeoutError:
+            logger.info("3D search provider '%s' timed out (>9s) — returning partial results from faster engines", plat_name)
+            return []
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("3D search provider '%s' failed: %s", plat_name, exc)
+            return []
+
+    results = await asyncio.gather(*[_guarded(coros[k], k) for k in keys])
     by_plat: dict[str, list[dict[str, Any]]] = {}
     for k, res in zip(keys, results):
         by_plat[k] = res if isinstance(res, list) else []
