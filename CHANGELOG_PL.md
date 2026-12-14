@@ -4,6 +4,14 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [9.5.3] - 2026-12-14
+
+### Naprawiono (Szacowanie gramów na żywo w Androidzie bez PC)
+- **Aplikacja Android Companion (tryb Bambu Cloud przy wyłączonym PC):**
+  - Naprawiono komunikat `przed wydrukiem, brak szacunku zużycia` (`before print, no usage estimate`) przy wyłączonym PC — synchronizacja Bambu Cloud (`/v1/user-service/my/tasks`) zapisuje teraz wagę aktywnego wydruku (`weight`) oraz dokładne rozbicie per-slot (`amsDetailMapping`) do `live.jobGrams` i `live.jobSlotGrams`.
+  - Dodano dokładne wyliczanie per-slot dla druków wielokolorowych AMS, monotoniczne odliczanie na żywo (`przed → teraz → po wydruku`), spójny z PC przelicznik strat/narzutu oraz 3-stanowy alert ryzyka braku filamentu (`Bezpiecznie` / `Na styk` / `Zabraknie`) bez potrzeby włączania komputera.
+  - Dodano automatyczne pobieranie wagi bieżącego zadania z Bambu Cloud po 6 s od startu wydruku (z ponowieniem po 22 s) oraz przy otwarciu aplikacji w trakcie trwającego druku (z limitem co 45 s).
+
 ## [9.5.2] - 2026-12-14
 
 ### Naprawiono (Testy na żywo obu aplikacji — PC + Android)

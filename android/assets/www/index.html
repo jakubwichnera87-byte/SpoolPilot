@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>SpoolPilot v9.5.2 — Universal Mobile Companion</title>
+  <title>SpoolPilot v9.5.3 — Universal Mobile Companion</title>
   <style>
     :root {
       --bg: #0a0e13; --card: #121821; --elev: #18202c; --border: #222d3d; --border-hover: #324258;
@@ -2587,7 +2587,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.5.2",
+      getAppVersion: () => "9.5.3",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3844,7 +3844,7 @@
       online: false, brokerConnected: false, lastSeenMs: 0, connStatus: "offline",
       state: "OFFLINE", stage: "", stageCode: -1, pct: 0, layer: 0, totLayers: 0, eta: 0,
       noz: 0, nozTarget: 0, noz2: null, noz2Target: 0, bed: 0, bedTarget: 0, chamber: null, chamberTarget: 0,
-      fan: 0, wifiSignal: "", hmsAlerts: [], activeSlot: null, activeTrayNow: null, jobGrams: 0,
+      fan: 0, wifiSignal: "", hmsAlerts: [], activeSlot: null, activeTrayNow: null, jobGrams: 0, jobSlotGrams: {}, jobTaskId: null,
       job: "", cover: "", light: false, mode: "", amsUnits: {}
     };
     let _directLanFailStreak = 0;
@@ -15334,7 +15334,16 @@
           }
         }
       }
-      const estG = Number(live.jobGrams || 0);
+      const slotKey = `${Number(matchedSlot.ams_id)}:${Number(matchedSlot.slot_id || 0)}`;
+      const slotGramsMap = (live.jobSlotGrams && typeof live.jobSlotGrams === "object") ? live.jobSlotGrams : {};
+      let estG = 0;
+      if (Number(slotGramsMap[slotKey] || 0) > 0) {
+        estG = Number(slotGramsMap[slotKey]);
+      } else if ((Number(matchedSlot.ams_id) === 254 || Number(matchedSlot.ams_id) === 255) && (Number(slotGramsMap["255:0"] || 0) > 0 || Number(slotGramsMap["254:0"] || 0) > 0)) {
+        estG = Number(slotGramsMap[slotKey] || slotGramsMap["255:0"] || slotGramsMap["254:0"] || 0);
+      } else if (Object.keys(slotGramsMap).length <= 1) {
+        estG = Number(live.jobGrams || 0);
+      }
       const remG = sp ? Math.max(0, Number(sp.label_weight || 1000) - Number(sp.weight_used || 0)) : null;
       const spName = sp
         ? (formatMobSpoolFilamentLabel(sp) || `${sp.brand || ""} ${sp.material || ""} ${sp.color_name || ""}`.trim())
@@ -15342,19 +15351,41 @@
       const spHex = sp
         ? (sp.color_hex || sp.hex || "#00ae42")
         : (liveTrayFallback?.hex || "#38bdf8");
+      const pctNow = Math.max(0, Math.min(100, Number(live.pct || 0)));
+      let usedSoFar = 0;
+      if (estG > 0) {
+        const monoKey = `${live.job || ""}|${live.jobTaskId || ""}|${slotKey}`;
+        if (!live._mobUsedMono || live._mobUsedMono.key !== monoKey || (pctNow === 0 && Number(live.layer || 0) <= 0)) {
+          live._mobUsedMono = { key: monoKey, maxUsed: 0 };
+        }
+        usedSoFar = Math.min(estG, Math.max(live._mobUsedMono.maxUsed, estG * pctNow / 100));
+        live._mobUsedMono.maxUsed = usedSoFar;
+      }
+      const sinceWeigh = Math.max(0, Number(sp?.grams_used_since_last_weigh || 0));
+      const driftMarginG = Math.round(Math.max(5, Math.min(30, sinceWeigh * 0.025)) * 10) / 10;
+      const afterRawG = (remG !== null && estG > 0) ? (remG - estG) : null;
+      const runoutRisk = afterRawG === null ? "safe" : (afterRawG < 0 ? "shortage" : (afterRawG < driftMarginG ? "risk" : "safe"));
+      const shortfallG = (afterRawG !== null && afterRawG < 0) ? Math.round(Math.abs(afterRawG) * 10) / 10 : 0;
       return {
         slot_label: formatSlotDisplayTitle(matchedSlot),
+        spool_id: sp ? sp.id : null,
         spool_name: spName,
         spool_label: spName,
         color_hex: spHex,
         hex: spHex,
-        estimated_total_g: estG > 0 ? estG : null,
+        estimated_total_g: estG > 0 ? Math.round(estG * 10) / 10 : null,
+        used_so_far_g: Math.round(usedSoFar * 10) / 10,
         after_print_g: (remG !== null && estG > 0) ? Math.max(0, remG - estG) : remG,
         spool_before_g: remG,
         spool_after_g: (remG !== null && estG > 0) ? Math.max(0, remG - estG) : remG,
-        spool_live_g: (remG !== null) ? Math.max(0, remG - (estG > 0 ? Math.min(estG, estG * Math.max(0, Math.min(100, Number(live.pct || 0))) / 100) : 0)) : null,
-        to_use_g: estG > 0 ? Math.max(0, estG - Math.min(estG, estG * Math.max(0, Math.min(100, Number(live.pct || 0))) / 100)) : 0,
-        used_source: "estimate"
+        spool_live_g: (remG !== null) ? Math.max(0, remG - usedSoFar) : null,
+        to_use_g: estG > 0 ? Math.max(0, estG - usedSoFar) : 0,
+        drift_margin_g: driftMarginG,
+        grams_used_since_last_weigh: sinceWeigh,
+        runout_risk: runoutRisk,
+        shortfall_g: shortfallG,
+        is_approx_estimate: false,
+        used_source: estG > 0 ? "cloud" : "estimate"
       };
     }
 
@@ -15865,7 +15896,9 @@
               ? (pl ? "z G-code (warstwy)" : "from G-code (layers)")
               : af.used_source === "segmented"
                 ? (pl ? "segmentowo (po pominięciu)" : "segmented (skip-adjusted)")
-                : (pl ? "szacunek: plan × postęp" : "estimate: plan × progress");
+                : af.used_source === "cloud"
+                  ? (pl ? "z Bambu Cloud (plan × postęp)" : "from Bambu Cloud (plan × progress)")
+                  : (pl ? "szacunek: plan × postęp" : "estimate: plan × progress");
           spoolChip.title = pl
             ? `Gramy są odejmowane od szpuli dopiero po zakończeniu wydruku. „Teraz” = stan przed wydrukiem − zużycie do tej pory (${srcTip}).`
             : `Grams are committed to the spool only when the print ends. "Now" = spool before print − used so far (${srcTip}).`;
@@ -19335,11 +19368,15 @@
             if (!Array.isArray(pr.s_obj) || !pr.s_obj.length) live.skippedCount = 0;
           }
 
-          if (nextState === "RUNNING" || nextState === "PREPARE") {
+          if (nextState === "RUNNING" || nextState === "PREPARE" || nextState === "PAUSE") {
             plateClearedByUser = false;
             if (!["RUNNING", "PREPARE", "PAUSE"].includes(prevStateForTransition)) {
               // Brand-new print started while PC may be off: clear stale progress/layer/ETA/cover & filament estimate
               store.active_print_filament = null;
+              live.jobGrams = 0;
+              live.jobSlotGrams = {};
+              live.jobTaskId = null;
+              live._mobUsedMono = null;
               if (pr.mc_percent === undefined) live.pct = 0;
               if (pr.mc_remaining_time === undefined) live.eta = 0;
               if (pr.layer_num === undefined) live.layer = 0;
@@ -19347,6 +19384,34 @@
               live._finEta = null;
               live._finEpoch = null;
               live.cover = "";
+              // Auto-fetch planned grams & amsDetailMapping from Bambu Cloud (for standalone PC-off mode)
+              if (store.cloud?.token) {
+                if (window._startCloudGramsTimer) clearTimeout(window._startCloudGramsTimer);
+                if (window._startCloudGramsRetryTimer) clearTimeout(window._startCloudGramsRetryTimer);
+                window._startCloudGramsTimer = setTimeout(() => {
+                  const stNow = String(live.state || "").toUpperCase();
+                  if (store.cloud?.token && ["RUNNING", "PREPARE", "PAUSE"].includes(stNow) && !store.active_print_filament && !(Number(live.jobGrams || 0) > 0)) {
+                    syncBambuCloudNow(false, false);
+                  }
+                }, 6000);
+                window._startCloudGramsRetryTimer = setTimeout(() => {
+                  const stNow = String(live.state || "").toUpperCase();
+                  if (store.cloud?.token && ["RUNNING", "PREPARE", "PAUSE"].includes(stNow) && !store.active_print_filament && !(Number(live.jobGrams || 0) > 0)) {
+                    syncBambuCloudNow(false, false);
+                  }
+                }, 22000);
+              }
+            } else if (store.cloud?.token && !store.active_print_filament && !(Number(live.jobGrams || 0) > 0)) {
+              // Mid-print app open while PC is off: fetch planned grams from Bambu Cloud (throttled every 45s)
+              const nowMs = Date.now();
+              if (!window._lastActiveCloudWeightFetchMs || (nowMs - window._lastActiveCloudWeightFetchMs) > 45000) {
+                window._lastActiveCloudWeightFetchMs = nowMs;
+                setTimeout(() => {
+                  if (store.cloud?.token && !store.active_print_filament && !(Number(live.jobGrams || 0) > 0)) {
+                    syncBambuCloudNow(false, false);
+                  }
+                }, 1200);
+              }
             }
           }
 
@@ -19703,15 +19768,81 @@
         ? rawHits.filter(h => !h?.deviceId || String(h.deviceId).trim().toUpperCase() === activeSerial)
         : rawHits;
       if (matchingHits[0]?.cover) { live.cover = matchingHits[0].cover; renderLive(); }
-      const runningHit = matchingHits.find(h => {
+      const isLiveActiveNow = ["RUNNING", "PREPARE", "PAUSE"].includes(String(live.state || "").toUpperCase());
+      const normJobMatch = (raw) => String(raw || "").trim().toLowerCase().replace(/\.(gcode\.3mf|3mf|gcode)$/i, "").replace(/[^a-z0-9]+/g, "");
+      let runningHit = matchingHits.find(h => {
         const hs = Number(h?.status || 0);
         return hs === 1 || hs === 4;
       });
-      const isLiveActiveNow = ["RUNNING", "PREPARE", "PAUSE"].includes(String(live.state || "").toUpperCase());
-      if (runningHit && (!isLiveActiveNow || !live.job) && (runningHit.designTitle || runningHit.title)) {
-        live.job = runningHit.designTitle || runningHit.title;
+      if (!runningHit && isLiveActiveNow && matchingHits.length > 0) {
+        const top = matchingHits[0];
+        const topSt = Number(top?.status ?? -1);
+        const topTitle = normJobMatch(top?.designTitle || top?.title || "");
+        const curJobNorm = normJobMatch(live.job || "");
+        const titleMatches = Boolean(topTitle && curJobNorm && (topTitle === curJobNorm || topTitle.includes(curJobNorm) || curJobNorm.includes(topTitle)));
+        if (topSt !== 2 && topSt !== 3) {
+          runningHit = top;
+        } else if (titleMatches && (Number(top?.weight || 0) > 0 || (Array.isArray(top?.amsDetailMapping) && top.amsDetailMapping.length > 0))) {
+          const tStart = mobParseTs(top?.startTime || top?.endTime);
+          if (!Number.isFinite(tStart) || Math.abs(Date.now() - tStart) <= 6 * 3600 * 1000) {
+            runningHit = top;
+          }
+        }
+      }
+      if (runningHit) {
+        if ((!isLiveActiveNow || !live.job) && (runningHit.designTitle || runningHit.title)) {
+          live.job = runningHit.designTitle || runningHit.title;
+        }
         if (runningHit.cover) live.cover = runningHit.cover;
+        const rDetails = Array.isArray(runningHit.amsDetailMapping) ? runningHit.amsDetailMapping : [];
+        const rawWasteSet = store.settings?.waste_multiplier_pct;
+        const rawOverheadSet = store.settings?.per_print_overhead_g;
+        const wMult = (rawWasteSet === undefined || rawWasteSet === null || String(rawWasteSet).trim() === "")
+          ? 2.0 : Math.max(0, Number(rawWasteSet) || 0);
+        const pOver = (rawOverheadSet === undefined || rawOverheadSet === null || String(rawOverheadSet).trim() === "")
+          ? 1.5 : Math.max(0, Number(rawOverheadSet) || 0);
+        const rawSlotMap = {};
+        let rDetailSum = 0;
+        rDetails.forEach(d => {
+          const w = Number(d?.weight || 0);
+          if (!(w > 0)) return;
+          const coords = parseCloudAmsCoords(d);
+          const k = `${coords.amsId}:${coords.slotId}`;
+          rawSlotMap[k] = Number(((rawSlotMap[k] || 0) + w).toFixed(2));
+          rDetailSum += w;
+        });
+        const effSlotMap = {};
+        let effTotal = 0;
+        let overheadApplied = false;
+        const slotKeys = Object.keys(rawSlotMap);
+        if (slotKeys.length > 0 && rDetailSum > 0) {
+          slotKeys.forEach(k => {
+            const w = rawSlotMap[k];
+            const effW = (w > 0 && (wMult > 0 || pOver > 0))
+              ? applyFilamentLossFactorMob(w, wMult, pOver, !overheadApplied)
+              : Number(w.toFixed(2));
+            if (w > 0) overheadApplied = true;
+            effSlotMap[k] = Number(effW.toFixed(2));
+            effTotal = Number((effTotal + effW).toFixed(2));
+          });
+        } else {
+          const topW = Number(runningHit.weight || 0);
+          if (topW > 0) {
+            effTotal = (wMult > 0 || pOver > 0)
+              ? Number(applyFilamentLossFactorMob(topW, wMult, pOver, true).toFixed(2))
+              : Number(topW.toFixed(2));
+          }
+        }
+        if (effTotal > 0) {
+          live.jobGrams = effTotal;
+          live.jobSlotGrams = effSlotMap;
+          live.jobTaskId = runningHit.id != null ? String(runningHit.id) : live.jobTaskId;
+        }
         renderLive();
+      } else if (!isLiveActiveNow) {
+        live.jobGrams = 0;
+        live.jobSlotGrams = {};
+        live.jobTaskId = null;
       }
 
       if (!Array.isArray(store.prints)) store.prints = [];
@@ -20897,12 +21028,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.2";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.3";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.2";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.3";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

@@ -4,6 +4,14 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [9.5.3] - 2026-12-14
+
+### Fixed (Android Standalone Bambu Cloud Live Gram Estimation)
+- **Android Companion (PC Off / Bambu Cloud Standalone Mode):**
+  - Fixed active spool card showing `"before print, no usage estimate"` when the PC is powered off by extracting planned job grams (`weight`) and per-slot `amsDetailMapping` from Bambu Cloud `/v1/user-service/my/tasks` into `live.jobGrams` and `live.jobSlotGrams`.
+  - Added accurate per-slot multi-color breakdown, monotonic live progress (`before → now → after print`), configured waste/overhead factor parity with PC, and 3-state runout risk alerts (`Safe` / `Tight` / `Short`) without requiring the PC to be running.
+  - Added automatic Bambu Cloud job weight fetch 6 s after a print starts (with a 22 s retry) and on mid-print app open (throttled every 45 s) when PC sync is unavailable.
+
 ## [9.5.2] - 2026-12-14
 
 ### Fixed (Live Dual-App QA Polish — PC + Android)
