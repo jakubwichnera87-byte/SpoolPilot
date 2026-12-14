@@ -163,6 +163,32 @@ jobs:
         run: |
           pyinstaller --noconfirm build/SpoolPilot.spec
 
+      - name: Verify Native WebView2 DLLs & Run SpoolPilot.exe --smoke-test
+        shell: pwsh
+        run: |
+          $internal = "dist\SpoolPilot\_internal"
+          $reqDlls = @("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "Python.Runtime.dll")
+          foreach ($dll in $reqDlls) {
+            $found = Get-ChildItem -Path $internal -Recurse -Filter $dll -ErrorAction SilentlyContinue
+            if (-not $found) {
+              Write-Error "Missing native desktop DLL in PyInstaller bundle: $dll"
+              exit 1
+            }
+            Write-Host "Verified bundled DLL: $($found[0].FullName)"
+          }
+          $tmpData = Join-Path $env:TEMP "spoolpilot_ci_smoke"
+          if (Test-Path $tmpData) { Remove-Item -Recurse -Force $tmpData }
+          New-Item -ItemType Directory -Force -Path $tmpData | Out-Null
+          $env:SPOOLPILOT_DATA_DIR = $tmpData
+          $env:SPOOLPILOT_NO_AUTO_CONNECT = "1"
+          $proc = Start-Process -FilePath "dist\SpoolPilot\SpoolPilot.exe" -ArgumentList "--smoke-test" -PassThru -Wait
+          $resFile = Join-Path $tmpData "smoke_test_result.json"
+          if (Test-Path $resFile) { Get-Content $resFile }
+          if ($proc.ExitCode -ne 0) {
+            Write-Error "SpoolPilot.exe --smoke-test failed with exit code $($proc.ExitCode)!"
+            exit 1
+          }
+
       - name: Compile Inno Setup Stable Installer
         shell: pwsh
         run: |

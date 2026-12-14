@@ -41,7 +41,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "9.1.2"
+APP_VERSION = "9.1.3"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 
@@ -782,14 +782,52 @@ class DesktopController:
         except Exception:
             pass
 
+    def _launch_standalone_app_window(self) -> subprocess.Popen[Any] | None:
+        """Fallback native-style frameless app window (msedge/chrome --app=...) with zero URL bar or browser tabs."""
+        if sys.platform != "win32":
+            return None
+        candidates = [
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        ]
+        app_profile = get_data_dir() / "desktop_app_profile"
+        app_profile.mkdir(parents=True, exist_ok=True)
+        for exe in candidates:
+            if exe.is_file():
+                try:
+                    return subprocess.Popen(
+                        [
+                            str(exe),
+                            f"--app={self.app_url}",
+                            f"--user-data-dir={app_profile}",
+                            "--window-size=1460,920",
+                            "--no-first-run",
+                            "--no-default-browser-check",
+                        ],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                except Exception as exc:
+                    logging.warning("Standalone --app launch failed for %s: %s", exe, exc)
+        return None
+
     def _serve_in_browser_fallback(self) -> None:
+        app_proc = None
         if not self.start_minimized:
-            try:
-                webbrowser.open(self.app_url)
-            except Exception:
-                pass
+            app_proc = self._launch_standalone_app_window()
+            if app_proc is None:
+                try:
+                    webbrowser.open(self.app_url)
+                except Exception:
+                    pass
         try:
             while not self.quitting:
+                if app_proc is not None and app_proc.poll() is not None and (self.tray is None or not getattr(self, "_close_to_tray", True)):
+                    self.quit_app()
+                    break
                 time.sleep(0.5)
         except KeyboardInterrupt:
             self.quit_app()
@@ -800,7 +838,7 @@ class DesktopController:
         self.start_tray()
 
         if webview is None:
-            logging.warning("pywebview is not available — serving SpoolPilot at %s in default browser.", self.app_url)
+            logging.warning("pywebview is not available — launching standalone desktop app window for %s.", self.app_url)
             self._serve_in_browser_fallback()
             return
 
@@ -821,27 +859,17 @@ class DesktopController:
                 text_select=True,
                 js_api=self.js_api,
             )
-            self.hud_window = webview.create_window(
-                title="SpoolPilot Mini-HUD",
-                url=self.mini_hud_url,
-                width=375,
-                height=235,
-                min_size=(340, 215),
-                resizable=True,
-                on_top=True,
-                hidden=True,
-                background_color="#0a0e13",
-                js_api=self.js_api,
-            )
             self.window.events.closing += self.on_closing
-            self.hud_window.events.closing += self.on_hud_closing
-            self.hud_window.events.loaded += self.on_hud_loaded
             if sys.platform == "win32":
-                webview.start(gui="edgechromium")
+                try:
+                    webview.start(gui="edgechromium")
+                except Exception as edge_exc:
+                    logging.exception("WebView2 (edgechromium) failed (%s) — retrying default pywebview backend.", edge_exc)
+                    webview.start()
             else:
                 webview.start()
         except Exception as exc:
-            logging.warning("Embedded WebView failed (%s) — falling back to system browser at %s.", exc, self.app_url)
+            logging.exception("Embedded WebView failed (%s) — falling back to standalone app window at %s.", exc, self.app_url)
             self._serve_in_browser_fallback()
         finally:
             self.quitting = True
@@ -849,7 +877,7 @@ class DesktopController:
 
 
 def run_headless_smoke_test() -> int:
-    """Headless self-verification for compiled `BambuSpool.exe` on a clean isolated `BAMBUSPOOL_DATA_DIR`."""
+    """Headless self-verification for compiled `SpoolPilot.exe` on a clean isolated `SPOOLPILOT_DATA_DIR`."""
     import json
     import sqlite3
 
@@ -887,7 +915,7 @@ def run_headless_smoke_test() -> int:
             r_html = client.get(f"{base}/")
             r_dash = client.get(f"{base}/api/dashboard")
             r_spools = client.get(f"{base}/api/spools")
-            r_studio = client.get(f"{base}/api/studio/sync-status")
+            r_gs = client.get(f"{base}/api/gcode-studio/catalog")
             r_bkp = client.get(f"{base}/api/backups/overview")
 
         dash_json = r_dash.json()
@@ -902,17 +930,29 @@ def run_headless_smoke_test() -> int:
         finally:
             con.close()
 
+        win_webview_ok = True
+        if sys.platform == "win32":
+            win_webview_ok = webview is not None
+            if win_webview_ok:
+                try:
+                    import webview.platforms.winforms  # noqa: F401
+                    import webview.platforms.edgechromium  # noqa: F401
+                except Exception as wv_exc:
+                    win_webview_ok = False
+                    result["webview_import_error"] = str(wv_exc)
+
         checks = {
             "root_html_200": r_html.status_code == 200 and "SpoolPilot" in r_html.text,
             "dashboard_200": r_dash.status_code == 200 and isinstance(dash_json, dict),
             "default_language_en": str((dash_json.get("settings") or {}).get("language") or "") == "en",
             "spools_200": r_spools.status_code == 200,
-            "studio_sync_status_200": r_studio.status_code == 200 and r_studio.json().get("ok") is True,
+            "gcode_studio_catalog_200": r_gs.status_code == 200 and bool(r_gs.json().get("presets")),
             "backups_overview_200": r_bkp.status_code == 200 and r_bkp.json().get("ok") is True,
             "tray_icon_rendered": icon.size == (64, 64),
             "sqlite_quick_check_ok": qc == "ok",
             "seeded_color_catalog": int(cc) >= 40,
             "clean_empty_install": len(dash_json.get("spools") or []) == 0,
+            "native_webview_ready": win_webview_ok,
         }
         result["checks"] = checks
         result["ok"] = all(checks.values())

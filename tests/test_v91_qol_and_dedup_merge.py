@@ -267,15 +267,15 @@ def test_v91_zero_dead_v8_urls_and_java_handoff_and_version_parity():
     assert 'store.optJSONObject("ai_guard")' not in widget_java
     assert "LAN" in widget_java and "Cloud" in widget_java
 
-    # Version parity 9.1.2 / versionCode 192
+    # Version parity 9.1.3 / versionCode 193
     from backend.main import app
 
-    assert app.version == "9.1.2"
-    assert 'APP_VERSION = "9.1.2"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert '#define AppVersion "9.1.2"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert app.version == "9.1.3"
+    assert 'APP_VERSION = "9.1.3"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.1.3"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     manifest = (ROOT / "android/AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionCode="192"' in manifest
-    assert 'android:versionName="9.1.2"' in manifest
+    assert 'android:versionCode="193"' in manifest
+    assert 'android:versionName="9.1.3"' in manifest
 
     # Virtual RFID & dead /api/ams/virtual-rfid / lite-unlock / dryer-feed completely removed from UI & API callers
     for rel in ("frontend/app.js", "android/assets/www/index.html", "android/assets/www/gcode_studio_mobile.js"):

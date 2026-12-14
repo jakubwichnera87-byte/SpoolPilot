@@ -4181,8 +4181,6 @@ class PrinterHub:
                     elif "dry_time_min" not in prev_u:
                         prev_u["dry_time_min"] = 0
                     self.state["ams_units_info"][str(ams_id)] = prev_u
-                    if (hum_pct is not None and hum_pct > 0) or (hum_idx is not None and hum_idx > 0):
-                        await self._maybe_record_ams_humidity(ams_id, hum_pct, hum_idx, temp_c)
 
                     def _parse_exist_bits(raw_bits: Any) -> int | None:
                         if raw_bits is None or isinstance(raw_bits, bool):
@@ -4208,6 +4206,8 @@ class PrinterHub:
                         return None
 
                     reported_slots: set[int] = set()
+                    empty_syncs: list[tuple[int, int, dict[str, Any]]] = []
+                    present_syncs: list[tuple[int, int, dict[str, Any]]] = []
                     raw_unit_trays = unit.get("tray")
                     for raw_t in (raw_unit_trays if isinstance(raw_unit_trays, list) else []):
                         if not isinstance(raw_t, dict):
@@ -4231,7 +4231,10 @@ class PrinterHub:
                         tray_info = self._build_tray_dict(ams_id, slot_id, t, present=present)
                         self.state["ams_trays"][f"{ams_id}:{slot_id}"] = tray_info
                         trays_updated = True
-                        await self._sync_bambu_slot(ams_id, slot_id, tray_info)
+                        if present:
+                            present_syncs.append((ams_id, slot_id, tray_info))
+                        else:
+                            empty_syncs.append((ams_id, slot_id, tray_info))
 
                     unit_slots = 1 if ams_id >= AMS_HT_BASE_ID else 4
                     for slot_id in range(unit_slots):
@@ -4254,7 +4257,13 @@ class PrinterHub:
                                 "remain": -1,
                             }
                             self.state["ams_trays"][key] = empty_info
-                            await self._sync_bambu_slot(ams_id, slot_id, empty_info)
+                            empty_syncs.append((ams_id, slot_id, empty_info))
+
+                    # Clear unloaded slots FIRST so a spool moved from another slot is freed before matching.
+                    for u_id, s_id, t_info in empty_syncs:
+                        await self._sync_bambu_slot(u_id, s_id, t_info)
+                    for u_id, s_id, t_info in present_syncs:
+                        await self._sync_bambu_slot(u_id, s_id, t_info)
 
         # Two sources, two encodings, one normalised form (global tray index list, -1 = unused):
         #  * the echoed print command (command == project_file) "ams_mapping": plain global indices

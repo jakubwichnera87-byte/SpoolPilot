@@ -131,7 +131,7 @@ def test_android_header_tabbed_settings_grouped_more_and_collapsible_sections():
 
     more_block = html[html.index('id="mob-more-modal"'):html.index('id="p-ai"')]
     assert 'id="mob-lang"' in more_block
-    assert 'id="btn-mob-tts"' in more_block
+    assert 'id="btn-mob-tts"' not in more_block
     assert "more-sec-lbl" in more_block
 
     # Mobile Dashboard (#p-live) is pure Printer + AMS Slots — RPG & Next-Print moved to #msub-ch

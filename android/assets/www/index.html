@@ -1813,21 +1813,8 @@
           <button class="btn btn-w btn-lg" onclick="triggerRestoreBackupJson()" data-i18n="btn_restore_bak">Load / Restore Backup (.json)</button>
 
           <details class="adv-details" style="margin-top:2px">
-            <summary data-i18n="sec_csv_desc">Excel CSV &amp; PC SQLite (.db) Exports</summary>
+            <summary data-i18n="sec_db_desc">PC SQLite (.db) &amp; Full ZIP Backup</summary>
             <div class="adv-details-body" style="display:grid;gap:7px">
-              <div class="grid2">
-              </div>
-              <div class="grid2">
-              </div>
-              <div class="grid2">
-              </div>
-              <label class="muted"><span>CSV Column Delimiter</span>
-                <select id="st-csv-delim" class="inp">
-                  <option value=";">Semicolon (;) — MS Excel EU</option>
-                  <option value=",">Comma (,) — Google Sheets / US</option>
-                </select>
-              </label>
-              <div class="muted" data-i18n="sec_db_desc">PC SQLite database:</div>
               <div class="grid2">
                 <button class="btn" onclick="downloadPcSqliteDb(false)" data-i18n="btn_dl_db">Download .db from PC</button>
                 <button class="btn btn-c" onclick="downloadPcSqliteDb(true)" data-i18n="btn_db_drv">Database .db → Google Drive</button>
@@ -1934,14 +1921,6 @@
               <label class="muted"><span id="lbl-mob-def-tare">Default spool tare (g)</span><input id="st-def-spool-tare" type="number" min="0" max="2000" step="1" value="250" class="inp" /></label>
               <label class="muted"><span id="lbl-mob-def-diam">Default diameter (mm)</span><input id="st-def-fil-diam" type="number" min="1.0" max="3.5" step="0.05" value="1.75" class="inp" /></label>
             </div>
-            <div class="grid2">
-              <label class="muted"><span id="lbl-mob-q-margin">Quote margin (%)</span><input id="st-quote-margin" type="number" min="0" max="500" step="1" value="30" class="inp" /></label>
-              <label class="muted"><span id="lbl-mob-q-vat">Quote VAT (%)</span><input id="st-quote-vat" type="number" min="0" max="100" step="1" value="23" class="inp" /></label>
-            </div>
-            <div class="grid2">
-              <label class="muted"><span id="lbl-mob-q-waste">Quote waste (%)</span><input id="st-quote-waste" type="number" min="0" max="100" step="1" value="10" class="inp" /></label>
-              <label class="muted"><span id="lbl-mob-q-risk">Quote risk (%)</span><input id="st-quote-risk" type="number" min="0" max="100" step="1" value="5" class="inp" /></label>
-            </div>
           </div>
         </details>
       </div>
@@ -1949,7 +1928,7 @@
 
       <!-- SECTION 3: NOTIFICATIONS, COOLDOWN, LOW SPOOL & PRO AUTOMATIONS -->
       <div data-set-pane="alerts" class="hidden">
-      <div class="sec-hdr" data-i18n="sec_alerts_hdr">Workshop Alerts, PEI Bed, NFC &amp; Automation</div>
+      <div class="sec-hdr" data-i18n="sec_alerts_hdr">Workshop Alerts, PEI Bed &amp; Automation</div>
       <div class="card" style="background:var(--elev)">
         <div class="grid2">
           <label class="muted"><span data-i18n="lbl_bed_cool">Cooled PEI bed threshold (°C)</span><input id="st-bed-cool" type="number" min="20" max="80" step="1" class="inp" /></label>
@@ -1997,37 +1976,17 @@
           </details>
         </div>
         <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_gamif_on">Enable gamification (RPG, ranks, challenges &amp; +XP badges)</span><input type="checkbox" id="st-gamif-on" checked /></label>
-        <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_haptic">Haptic vibration on actions &amp; NFC scan</span><input type="checkbox" id="st-haptic" /></label>
+        <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_haptic">Haptic vibration on actions</span><input type="checkbox" id="st-haptic" /></label>
         <label class="chk-row" style="background:var(--card)"><span><span data-i18n="lbl_bg_watch">Watch the printer with the app closed</span><br><small class="muted" data-i18n="lbl_bg_watch_hint" style="font-size:0.68rem;opacity:.75">Silent minimised notification — a print started from the PC/Studio/Handy still gets the live bar and the finish alert.</small></span><input type="checkbox" id="st-bg-watch" checked /></label>
-        <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_studio_sync">Auto-Sync spools to Desktop Slicers on PC</span><input type="checkbox" id="st-studio-sync" /></label>
-        <div class="row" style="margin:6px 0 4px;gap:6px">
-          <select id="st-pref-slicer" class="inp" style="margin:0;flex:1">
-            <option value="auto">Slicer: Auto-detect</option>
-            <option value="bambu_studio">Bambu Studio</option>
-            <option value="orcaslicer">OrcaSlicer</option>
-            <option value="prusaslicer">PrusaSlicer</option>
-            <option value="creality_print">Creality Print</option>
-          </select>
-          <button type="button" class="btn btn-sm btn-c" onclick="exportAllSlicersFromMobile()" id="btn-mob-slicer-export" data-i18n="btn_export_spools">Export Spools</button>
-        </div>
-        <div class="grid2" style="margin-bottom:6px">
-          <button type="button" class="btn btn-sm" onclick="importSlicerCalibrationsFromMobile()">🎯 Import Calibrations</button>
-          <button type="button" class="btn btn-sm" onclick="cleanupStudioDuplicatesFromMobile()">🧹 Clean Duplicates</button>
-        </div>
 
         <details class="adv-details">
-          <summary data-i18n="adv_ai_sum">Advanced: Automation, Notifications, AI Guard, Smart Plug &amp; Drying</summary>
+          <summary data-i18n="adv_ai_sum">Advanced: Automation, Notifications &amp; Drying</summary>
           <div class="adv-details-body">
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-auto-clear-plate">🧹 Auto-clear finished banner after bed cools</span><input type="checkbox" id="st-auto-clear-plate" checked /></label>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-blink-led">💡 Flash printer LED 3× on print finish</span><input type="checkbox" id="st-blink-led" /></label>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-active-fan-cool">❄️ Keep cooling fan ON via LAN MQTT until bed cools (PC LAN Developer Mode; smartly yields if G-code Studio already ran timed cooling)</span><input type="checkbox" id="st-active-fan-cool" /></label>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-disable-ams-unload">🧵 Disable automatic AMS filament unloading (keep filament loaded in toolhead)</span><input type="checkbox" id="st-disable-ams-unload" /></label>
             <label class="chk-row" style="background:var(--card)"><span>📸 Capture finish snapshot photo on PC</span><input type="checkbox" id="st-finish-photo" checked /></label>
-            <label class="chk-row" style="background:var(--card)"><span>🎨 Inject AMS spools when opening STL on PC</span><input type="checkbox" id="st-studio-inject" checked /></label>
-            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-export-all-slicers">🔁 Sync spools to ALL slicers (Bambu + Orca + Prusa)</span><input type="checkbox" id="st-export-all-slicers" /></label>
-            <label class="chk-row" style="background:var(--card)"><span>📥 Watch Windows Downloads folder for 3D files</span><input type="checkbox" id="st-watch-dl" checked /></label>
-            <label class="chk-row" style="background:var(--card)"><span>🚀 Auto-open captured 3D models in Studio</span><input type="checkbox" id="st-auto-open-studio" /></label>
-            <label class="muted"><span>Slicer auto-sync interval (min)</span><input id="st-studio-interval" type="number" min="1" max="1440" value="15" class="inp" /></label>
 
             <div class="muted" id="lbl-st-search-hdr" style="font-weight:700;margin:6px 0 4px">🔍 3D Search &amp; PC Desktop Options</div>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-search-bilingual">🌐 Bilingual PL + EN 3D model search</span><input type="checkbox" id="st-search-bilingual" checked /></label>
@@ -2061,7 +2020,7 @@
               <label class="muted"><span id="lbl-mob-maint-warn">Service warning (hours before)</span><input id="st-maint-warn-h" type="number" min="0" max="500" step="1" value="5" class="inp" /></label>
               <label class="muted"><span id="lbl-mob-ams-hum">AMS humidity threshold (% RH)</span><input id="st-ams-hum-pct" type="number" min="10" max="95" step="1" value="35" class="inp" /></label>
             </div>
-            <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_quiet_night">Quiet hours — mute sounds &amp; voice at night</span><input type="checkbox" id="st-quiet-night" /></label>
+            <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_quiet_night">Quiet hours — mute sounds at night</span><input type="checkbox" id="st-quiet-night" /></label>
             <div class="grid2">
               <label class="muted"><span>Quiet Hours From</span><input id="st-quiet-start" type="time" value="22:00" class="inp" /></label>
               <label class="muted"><span>Quiet Hours To</span><input id="st-quiet-end" type="time" value="07:00" class="inp" /></label>
@@ -2078,47 +2037,6 @@
               <label class="muted"><span data-i18n="lbl_dry_petg">PETG/ABS</span><input id="st-dry-petg" type="number" min="1" max="365" value="7" class="inp" /></label>
               <label class="muted"><span data-i18n="lbl_dry_pla">PLA</span><input id="st-dry-pla" type="number" min="1" max="365" value="30" class="inp" /></label>
             </div>
-
-            <div class="muted" style="font-weight:700;margin:6px 0 4px">🤖 AI Spaghetti Guard (PC)</div>
-            <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_ai_on">AI camera guard active on PC</span><input type="checkbox" id="st-ai-on" /></label>
-            <label class="chk-row" style="background:var(--card)"><span data-i18n="lbl_ai_pause">Auto-Pause safety fuse on AI spaghetti detection</span><input type="checkbox" id="st-ai-pause" /></label>
-            <label class="chk-row" style="background:var(--card)"><span>💡 Auto-LED 2s for night camera frames</span><input type="checkbox" id="st-ai-autolight" checked /></label>
-            <div class="grid2">
-              <label class="muted"><span>Check interval (s)</span><input id="st-ai-interval" type="number" min="45" max="900" step="15" value="150" class="inp" /></label>
-              <label class="muted"><span>Alert threshold (%)</span><input id="st-ai-sens" type="number" min="40" max="95" value="72" class="inp" /></label>
-            </div>
-            <div class="row" style="gap:6px;align-items:end;margin-bottom:6px">
-              <label class="muted" style="flex:1;margin:0"><span id="lbl-mob-gemini-key">Gemini Vision API Key (optional)</span><input id="st-gemini-key" type="password" class="inp" style="margin:0" placeholder="AIzaSy… (paired PC / local scan)" /></label>
-              <button type="button" class="btn btn-sm btn-c" onclick="testGeminiKeyFromMobile()">🧪 Test</button>
-              <button type="button" class="btn btn-sm btn-d" id="btn-mob-clear-gemini" onclick="clearGeminiKeyFromMobile()">🗑️</button>
-            </div>
-
-            <div class="muted" style="font-weight:700;margin:6px 0 4px">🔌 Smart Plug Wi-Fi</div>
-            <label class="chk-row" style="background:var(--card)"><span>Enable Wi-Fi Smart Plug integration</span><input type="checkbox" id="st-plug-enabled" /></label>
-            <div class="grid2">
-              <label class="muted"><span data-i18n="lbl_plug_type">Smart Plug Type</span>
-                <select id="st-plug-type" class="inp">
-                  <option value="shelly">Shelly Plug / Gen2</option>
-                  <option value="tasmota">Tasmota HTTP</option>
-                  <option value="tapo">TP-Link Tapo</option>
-                  <option value="kasa">TP-Link Kasa</option>
-                  <option value="tuya">Tuya Local</option>
-                  <option value="ha">Home Assistant</option>
-                  <option value="webhook">Custom Webhook URL</option>
-                </select>
-              </label>
-              <label class="muted"><span data-i18n="lbl_plug_ip">Smart Plug IP / URL</span><input id="st-plug-ip" class="inp" placeholder="e.g. 192.168.1.60" /></label>
-            </div>
-            <label class="chk-row" style="background:var(--card)"><span id="lbl-mob-plug-night-off">🌙 Auto-Off Smart Plug after night prints (once nozzle cools)</span><input type="checkbox" id="st-plug-auto-off-night" /></label>
-            <label class="muted"><span id="lbl-mob-plug-noz">Safe nozzle cutoff temp for Night Auto-Off (°C)</span><input id="st-plug-off-noz" type="number" min="20" max="120" value="50" class="inp" /></label>
-            <div class="grid2">
-              <label class="muted"><span id="lbl-mob-plug-user">Tapo Email / User (optional)</span><input id="st-plug-user" type="text" class="inp" placeholder="user@example.com" /></label>
-              <label class="muted"><span id="lbl-mob-plug-pass">Tapo Password (optional)</span><input id="st-plug-pass" type="password" class="inp" placeholder="Leave blank to keep" /></label>
-            </div>
-            <div class="grid2">
-              <label class="muted"><span id="lbl-mob-plug-devid">Tuya Device ID (optional)</span><input id="st-plug-devid" type="text" class="inp" placeholder="bf123..." /></label>
-              <label class="muted"><span id="lbl-mob-plug-lkey">Tuya Local Key (optional)</span><input id="st-plug-local-key" type="password" class="inp" placeholder="Leave blank to keep" /></label>
-            </div>
           </div>
         </details>
       </div>
@@ -2130,7 +2048,7 @@
       <div class="card" style="background:var(--elev)">
         <button type="button" class="btn btn-p btn-lg" style="width:100%;margin-bottom:9px" onclick="closeSettingsModal();openQrScannerModal()" id="btn-cfg-scan-qr">Scan QR Code on PC Screen (1-Scan Auto-Pair)</button>
         <div class="row" style="margin-bottom:7px">
-          <strong id="hdr-cfg-fleet">Multi-Vendor 3D Printer Fleet</strong>
+          <strong id="hdr-cfg-fleet">Bambu Lab 3D Printer Fleet</strong>
           <button class="btn btn-sm btn-p" onclick="openAddPrinterModal()">+ <span data-i18n="btn_add_printer">Printer</span></button>
         </div>
         <div id="cfg-fleet-list" class="chips" style="margin-bottom:9px"></div>
@@ -2138,7 +2056,7 @@
         <div class="grid2">
           <label class="muted"><span id="lbl-cfg-drv">Ecosystem / Driver</span>
             <select id="cfg-driver" class="inp" onchange="onCfgDriverChange(this.value)">
-              <option value="bambu">Bambu Lab (LAN MQTT :8883)</option>
+              <option value="bambu">Bambu Lab (Cloud &amp; LAN MQTT)</option>
             </select>
           </label>
           <label class="muted"><span id="lbl-cfg-preset">Quick Model Preset</span>
@@ -2154,40 +2072,13 @@
                 <option value="H2D">H2D (350×320×325 • Dual)</option>
                 <option value="H2D Laser">H2D Laser (350×320×325)</option>
               </optgroup>
-              <optgroup label="Klipper / Moonraker (Creality • Voron • Elegoo • QIDI)">
-                <option value="Creality K1C">Creality K1C (220×220×250)</option>
-                <option value="Creality K1 Max">Creality K1 Max (300³)</option>
-                <option value="Creality K2 Plus">Creality K2 Plus (350³)</option>
-                <option value="Ender-3 V3 KE">Creality Ender-3 V3 KE (220×220×240)</option>
-                <option value="Voron 2.4 350">Voron 2.4 R2 350 (350×350×330)</option>
-                <option value="Voron Trident 300">Voron Trident 300 (300×300×250)</option>
-                <option value="Voron V0.2">Voron V0.2 (120³)</option>
-                <option value="Elegoo Neptune 4 Pro">Elegoo Neptune 4 Pro (225×225×265)</option>
-                <option value="Elegoo Centauri Carbon">Elegoo Centauri Carbon (256³)</option>
-                <option value="QIDI Plus4">QIDI Plus4 (305×305×280)</option>
-                <option value="QIDI Q1 Pro">QIDI Q1 Pro (245×245×240)</option>
-                <option value="Anycubic Kobra S1">Anycubic Kobra S1 (250³)</option>
-                <option value="Sovol SV08">Sovol SV08 (350×350×345)</option>
-                <option value="RatRig V-Core 4">RatRig V-Core 4 (400³)</option>
-              </optgroup>
-              <optgroup label="Prusa Research (PrusaLink)">
-                <option value="Prusa MK4S">Prusa MK4S (250×210×220)</option>
-                <option value="Prusa Core One">Prusa CORE One (250×220×270)</option>
-                <option value="Prusa XL">Prusa XL (360³)</option>
-                <option value="Prusa MINI+">Prusa MINI+ (180³)</option>
-              </optgroup>
-              <optgroup label="OctoPrint / Marlin">
-                <option value="Creality Ender-3 V2">Creality Ender-3 V2 / S1 (220×220×250)</option>
-                <option value="Prusa i3 MK3S+">Prusa i3 MK3S+ OctoPrint (250×210×210)</option>
-                <option value="Anycubic Vyper">Anycubic Kobra / Vyper (245×245×260)</option>
-              </optgroup>
             </select>
           </label>
         </div>
 
         <div class="grid2">
           <label class="muted"><span data-i18n="lbl_pr_name">Printer Name</span>
-            <input id="cfg-name" class="inp" placeholder="Voron 2.4 / Bambu P1S" />
+            <input id="cfg-name" class="inp" placeholder="Bambu P1S / A1 Mini" />
           </label>
           <label class="muted"><span data-i18n="lbl_pr_ip">Printer IP (LAN)</span>
             <input id="cfg-ip" class="inp" placeholder="e.g. 192.168.1.50" />
@@ -2402,17 +2293,10 @@
             <option value="A1">Bambu A1 (256³)</option>
             <option value="X1C">Bambu X1C (256³)</option>
             <option value="H2D">Bambu H2D (Dual)</option>
-            <option value="Creality K1C">Creality K1C (Moonraker)</option>
-            <option value="Creality K2 Plus">Creality K2 Plus (350³)</option>
-            <option value="Ender-3 V3 KE">Ender-3 V3 KE (Moonraker)</option>
-            <option value="Voron 2.4 350">Voron 2.4 350 (Moonraker)</option>
-            <option value="Voron Trident 300">Voron Trident 300</option>
-            <option value="Elegoo Neptune 4 Pro">Elegoo Neptune 4 Pro</option>
-            <option value="Elegoo Centauri Carbon">Elegoo Centauri Carbon</option>
-            <option value="QIDI Plus4">QIDI Plus4 (Moonraker)</option>
-            <option value="Prusa MK4S">Prusa MK4S (PrusaLink)</option>
-            <option value="Prusa Core One">Prusa CORE One (PrusaLink)</option>
-            <option value="Creality Ender-3 V2">Ender-3 V2 / S1 (OctoPrint)</option>
+            <option value="P1P">Bambu P1P (256³)</option>
+            <option value="X1">Bambu X1 (256³)</option>
+            <option value="X1E">Bambu X1E (256³)</option>
+            <option value="H2D Laser">Bambu H2D Laser</option>
           </select>
         </label>
       </div>
@@ -2492,7 +2376,7 @@
         <button class="btn btn-sm" onclick="closeMoreDrawer()">✖</button>
       </div>
       <div style="margin-bottom:10px">
-        <input type="search" id="mob-more-filter" class="inp" style="margin-bottom:0;font-size:0.8rem;padding:8px 11px" oninput="filterMobMoreDrawer(this.value)" placeholder="🔍 Find tool (calibration, queue, AMS, dryer, stats…)" />
+        <input type="search" id="mob-more-filter" class="inp" style="margin-bottom:0;font-size:0.8rem;padding:8px 11px" oninput="filterMobMoreDrawer(this.value)" placeholder="🔍 Find tool (calibration, AMS, dryer, stats, g-code…)" />
       </div>
       <div class="more-sec-lbl" id="more-sec-workshop">Workshop &amp; Inventory</div>
       <div class="grid2" style="gap:8px">
@@ -2505,22 +2389,19 @@
       <div class="grid2" style="gap:8px">
         <button class="btn btn-lg more-tile" data-more-kw="calibration samokalibracja odpad straty waste ema waga" onclick="closeMoreDrawer();openSettingsModal('alerts');setTimeout(()=>document.getElementById('st-waste-cal-card')?.scrollIntoView({behavior:'smooth',block:'center'}),120)">🧠 <span id="more-cal-lbl">Self-Calibration</span></button>
         <button class="btn btn-lg more-tile" data-more-kw="stats statystyki wykresy analytics heatmapa koszty" onclick="closeMoreDrawer();mobTab('cfg');setMobHistSub('stats')">📊 <span id="more-stats-lbl">Analytics</span></button>
-        <button class="btn btn-lg more-tile" data-more-kw="quote wycena roi zlecenia orders kalkulator" onclick="closeMoreDrawer();mobTab('quote')">💰 <span data-i18n="nav_quote">Quote &amp; ROI</span></button>
-        <button class="btn btn-lg more-tile" data-more-kw="guides sciagawki poradniki print doctor" onclick="closeMoreDrawer();mobTab('guides')">📘 <span id="more-guides-lbl">Studio Guides</span></button>
+        <button class="btn btn-lg more-tile" style="grid-column:1/-1" data-more-kw="guides sciagawki poradniki print doctor" onclick="closeMoreDrawer();mobTab('guides')">📘 <span id="more-guides-lbl">Studio Guides</span></button>
         <button class="btn btn-lg more-tile" style="grid-column:1/-1" data-more-kw="gcode studio presety profile dysz melodie wizard z-hop" onclick="closeMoreDrawer();mobTab('gcode')">⚙️ <span id="more-gcode-lbl">G-code &amp; Profile Studio</span></button>
       </div>
       <div class="more-sec-lbl" id="more-sec-quick">Quick Tools &amp; System</div>
       <div class="grid2" style="gap:8px">
         <button class="btn btn-lg btn-c more-tile" data-more-kw="qr parowanie pair pc skaner" onclick="closeMoreDrawer();openQrScannerModal()">📷 <span id="more-qr-lbl">Pair PC QR</span></button>
-        <button class="btn btn-lg btn-p more-tile" data-more-kw="ai label scan skaner etykiet aparat" onclick="closeMoreDrawer();openMobileLabelScanner()">🤖 <span id="more-ai-scan-lbl">AI Label Scan</span></button>
-        <button class="btn btn-lg more-tile" data-more-kw="backup kopia zapasowa przywroc eksport csv" onclick="closeMoreDrawer();openSettingsModal('backup')">💼 <span id="more-backup-lbl">Backups &amp; CSV</span></button>
+        <button class="btn btn-lg more-tile" data-more-kw="backup kopia zapasowa przywroc eksport json" onclick="closeMoreDrawer();openSettingsModal('backup')">💼 <span id="more-backup-lbl">Backups</span></button>
         <button class="btn btn-lg more-tile" data-more-kw="settings ustawienia drukarka chmura taryfy" onclick="closeMoreDrawer();openSettingsModal()">⚙️ <span id="more-settings-lbl">Settings</span></button>
-        <select id="mob-lang" class="btn btn-lg" style="width:100%" onchange="setMobLang(this.value)" aria-label="Language">
+        <button class="btn btn-lg" id="btn-mob-ui-mode-toggle" onclick="toggleMobUiExperienceMode()">✨ Clean Mode</button>
+        <select id="mob-lang" class="btn btn-lg" style="grid-column:1/-1;width:100%" onchange="setMobLang(this.value)" aria-label="Language">
           <option value="en">🇬🇧 English</option>
           <option value="pl">🇵🇱 Polski</option>
         </select>
-        <button class="btn btn-lg" id="btn-mob-ui-mode-toggle" onclick="toggleMobUiExperienceMode()">✨ Clean Mode</button>
-        <button class="btn btn-lg" id="btn-mob-tts" onclick="toggleMobileTts()" title="TTS">🔇 Voice</button>
         <button class="btn btn-lg btn-c more-tile" style="grid-column:1/-1" data-more-kw="update aktualizacja wersja apk" onclick="closeMoreDrawer();checkMobileAppUpdates(true)" id="more-check-upd-btn">🚀 Check Updates</button>
       </div>
     </div>
@@ -2638,7 +2519,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.1.2",
+      getAppVersion: () => "9.1.3",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -10782,7 +10663,7 @@
 
       if (!filtered.length) {
         box.innerHTML = all.length === 0
-          ? `<div class="empty-mob-box"><strong>${pl ? "Twój magazyn szpul jest pusty" : "Your spool inventory is empty"}</strong><div class="muted" style="margin:4px 0 9px">${pl ? "Dodaj pierwszą szpulę (z gotową tarą pustej rolki, gotową tarą) lub zsynchronizuj z PC." : "Add your first spool (with empty spool tare presets, tare presets) or sync from PC."}</div><button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)">${pl ? "Dodaj pierwszą szpulę" : "Add First Spool"}</button></div>`
+          ? `<div class="empty-mob-box"><strong>${pl ? "Twój magazyn szpul jest pusty" : "Your spool inventory is empty"}</strong><div class="muted" style="margin:4px 0 9px">${pl ? "Dodaj pierwszą szpulę (z gotową tarą pustej rolki) lub zsynchronizuj z PC." : "Add your first spool (with empty spool tare presets) or sync from PC."}</div><button class="btn btn-sm btn-p" onclick="openSpoolEditorModal(null)">${pl ? "Dodaj pierwszą szpulę" : "Add First Spool"}</button></div>`
           : `<div class="muted">${pl ? "Brak szpul spełniających filtr — wyczyść filtr lub kliknij „Nowa szpula”." : "No spools match this filter — clear the filter or tap New Spool."}</div>`;
         return;
       }
@@ -12623,10 +12504,11 @@
       }
       let target = store.slots.find(x => Number(x.ams_id) === numAms && Number(x.slot_id) === numSlot);
       if (!target) {
-        target = { ams_id: numAms, slot_id: numSlot, title: formatSlotDisplayTitle({ ams_id: numAms, slot_id: numSlot }), spool_id: numSpool };
+        target = { ams_id: numAms, slot_id: numSlot, title: formatSlotDisplayTitle({ ams_id: numAms, slot_id: numSlot }), spool_id: numSpool, manual_lock: false };
         store.slots.push(target);
       } else {
         target.spool_id = numSpool;
+        target.manual_lock = false;
       }
       if (numAms === 255 && store.printer) {
         store.printer.mounted_spool_id = numSpool;
@@ -13545,8 +13427,6 @@
             <button type="button" class="btn btn-sm btn-p" style="min-height:28px;padding:3px 7px" onclick="quickDeductPrintMobile(${idx},null,true)">${pl ? "Własne g" : "Custom g"}</button>
           </div>`) : "";
         const actRowHtml = `<div class="chips" style="margin-top:6px" onclick="event.stopPropagation()">
-          <button type="button" class="btn btn-sm" style="min-height:28px;padding:3px 8px;font-size:0.7rem" onclick="requeuePrintMobile(${idx})">🔁 ${pl ? "Kolejka" : "Queue"}</button>
-          <button type="button" class="btn btn-sm btn-c" style="min-height:28px;padding:3px 8px;font-size:0.7rem" onclick="quoteFromFilteredPrint(${idx})">💰 ${pl ? "Wyceń" : "Quote"}</button>
           <button type="button" class="btn btn-sm btn-d" style="min-height:28px;padding:3px 8px;font-size:0.7rem;margin-left:auto" onclick="deletePrintMobile(${idx})" title="${pl ? "Usuń wydruk" : "Delete print"}">🗑️</button>
         </div>`;
         return `<div class="spool" style="cursor:pointer;flex-direction:column;align-items:stretch" onclick="openPrintDetailSheet(${idx})">
@@ -13645,17 +13525,12 @@
         </div>` : ""}
         ${(() => { const cleanNotes = formatMobPrintNotes(p.notes, !!p.settings); return cleanNotes ? `<div class="muted" style="margin-bottom:8px;overflow-wrap:anywhere">${escM(cleanNotes)}</div>` : ""; })()}
         <div class="grid2" style="margin-top:8px">
-          <button class="btn btn-p" onclick="quoteFromFilteredPrint(-1)">💰 ${pl ? "Wyceń wydruk" : "Quote Print"}</button>
           <button class="btn ${p.is_favorite ? 'btn-w' : ''}" onclick="togglePrintFavMobile(-1)">${p.is_favorite ? (pl ? '★ W ulubionych' : '★ Favorited') : (pl ? '☆ Dodaj do ulubionych' : '☆ Add to Favorites')}</button>
-        </div>
-        <div class="grid2" style="margin-top:6px">
-          <button type="button" class="btn btn-c" onclick="requeuePrintMobile(-1)">🔁 ${pl ? "Dodaj do kolejki" : "Add to Queue"}</button>
           <button type="button" class="btn" onclick="editPrintUsageMobile(-1)">✏️ ${pl ? "Edytuj / Gramy" : "Edit / Grams"}</button>
         </div>
-        <div class="grid3" style="margin-top:6px">
+        <div class="grid2" style="margin-top:6px">
           ${p.id > 0 ? `<button type="button" class="btn btn-sm" onclick="resyncPrintCloudMobile(${Number(p.id)})">☁️ ${pl ? "Odśwież" : "Resync"}</button>` : ""}
           ${p.id > 0 && p.has_3mf ? `<button type="button" class="btn btn-sm" onclick="downloadPrint3mfMobile(${Number(p.id)})">📥 .3mf</button>` : ""}
-          ${p.id > 0 && p.has_3mf ? `<button type="button" class="btn btn-sm" onclick="reopenPrintStudioMobile(${Number(p.id)})">🚀 Studio</button>` : ""}
         </div>
         <button type="button" class="btn btn-d" style="width:100%;margin-top:6px" onclick="deletePrintMobile(-1)">🗑️ ${pl ? "Usuń z historii" : "Delete Print"}</button>
         ${/^https?:\/\//i.test(rawMw) ? `<button class="btn" style="width:100%;margin-top:6px" onclick='Bridge.openExternalUrl(${jsArgM(rawMw)})'>${pl ? "Otwórz stronę modelu (MakerWorld)" : "Open model page (MakerWorld)"}</button>` : ""}
@@ -17187,8 +17062,6 @@
           <div class="muted" style="margin-top:3px">${escM(whyTxt)}</div>
           <div class="chips" style="margin-top:7px">
             <button class="btn btn-sm btn-p" onclick="quickMobSearchIdea(${idx})">${pl ? "Szukaj modeli 3D" : "Find 3D Models"}</button>
-            <button class="btn btn-sm" onclick="queueMobIdeaIdx(${idx})">${pl ? "+ Kolejka" : "+ Queue"}</button>
-            <button class="btn btn-sm" onclick="quoteMobIdeaIdx(${idx})">${pl ? "Wyceń" : "Quote"}</button>
           </div>
         </div>`;
       }).join("") || `<div class="card muted">${pl ? "Brak pomysłów dla wybranego filtra." : "No ideas match this filter."}</div>`;
@@ -17255,7 +17128,6 @@
         <div class="muted" style="margin-top:3px">${escM(pick.mat)} • ~${escM(pick.grams)}g • ~${escM(pick.mins)}m — ${escM(pl ? pick.why : (pick.why_en || pick.why || ""))}</div>
         <div class="chips" style="margin-top:7px">
           <button class="btn btn-p btn-sm" onclick="if(lastRoulettePick)quickMobSearch(lastRoulettePick.query || lastRoulettePick.title)">${pl ? "Modele 3D" : "3D Models"}</button>
-          <button class="btn btn-sm" onclick="if(lastRoulettePick)openQuoteCustom(lastRoulettePick.title, Number(lastRoulettePick.grams || 35), Number(lastRoulettePick.mins || 60) * 60)">${pl ? "Wyceń" : "Quote"}</button>
           <button class="btn btn-sm" onclick="spinMobileIdea()">${pl ? "Losuj inny" : "Shuffle"}</button>
         </div>`;
     }
@@ -17368,7 +17240,6 @@
             <div class="chips" style="margin-top:6px">
               <button class="btn btn-sm btn-p" onclick="openRecCardIdx(${idx})">🚀 ${pl ? "Podgląd" : "Preview"}</button>
               <button class="btn btn-sm ${saved ? 'btn-w' : ''}" onclick="toggleBookmarkRecIdx(${idx})" title="${pl ? 'Zapisz zakładkę' : 'Bookmark'}">${saved ? '⭐' : '☆'}</button>
-              <button class="btn btn-sm" onclick="queueRecModelIdx(${idx})">➕ ${pl ? "Kolejka" : "Queue"}</button>
               <button class="btn btn-sm" onclick="openMobSimilarModels(${idx}, true)" title="${pl ? 'Więcej takich / Od tego autora' : 'Similar models'}">🔥 ${pl ? "Podobne" : "Similar"}</button>
               <button class="btn btn-sm" onclick="dismissRecModelIdx(${idx})" title="${pl ? 'Ukryj ten model' : 'Dismiss'}">🙈</button>
               ${it.web_url ? `<button class="btn btn-sm" onclick="openRecWebIdx(${idx})">🌐</button>` : ""}
@@ -17395,7 +17266,7 @@
       else if (it.platform === "printables" && eid) inspectPrintablesMobile(eid, String(it.web_url || ""));
       else if (it.platform === "blueprint") quickMobSearch(it.query || it.title);
       else if (it.web_url) Bridge.openExternalUrl(it.web_url);
-      else openQuoteCustom(it.title || "Model 3D", getModelGrams(it) || 40, (getModelMinutes(it) || 75) * 60);
+      else quickMobSearch(it.title || "3d print");
     }
 
     function openRecCardIdx(idx) {
@@ -18166,9 +18037,8 @@
             <strong style="display:block;margin-top:4px;font-size:0.85rem">${escM(it.title)}</strong>
             <div class="muted" style="font-size:0.7rem">${it.author ? `👤 ${escM(it.author)}` : ""}${spLbl ? `${it.author ? " • " : ""}<strong style="color:#86efac">🧵 ${escM(spLbl)}</strong>` : ""}</div>
             <div class="chips">
-              <button class="btn btn-sm btn-p" onclick="openMobSearchCardIdx(${idx})">🚀 Studio / 💰</button>
+              <button class="btn btn-sm btn-p" onclick="openMobSearchCardIdx(${idx})">🔍 ${isMobPl() ? 'Podgląd' : 'Preview'}</button>
               <button class="btn btn-sm ${saved ? 'btn-w' : ''}" onclick="toggleBookmarkModel(${idx})">${saved ? '⭐' : '☆'}</button>
-              <button class="btn btn-sm" onclick="queueSearchModelIdx(${idx})">📋</button>
               <button class="btn btn-sm" onclick="openMobSimilarModels(${idx}, false)" title="${isMobPl() ? 'Więcej takich / Od tego autora' : 'More like this / Same author'}">${isMobPl() ? 'Podobne' : 'Similar'}</button>
               <button class="btn btn-sm" onclick="openMobSearchWebIdx(${idx})">🌐</button>
             </div>
@@ -18209,10 +18079,7 @@
       const eid = String(it.external_id || it.id || "");
       if (it.platform === "makerworld" && /^\d+$/.test(eid)) inspectMakerWorldLte(eid);
       else if (it.platform === "printables" && eid) inspectPrintablesMobile(eid, String(it.web_url || ""));
-      else {
-        document.getElementById("m-any-url").value = it.web_url || "";
-        openQuoteCustom(it.title || "Model 3D", getModelGrams(it) || 40, (getModelMinutes(it) || 90) * 60);
-      }
+      else if (it.web_url) Bridge.openExternalUrl(it.web_url);
     }
 
     function openMobSearchWebIdx(idx) {
@@ -18599,8 +18466,7 @@
           <strong>${escM(inst.title || "Profile")}</strong>
           <div class="muted">⚖️ ${escM(wg)} g • ⏱️ ${(sec / 3600).toFixed(1)} h</div>
           <div class="chips" style="margin-top:7px">
-            <button class="btn btn-p" onclick="quoteMwInstIdx(${idx})">💰 ${escM(tM("nav_quote"))}</button>
-            <button class="btn" onclick="openMwInstOnPcIdx(${idx})">📐 PC Slicer</button>
+            <button class="btn btn-p" onclick='Bridge.openExternalUrl(${jsArgM("https://makerworld.com/en/models/" + encodeURIComponent(designId))})'>🌐 MakerWorld</button>
           </div>
         </div>`;
       }).join("") : `<div class="muted">— 0 .3mf —</div>`;
@@ -19109,9 +18975,11 @@
             return Math.hypot(ra[0] - rb[0], ra[1] - rb[1], ra[2] - rb[2]);
           };
           const _baseMat = (s) => String(s || "").trim().toUpperCase().split(/[\s\-_/]+/)[0] || "";
-          const _isIdle = !["RUNNING", "PAUSE", "PREPARE"].includes(String(live.state || "").toUpperCase());
+          const _effState = String(pr.gcode_state || live.state || "").toUpperCase();
+          const _isIdle = !["RUNNING", "PAUSE", "PREPARE"].includes(_effState);
           const activeSpools = store.spools.filter(s => !s.archived);
           let slotsMutated = false;
+          _liveTrayList.sort((a, b) => Number(Boolean(a.tray.present)) - Number(Boolean(b.tray.present)));
           _liveTrayList.forEach(({ ams_id, slot_id, tray }) => {
             let sl = store.slots.find(x => Number(x.ams_id) === ams_id && Number(x.slot_id) === slot_id);
             if (sl && sl.manual_lock) return;
@@ -20711,12 +20579,12 @@
       pollDirectMultiVendorLan();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.1.2";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.1.3";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.1.2";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.1.3";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21430,11 +21298,9 @@
     const MOB_FEATURE_DIRECTORY = [
       { id: "m_live", ico: "📡", en: "Live Printer Dashboard & Status", pl: "Pulpit i status drukarki na żywo", catEn: "Live", catPl: "Start", kw: "dashboard pulpit live status temperatura postep online predkosc swiatlo", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); } },
       { id: "m_ams", ico: "🎛️", en: "AMS Slots & External Spool", pl: "Sloty AMS i Szpula zewnętrzna", catEn: "Live", catPl: "Start", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); setTimeout(() => document.getElementById("mob-slots")?.scrollIntoView({ behavior: "smooth" }), 80); } },
-      { id: "m_queue", ico: "📋", en: "Print Queue & Spool Reservation", pl: "Kolejka wydruków i rezerwacja szpul", catEn: "Queue", catPl: "Kolejka", kw: "queue kolejka wydrukow zadania planowanie auto-off wyczysc", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("queue"); } },
       { id: "m_spools", ico: "🧵", en: "Filament Spools Inventory", pl: "Magazyn szpul filamentu", catEn: "Spools", catPl: "Szpule", kw: "spools szpule magazyn filament pla petg tpu abs kolor waga", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("inv"); } },
       { id: "m_spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula rolka ean", run: () => { _closeAllMobOverlaysForJump(); openSpoolEditorModal(null); } },
       { id: "m_spool_arch", ico: "🗄️", en: "Archived Spools & Permanent Delete", pl: "Archiwum pustych szpul (przywróć / usuń trwale)", catEn: "Spools", catPl: "Szpule", kw: "archive archiwum puste zuzyte szpule usun trwale wyczysc", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("inv"); setSpoolFilter("archived"); } },
-      { id: "m_ai_label", ico: "📷", en: "AI Spool Box / Label Scanner", pl: "Skaner etykiet szpul AI z aparatu", catEn: "AI", catPl: "AI", kw: "ai scan label skaner etykiet pudelko aparat zdjecie", run: () => { _closeAllMobOverlaysForJump(); openMobileLabelScanner(); } },
       { id: "m_shop", ico: "🛒", en: "Filament Shopping List & Restock", pl: "Lista zakupów filamentów", catEn: "Spools", catPl: "Szpule", kw: "shopping list lista zakupow zamow dokup", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("shop"); } },
       { id: "m_dry", ico: "🔥", en: "Filament Dryer Timer & Drying History", pl: "Suszarka i historia suszenia szpul", catEn: "Spools", catPl: "Szpule", kw: "dryer drying suszarka suszenie wilgoc historia wyczysc", run: () => { _closeAllMobOverlaysForJump(); mobTab("spools"); setMobSpoolsSub("dry"); } },
       { id: "m_calc_flow", ico: "🎯", en: "Flow Ratio Calculator (Tiles, YOLO & Caliper + Save to Spool)", pl: "Kalkulator Flow Ratio (Płytki, YOLO i Suwmiarka + Zapis na szpuli)", catEn: "Calc", catPl: "Kalkulator", kw: "flow ratio kalkulator kalibracja przeplyw plytki pass yolo suwmiarka zapisz", run: () => _openMobCalcFocus("mcs-flow-old") },
@@ -21445,8 +21311,6 @@
       { id: "m_gs_melodies", ico: "🎵", en: "G-code Studio: M1006 Printer Melodies", pl: "G-code Studio: Melodie drukarki M1006", catEn: "G-code", catPl: "G-code", kw: "melodies melodie dzwieki m1006 mario star wars nokia tetris glosnik", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("melodies"); } },
       { id: "m_gs_wizard", ico: "🧙", en: "G-code Studio: Printer Profile Wizard & Z-Hop", pl: "G-code Studio: Kreator profilu drukarki i Z-Hop", catEn: "G-code", catPl: "G-code", kw: "wizard kreator profilu drukarki staly gcode zhop z-hop chlodzenie mqtt", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("wizard"); } },
       { id: "m_gs_dups", ico: "🧹", en: "Profile Manager, Duplicate Cleaner & Temp Tower", pl: "Menedżer profili, Usuwanie duplikatów i Wieża Temp.", catEn: "G-code", catPl: "G-code", kw: "duplikaty duplicates menedzer profili wieza temperatur temp tower", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("tools"); } },
-      { id: "m_lib", ico: "🧊", en: "PC 3D Model Library (.3mf / .stl)", pl: "Biblioteka modeli 3D z PC (.3mf / .stl)", catEn: "Library", catPl: "Biblioteka", kw: "library biblioteka modeli pliki 3mf stl", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("lib"); } },
-      { id: "m_sd", ico: "💾", en: "Printer microSD Card & Timelapse", pl: "Karta microSD drukarki i Timelapse", catEn: "Library", catPl: "Biblioteka", kw: "sd card karta pamieci timelapse filmy nagrania", run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("sd"); } },
       { id: "m_hist", ico: "📜", en: "Print History (LAN + Bambu Cloud)", pl: "Historia wydruków (LAN + Bambu Cloud)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki zuzycie korekta ulubione", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); } },
       { id: "m_manual_print", ico: "✍️", en: "Log Manual / External Print", pl: "Dodaj ręczny wydruk i odejmij gramy ze szpuli", catEn: "History", catPl: "Historia", kw: "manual print reczny wydruk dodaj wpis odejmij gramy", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); setTimeout(() => { const mc = document.getElementById("mob-manual-print-card"); if (mc && mc.classList.contains("hidden") && typeof toggleMobManualPrintForm === "function") toggleMobManualPrintForm(); mc?.scrollIntoView({ behavior: "smooth" }); }, 80); } },
       { id: "m_maint", ico: "🛠️", en: "Printer Maintenance & Service", pl: "Konserwacja i serwis drukarki", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad paski ptfe", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("maint"); } },
@@ -21456,9 +21320,8 @@
       { id: "m_bookmarks", ico: "⭐", en: "Saved 3D Model Bookmarks", pl: "Zapisane zakładki modeli 3D", catEn: "3D Picks", catPl: "Modele 3D", kw: "bookmarks zakladki ulubione zapisane modele", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("search"); selectSearchEngine("bookmarks"); } },
       { id: "m_ideas", ico: "💡", en: "260 Curated 3D Blueprints & Trends", pl: "260 Pomysłów / Blueprintów i Trendy 3D", catEn: "3D Picks", catPl: "Modele 3D", kw: "ideas blueprints pomysly trendy kategorie", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("ideas"); } },
       { id: "m_rpg", ico: "🏆", en: "3D Printing RPG, Quests & Badges", pl: "Grywalizacja RPG, Wyzwania i Odznaki", catEn: "RPG", catPl: "RPG", kw: "rpg xp wyzwania quests odznaki poziomy", run: () => { _closeAllMobOverlaysForJump(); mobTab("search"); setMobDiscoverSub("ch"); } },
-      { id: "m_cam_ai", ico: "📷", en: "Live Printer Camera", pl: "Kamera drukarki na żywo", catEn: "AI / Cam", catPl: "AI / Kam", kw: "camera kamera ai spaghetti guard smart plug gniazdko shelly tasmota", run: () => { _closeAllMobOverlaysForJump(); mobTab("ai"); } },
       { id: "m_guides", ico: "📘", en: "Bambu Studio / OrcaSlicer Guides (52 Categories)", pl: "Ściągawki Bambu Studio / OrcaSlicer (52 kat.)", catEn: "Guides", catPl: "Poradniki", kw: "guides sciagawki poradniki ustawienia tpu petg pla", run: () => { _closeAllMobOverlaysForJump(); mobTab("guides"); } },
-      { id: "m_qr_pair", ico: "📷", en: "Scan QR Code (Pair PC or Open Spool)", pl: "Skanuj kod QR (Parowanie z PC lub Szpula)", catEn: "QR / NFC", catPl: "QR / NFC", kw: "qr nfc paruj pc skaner kod", run: () => { _closeAllMobOverlaysForJump(); openQrScannerModal(); } },
+      { id: "m_qr_pair", ico: "📷", en: "Scan QR Code (Pair PC)", pl: "Skanuj kod QR (Parowanie z PC)", catEn: "QR", catPl: "QR", kw: "qr paruj pc skaner kod", run: () => { _closeAllMobOverlaysForJump(); openQrScannerModal(); } },
       { id: "m_conn_mode", ico: "🛜", en: "Connection Mode (Wi-Fi LAN / Tailscale / Cloud)", pl: "Tryb połączenia (Wi-Fi LAN / Tailscale / Chmura)", catEn: "Network", catPl: "Sieć", kw: "wifi lan tailscale vpn lte chmura tryb polaczenia", run: () => { _closeAllMobOverlaysForJump(); openConnModeModal(); } },
       { id: "m_cloud_sync", ico: "☁️", en: "Sync Bambu Cloud & PC Now", pl: "Synchronizuj teraz Bambu Cloud i PC", catEn: "Sync", catPl: "Sync", kw: "sync synchronizuj bambu cloud chmura pc", run: () => { _closeAllMobOverlaysForJump(); syncBambuCloudNow(false, true); } },
       { id: "m_set_fleet", ico: "🖨️", en: "Settings: Printer Fleet, PC Server & Bambu Cloud", pl: "Ustawienia: Drukarki, Serwer PC i Bambu Cloud", catEn: "Settings", catPl: "Ustawienia", kw: "settings ustawienia drukarka ip access code serwer pc chmura jezyk", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("fleet"); } },
@@ -21538,20 +21401,16 @@
       const setT = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
       const setPh = (id, txt) => { const el = document.getElementById(id); if (el) el.placeholder = txt; };
       setPh("st-settings-filter", pl ? "🔍 Filtruj ustawienia (kalibracja, chmura, backup, stół…)" : "🔍 Filter settings (calibration, cloud, backup, bed…)");
-      setPh("mob-more-filter", pl ? "🔍 Znajdź narzędzie (samokalibracja, kolejka, AMS, suszarka…)" : "🔍 Find tool (calibration, queue, AMS, dryer, stats…)");
+      setPh("mob-more-filter", pl ? "🔍 Znajdź narzędzie (samokalibracja, AMS, suszarka, g-code…)" : "🔍 Find tool (calibration, AMS, dryer, stats, g-code…)");
       setT("more-sec-workshop", pl ? "Warsztat i Magazyn" : "Workshop & Inventory");
       setT("more-sec-smart", pl ? "Inteligentne Narzędzia, AMS i Statystyki" : "Smart Tools, AMS & Analytics");
       setT("more-sec-quick", pl ? "Szybkie Akcje i System" : "Quick Tools & System");
-      setT("more-queue-lbl", pl ? "Kolejka wydruków" : "Print Queue");
       setT("more-shop-lbl", pl ? "Lista zakupów" : "Shopping List");
       setT("more-dryer-lbl", pl ? "Suszarka" : "Dryer & Logs");
       setT("more-maint-lbl", pl ? "Serwis" : "Service");
-      setT("more-ams-swap-lbl", pl ? "Zmiana koloru AMS" : "AMS Color Swap");
-      setT("btn-mob-ams-swap-dash", pl ? "🔀 Zmiana koloru AMS" : "🔀 AMS Color Swap");
       setT("more-cal-lbl", pl ? "Samokalibracja" : "Self-Calibration");
       setT("more-stats-lbl", pl ? "Statystyki" : "Analytics");
-      setT("more-sd-lbl", pl ? "SD i Timelapse" : "SD & Timelapse");
-      setT("more-backup-lbl", pl ? "Kopie i CSV" : "Backups & CSV");
+      setT("more-backup-lbl", pl ? "Kopie zapasowe" : "Backups");
       setT("mob-ams-swap-title", pl ? "🔀 Zmiana koloru AMS, Suszarka i Auto-Refill" : "🔀 AMS Color Swap, Dryer Feed & Auto-Refill");
       setT("mob-refill-hdr", pl ? "⚡ 1-Klik: Kontynuuj z innego koloru (0 g Auto-Refill)" : "⚡ 1-Click Smart 0 g Auto-Refill Any Color");
       setT("mob-refill-sub", pl ? "Sam rozwiązuje blokadę Bambu RFID, włącza AMS Filament Backup w drukarce i kontynuuje druk z innego koloru bez przekładania szpul!" : "Solves Bambu RFID automatically, enables firmware AMS Filament Backup, and continues printing with any color without swapping spools!");
@@ -22010,37 +21869,7 @@
         });
       });
 
-      // 6. Print Queue
-      (store.queue || []).forEach(qIt => {
-        if (!qIt || !qIt.title) return;
-        dyn.push({
-          id: `mq_${qIt.id}`,
-          ico: "📋",
-          pl: `${qIt.title}${qIt.client_name ? ` (${qIt.client_name})` : ""}`,
-          en: `${qIt.title}${qIt.client_name ? ` (${qIt.client_name})` : ""}`,
-          catPl: "Kolejka",
-          catEn: "Queue",
-          kw: `kolejka queue ${qIt.platform || ""} ${qIt.client_name || ""}`,
-          boost: 6,
-          run: () => { _closeAllMobOverlaysForJump(); mobTab("lib"); setMobLibSub("queue"); }
-        });
-      });
-
-      // 7. Client Orders & Saved Bookmarks
-      (store.orders || []).slice(0, 35).forEach(ord => {
-        const lbl = `${ord.client_name || ""} — ${ord.item_title || ord.title || ""}`.replace(/^ — | — $/g, "").trim();
-        if (!lbl) return;
-        dyn.push({
-          id: `mord_${ord.id}`,
-          ico: "💼",
-          pl: lbl,
-          en: lbl,
-          catPl: "Zlecenie",
-          catEn: "Order",
-          kw: `zlecenie order klient ${ord.notes || ""}`,
-          run: () => { _closeAllMobOverlaysForJump(); mobTab("quote"); }
-        });
-      });
+      // 6. Saved Bookmarks
       (store.saved_models || []).slice(0, 35).forEach((bm, bi) => {
         if (!bm || !bm.title) return;
         dyn.push({

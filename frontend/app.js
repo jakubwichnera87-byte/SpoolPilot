@@ -2729,7 +2729,6 @@ function renderDashboard(data) {
               ${filSummary ? `<div class="print-mini-meta" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(filSummary)}">🧵 ${esc(filSummary)}</div>` : ""}
               <div class="print-mini-meta" style="display:flex;justify-content:space-between;align-items:center">
                 <span><span class="source-pill ${esc(p.source)}">${esc(p.source)}</span> ${fmtDate(p.completed_at)}</span>
-                <button class="btn btn-ghost btn-sm" style="padding:2px 6px" title="${esc(_t("topbar.quote_title"))}" onclick='openQuoteModal(${jsArg(p.title)}, ${Number(p.filament_grams || 0)}, ${Number(p.duration_seconds || 0)})'>💰</button>
               </div>
             </div>
           </div>`;
@@ -5645,8 +5644,8 @@ function renderMqttAuthLockBanner(pr) {
           : (pl ? ` Wykryto firmware ${fwStr}.` : ` Detected firmware ${fwStr}.`))
       : "";
     lblSub.textContent = (pl
-      ? "Światło LED (ledctrl), Telemetria, Kamera, FTPS, Licznik gramów, Spool-Finisher 3MF i Podajnik z suszarki (programowy) działają zawsze — nawet na zablokowanym firmware w chmurze."
-      : "Chamber LED (ledctrl), Telemetry, Camera, FTPS, Gram Tracking, Spool-Finisher 3MF & software Dryer Feed Bypass always work — even on locked Cloud firmware.") + fwNote;
+      ? "Światło LED (ledctrl), Telemetria na żywo, Synchronizacja AMS, Licznik gramów i Bambu Cloud działają zawsze — nawet na zablokowanym firmware w chmurze."
+      : "Chamber LED (ledctrl), Live Telemetry, AMS Sync, Gram Tracking & Bambu Cloud always work — even on locked Cloud firmware.") + fwNote;
   }
   if (retryBtn) retryBtn.textContent = pl ? "🔄 Ponów zapis MQTT" : "🔄 Retry Writes";
   const livePill = document.getElementById("live-mqtt-mode-pill");
@@ -5685,26 +5684,20 @@ function renderMqttAuthLockBanner(pr) {
   if (matBody) {
     const rows = pl
       ? [
-          ["Telemetria Live, Temp., Warstwy, Oś zmian koloru, Licznik gramów", "✅ 100%", "✅ 100%", "✅ (Cloud / Cache)"],
+          ["Telemetria Live, Temp., Warstwy, AMS + RFID, Licznik gramów", "✅ 100% (Cloud + LAN)", "✅ 100%", "✅ (Cloud / Cache)"],
           ["💡 Światło LED komory / głowicy (ledctrl)", "✅ 100% (bez błędów!)", "✅ 100%", "—"],
-          ["📷 Kamera na żywo + AI Spaghetti Guard (alerty)", "✅ 100% (alerty)", "✅ 100% (+ auto-pauza)", "—"],
           ["🌲 G-code Studio (124 profile Anti-Knock, 27 filamentów, .3mf, Melodie)", "✅ 100%", "✅ 100%", "✅ 100% (Offline)"],
           ["❄️⚡ Hybrydowe Chłodzenie Stołu (G-code + LAN MQTT razem!)", "✅ Czasówka G-code + alert termistora", "✅ G-code + dogaszenie MQTT do dokładnej °C", "✅ Autonomiczna czasówka G-code"],
-          ["❄️ Chłodzenie pasywne na A1/A1 mini", "Gdy Cloud-Safe lub model >175/251 mm (brak miejsca nad wydrukiem na P1)", "Tylko gdy model dotyka sufitu (>175/251 mm — P1 nie wyje nad czyścikiem!)", "Chłodzenie w G-code działa zawsze"],
           ["⏸️ Pauza / Stop / Prędkość / Ruch osi / Ręczny nawiew MQTT", "🔒 Zablokowane (1-klik Bambu Handy)", "✅ 100%", "—"],
-          ["🔀 Kontynuacja końcówki szpuli (AMS Swap)", "✅ Spool-Finisher .3mf + Podajnik Suszarki", "✅ 1-klik MQTT + Spool-Finisher .3mf", "✅ Spool-Finisher .3mf"],
-          ["🔌 Gniazdko Smart Plug, Kopie zapasowe, Powiadomienia, Wycena", "✅ 100%", "✅ 100%", "✅ 100%"],
+          ["💾 Kopie zapasowe, Powiadomienia, Historia, Serwis, Statystyki", "✅ 100%", "✅ 100%", "✅ 100%"],
         ]
       : [
-          ["Live Telemetry, Temps, Layers, Color-Change Timeline, Gram Tracking", "✅ 100%", "✅ 100%", "✅ (Cloud / Cache)"],
+          ["Live Telemetry, Temps, Layers, AMS + RFID, Gram Tracking", "✅ 100% (Cloud + LAN)", "✅ 100%", "✅ (Cloud / Cache)"],
           ["💡 Chamber / Toolhead LED Light (ledctrl)", "✅ 100% (popup-free!)", "✅ 100%", "—"],
-          ["📷 Live Camera + AI Spaghetti Guard", "✅ 100% (alerts)", "✅ 100% (+ auto-pause)", "—"],
           ["🌲 G-code Studio (124 Anti-Knock profiles, 27 filaments, .3mf, Melodies)", "✅ 100%", "✅ 100%", "✅ 100% (Offline)"],
           ["❄️⚡ Hybrid Dual-Mode Bed Cooling (G-code + LAN MQTT together!)", "✅ G-code timer + thermistor alert", "✅ G-code + MQTT top-up to exact °C", "✅ Autonomous G-code timer"],
-          ["❄️ Silent passive cooldown on A1/A1 mini", "When Cloud-Safe or tall model >175/251 mm (no overhead clearance for P1)", "Only on ceiling-tall models (>175/251 mm — avoids screaming P1 over wiper!)", "G-code cooling always runs"],
           ["⏸️ Pause / Stop / Speed / Axis Jog / Manual MQTT Fan", "🔒 Blocked (use 1-tap Bambu Handy)", "✅ 100%", "—"],
-          ["🔀 Low-Spool Continuation (AMS Swap)", "✅ Spool-Finisher .3mf + Dryer Feed", "✅ 1-click MQTT + Spool-Finisher .3mf", "✅ Spool-Finisher .3mf"],
-          ["🔌 Smart Plug, Backups, Notifications, Quote Calculator", "✅ 100%", "✅ 100%", "✅ 100%"],
+          ["💾 Backups, Notifications, History, Service, Statistics", "✅ 100%", "✅ 100%", "✅ 100%"],
         ];
     matBody.innerHTML = `<table class="data-table" style="font-size:0.78rem;width:100%">
       <thead><tr>
@@ -5733,8 +5726,8 @@ function renderMqttAuthLockBanner(pr) {
         <span class="badge warn" style="margin-left:6px">${esc(srcNote)}</span>
         <div class="muted-line" style="margin-top:4px;font-size:0.79rem">
           ${pl
-            ? "✅ Działają w 100% bez błędów: <strong>💡 Światło LED (ledctrl)</strong>, Telemetria na żywo, Kamera, FTPS, Licznik gramów, Spool-Finisher 3MF (→ Bambu Connect), Podajnik z suszarki i Smart Plug. Zablokowane komendy zapisu MQTT zostały wyciszone (zero popupów na drukarce)."
-            : "✅ Working 100% popup-free: <strong>💡 Chamber LED (ledctrl)</strong>, Live Telemetry, Camera, FTPS, Gram Tracking, Spool-Finisher 3MF (→ Bambu Connect), Software Dryer Feed Bypass &amp; Smart Plug. Restricted MQTT write packets are muted so the printer never pops up errors."}
+            ? "✅ Działają w 100% bez błędów: <strong>💡 Światło LED (ledctrl)</strong>, Telemetria na żywo, Synchronizacja AMS, Licznik gramów i Bambu Cloud. Zablokowane komendy zapisu MQTT zostały wyciszone (zero popupów na drukarce)."
+            : "✅ Working 100% popup-free: <strong>💡 Chamber LED (ledctrl)</strong>, Live Telemetry, AMS Sync, Gram Tracking &amp; Bambu Cloud. Restricted MQTT write packets are muted so the printer never pops up errors."}
         </div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -6443,7 +6436,6 @@ function renderSingleModelCardHtml(it, opts = {}) {
       <div class="btn-row wrap" style="margin-top:auto">
         ${primaryBtnHtml}
         <button type="button" class="btn btn-secondary btn-sm bookmark-star-btn ${isSaved ? "saved" : ""}" data-bm-key="${esc(bmKey)}" title="${esc(isSaved ? _t("disc.bookmark_saved") : _t("disc.bookmark_save"))}" onclick='toggleModelBookmarkEnc(${jsArg(encItem)}, this)'>${isSaved ? "⭐" : "☆"}</button>
-        <button type="button" class="btn btn-secondary btn-sm" title="${pl ? "Dodaj do kolejki druku" : "Add to print queue"}" onclick='addModelToQueue(${safeTitleJson}, ${safePlatJson}, ${safeUrlJson}, ${safeThumbJson}, ${grams}, ${queueSec})'>➕</button>
         ${similarBtnHtml}
         ${dismissBtnHtml}
         ${safeUrl(it.web_url) ? `<a href="${safeUrl(it.web_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm" style="text-decoration:none" title="${pl ? "Otwórz stronę źródłową" : "Open source page"}">↗</a>` : ""}
@@ -6512,7 +6504,6 @@ function renderBlueprintCardHtml(bp, opts = {}) {
       </div>
       <div class="btn-row wrap">
         <button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick='openBlueprintModelsInSearch(${safeQ})'>${pl ? "🔍 Szukaj w 6 bazach" : "🔍 Search 6 Engines"}</button>
-        <button type="button" class="btn btn-secondary btn-sm" onclick='openQuoteModal(${safeTitle}, ${Number(bp.grams || 30)}, ${Number(bp.mins || 45) * 60})'>💰</button>
         ${dismissHtml}
       </div>
     </div>`;
@@ -7734,7 +7725,6 @@ window.spinIdeaRoulette = () => {
     </div>
     <div class="btn-row wrap">
       <button type="button" class="btn btn-primary btn-sm" onclick='quickSearchIdea(${safeQ})'>${esc(_t("disc.show_models", "🔍 Pokaż modele 3D do pobrania"))}</button>
-      <button type="button" class="btn btn-secondary btn-sm" onclick='openQuoteModal(${safeTitle}, ${Number(pick.grams || 30)}, ${Number(pick.mins || 45) * 60})'>${isPlLang() ? "💰 Wyceń" : "💰 Quote"}</button>
       <button type="button" class="btn btn-ghost btn-sm" onclick="spinIdeaRoulette()">${esc(_t("disc.spin_again", "🔄 Losuj inny"))}</button>
     </div>`;
 };
@@ -7997,9 +7987,7 @@ window.inspectModelCard = async (platform, modelId, encodedFallback = "") => {
                             <div class="muted-line">${pr.weight_grams} g • ${fmtDuration(pr.prediction_sec)} • ${pl ? "Koszt własny" : "Material cost"}: <strong style="color:#4ade80">${fmtPln(pr.total_cost_pln)}</strong></div>
                           </div>
                           <div class="btn-row wrap">
-                            <button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${jsArg(d.title + " — " + pr.title)}, ${Number(pr.weight_grams || 0)}, ${Number(pr.prediction_sec || 0)})'>${pl ? "Wyceń" : "Quote"}</button>
-                            <button class="btn btn-secondary btn-sm" onclick='downloadAndLaunchMakerWorld(${Number(pr.instance_id || 0)}, false, ${jsArg(d.title)})'>${pl ? "Do Biblioteki" : "To Library"}</button>
-                            <button class="btn btn-primary btn-sm" onclick='downloadAndLaunchMakerWorld(${Number(pr.instance_id || 0)}, true, ${jsArg(d.title)})'>${pl ? "Otwórz w Studio" : "Open in Studio"}</button>
+                            ${safeUrl(d.web_url || (d.design_id ? `https://makerworld.com/en/models/${d.design_id}` : "")) ? `<a href="${safeUrl(d.web_url || `https://makerworld.com/en/models/${d.design_id}`)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" style="text-decoration:none">🌐 ${pl ? "Otwórz w MakerWorld" : "Open on MakerWorld"}</a>` : ""}
                           </div>
                         </div>
                         ${filChips ? `<div class="breakdown-chips" style="margin-top:8px">${filChips}</div>` : ""}
@@ -10386,8 +10374,8 @@ function _renderPairModalView() {
   if (isApk) {
     $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
     $("#pair-modal-desc").innerHTML = pl
-      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v8.4.8.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-      : "Scan with your phone camera to download <strong>SpoolPilot-v8.4.8.apk</strong> directly from this PC over Wi-Fi:";
+      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.1.3.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+      : "Scan with your phone camera to download <strong>SpoolPilot-v9.1.3.apk</strong> directly from this PC over Wi-Fi:";
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
@@ -10557,9 +10545,6 @@ async function loadPrints() {
             <div class="print-row-cost">${fmtPln(p.total_cost_pln)}</div>
           </div>
           <div class="btn-row wrap">
-            ${(p.has_3mf || p.makerworld_url) ? `<button class="btn btn-primary btn-sm" onclick="reopenPrintInStudio(${Number(p.id)})">📐 Studio</button>` : ""}
-            <button type="button" class="btn btn-secondary btn-sm" title="${isPlLang() ? "Dodaj ponownie do kolejki wydruków" : "Add back to print queue"}" onclick='requeueHistoricalPrintPc(${jsArg(p.title)}, ${Number(p.filament_grams || 0)}, ${Number(p.duration_seconds || 0)}, ${jsArg(p.filament_type || "PLA")}, ${jsArg(p.makerworld_url || "")})'>🔁 ${isPlLang() ? "Kolejka" : "Queue"}</button>
-            <button class="btn btn-secondary btn-sm" onclick='openQuoteModal(${jsArg(p.title)}, ${Number(p.filament_grams || 0)}, ${Number(p.duration_seconds || 0)})'>${esc(_t("prints.quote_btn"))}</button>
             <button class="btn btn-ghost btn-sm" onclick="removePrint(${p.id})">🗑️</button>
           </div>
         </div>`;
@@ -13721,22 +13706,15 @@ document.addEventListener("DOMContentLoaded", () => {
   const PC_FEATURE_DIRECTORY = [
     { id: "dashboard", ico: "📡", en: "Live Dashboard & Printer Telemetry", pl: "Pulpit i Telemetria drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "dashboard pulpit live status temperatura dysza stol postep online predkosc swiatlo", run: () => window.switchTab("dashboard") },
     { id: "ams_slots", ico: "🎛️", en: "AMS Slots & External Spool Assignment", pl: "Sloty AMS i przypisanie szpuli zewnętrznej", catEn: "Workshop", catPl: "Warsztat", kw: "ams lite slot a1 a2 a3 a4 external zewnetrzna wilgotnosc uchwyt", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#slots-container"); } },
-    { id: "live_camera", ico: "📷", en: "Live Printer Camera Preview", pl: "Podgląd kamery drukarki na żywo", catEn: "Workshop", catPl: "Warsztat", kw: "camera kamera podglad wideo live stream klatka mjpeg", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ai-guard-card"); } },
-    { id: "ai_guard_dash", ico: "🛡️", en: "AI Spaghetti & Blob Guard Monitor", pl: "Strażnik AI Spaghetti i Bloba", catEn: "AI Guard", catPl: "Strażnik AI", kw: "ai spaghetti blob guard straznik detekcja pauza gemini wizja", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#ai-guard-card"); } },
     { id: "spools_inv", ico: "🧵", en: "Filament Spools Inventory", pl: "Magazyn szpul filamentu", catEn: "Spools", catPl: "Szpule", kw: "spools szpule magazyn filament pla petg tpu abs asa pa pc kolor waga inwentarz", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("inventory"); } },
     { id: "spool_add", ico: "➕", en: "Add New Filament Spool", pl: "Dodaj nową szpulę filamentu", catEn: "Spools", catPl: "Szpule", kw: "add new spool dodaj nowa szpula filament rolka ean", run: () => openNewSpoolModal() },
     { id: "spools_archive", ico: "🗄️", en: "Archived / Empty Spools & Permanent Delete", pl: "Archiwum pustych szpul (przywróć lub usuń trwale)", catEn: "Spools", catPl: "Szpule", kw: "archive archiwum puste zuzyte szpule usun trwale wyczysc przywroc", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("inventory"); setTimeout(() => { $("#spools-toolbar [data-spool-filter='archived']")?.click(); _pulseTargetCard("#spools-grid"); }, 100); } },
     { id: "shopping_list", ico: "🛒", en: "Filament Shopping List & Restock", pl: "Lista zakupów filamentów i braki", catEn: "Spools", catPl: "Szpule", kw: "shopping list lista zakupow zamow dokup brakujace to-stock", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("shopping"); } },
     { id: "drying_hist", ico: "🔥", en: "Filament Dryer & Drying History", pl: "Suszarka i historia suszenia filamentów", catEn: "Spools", catPl: "Szpule", kw: "dryer drying suszarka suszenie wilgoc historia temperatura wyczysc", run: () => { window.switchTab("spools"); window.setPcSpoolsSub("drying"); } },
-    { id: "qr_labels_sheet", ico: "🏷️", en: "Printable QR & NFC Spool Labels Sheet", pl: "Arkusz etykiet QR i NFC na szpule do druku", catEn: "Spools", catPl: "Szpule", kw: "qr nfc labels etykiety naklejki druk kod a4", run: () => window.open("/spools/labels", "_blank") },
+    { id: "spool_duplicates", ico: "🔍", en: "Duplicate Spools & DB Hygiene Scanner", pl: "Skaner duplikatów szpul i porządek w bazie", catEn: "Spools", catPl: "Szpule", kw: "duplikaty duplicates scal merge rfid porzadek baza", run: () => window.openSpoolDuplicatesModal() },
     { id: "spoolman_imp", ico: "📥", en: "Import Spools from Spoolman", pl: "Import szpul z bazy Spoolman", catEn: "Spools", catPl: "Szpule", kw: "spoolman import migracja szpule json csv", run: () => { window.switchTab("spools"); document.getElementById("modal-spoolman-import")?.classList.remove("hidden"); } },
-    { id: "spools_csv_exp", ico: "📤", en: "Export Spools Inventory to CSV", pl: "Eksport magazynu szpul do pliku CSV (Excel)", catEn: "Spools", catPl: "Szpule", kw: "csv excel eksport szpul tabela", run: () => window.open("/api/spools/export/csv", "_blank") },
     { id: "prints_history", ico: "📜", en: "Print History (LAN + Bambu Cloud)", pl: "Historia wydruków (LAN + Bambu Cloud)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki archiwum zuzycie korekta ulubione notatki", run: () => window.switchTab("prints") },
     { id: "print_manual_add", ico: "✍️", en: "Log Manual / External 3D Print", pl: "Dodaj ręczny wydruk i odejmij filament ze szpuli", catEn: "History", catPl: "Historia", kw: "manual print reczny wydruk dodaj wpis odejmij gramy", run: () => { window.switchTab("prints"); setTimeout(() => { if ($("#pc-manual-print-card")?.classList.contains("hidden")) window.togglePcManualPrintForm?.(); _pulseTargetCard("#pc-manual-print-card"); }, 80); } },
-    { id: "prints_csv_exp", ico: "📤", en: "Export Print History to CSV", pl: "Eksport historii wydruków do CSV (Excel)", catEn: "History", catPl: "Historia", kw: "csv excel eksport wydrukow historia", run: () => window.open("/api/prints/export/csv", "_blank") },
-    { id: "plate_filler", ico: "🧩", en: "Multi-Model Plate Builder & Filler (<15g)", pl: "Łączenie modeli na stole i Dopełniacz (<15g)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "plate filler dopelniacz koszyk lacz modele resztki smart plate", run: () => { window.switchTab("studio"); window.setPcStudioSub("library"); document.getElementById("btn-open-plate-filler-top")?.click(); } },
-    { id: "slicer_sync", ico: "🎨", en: "Slicer Bridge & Export Spools (Bambu / Orca / Prusa)", pl: "Synchronizacja szpul ze Slicerem (Bambu / Orca / Prusa / Creality)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "slicer bambu studio orcaslicer prusaslicer creality eksport synchronizacja profile json ini", run: () => { window.switchTab("studio"); window.setPcStudioSub("slicers"); } },
-    { id: "import_studio_cal", ico: "🎯", en: "Import Flow Ratio & PA K Calibrations from Bambu Studio", pl: "Importuj kalibracje Flow Ratio i PA K z Bambu Studio na szpule", catEn: "Calibration", catPl: "Kalibracja", kw: "flow ratio pa k k-factor import kalibracja bambu studio calis", run: () => { window.switchTab("studio"); window.setPcStudioSub("slicers"); window.importBambuStudioCalibrations?.(); } },
     { id: "calc_flow_ratio", ico: "🎯", en: "Flow Ratio Calculator (Tiles Pass 1/2, YOLO & Caliper + Save to Spool)", pl: "Kalkulator Flow Ratio (Płytki Pass 1/2, YOLO i Suwmiarka + Zapis na szpuli)", catEn: "Calculator", catPl: "Kalkulator", kw: "flow ratio kalkulator kalibracja przeplyw plytki pass 1 pass 2 yolo suwmiarka zapisz na szpuli extrusion multiplier", run: () => _openCalcBoxPc("#cs-flow-old") },
     { id: "calc_vol_speed", ico: "⚡", en: "Max Volumetric Speed Calculator (mm³/s)", pl: "Kalkulator Max Volumetric Speed (mm³/s — przepływ hotendu)", catEn: "Calculator", catPl: "Kalkulator", kw: "volumetric speed mm3/s kalkulator przeplyw predkosc hotend", run: () => _openCalcBoxPc("#cs-vol-s") },
     { id: "calc_nozzle_layer", ico: "🔩", en: "Nozzle Size & Optimal Layer Height Advisor (0.2–0.8 mm)", pl: "Dobór wysokości warstwy pod dyszę (0.2 / 0.4 / 0.6 / 0.8 mm)", catEn: "Calculator", catPl: "Kalkulator", kw: "nozzle layer height dysza warstwa szerokosc linii 0.2 0.4 0.6 0.8", run: () => _openCalcBoxPc("#cs-noz-sel") },
@@ -13750,30 +13728,23 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "gs_tools_melodies", ico: "🎵", en: "Temp Tower Generator, .3mf X-Ray & M1006 Melodies", pl: "Wieża Temperatur, Rentgen .3mf, Diff i Melodie M1006", catEn: "G-code Studio", catPl: "G-code Studio", kw: "temp tower wieza temperatur melodie dzwieki m1006 mario star wars nokia tetris zelda rentgen xray diff", run: () => _openGcodeStudioView("tools") },
     { id: "cheatsheets", ico: "📘", en: "Bambu Studio / OrcaSlicer Cheat Sheets (53 Guides + Tree Support Fix)", pl: "Ściągawki Bambu Studio / OrcaSlicer (53 poradniki + Podpory Drzewiaste)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "cheatsheets sciagawki poradniki ustawienia slicera podpory drzewiaste tree support antiknock", run: () => { window.switchTab("studio"); window.setPcStudioSub("cheatsheets"); } },
     { id: "print_doctor_main", ico: "🩺", en: "Print Doctor — 12 Print Defect Troubleshooters", pl: "Print Doctor — Diagnostyka 12 wad wydruku 3D", catEn: "Diagnostics", catPl: "Diagnostyka", kw: "print doctor diagnostyka wady bledy wydruku pomoc", run: () => { window.switchTab("studio"); window.setPcStudioSub("cheatsheets"); setTimeout(() => window.toggleStudioPrintDoctor(true), 80); } },
-    { id: "sdcard_ftps", ico: "💾", en: "Printer SD Card & Timelapse Videos (FTPS)", pl: "Karta microSD drukarki i nagrania Timelapse (FTPS)", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "sd card karta pamieci timelapse filmy nagrania ftps", run: () => { window.switchTab("studio"); window.setPcStudioSub("sdcard"); } },
     { id: "models_search", ico: "🌐", en: "6-Engine 3D Model Mega-Search & URL Import", pl: "Mega-Wyszukiwarka Modeli 3D (MakerWorld / Printables / Thangs)", catEn: "Explore 3D", catPl: "Modele 3D", kw: "search wyszukiwarka modeli makerworld printables thangs myminifactory thingiverse import url", run: () => { window.switchTab("models"); window.setPcModelsSub("search"); setTimeout(() => $("#inp-model-query")?.focus(), 120); } },
     { id: "models_bookmarks", ico: "⭐", en: "Saved 3D Model Bookmarks", pl: "Zapisane zakładki modeli 3D (Ulubione modele)", catEn: "Explore 3D", catPl: "Modele 3D", kw: "bookmarks zakladki zapisane ulubione modele", run: () => { window.switchTab("models"); window.setPcModelsSub("search"); const sel = $("#sel-model-platform"); if (sel) { sel.value = "bookmarks"; sel.dispatchEvent(new Event("change")); } } },
     { id: "models_picks", ico: "🎯", en: "Personalized 3D Print Picks For You (200+)", pl: "Spersonalizowane propozycje wydruków Dla Ciebie (200+)", catEn: "Explore 3D", catPl: "Modele 3D", kw: "picks propozycje dla ciebie rekomendacje co wydrukowac", run: () => { window.switchTab("models"); window.setPcModelsSub("picks"); } },
     { id: "models_radar", ico: "🔥", en: "3D Trends Radar & 260 Curated Blueprints", pl: "Radar Trendów 3D i 260 Blueprintów", catEn: "Explore 3D", catPl: "Modele 3D", kw: "trends radar trendy kategorie konkursy blueprints pomysly", run: () => { window.switchTab("models"); window.setPcModelsSub("radar"); } },
     { id: "rpg_gamification", ico: "🏆", en: "3D Printing RPG, Quests, Skill Trees & Badges", pl: "Grywalizacja RPG, Poziomy XP, Wyzwania i Odznaki", catEn: "RPG", catPl: "RPG", kw: "rpg xp level poziom wyzwania quests odznaki drzewka boss", run: () => window.switchTab("rpg") },
-    { id: "quote_modal", ico: "💰", en: "3D Print Pricing & Quote Calculator", pl: "Wycena wydruku 3D — Kalkulator kosztów i marży", catEn: "Business", catPl: "Finanse", kw: "quote pricing wycena wyceny kalkulator koszt marza prad cena amortyzacja", run: () => window.openQuoteModal(isPlLang() ? "Wydruk 3D" : "3D Print", 45, 3600) },
     { id: "printer_maint", ico: "🛠️", en: "Printer Maintenance & Service Schedule", pl: "Konserwacja i serwis drukarki (smarowanie, paski, dysza)", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad motogodziny osie paski rurki ptfe", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("service"); } },
     { id: "analytics_costs", ico: "📊", en: "Advanced Analytics, Heatmap, Brands & Spool Forecast", pl: "Zaawansowane statystyki, heatmapa, marki i prognoza zużycia", catEn: "Analytics", catPl: "Statystyki", kw: "analytics statystyki wykresy koszty zuzycie kolory rytm prognoza heatmapa marki rekordy wycena magazynu", run: () => { window.switchTab("maintenance"); window.setPcMaintSub("analytics"); } },
     { id: "pair_phone", ico: "📱", en: "Pair Android Phone via QR Code", pl: "Sparuj telefon Android przez kod QR", catEn: "Mobile", catPl: "Telefon", kw: "pair phone telefon android apk qr parowanie", run: () => window.openPairPhoneModal() },
-    { id: "add_printer_modal", ico: "➕", en: "Add New 3D Printer (Bambu / Klipper / Prusa / OctoPrint)", pl: "Dodaj nową drukarkę 3D do floty (Bambu / Klipper / Prusa / OctoPrint)", catEn: "Fleet", catPl: "Drukarki", kw: "add printer dodaj drukarke klipper moonraker prusa creality elegoo voron", run: () => { if (typeof initPrinterPresetsUI === "function") initPrinterPresetsUI(); openModal("modal-add-printer"); } },
-    { id: "mini_hud", ico: "🪟", en: "Floating Always-on-Top Mini-HUD Widget", pl: "Pływające okienko Mini-HUD (zawsze na wierzchu)", catEn: "Tools", catPl: "Narzędzia", kw: "mini hud widget okienko plywajace zawsze na wierzchu", run: () => document.getElementById("btn-open-minihud")?.click() },
+    { id: "add_printer_modal", ico: "➕", en: "Add New Bambu Lab Printer to Fleet", pl: "Dodaj nową drukarkę Bambu Lab do floty", catEn: "Fleet", catPl: "Drukarki", kw: "add printer dodaj drukarke bambu a1 p1s x1c h2d", run: () => { if (typeof initPrinterPresetsUI === "function") initPrinterPresetsUI(); openModal("modal-add-printer"); } },
     { id: "notifs_center", ico: "🔔", en: "Notification Center & Alerts", pl: "Centrum powiadomień i alerty", catEn: "Tools", catPl: "Narzędzia", kw: "notifications powiadomienia dzwonek alerty", run: () => document.getElementById("btn-open-notifs")?.click() },
-    { id: "set_printers", ico: "🖨️", en: "Printer Fleet & Connection Settings (IP / Access Code)", pl: "Ustawienia floty drukarek i połączenia (IP / Access Code)", catEn: "Settings", catPl: "Ustawienia", kw: "settings ustawienia drukarka ip serial access code klipper moonraker prusa octoprint", run: () => { window.switchTab("settings"); window.setPcSettingsCat("printers"); } },
+    { id: "set_printers", ico: "🖨️", en: "Printer Fleet & Connection Settings (IP / Access Code)", pl: "Ustawienia floty drukarek i połączenia (IP / Access Code)", catEn: "Settings", catPl: "Ustawienia", kw: "settings ustawienia drukarka ip serial access code bambu cloud", run: () => { window.switchTab("settings"); window.setPcSettingsCat("printers"); } },
     { id: "set_cloud", ico: "☁️", en: "Bambu Cloud Login & History Sync", pl: "Logowanie i synchronizacja Bambu Cloud", catEn: "Settings", catPl: "Ustawienia", kw: "bambu cloud chmura logowanie token konto synchronizacja handy", run: () => { window.switchTab("settings"); window.setPcSettingsCat("printers"); _pulseTargetCard("#card-bambu-cloud"); } },
-    { id: "set_smart_plug", ico: "🔌", en: "Wi-Fi Smart Plug & Night Auto-Off (<35°C)", pl: "Smart-Gniazdko Wi-Fi (Shelly / Tasmota / Auto-Off)", catEn: "Settings", catPl: "Ustawienia", kw: "smart plug gniazdko shelly tasmota wylacz po ostygnieciu waty", run: () => { window.switchTab("settings"); window.setPcSettingsCat("ai"); _pulseTargetCard("#form-smart-plug"); } },
-    { id: "set_ai_cfg", ico: "🤖", en: "AI Camera Guard Settings & Gemini Key", pl: "Konfiguracja Strażnika AI Kamery i klucza Gemini", catEn: "Settings", catPl: "Ustawienia", kw: "gemini api key klucz kamera ai ustawienia", run: () => { window.switchTab("settings"); window.setPcSettingsCat("ai"); _pulseTargetCard("#form-ai-guard"); } },
     { id: "set_rates", ico: "⚡", en: "Electricity Tariffs, Currency & Drying Thresholds", pl: "Taryfy prądu (nocna), waluta i progi suszenia", catEn: "Settings", catPl: "Ustawienia", kw: "electricity prad kwh taryfa nocna waluta stawki prog niskiej szpuli", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); } },
     { id: "set_self_cal", ico: "🧠", en: "Self-Learning Filament Waste Calibration (EMA)", pl: "Samokalibracja zużycia filamentu i narzut (EMA)", catEn: "Calibration", catPl: "Kalibracja", kw: "samokalibracja kalibracja zuzycie odpad straty waste multiplier ema waga narzut", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); _pulseTargetCard("#lbl-waste-cal-status"); } },
-    { id: "ams_color_swap", ico: "🔀", en: "AMS Color Swap: Spool-Finisher 3MF, MQTT Auto-Refill & Pause Swap", pl: "Zmiana koloru AMS: Spool-Finisher 3MF, Auto-Refill MQTT i Podmiana w pauzie", catEn: "3D Workflow", catPl: "Strefa 3D", kw: "ams swap refill inny kolor resztka spool finisher 3mf pauza podmiana szpuli rfid", run: () => { window.jumpToPcAmsSwap(); _pulseTargetCard("#card-ams-spool-finisher"); } },
-    { id: "pdf_manual", ico: "📘", en: "Full SpoolPilot PC & Windows PDF Manual (All Features)", pl: "Pełna Instrukcja Obsługi SpoolPilot PC / Windows (PDF)", catEn: "Tools", catPl: "Narzędzia", kw: "pdf manual instrukcja pomoc dokumentacja opis funkcji przewodnik windows pc", run: () => window.open(`/docs/manual.pdf?lang=${isPlLang() ? "pl" : "en"}`, "_blank") },
     { id: "cool_bed_now", ico: "❄️", en: "1-Click Cool Bed Now (Active Fan Cooldown)", pl: "Schłodź stół teraz 1-klikiem (Aktywny nawiew)", catEn: "Workshop", catPl: "Warsztat", kw: "cool bed chlodzenie stolu wentylator pei szybkie studzenie", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#bed-cooldown-bar"); } },
-    { id: "set_backups", ico: "💾", en: "Backups, Restore, CSV Export & App Updates", pl: "Kopie zapasowe (Backup / Restore), CSV i Aktualizacje", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc eksport csv json aktualizacja update", run: () => { window.switchTab("settings"); window.setPcSettingsCat("backups"); } },
-    { id: "set_lang", ico: "🌐", en: "Interface Language (PL / EN / DE / ES / FR / CS)", pl: "Zmiana języka interfejsu (PL / EN / DE / ES / FR / CS)", catEn: "Settings", catPl: "Ustawienia", kw: "language jezyk polski english deutsch espanol francais cestina tlumaczenie", run: () => { $("#sel-lang")?.focus(); } },
+    { id: "set_backups", ico: "💾", en: "Backups, Restore, JSON Export & App Updates", pl: "Kopie zapasowe (Backup / Restore), JSON i Aktualizacje", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc eksport json zip aktualizacja update", run: () => { window.switchTab("settings"); window.setPcSettingsCat("backups"); } },
+    { id: "set_lang", ico: "🌐", en: "Interface Language (PL / EN)", pl: "Zmiana języka interfejsu (PL / EN)", catEn: "Settings", catPl: "Ustawienia", kw: "language jezyk polski english tlumaczenie", run: () => { $("#sel-lang")?.focus(); } },
   ];
 
   window.openPcFeatureMapModal = () => {
@@ -15273,6 +15244,10 @@ window.reopenPrintInStudio = async (printId) => {
       } else if (window._pcPendingShopToStockId) {
         const pendShopId = Number(window._pcPendingShopToStockId);
         window._pcPendingShopToStockId = null;
+        const cleanHex = String(payload.color_hex || "").replace(/^#/, "").trim().toUpperCase();
+        const effRgba = /^[0-9A-F]{6}$/.test(cleanHex)
+          ? (cleanHex + "FF")
+          : (/^[0-9A-F]{8}$/.test(cleanHex) ? cleanHex : undefined);
         await api(`/api/shopping-list/${pendShopId}/to-stock`, {
           method: "POST",
           body: JSON.stringify({
@@ -15281,12 +15256,11 @@ window.reopenPrintInStudio = async (printId) => {
             material: payload.material,
             subtype: payload.subtype,
             color_name: payload.color_name,
-            rgba: payload.rgba,
+            rgba: effRgba,
             label_weight: payload.label_weight,
             core_weight: payload.core_weight,
             cost_per_kg: payload.cost_per_kg,
             is_refill: payload.is_refill,
-            location: payload.location,
             notes: payload.notes,
           }),
         });

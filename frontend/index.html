@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v9.1.2 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v9.1.3 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v9.1.2</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v9.1.3</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -36,34 +36,26 @@
         <button class="nav-tab" data-tab="prints"><span data-i18n="nav.prints">History</span> <span id="nav-prints-count" class="tab-count">0</span></button>
 
         <div class="nav-group-label" data-i18n="nav.grp_workflow">3D Workflow</div>
-        <button class="nav-tab" data-tab="studio" data-i18n="nav.studio">Library &amp; Slicers</button>
+        <button class="nav-tab" id="nav-btn-gcode" data-tab="studio" data-i18n="nav.gcode_studio">G-code Studio</button>
         <div class="nav-sub-group" data-parent-tab="studio">
-          <button type="button" class="nav-sub-btn active" data-sub-target="studio:library" onclick="switchTab('studio');setPcStudioSub('library')">📦 <span data-i18n="studio.sub_library">Model Library</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="studio:slicers" onclick="switchTab('studio');setPcStudioSub('slicers')">🎨 <span data-i18n="studio.sub_slicers">Slicers &amp; Pre-Flight</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="studio:ams_swap" onclick="jumpToPcAmsSwap()">🔀 <span data-i18n="studio.sub_ams_swap">AMS Color Swap</span></button>
+          <button type="button" class="nav-sub-btn active" data-sub-target="studio:gcode" onclick="switchTab('studio');setPcStudioSub('gcode')">⚙️ <span data-i18n="studio.sub_gcode">G-code &amp; Profiles</span></button>
           <button type="button" class="nav-sub-btn" data-sub-target="studio:cheatsheets" onclick="switchTab('studio');setPcStudioSub('cheatsheets')">📘 <span data-i18n="studio.sub_cheatsheets">Cheat Sheets</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="studio:sdcard" onclick="switchTab('studio');setPcStudioSub('sdcard')">💾 <span data-i18n="studio.sub_sdcard">SD Card &amp; Timelapse</span></button>
         </div>
-        <button type="button" class="nav-tab" id="nav-btn-queue" onclick="jumpToPcQueue()"><span data-i18n="nav.queue">📋 Print Queue</span> <span id="nav-queue-count" class="tab-count">0</span></button>
-        <button type="button" class="nav-tab" id="nav-btn-gcode" onclick="jumpToPcGcodeStudio()" data-i18n-title="nav.gcode_studio_title" title="G-code &amp; 120 Nozzle Profile Studio"><span class="nav-tab-label"><span>⚙️</span> <span data-i18n="nav.gcode_studio">G-code Studio</span></span></button>
 
         <div class="nav-group-label ui-expert-only" data-i18n="nav.grp_explore">Explore &amp; Community</div>
         <button class="nav-tab ui-expert-only" data-tab="models" data-i18n="nav.models">Models &amp; Picks</button>
         <button class="nav-tab rpg-nav-tab ui-expert-only" data-tab="rpg" data-i18n="nav.rpg">RPG &amp; Community</button>
 
-        <div class="nav-group-label" data-i18n="nav.grp_system">Business &amp; System</div>
-        <button class="nav-tab" data-tab="maintenance"><span data-i18n="nav.maintenance">Orders, Service &amp; Stats</span> <span id="nav-maint-badge" class="tab-count hidden">!</span></button>
+        <div class="nav-group-label" data-i18n="nav.grp_system">Service &amp; System</div>
+        <button class="nav-tab" data-tab="maintenance"><span data-i18n="nav.maintenance">Service &amp; Stats</span> <span id="nav-maint-badge" class="tab-count hidden">!</span></button>
         <div class="nav-sub-group" data-parent-tab="maintenance">
-          <button type="button" class="nav-sub-btn active" data-sub-target="maintenance:orders" onclick="switchTab('maintenance');setPcMaintSub('orders')">💼 <span data-i18n="maint.sub_orders">Orders &amp; ROI</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="maintenance:service" onclick="switchTab('maintenance');setPcMaintSub('service')">🛠️ <span data-i18n="maint.sub_service">Service &amp; Maintenance</span></button>
+          <button type="button" class="nav-sub-btn active" data-sub-target="maintenance:service" onclick="switchTab('maintenance');setPcMaintSub('service')">🛠️ <span data-i18n="maint.sub_service">Service &amp; Maintenance</span></button>
           <button type="button" class="nav-sub-btn" data-sub-target="maintenance:analytics" onclick="switchTab('maintenance');setPcMaintSub('analytics')">📊 <span data-i18n="maint.sub_analytics">Analytics &amp; Costs</span></button>
         </div>
         <button class="nav-tab" data-tab="settings" data-i18n="nav.settings">Settings</button>
         <div class="nav-sub-group" data-parent-tab="settings">
           <button type="button" class="nav-sub-btn" data-sub-target="settings:printers" onclick="switchTab('settings');setPcSettingsCat('printers')"><span data-i18n="set.cat_printers">🖨️ Printers &amp; Cloud</span></button>
           <button type="button" class="nav-sub-btn" data-sub-target="settings:workshop" onclick="switchTab('settings');setPcSettingsCat('workshop')"><span data-i18n="set.cat_workshop">🔔 Alerts, Rates &amp; Calib</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="settings:ai" onclick="switchTab('settings');setPcSettingsCat('ai')"><span data-i18n="set.cat_ai">🤖 AI &amp; Smart Plug</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="settings:slicers" onclick="switchTab('settings');setPcSettingsCat('slicers')"><span data-i18n="set.cat_slicers">🎨 Slicers &amp; Phone</span></button>
           <button type="button" class="nav-sub-btn" data-sub-target="settings:backups" onclick="switchTab('settings');setPcSettingsCat('backups')"><span data-i18n="set.cat_backups">💾 Backups &amp; Updates</span></button>
         </div>
       </nav>
@@ -71,7 +63,6 @@
       <div class="sidebar-footer">
         <button type="button" id="btn-pc-ui-mode-toggle" class="btn btn-secondary btn-sm sidebar-map-btn" onclick="togglePcUiExperienceMode()" title="Switch between Clean (Everyday) and Expert UI mode">✨ Clean Mode</button>
         <button type="button" id="btn-open-feature-map" class="btn btn-ghost btn-sm sidebar-map-btn ui-expert-only" onclick="openPcFeatureMapModal()" data-i18n="nav.all_features">🗺️ All Features</button>
-        <a id="btn-open-pdf-manual" href="/docs/manual.pdf" target="_blank" rel="noopener" class="btn btn-ghost btn-sm sidebar-map-btn" style="text-decoration:none;text-align:center" data-i18n="nav.pdf_manual" data-i18n-title="nav.pdf_manual_title" title="Full SpoolPilot PC &amp; Windows PDF Manual">📘 PDF Manual</a>
         <select id="sel-lang" class="status-pill cloud-btn sidebar-lang-select" data-i18n-title="topbar.lang_title" title="Interface Language">
           <option value="en">🇬🇧 EN</option>
           <option value="pl">🇵🇱 PL</option>
@@ -807,10 +798,6 @@
             <button type="button" class="subtab-pill" data-studio-sub="cheatsheets" onclick="setPcStudioSub('cheatsheets')">
               <span>📘</span> <span data-i18n="studio.sub_cheatsheets">Cheat Sheets</span>
             </button>
-                      </div>
-          <div class="btn-row wrap">
-            <button id="btn-export-spools-studio" class="btn btn-secondary btn-sm" data-i18n="studio.export_spools">🎨 Export Spools to Slicer</button>
-            <button id="btn-open-bambu-studio" class="btn btn-primary btn-sm" data-i18n="studio.launch_btn">🚀 Launch Slicer</button>
           </div>
         </div>
 
@@ -989,9 +976,6 @@
               <span>📊</span> <span data-i18n="maint.sub_analytics">Analytics &amp; Costs</span>
             </button>
           </div>
-          <div class="btn-row wrap">
-            <button type="button" class="btn btn-primary btn-sm" onclick="openQuoteModal('New 3D Order', 60, 5400)" data-i18n="maint.new_quote_btn">+ New Quote / Order</button>
-          </div>
         </div>
 
         <!-- Maintenance Sub-Pane 1 (Default): Client Orders & Printer ROI -->
@@ -1145,11 +1129,11 @@
           <div class="card" data-settings-cat="printers" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
-                <h2 data-i18n="set.fleet_only_title">🖨️ Multi-Vendor Printer Fleet &amp; Connection</h2>
-                <div class="muted-line" data-i18n="set.fleet_card_sub">Bambu Lab (Verified) • Klipper / Moonraker (Creality, Elegoo, Voron, QIDI, Sovol) • PrusaLink (MK4S, Core One, XL) • OctoPrint</div>
+                <h2 data-i18n="set.fleet_only_title">🖨️ Bambu Lab Printer Fleet &amp; Connection</h2>
+                <div class="muted-line" data-i18n="set.fleet_card_sub">Bambu Lab A1 Mini • A1 • P1P • P1S • X1 • X1C • X1E • H2D (Bambu Cloud &amp; LAN)</div>
               </div>
               <div class="btn-row wrap">
-                <button type="button" id="btn-add-printer-fleet" class="btn btn-primary btn-sm" data-i18n="set.add_printer_btn">+ Add Printer (42+ Presets)</button>
+                <button type="button" id="btn-add-printer-fleet" class="btn btn-primary btn-sm" data-i18n="set.add_printer_btn">+ Add Bambu Printer</button>
                 <button type="button" id="btn-sync-cloud-printers" class="btn btn-secondary btn-sm" data-i18n="set.sync_cloud_printers_btn">☁️ Detect Bambu Cloud Printers</button>
               </div>
             </div>
@@ -1290,7 +1274,7 @@
                   <strong style="font-size:0.86rem" id="lbl-mqtt-cloud-safe-title">🛡️ Bambu MQTT Control Mode</strong>
                   <span id="mqtt-cloud-safe-status-badge" class="badge">Auto</span>
                 </div>
-                <div class="muted-line" id="lbl-mqtt-cloud-safe-sub" style="font-size:0.78rem;margin-top:3px">Chamber LED (ledctrl), Telemetry, Camera, FTPS &amp; Spool-Finisher 3MF always work even on locked Cloud firmware.</div>
+                <div class="muted-line" id="lbl-mqtt-cloud-safe-sub" style="font-size:0.78rem;margin-top:3px">Chamber LED (ledctrl), Live Telemetry, AMS Sync &amp; Bambu Cloud always work even on locked Cloud firmware.</div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <select id="sel-mqtt-cloud-safe-mode" class="input" style="width:auto;min-width:230px;font-size:0.82rem" onchange="setPcMqttCloudSafeMode(this.value, this.value !== 'on')">
@@ -1449,20 +1433,6 @@
                         <input type="number" min="1.0" max="3.5" step="0.05" id="inp-def-fil-diam" class="input" value="1.75" />
                       </label>
                     </div>
-                    <div class="form-row four-col">
-                      <label><span data-i18n="set.quote_margin_lbl">Default quote margin (%)</span>
-                        <input type="number" min="0" max="500" step="1" id="inp-quote-def-margin" class="input" value="30" />
-                      </label>
-                      <label><span data-i18n="set.quote_vat_lbl">Default quote VAT (%)</span>
-                        <input type="number" min="0" max="100" step="1" id="inp-quote-def-vat" class="input" value="23" />
-                      </label>
-                      <label><span data-i18n="set.quote_waste_lbl">Default quote waste (%)</span>
-                        <input type="number" min="0" max="100" step="1" id="inp-quote-def-waste" class="input" value="10" />
-                      </label>
-                      <label><span data-i18n="set.quote_risk_lbl">Default quote risk (%)</span>
-                        <input type="number" min="0" max="100" step="1" id="inp-quote-def-risk" class="input" value="5" />
-                      </label>
-                    </div>
                   </div>
                 </div>
               </details>
@@ -1542,7 +1512,7 @@
             <div class="card-header">
               <div>
                 <h2 data-i18n="set.dl_title">Windows Installer &amp; Android Companion</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.1.2 Focused Bambu Lab Edition — native Windows app + Android Companion for Bambu Lab printers.</div>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.1.3 Focused Bambu Lab Edition — native Windows app + Android Companion for Bambu Lab printers.</div>
               </div>
             </div>
             <div class="apps-download-grid">
@@ -1589,10 +1559,9 @@
               </div>
             </div>
 
-            <!-- Immediate 1-Click Backup, Excel CSV & Restore Actions -->
+            <!-- Immediate 1-Click Backup & Restore Actions -->
             <div class="backup-instant-actions">
               <button type="button" id="btn-backup-run-now" class="btn btn-primary" data-i18n="backup.run_now_btn">Create Full Backup (.zip)</button>
-              <button type="button" id="btn-backup-export-csv" class="btn btn-secondary" data-i18n="backup.export_csv_btn">Export Excel CSVs</button>
               <label class="btn btn-secondary" style="cursor:pointer">
                 <span data-i18n="backup.restore_btn">Import Backup (.db/.zip/.json)</span>
                 <input type="file" id="inp-restore-backup" accept=".zip,.db,.sqlite,.sqlite3,.json,application/json" class="hidden" />
@@ -1661,7 +1630,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v9.1.2 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v9.1.3 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
