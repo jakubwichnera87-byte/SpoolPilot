@@ -64,25 +64,40 @@ def _is_tailscale_ipv4(cand: str) -> bool:
         return False
 
 
+_TAILSCALE_CACHE_TS: float = 0.0
+_TAILSCALE_CACHE_VAL: str = ""
+
+
 def get_tailscale_ip() -> str:
-    """Detects an active Tailscale VPN IPv4 address (100.64.0.0/10) on the host if present."""
+    """Detects an active Tailscale VPN IPv4 address (100.64.0.0/10) on the host if present (60s TTL cache)."""
+    global _TAILSCALE_CACHE_TS, _TAILSCALE_CACHE_VAL
+    import time as _time
+    now = _time.monotonic()
+    if _TAILSCALE_CACHE_TS > 0.0 and (now - _TAILSCALE_CACHE_TS) < 60.0:
+        return _TAILSCALE_CACHE_VAL
+    found = ""
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             cand = str(info[4][0])
             if _is_tailscale_ipv4(cand):
-                return cand
+                found = cand
+                break
     except Exception:
         pass
-    try:
-        res = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=3)
-        if res.returncode == 0 and res.stdout:
-            for line in res.stdout.splitlines():
-                cand = line.strip()
-                if cand and _is_tailscale_ipv4(cand):
-                    return cand
-    except Exception:
-        pass
-    return ""
+    if not found:
+        try:
+            res = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=3)
+            if res.returncode == 0 and res.stdout:
+                for line in res.stdout.splitlines():
+                    cand = line.strip()
+                    if cand and _is_tailscale_ipv4(cand):
+                        found = cand
+                        break
+        except Exception:
+            pass
+    _TAILSCALE_CACHE_TS = now
+    _TAILSCALE_CACHE_VAL = found
+    return found
 
 
 def make_qr_png_bytes(url: str) -> bytes:

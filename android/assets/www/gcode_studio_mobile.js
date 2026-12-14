@@ -1767,10 +1767,23 @@
       ? `<span class="badge">⚡ Flow Cal: ${esc(tr("Pominięty", "Skipped"))}</span>`
       : flowSt === "forced"
         ? `<span class="badge warn">🧪 Flow Cal: ${esc(tr("Wymuszony (1×)", "Forced (1×)"))}</span>`
-        : flowSt === "checkbox_no_retry"
+        : (flowSt === "checkbox" || flowSt === "checkbox_no_retry")
           ? `<span class="badge">✅ Flow Cal: ${esc(tr("Checkbox (1× bez retry)", "Checkbox (1× no retry)"))}</span>`
           : "";
     const wasteG = pv ? Number(pv.est_waste_saved_g || 0) : 0;
+    const safetyWarns = (pv && Array.isArray(pv.safety_warnings)) ? pv.safety_warnings : [];
+    const safetyWarnHtml = safetyWarns.length
+      ? `<div style="margin:6px 0;padding:6px 8px;border-radius:8px;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.35);font-size:0.72rem;line-height:1.35">${safetyWarns.map((w) => `⚠️ ${esc(w)}`).join("<br>")}</div>`
+      : "";
+    const origKeyMap = {
+      machine_start_gcode: "orig_start",
+      machine_end_gcode: "orig_end",
+      time_lapse_gcode: "orig_tl",
+      before_layer_change_gcode: "orig_before_layer",
+    };
+    const pvOrigText = pv
+      ? ((pv.original && pv.original[ms.wizCodeTab]) || pv[origKeyMap[ms.wizCodeTab]] || "")
+      : "";
 
     const applyRes = ms.wizApplyRes;
     const applyResHtml = applyRes
@@ -2057,13 +2070,14 @@
                   ${wasteG > 0 ? `<span class="badge">♻️ -${wasteG.toFixed(2)} g</span>` : ""}
                   ${flowBadge}
                 </div>
+                ${safetyWarnHtml}
                 <label style="display:flex;align-items:center;gap:6px;font-size:0.75rem;margin-bottom:6px">
                   <input type="checkbox" ${ms.wizManualEdit ? "checked" : ""} onchange="mobGsWizManualToggle(this.checked)" />
                   <span>✏️ ${esc(tr("Edytuj G-code ręcznie", "Edit G-code manually"))}</span>
                 </label>
                 ${
-                  ms.wizShowDiff && pv.original && pv.original[ms.wizCodeTab]
-                    ? mobBuildLineDiffHtml(pv.original[ms.wizCodeTab], gcodeTxt)
+                  ms.wizShowDiff && pvOrigText
+                    ? mobBuildLineDiffHtml(pvOrigText, gcodeTxt)
                     : `<textarea id="mob-wiz-code-ta" class="inp" ${ms.wizManualEdit ? "" : "readonly"} oninput="mobGsWizManualInput(this.value)" style="min-height:150px;font-family:monospace;font-size:0.7rem">${esc(gcodeTxt)}</textarea>`
                 }
               </div>`
@@ -2074,12 +2088,12 @@
       <div id="mob-wiz-apply-card" class="card" style="border-color:rgba(0,174,66,0.35)">
         <strong style="font-size:0.86rem;display:block;margin-bottom:4px">⚡ ${esc(tr("Zastosuj Kreator do pliku .3mf / .gcode", "Apply Wizard Directly to .3mf / .gcode"))}</strong>
         <div class="muted" style="font-size:0.72rem;margin-bottom:8px">${esc(tr("Wstrzykuje powyższą konfigurację Kreatora prosto w pocięty plik + robi 11-punktowy skan X-Ray bezpieczeństwa.", "Patches your sliced file with the Wizard config above + runs the 11-rule X-Ray safety audit."))}</div>
-        <input id="mob-wiz-apply-file" type="file" accept=".3mf,.gcode,.gco" class="inp" style="margin-bottom:8px" />
+        <input id="mob-wiz-apply-file" type="file" accept=".3mf,.gcode" class="inp" style="margin-bottom:8px" />
         <div class="row" style="gap:6px">
-          <button type="button" class="btn btn-sm" style="flex:1" ${ms.wizApplyBusy ? "disabled" : ""} onclick="mobGsWizApplyFile(true)">🔍 ${esc(tr("Dry-Run Diff", "Dry-Run Diff"))}</button>
-          <button type="button" class="btn btn-p btn-sm" style="flex:1" ${ms.wizApplyBusy ? "disabled" : ""} onclick="mobGsWizApplyFile(false)">⚡ ${esc(ms.wizApplyBusy ? tr("Przetwarzam…", "Working…") : tr("Zastosuj i Pobierz", "Apply & Download"))}</button>
+          <button type="button" id="mob-wiz-apply-dry-btn" class="btn btn-sm" style="flex:1" ${ms.wizApplyBusy ? "disabled" : ""} onclick="mobGsWizApplyFile(true)">🔍 ${esc(tr("Dry-Run Diff", "Dry-Run Diff"))}</button>
+          <button type="button" id="mob-wiz-apply-go-btn" class="btn btn-p btn-sm" style="flex:1" ${ms.wizApplyBusy ? "disabled" : ""} onclick="mobGsWizApplyFile(false)">⚡ ${esc(ms.wizApplyBusy ? tr("Przetwarzam…", "Working…") : tr("Zastosuj i Pobierz", "Apply & Download"))}</button>
         </div>
-        ${applyResHtml}
+        <div id="mob-wiz-apply-result">${applyResHtml}</div>
       </div>
     `;
   }
@@ -2183,7 +2197,11 @@
     const tpls = getMobCustomWizTemplates();
     const found = tpls[name];
     if (!found) return;
+    const keepName = ms.wizEditingPath ? ms.wizCfg?.profile_name : null;
+    const keepPrinter = ms.wizCfg?.base_printer || null;
     ms.wizCfg = Object.assign({}, ms.catalog?.wizard_default || {}, found);
+    if (keepName) ms.wizCfg.profile_name = keepName;
+    if (keepPrinter && !found.base_printer) ms.wizCfg.base_printer = keepPrinter;
     ms.wizOverrides = {};
     ms.wizPreview = null;
     saveMobWizDraft();
@@ -2216,8 +2234,12 @@
     if (!file) {
       return mobToast(tr("Wybierz najpierw plik .3mf lub .gcode.", "Select a .3mf or .gcode file first."), true);
     }
+    const dryBtn = document.getElementById("mob-wiz-apply-dry-btn");
+    const goBtn = document.getElementById("mob-wiz-apply-go-btn");
+    const resBox = document.getElementById("mob-wiz-apply-result");
     ms.wizApplyBusy = true;
-    renderMobGcodeStudio();
+    if (dryBtn) dryBtn.disabled = true;
+    if (goBtn) { goBtn.disabled = true; goBtn.textContent = "⚡ " + tr("Przetwarzam…", "Working…"); }
     try {
       const fd = new FormData();
       fd.append("file", file);
@@ -2227,11 +2249,29 @@
       const res = await apiPc("/api/gcode-studio/wizard/apply-file", { method: "POST", body: fd });
       ms.wizApplyRes = res;
       mobToast(dryRun ? tr("🔍 Dry-Run Diff & X-Ray gotowy!", "🔍 Dry-Run Diff & X-Ray ready!") : tr("✅ Plik zmodyfikowany przez Kreator!", "✅ File patched with Wizard!"));
+      if (resBox) {
+        const xray = res.safety_after || {};
+        const grade = xray.grade || "PASS";
+        const gradeCls = grade === "PASS" ? "" : (grade === "WARN" ? "warn" : "off");
+        const diffLines = Array.isArray(res.diff_lines) ? res.diff_lines : [];
+        const chCnt = Array.isArray(res.changes) ? res.changes.length : 0;
+        const outName = res.output_filename || "patched.3mf";
+        resBox.innerHTML = `<div style="margin-top:8px;padding:8px;border-radius:10px;background:rgba(0,174,66,0.08);border:1px solid rgba(0,174,66,0.3)">
+          <div class="row" style="gap:6px;align-items:center;margin-bottom:6px;flex-wrap:wrap">
+            <strong style="font-size:0.78rem">${esc(res.dry_run ? tr("🔍 Wynik Dry-Run (plik niezmieniony)", "🔍 Dry-Run Result (file unchanged)") : ("✅ " + outName))}</strong>
+            <span class="badge ${gradeCls}">X-Ray: ${esc(grade)} (${Number(xray.fails || 0)}F / ${Number(xray.warns || 0)}W)</span>
+          </div>
+          <div class="muted" style="font-size:0.72rem;margin-bottom:6px">${esc(tr(`Zastosowanych zmian: ${chCnt}`, `Changes applied: ${chCnt}`))}</div>
+          ${diffLines.length ? `<pre style="max-height:140px;overflow:auto;font-size:0.65rem;line-height:1.35;background:rgba(0,0,0,0.35);padding:6px;border-radius:7px;margin:0 0 6px 0;white-space:pre-wrap">${esc(diffLines.slice(0, 45).join("\n"))}</pre>` : ""}
+          ${!res.dry_run && res.download_url ? `<div class="row" style="gap:6px"><button type="button" class="btn btn-p btn-sm" style="flex:1" onclick="mobGsDownloadFile(${esc(JSON.stringify(res.download_url))}, ${esc(JSON.stringify(outName))}, false)">⬇️ ${esc(tr("Pobierz", "Download"))}</button><button type="button" class="btn btn-sm" style="flex:1" onclick="mobGsDownloadFile(${esc(JSON.stringify(res.download_url))}, ${esc(JSON.stringify(outName))}, true)">📤 ${esc(tr("Udostępnij", "Share"))}</button></div>` : ""}
+        </div>`;
+      }
     } catch (err) {
       mobToast(err.message, true);
     } finally {
       ms.wizApplyBusy = false;
-      renderMobGcodeStudio();
+      if (dryBtn) dryBtn.disabled = false;
+      if (goBtn) { goBtn.disabled = false; goBtn.textContent = "⚡ " + tr("Zastosuj i Pobierz", "Apply & Download"); }
     }
   };
 
@@ -2585,7 +2625,6 @@
             <input type="number" step="0.5" id="mob-tt-height" class="inp" value="${esc(ms.ttHeight)}" oninput="mobGsSetTt('ttHeight', this.value)" placeholder="5.0" />
           </div>
         </div>
-        <select id="mob-tt-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz .3mf / .gcode z biblioteki PC", "Pick .3mf / .gcode from PC Library"))} —</option>${lib3mf}</select>
         <input type="file" id="mob-tt-file" accept=".3mf,.gcode" class="inp" style="margin-bottom:6px" />
         <button type="button" class="btn ${ms.online ? "btn-p" : ""} btn-sm" style="width:100%" onclick="mobGsTempTower()">🌡️ ${esc(ms.online ? tr("Wygeneruj wieżę", "Generate Tower") : tr("Wygeneruj wieżę (wymaga PC)", "Generate Tower (requires PC)"))}</button>
         ${ms.tempTowerRes && ms.online ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-c btn-sm" style="max-width:100%;overflow:hidden;text-overflow:ellipsis" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.tempTowerRes.download_url))}, ${esc(JSON.stringify(ms.tempTowerRes.output_filename))}, false)">⬇️ ${esc(ms.tempTowerRes.output_filename)}</button><button type="button" class="btn btn-sm" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.tempTowerRes.download_url))}, ${esc(JSON.stringify(ms.tempTowerRes.output_filename))}, true)">📤 ${esc(tr("Udostępnij", "Share"))}</button></div>` : ""}
@@ -2890,48 +2929,64 @@
       if (!Number.isFinite(n)) return fb;
       return Math.max(lo, Math.min(hi, Math.round(n)));
     };
+    const pKey = String(ms.v84XrayPrinter || "a1").toLowerCase();
+    const capsMap = {
+      a1_mini: { maxZ: 175, maxBed: 80, maxNoz: 300, hasAux: false, parkX: 90, parkY: 20, purgeX: -13.0, purgeY: 90 },
+      a1:      { maxZ: 250, maxBed: 100, maxNoz: 300, hasAux: false, parkX: 128, parkY: 25, purgeX: -48.0, purgeY: 128 },
+      p1p:     { maxZ: 250, maxBed: 100, maxNoz: 300, hasAux: false, parkX: 128, parkY: 25, purgeX: 60, purgeY: 250 },
+      p1s:     { maxZ: 250, maxBed: 100, maxNoz: 300, hasAux: true,  parkX: 128, parkY: 25, purgeX: 60, purgeY: 250 },
+      x1c:     { maxZ: 250, maxBed: 110, maxNoz: 300, hasAux: true,  parkX: 128, parkY: 25, purgeX: 60, purgeY: 250 },
+      x1e:     { maxZ: 250, maxBed: 120, maxNoz: 320, hasAux: true,  parkX: 128, parkY: 25, purgeX: 60, purgeY: 250 },
+      h2d:     { maxZ: 320, maxBed: 120, maxNoz: 350, hasAux: true,  parkX: 160, parkY: 25, purgeX: 80, purgeY: 310 },
+      large_350: { maxZ: 340, maxBed: 120, maxNoz: 320, hasAux: true, parkX: 175, parkY: 25, purgeX: 80, purgeY: 340 },
+    };
+    const cap = capsMap[pKey] || capsMap.a1;
     const chime = buildM1006Offline([[52, 10, 80], [64, 14, 80]], 100).trim();
     if (kind === "cold_pull") {
-      const meltC = num(p.meltC, 250, 180, 300);
+      const meltC = num(p.meltC, 250, 180, cap.maxNoz);
       const pullC = num(p.pullC, 95, 70, 160);
       const coolSec = num(p.coolSec, 45, 10, 180);
       return [
-        `; SpoolPilot v8.4.1 — Safe Cold-Pull Nozzle Clean (${meltC}C -> ${pullC}C)`,
+        `; SpoolPilot — Safe Cold-Pull Nozzle Clean (${pKey}, ${meltC}C -> ${pullC}C)`,
         "; Cloud-Safe: timed fan cooldown (never M190 R)",
-        "G90", "G28", "G1 X90 Y20 Z80 F3000",
-        `M109 S${meltC}`, "M83", "G1 E10 F120",
+        "G90", "G28", `G1 X${cap.parkX} Y${cap.parkY} Z${Math.min(80, cap.maxZ)} F3000`,
+        `M109 S${meltC}`, "M83", "G1 E10 F120", "M400",
         `M104 S${pullC}`, "M106 P1 S255", `G4 S${coolSec}`,
+        "M18 E ; Release extruder stepper for manual pull",
         chime,
-        "M400 U1 ; PAUSE — pull filament straight up out of extruder!",
+        "M400 U1 ; PAUSE — release extruder lever and pull filament straight up!",
         "M106 P1 S0", "M104 S0", "M84",
       ].join("\n");
     }
     if (kind === "heat_soak") {
-      const bedC = num(p.bedC, 100, 40, 120);
+      const bedC = num(p.bedC, Math.min(100, cap.maxBed), 40, cap.maxBed);
       const soakMin = num(p.soakMin, 15, 1, 60);
       const auxPct = num(p.auxFanPct, 40, 0, 100);
       const auxPwm = Math.round((auxPct * 255) / 100);
       return [
-        `; SpoolPilot v8.4.1 — Bed & Chamber Heat-Soak (${bedC}C / ${soakMin} min)`,
+        `; SpoolPilot — Bed & Chamber Heat-Soak (${pKey}, ${bedC}C / ${soakMin} min, max ${cap.maxBed}C)`,
         "G90", "G28", "G1 Z40 F1200",
         `M140 S${bedC}`, `M190 S${bedC}`,
-        `M106 P2 S${auxPwm}`, `G4 S${soakMin * 60}`, "M106 P2 S0",
+        ...(cap.hasAux ? [`M106 P2 S${auxPwm}`] : ["; Open-frame printer: skipping P2 Aux fan"]),
+        `G4 S${soakMin * 60}`,
+        ...(cap.hasAux ? ["M106 P2 S0"] : []),
         chime,
       ].join("\n");
     }
     if (kind === "nozzle_swap") {
-      const swapC = num(p.swapC, 220, 170, 290);
-      const liftZ = num(p.liftZ, 120, 60, 220);
+      const swapC = num(p.swapC, 220, 170, Math.min(290, cap.maxNoz));
+      const liftZ = num(p.liftZ, Math.min(120, cap.maxZ), 60, cap.maxZ);
       return [
-        `; SpoolPilot v8.4.1 — Safe Nozzle Swap / Hot-Tighten (${swapC}C, Z=${liftZ}mm)`,
-        "G90", "G28", `G1 X90 Y25 Z${liftZ} F3000`,
-        `M109 S${swapC}`, "M83", "G1 E-15 F600",
+        `; SpoolPilot — Safe Nozzle Swap / Hot-Tighten (${pKey}, ${swapC}C, Z=${liftZ}mm <= ${cap.maxZ}mm)`,
+        "G90", "G28", `G1 X${cap.parkX} Y${cap.parkY} Z${liftZ} F3000`,
+        `M109 S${swapC}`, "M83", "G1 E-5 F600", "M400",
+        "M104 S0 ; Turn off hotend before clip swap (cool <50C on A1 quick-swap)",
         chime,
-        "M400 U1 ; PAUSE — swap/tighten nozzle safely",
+        "M400 U1 ; PAUSE — wait for safe temp then swap nozzle",
         "M104 S0", "M84",
       ].join("\n");
     }
-    const purgeC = num(p.purgeC, 240, 180, 300);
+    const purgeC = num(p.purgeC, 240, 180, cap.maxNoz);
     const purgeMm = num(p.purgeMm, 80, 15, 250);
     const chunks = [];
     let rem = purgeMm;
@@ -2941,10 +2996,12 @@
       rem -= step;
     }
     return [
-      `; SpoolPilot v8.4.1 — Color-Flush Purge (${purgeMm} mm @ ${purgeC}C)`,
-      "G90", `M109 S${purgeC}`, "M83",
+      `; SpoolPilot — Color-Flush Purge (${pKey}, ${purgeMm} mm @ ${purgeC}C)`,
+      "G90", "G28", `G1 Z${Math.min(100, cap.maxZ)} F1800`,
+      `G1 X${cap.purgeX} Y${cap.purgeY} F6000`,
+      `M109 S${purgeC}`, "M83",
       ...chunks,
-      "G1 E-2 F1200", "M104 S0",
+      "G1 E-2 F1200", "M400", "M104 S0",
       chime,
     ].join("\n");
   }
@@ -2970,7 +3027,7 @@
     const wholeMs = (60000 / effBpm) * 4;
     const notes = [];
     const tuples = [];
-    parts.slice(2).join(":").split(",").slice(0, 100).forEach((tok) => {
+    parts.slice(2).join(":").split(",").slice(0, 120).forEach((tok) => {
       const m = tok.trim().toLowerCase().match(/^(\d+)?([a-hp]#?)(\.?)(\d)?(\.?)$/);
       if (!m) return;
       const div = parseInt(m[1] || String(dDef), 10) || dDef;
@@ -2989,8 +3046,9 @@
       const bNote = Math.max(24, Math.min(72, midi - 24));
       const freq = 440 * Math.pow(2, (midi - 69) / 12);
       notes.push({ freq, durMs: dur10 * 10 });
-      tuples.push([bNote, dur10, 80]);
+      tuples.push([bNote, dur10, 100]);
     });
+    if (!tuples.length) throw new Error(tr("Brak prawidłowych nut w kodzie RTTTL.", "No valid notes found in RTTTL string."));
     const gcode = `; SpoolPilot Custom Melody: ${name}\n` + buildM1006Offline(tuples, vol).trim();
     return { name, gcode, notes };
   }
@@ -3041,14 +3099,13 @@
             <input type="number" step="0.2" min="0" max="30" class="inp" style="margin:0" value="${esc(ms.v84CalBaseHeight)}" oninput="mobGsV84SetField('v84CalBaseHeight',this.value)" />
           </div>
         </div>
-        <select id="mob-cal-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz .3mf / .gcode z biblioteki PC", "Pick .3mf / .gcode from PC Library"))} —</option>${lib3mf}</select>
         <input type="file" id="mob-cal-file" accept=".3mf,.gcode" class="inp" style="margin-bottom:6px" />
         <button type="button" class="btn ${ms.online ? "btn-p" : ""} btn-sm" style="width:100%" onclick="mobGsV84RunCalTower()">🧪 ${esc(ms.online ? tr("Generuj wieżę + linijkę Z", "Generate Tower + Z-Ruler") : tr("Wymaga PC Online", "Requires PC Online"))}</button>
         ${ms.v84CalRes && ms.online ? `<div style="margin-top:6px"><button type="button" class="btn btn-c btn-sm" style="width:100%;margin-bottom:4px" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.v84CalRes.download_url))}, ${esc(JSON.stringify(ms.v84CalRes.output_filename))}, false)">⬇️ ${esc(ms.v84CalRes.output_filename)}</button><div class="muted" style="font-size:0.7rem">${(ms.v84CalRes.bands || []).map((b) => `<b>#${b.step}</b> ${b.z_from_mm}–${b.z_to_mm}mm: ${esc(b.display)}`).join(" • ")}</div></div>` : ""}
       </div>
 
       <div class="card">
-        <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🔬 ${esc(tr("Inspektor Warstw X-Ray & 10 Reguł Bezpieczeństwa", "Deep Layer X-Ray & 10-Rule Safety Audit"))}</strong>
+        <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🔬 ${esc(tr("Inspektor Warstw X-Ray & 11 Reguł Bezpieczeństwa", "Deep Layer X-Ray & 11-Rule Safety Audit"))}</strong>
         <select id="mob-xray-printer" class="inp" style="margin-bottom:6px" onchange="mobGsV84SetField('v84XrayPrinter',this.value)">
           <option value="a1_mini" ${ms.v84XrayPrinter === "a1_mini" ? "selected" : ""}>A1 mini (180³ mm / 80°C bed)</option>
           <option value="a1" ${ms.v84XrayPrinter === "a1" ? "selected" : ""}>A1 (256³ mm / 100°C bed)</option>
@@ -3059,7 +3116,6 @@
           <option value="h2d" ${ms.v84XrayPrinter === "h2d" ? "selected" : ""}>H2D (350×320×325 mm / 350°C / 120°C)</option>
           <option value="large_350" ${ms.v84XrayPrinter === "large_350" ? "selected" : ""}>Large 350³ mm</option>
         </select>
-        <select id="mob-xray-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz pocięty plik z biblioteki PC", "Pick sliced file from PC Library"))} —</option>${lib3mf}</select>
         <input type="file" id="mob-xray-file" accept=".3mf,.gcode" class="inp" style="margin-bottom:6px" />
         <button type="button" class="btn ${ms.online ? "btn-p" : ""} btn-sm" style="width:100%" onclick="mobGsV84RunXray()">🔬 ${esc(ms.online ? tr("Skanuj warstwy i bezpieczeństwo", "Run X-Ray & Safety Audit") : tr("Wymaga PC Online", "Requires PC Online"))}</button>
         ${xrayHtml}
@@ -3098,7 +3154,6 @@
             </div>
           `).join("")}
         </div>
-        <select id="mob-ev-lib" class="inp" style="margin-bottom:6px"><option value="">— ${esc(tr("Wybierz .3mf / .gcode z biblioteki PC", "Pick .3mf / .gcode from PC Library"))} —</option>${lib3mf}</select>
         <input type="file" id="mob-ev-file" accept=".3mf,.gcode" class="inp" style="margin-bottom:6px" />
         <button type="button" class="btn ${ms.online ? "btn-p" : ""} btn-sm" style="width:100%" onclick="mobGsV84RunEvents()">📌 ${esc(ms.online ? tr("Wstrzyknij zdarzenia", "Inject Events") : tr("Wymaga PC Online", "Requires PC Online"))}</button>
         ${ms.v84EventsRes && ms.online ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="btn btn-c btn-sm" style="flex:1" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.v84EventsRes.download_url))}, ${esc(JSON.stringify(ms.v84EventsRes.output_filename))}, false)">⬇️ ${esc(ms.v84EventsRes.output_filename)}</button><button type="button" class="btn btn-sm" onclick="mobGsDownloadFile(${esc(JSON.stringify(ms.v84EventsRes.download_url))}, ${esc(JSON.stringify(ms.v84EventsRes.output_filename))}, true)">📤</button></div>` : ""}
@@ -3233,19 +3288,23 @@
       const parsed = mobParseRtttlOffline(ms.v84Rtttl);
       ms.v84RtttlGcode = parsed.gcode;
       renderMobGcodeStudio();
+      stopMobAudio();
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
-        const ctx = new AudioCtx();
-        let t0 = ctx.currentTime + 0.03;
+        if (!_ctx) _ctx = new AudioCtx();
+        if (_ctx.state === "suspended") _ctx.resume();
+        const volGain = Math.min(0.25, (Math.max(10, Math.min(100, Number(ms.v84RtttlVol || 100))) / 100) * 0.22);
+        let t0 = _ctx.currentTime + 0.03;
         parsed.notes.forEach((n) => {
           const dur = Math.max(0.02, n.durMs / 1000);
           if (n.freq > 0) {
-            const osc = ctx.createOscillator();
-            const g = ctx.createGain();
+            const osc = _ctx.createOscillator();
+            const g = _ctx.createGain();
             osc.type = "triangle"; osc.frequency.value = n.freq;
-            g.gain.setValueAtTime(0.18, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-            osc.connect(g); g.connect(ctx.destination);
+            g.gain.setValueAtTime(volGain, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+            osc.connect(g); g.connect(_ctx.destination);
             osc.start(t0); osc.stop(t0 + dur);
+            _oscs.push(osc);
           }
           t0 += dur + 0.015;
         });
@@ -3346,6 +3405,23 @@
   window.mobGsV84DownloadMacro = function () {
     const txt = mobBuildUtilityMacroGcode(ms.v84MacroKind, ms.v84MacroParams);
     const fname = `SpoolPilot_${ms.v84MacroKind}.gcode`;
+    if (typeof Bridge !== "undefined" && Bridge && typeof Bridge.saveTextToDownloads === "function") {
+      try {
+        const resRaw = Bridge.saveTextToDownloads(fname, txt + "\n", "text/plain");
+        const parsed = typeof resRaw === "string" && resRaw.startsWith("{") ? JSON.parse(resRaw) : { ok: Boolean(resRaw) };
+        if (parsed && parsed.ok) {
+          mobToast(tr(`⬇️ Zapisano ${fname} w Pobrane`, `⬇️ Saved ${fname} to Downloads`));
+          return;
+        }
+      } catch (_) {}
+    }
+    if (typeof Bridge !== "undefined" && Bridge && typeof Bridge.shareText === "function") {
+      try {
+        Bridge.shareText(fname, txt + "\n");
+        mobToast(tr(`📤 Udostępniono ${fname}`, `📤 Shared ${fname}`));
+        return;
+      } catch (_) {}
+    }
     const blob = new Blob([txt + "\n"], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

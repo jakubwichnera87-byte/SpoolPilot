@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v9.5.0 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v9.5.1 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=9.5.1" />
 </head>
 <body>
   <div class="app-shell">
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v9.5.0</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v9.5.1</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -281,10 +281,6 @@
               <div class="btn-row wrap">
                 <button type="button" id="btn-sync-ams-now" class="btn btn-secondary btn-sm" onclick="syncPcAmsNow()">🔄 Sync AMS</button>
               </div>
-            </div>
-            <div id="dash-ams-spoof-banner" class="ams-spoof-banner hidden">
-              <span id="dash-ams-spoof-text"></span>
-              <button type="button" class="btn btn-primary btn-sm" onclick="restorePcAmsAutoRefill()" data-i18n="ams_swap.restore_btn">↩️ Restore Real Color</button>
             </div>
             <div id="slots-container" class="slots-grid"></div>
           </div>
@@ -551,28 +547,6 @@
         <div id="models-pagination-wrap" class="models-pagination-wrap hidden">
           <button type="button" id="btn-load-more-models" class="btn btn-primary" data-i18n="disc.load_more_default">➕ Load next page (Page 2…)</button>
         </div>
-
-        <!-- Universal URL / File / ZIP / Downloads Bridge Bar (Collapsible inside Search & Import) -->
-        <details class="card bridge-fold-card" id="models-import-bridge-fold">
-          <summary class="bridge-fold-summary">
-            <span data-i18n="models.bridge_fold">⚡ Quick Import URL / .ZIP / .STL / .STEP</span>
-            <span class="muted-line" style="font-weight:400;margin-left:auto" data-i18n="disc.bridge_sub">Paste a MakerWorld, Printables, or GitHub URL, or upload .stl / .3mf / .step / .zip</span>
-          </summary>
-          <div style="margin-top:12px">
-            <div class="btn-row wrap" style="margin-bottom:10px">
-              <button type="button" id="btn-scan-win-downloads" class="btn btn-secondary btn-sm" data-i18n="disc.scan_downloads">📥 Scan Downloads Folder</button>
-              <label class="btn btn-secondary btn-sm" style="cursor:pointer">
-                <span data-i18n="disc.upload_btn">📦 Upload .STL / .3MF / .STEP / .ZIP</span>
-                <input type="file" id="inp-upload-library" accept=".stl,.3mf,.step,.stp,.obj,.zip" class="hidden" />
-              </label>
-              <a id="bookmarklet-pill" href="#" class="btn btn-ghost btn-sm" data-i18n-title="disc.bookmarklet_tip" title="Drag this button to your browser bookmarks bar!" data-i18n="disc.bookmarklet">🔖 Bookmarklet: Send to SpoolPilot</a>
-            </div>
-            <form id="form-import-any-url" class="search-hero-bar">
-              <input type="url" id="inp-import-any-url" class="input" style="flex:1" data-i18n-placeholder="disc.import_url_ph" placeholder="https://makerworld.com/... or https://www.printables.com/... or .stl / .zip URL" required />
-              <button type="submit" class="btn btn-primary" data-i18n="disc.import_btn">🚀 Download &amp; Open in Slicer</button>
-            </form>
-          </div>
-        </details>
         </div><!-- /#models-pane-search -->
 
         <!-- MAIN RECOMMENDATION CENTER: 200-280+ PERSONALIZED LIVE MODELS PER PAGE + INFINITE PAGINATION + 260 BLUEPRINTS -->
@@ -794,30 +768,6 @@
           </div>
         </div>
 
-        <!-- Multi-Model Plate Builder + Plate Filler (<15g) — pinned when active -->
-        <div id="plate-basket-bar" class="card hidden">
-          <div class="card-header" style="margin-bottom:8px">
-            <div>
-              <h2 id="plate-basket-heading">🧩 <span id="plate-basket-count">0</span></h2>
-              <div class="muted-line" id="plate-basket-summary">…</div>
-            </div>
-            <div class="btn-row wrap">
-              <button type="button" id="btn-plate-suggest-fillers" class="btn btn-secondary btn-sm" data-i18n="studio.plate_filler_btn">🧩 Plate Filler (&lt;15 g)</button>
-              <button type="button" id="btn-plate-quote" class="btn btn-secondary btn-sm" data-i18n="studio.basket_quote">💰 Quote Plate</button>
-              <button type="button" id="btn-plate-clear" class="btn btn-ghost btn-sm" data-i18n="studio.basket_clear">Clear</button>
-              <button type="button" id="btn-plate-launch" class="btn btn-primary btn-sm" data-i18n="studio.basket_launch">🚀 Combine &amp; Open in Slicer</button>
-            </div>
-          </div>
-          <div id="plate-basket-chips" class="breakdown-chips"></div>
-          <div id="plate-filler-box" class="plate-filler-strip hidden"></div>
-        </div>
-
-        <!-- Studio Sub-Pane 1: Local 3D Model Vault & Print Queue -->
-        
-        <!-- Studio Sub-Pane 1b: Dedicated Print & Client Queue Planner -->
-        
-        <!-- Studio Sub-Pane 2: Universal Slicer Bridge, .3mf Pre-Flight & Calibrations -->
-        
         <!-- Studio Sub-Pane 2b: Bambu G-code & Profile Studio -->
         <div id="studio-pane-gcode" class="subtab-pane-stack">
           <div id="gcode-studio-root"></div>
@@ -833,12 +783,8 @@
               </div>
               <div class="btn-row" style="gap:6px">
                 <input type="search" id="studio-cs-search" class="input select-sm" style="min-width:220px" data-i18n-placeholder="studio.cs_search_ph" placeholder="Search tip, e.g. Gyroid, Matte, TPU, M3, Pause..." oninput="renderStudioCheatSheets()" />
-                <button type="button" id="btn-studio-cs-calcs" class="btn btn-secondary btn-sm" onclick="toggleStudioGuideCalcs()">🧮 Calculators</button>
-                <button type="button" id="btn-studio-cs-diag" class="btn btn-secondary btn-sm" onclick="toggleStudioPrintDoctor()">🩺 Print Doctor</button>
               </div>
             </div>
-            <div id="studio-cs-calcs" class="cs-calc-drawer hidden"></div>
-            <div id="studio-cs-diag" class="cs-calc-drawer cs-diag-drawer hidden"></div>
             <div id="studio-cs-groups" class="cs-group-bar"></div>
             <div id="studio-cs-pills" class="cs-pills"></div>
             <div id="studio-cs-meta" class="muted-line" style="margin:-8px 0 10px;font-size:0.76rem"></div>
@@ -1282,6 +1228,10 @@
               <details class="adv-settings-box">
                 <summary data-i18n="set.rates_adv_summary">⚙️ Advanced: Night tariff, depreciation, labor, low-spool threshold &amp; automation</summary>
                 <div class="form-stack" style="margin-top:10px">
+                  <label class="checkbox-row box-check">
+                    <input type="checkbox" id="chk-energy-night-enabled" />
+                    <span data-i18n="set.night_tariff_chk">🌙 Enable dual-zone night electricity tariff (G12 / off-peak)</span>
+                  </label>
                   <div class="form-row three-col">
                     <label><span data-i18n="set.night_rate_lbl">Electricity — night tariff (per kWh)</span><input type="number" min="0" step="0.01" id="inp-energy-night-cost" class="input" value="0.75" /></label>
                     <label><span data-i18n="set.watts_lbl">Average printer power (W)</span><input type="number" min="0" step="1" id="inp-avg-watts" class="input" /></label>
@@ -1430,7 +1380,7 @@
                 <label class="checkbox-row box-check"><input type="checkbox" id="chk-notif-ams-hum" /><span data-i18n="set.n_ams_hum">💧 AMS High Humidity Alerts</span></label>
               </div>
               <details class="adv-settings-box">
-                <summary data-i18n="set.notif_adv_summary">⚙️ Advanced: Temperature/Drying Thresholds, Quiet Hours, ntfy.sh &amp; Discord Webhook</summary>
+                <summary data-i18n="set.notif_adv_summary">⚙️ Advanced: Temperature/Drying Thresholds, Quiet Hours &amp; ntfy.sh</summary>
                 <div class="form-stack" style="margin-top:10px">
                   <div class="form-row three-col">
                     <label><span data-i18n="set.bed_cooled_lbl">Bed Cooled Threshold (°C)</span><input type="number" min="20" max="80" id="inp-bed-cooled-temp" class="input" value="35" /></label>
@@ -1474,7 +1424,7 @@
             <div class="card-header">
               <div>
                 <h2 data-i18n="set.dl_title">Windows Desktop &amp; Android Companion</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.5.0 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.5.1 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
               </div>
             </div>
             <div class="apps-download-grid">
@@ -1592,7 +1542,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v9.5.0 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v9.5.1 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -1775,13 +1725,6 @@
         <input type="hidden" id="spool-nozzle-temp-min" />
         <input type="hidden" id="spool-nozzle-temp-max" />
         <input type="hidden" id="spool-diameter-mm" />
-        <div class="scan-label-strip" id="spool-scan-dropzone">
-          <div>
-            <strong data-i18n="scanner.strip_title">📷 AI Spool Label &amp; Barcode Scanner (Gemini 3 Flash)</strong>
-            <div class="muted-line" id="spool-scan-status" data-i18n="scanner.strip_sub">Upload or drag a photo of any filament box/label to auto-fill brand, material, color, weight &amp; tare!</div>
-          </div>
-          <button type="button" id="btn-modal-scan-label" class="btn btn-primary btn-sm" data-i18n="scanner.pick_photo">📷 Scan Photo</button>
-        </div>
         <label><span data-i18n="modal.sp_catalog">🎨 Quick pick from filament catalog (580+ colors · 15 brands — PLA Matte, Silk, PETG, ASA…)</span>
           <div class="spool-color-control-row">
             <input type="search" id="spool-catalog-color-search" list="datalist-colors" class="input" style="flex:1" placeholder="Scarlet Red, Ivory White, Bambu Green…" />
@@ -2112,9 +2055,9 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/static/i18n.js"></script>
-  <script src="/static/studio_guides_extra.js"></script>
-  <script src="/static/gcode_studio.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/i18n.js?v=9.5.1"></script>
+  <script src="/static/studio_guides_extra.js?v=9.5.1"></script>
+  <script src="/static/gcode_studio.js?v=9.5.1"></script>
+  <script src="/static/app.js?v=9.5.1"></script>
 </body>
 </html>

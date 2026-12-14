@@ -304,9 +304,18 @@ def _verify_apk_integrity_and_privacy(apk_path: Path) -> None:
             f"Expected default language 'en' in dist APK, got {(seed.get('settings') or {}).get('language')!r}"
         )
         assert not (seed.get("cloud") or {}).get("token"), "LEAK: cloud.token present in dist APK!"
-        assert not (seed.get("printer") or {}).get("access_code"), "LEAK: printer.access_code present in dist APK!"
-        assert not (seed.get("printer") or {}).get("ip_address"), "LEAK: printer.ip_address present in dist APK!"
-        assert not (seed.get("printer") or {}).get("serial_number"), "LEAK: printer.serial_number present in dist APK!"
+        for _pk in ("printer", "printer_config"):
+            _po = seed.get(_pk) or {}
+            if isinstance(_po, dict):
+                assert not _po.get("access_code"), f"LEAK: {_pk}.access_code present in dist APK!"
+                assert not _po.get("ip_address"), f"LEAK: {_pk}.ip_address present in dist APK!"
+                assert not _po.get("serial_number"), f"LEAK: {_pk}.serial_number present in dist APK!"
+        for _idx, _pl in enumerate(seed.get("printers_list") or []):
+            if isinstance(_pl, dict):
+                assert not _pl.get("access_code"), f"LEAK: printers_list[{_idx}].access_code present in dist APK!"
+                assert not _pl.get("serial_number"), f"LEAK: printers_list[{_idx}].serial_number present in dist APK!"
+        assert not (seed.get("settings") or {}).get("thingiverse_api_token"), "LEAK: thingiverse_api_token in dist APK!"
+        assert not (seed.get("settings") or {}).get("ntfy_topic"), "LEAK: ntfy_topic in dist APK!"
         assert not seed.get("paired_gemini_api_key") and not seed.get("gemini_api_key"), (
             "LEAK: gemini_api_key present in dist APK!"
         )

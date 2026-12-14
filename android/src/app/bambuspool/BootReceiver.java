@@ -19,6 +19,7 @@ public class BootReceiver extends BroadcastReceiver {
         if (!Intent.ACTION_BOOT_COMPLETED.equals(act) && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(act)) return;
         try {
             if (!PrintProgressService.isBambuConfigured(ctx) || !PrintProgressService.hasPrinterSerial(ctx)) return;
+            if (!PrintProgressService.isBgWatchEnabled(ctx)) return;
             Intent svc = new Intent(ctx, PrintProgressService.class);
             svc.setAction(PrintProgressService.ACTION_START_OR_RECONNECT);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

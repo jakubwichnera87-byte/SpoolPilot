@@ -243,19 +243,7 @@ public class PrintProgressService extends Service {
             wakeBackoff();
             return;
         }
-        if (isCloudModeSession && MqttHelper.isOnWifiOrVpn(this)) {
-            // Hanging on Cloud MQTT in printer_offline state on Home Wi-Fi: drop Cloud socket on a background
-            // thread so runPersistentLoop() immediately tries direct LAN MQTT instead of waiting.
-            Thread closer = new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    try { s.close(); } catch (Exception ignored) {}
-                }
-            }, "bambuspool-lan-retry");
-            closer.setDaemon(true);
-            closer.start();
-            wakeBackoff();
-        } else if (!serial.isEmpty()) {
+        if (!serial.isEmpty()) {
             publishRequestAsync(serial, PUSHALL_PAYLOAD);
         }
     }
@@ -489,7 +477,9 @@ public class PrintProgressService extends Service {
         boolean changed = forceCloseSocket || !cur.equals(prev);
         lastTransport = cur;
         mqttFailStreak = 0;
-        if ("Wi-Fi".equals(cur) && !"Wi-Fi".equals(prev)) {
+        boolean nowLan = "wifi".equalsIgnoreCase(cur) || "vpn".equalsIgnoreCase(cur);
+        boolean prevLan = "wifi".equalsIgnoreCase(prev) || "vpn".equalsIgnoreCase(prev);
+        if (nowLan && !prevLan) {
             UiTelemetryListener l = uiListener;
             if (l != null) {
                 try { l.onWifiReconnected(); } catch (Exception ignored) {}
@@ -903,11 +893,6 @@ public class PrintProgressService extends Service {
                 JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(this));
                 JSONObject pr = store.optJSONObject("printer");
                 JSONObject cl = store.optJSONObject("cloud");
-                JSONObject st = store.optJSONObject("settings");
-
-                if (st != null) {
-                    bedTargetCooldownC = st.optDouble("bed_cooled_temp_c", 35.0);
-                }
 
                 if (pr != null && !"bambu".equalsIgnoreCase(MqttHelper.optStr(pr, "driver_type", "bambu"))) {
                     serial = "";
@@ -1067,8 +1052,10 @@ public class PrintProgressService extends Service {
         if (running && (expectedGen < 0 || expectedGen == workerGen)) {
             notifyUiStatus(keepBroker ? "printer_offline" : "disconnected", modeLabel != null ? modeLabel : "");
         }
-        if (allowStopIfIdle && wasOnline && !previewForced && !idleWatching && inForeground) {
-            finishIdleNotification();
+        if (allowStopIfIdle && !previewForced && inForeground) {
+            if ((wasOnline && !idleWatching) || (uiListener == null && !isBgWatchEnabled(this))) {
+                finishIdleNotification();
+            }
         }
     }
 

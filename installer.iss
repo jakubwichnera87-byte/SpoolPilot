@@ -1,6 +1,6 @@
 ; Inno Setup Script for SpoolPilot — Focused Bambu Lab Command Center (PL + EN)
 #ifndef AppVersion
-  #define AppVersion "9.5.0"
+  #define AppVersion "9.5.1"
 #endif
 #ifndef OutputBaseFilename
   #define OutputBaseFilename "SpoolPilot_Setup_v" + AppVersion
@@ -55,7 +55,16 @@ Source: "dist\SpoolPilot\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 Name: "{group}\SpoolPilot"; Filename: "{app}\SpoolPilot.exe"; IconFilename: "{app}\_internal\assets\bambuspool.ico"
 Name: "{group}\{cm:UninstallApp}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\SpoolPilot"; Filename: "{app}\SpoolPilot.exe"; IconFilename: "{app}\_internal\assets\bambuspool.ico"; Tasks: desktopicon
-Name: "{userstartup}\SpoolPilot"; Filename: "{app}\SpoolPilot.exe"; Parameters: "--minimized"; Tasks: autostart
+
+[InstallDelete]
+; Clean up legacy Startup folder shortcuts so Windows never launches duplicate SpoolPilot / BambuSpool instances
+Type: files; Name: "{userstartup}\SpoolPilot.lnk"
+Type: files; Name: "{userstartup}\BambuSpool.lnk"
+
+[Registry]
+; Unified Windows autostart (matches desktop_app.py & Settings toggle — single mechanism, zero duplicate launches)
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "SpoolPilot"; ValueData: """{app}\SpoolPilot.exe"" --minimized"; Tasks: autostart; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "BambuSpool"; Flags: deletevalue dontcreatekey
 
 [Run]
 Filename: "{app}\SpoolPilot.exe"; Description: "{cm:LaunchNow}"; Flags: nowait postinstall skipifsilent

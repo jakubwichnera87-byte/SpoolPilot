@@ -1750,8 +1750,40 @@ M975 S1
 """
 
 
+def build_ultra_start_no_ams(base_printer: str = "") -> str:
+    """Return printer-envelope-aware Ultra Fast Start (No AMS) G-code.
+    Avoids P1/X1 front-left filament cutter zone (X0..18, Y0..28) and A1-only opcodes on CoreXY machines."""
+    env = _detect_printer_envelope("", base_printer)
+    if env.get("is_corexy"):
+        max_z = float(env.get("max_z") or 256.0)
+        z_lift = min(5.0, max_z)
+        return (
+            f";===== machine: {base_printer or 'Bambu Lab CoreXY'} (Ultra Fast Start - Bez AMS) =====\n"
+            "M140 S[bed_temperature_initial_layer_single]\n"
+            "M104 S140 ; preheat nozzle below ooze temp\n"
+            "G90\n"
+            "M83\n"
+            "M204 S10000\n"
+            "M190 S[bed_temperature_initial_layer_single] ; stabilize bed before Z-homing\n"
+            "M109 S140 ; ensure clean 140C nozzle for homing\n"
+            "G28 ; home axes safely\n"
+            "G29.2 S1 ; enable stored bed mesh\n"
+            f"G1 X68 Y2 Z{z_lift:g} F18000 ; safe front prime position (outside X0..18 cutter zone)\n"
+            "M109 S{nozzle_temperature_initial_layer[initial_extruder]} ; heat nozzle after homing\n"
+            '{if curr_bed_type=="Textured PEI Plate"}\n'
+            "G29.1 Z{-0.02}\n"
+            "{endif}\n"
+            "G1 X68 Y2 Z0.3 F18000\n"
+            "G92 E0\n"
+            "G1 X138 E7 F1800\n"
+            "G1 X145 F18000\n"
+            "G92 E0\n"
+        )
+    return ULTRA_START_GCODE_NO_AMS
+
+
 def _remove_section(text: str, start_pat: str, end_pat: str, replacement: str = "") -> Tuple[str, bool]:
-    new_text, count = re.subn(start_pat + r".*?" + end_pat, replacement, text, flags=re.S)
+    new_text, count = re.subn(start_pat + r".*?" + end_pat, replacement, text, flags=re.S | re.M)
     return new_text, count > 0
 
 
@@ -1980,6 +2012,13 @@ def _apply_no_prime_line(start_gcode: str, is_raw_gcode: bool = False) -> Tuple[
         r"(?=;========turn off light|;=====\s*for Textured PEI)",
         f"{preserved_flow}; (Preset) Skipped prime line\n{wait_line}",
     )
+    if not ok:
+        g, ok = _remove_section(
+            start_gcode,
+            r";=====\s*nozzle load line\s*=+",
+            r"(?=;=====\s*(?:for\s+)?Textured PEI|;========turn off light|\Z)",
+            f"{preserved_flow}; (Preset) Skipped prime line\n{wait_line}",
+        )
     if ok:
         return g, ["Usunięto linię rozruchową (extrude cali test)"]
     return start_gcode, ["Nie znaleziono sekcji linii rozruchowej"]
@@ -2024,6 +2063,13 @@ def _apply_short_prime_line(start_gcode: str, is_raw_gcode: bool = False, base_p
         r"(?=;========turn off light|;=====\s*for Textured PEI)",
         short_prime,
     )
+    if not ok:
+        g, ok = _remove_section(
+            start_gcode,
+            r";=====\s*nozzle load line\s*=+",
+            r"(?=;=====\s*(?:for\s+)?Textured PEI|;========turn off light|\Z)",
+            short_prime,
+        )
     if ok:
         return g, ["Zamieniono długą linię kalibracyjną na krótką linię prime 35 mm"]
     return start_gcode, ["Nie znaleziono sekcji linii rozruchowej"]
@@ -3391,7 +3437,7 @@ def _apply_cool_park_center(
             out = _inject_before_finish_sound_or_m18(end_gcode, block)
             # Keep steppers energized so SpoolPilot LAN MQTT can sweep XY safely & park when cooled
             out = re.sub(
-                r"^(\s*M18\b[^\n]*)$",
+                r"^(\s*M(?:18|84)\b[^\n]*)$",
                 r"; \1 ; deferred to SpoolPilot LAN MQTT post-cool park",
                 out,
                 flags=re.M,
@@ -3440,9 +3486,9 @@ def _apply_cool_park_center(
         "{endif}\n"
     )
     out = _inject_before_finish_sound_or_m18(end_gcode, block)
-    # Guard trailing M18 so steppers stay energized ONLY when live MQTT sweep is safe (tall / by-object still run M18!)
+    # Guard trailing M18/M84 so steppers stay energized ONLY when live MQTT sweep is safe (tall / by-object still run M18/M84!)
     out = re.sub(
-        r"^(\s*M18\b[^\n]*)$",
+        r"^(\s*M(?:18|84)\b[^\n]*)$",
         (
             f"{{if {cond}}}\n"
             "; Keep steppers energized at Z+10mm for SpoolPilot LAN MQTT live cooling sweep (M18 sent after cooldown)\n"
@@ -4155,16 +4201,58 @@ def apply_presets_to_3mf(
 
                     if pause_layer_nums and re.match(r"^Metadata/plate_\d+\.gcode$", item.filename):
                         gtxt = data.decode("utf-8", errors="ignore")
-                        for lv in pause_layer_nums:
-                            marker = f"M400 U1 ; (Preset) Pause at layer {lv}"
-                            if marker in gtxt:
-                                continue
-                            pat = re.compile(rf"(^(?:;\s*(?:LAYER\s*:|layer\s+num\s*=)\s*{lv}\b|;\s*CHANGE_LAYER\b[^\n]*\n;\s*Z_HEIGHT[^\n]*))", re.M)
-                            gtxt_new, nsub = pat.subn(rf"\1\n{marker}", gtxt, count=1)
-                            if nsub > 0:
-                                gtxt = gtxt_new
+                        lines_p = gtxt.splitlines()
+                        out_pause_lines: list[str] = []
+                        p_layer = 0
+                        p_zero_based = False
+                        p_seen = False
+                        p_moved = False
+                        p_fired: set[int] = set()
+                        p_l_re = re.compile(r"^;\s*(?:LAYER\s*:|layer\s+num/total_layer_count\s*:|layer\s+num\s*=)\s*(\d+)", re.I)
+                        p_m73_re = re.compile(r"^M73\b.*\bL(\d+)\b", re.I)
+                        for pln in lines_p:
+                            out_pause_lines.append(pln)
+                            ps = pln.strip()
+                            plow = ps.lower()
+                            new_l: int | None = None
+                            if plow.startswith("; change_layer") or plow.startswith(";change_layer") or plow.startswith("; layer_change") or plow.startswith(";layer_change"):
+                                if not p_seen or p_moved:
+                                    p_layer += 1
+                                    p_seen = True
+                                    p_moved = False
+                                    new_l = p_layer
+                            else:
+                                ml_p = p_l_re.match(ps)
+                                if ml_p:
+                                    raw_l = int(ml_p.group(1))
+                                    if raw_l == 0 and ps.lower().startswith(";layer:"):
+                                        p_zero_based = True
+                                    norm_l = raw_l + 1 if (p_zero_based and ps.lower().startswith(";layer:")) else raw_l
+                                    if norm_l != p_layer:
+                                        p_layer = norm_l
+                                        p_seen = True
+                                        p_moved = False
+                                        new_l = p_layer
+                                elif not ps.startswith(";"):
+                                    up_p = ps.split(";", 1)[0].strip().upper()
+                                    if up_p.startswith("G0 ") or up_p.startswith("G1 "):
+                                        p_moved = True
+                                    else:
+                                        mm_p = p_m73_re.match(up_p)
+                                        if mm_p:
+                                            m73_l = int(mm_p.group(1))
+                                            if m73_l > p_layer:
+                                                p_layer = m73_l
+                                                p_seen = True
+                                                p_moved = False
+                                                new_l = p_layer
+                            if new_l is not None and new_l in pause_layer_nums and new_l not in p_fired:
+                                marker = f"M400 U1 ; (Preset) Pause at layer {new_l}"
+                                out_pause_lines.append(marker)
+                                p_fired.add(new_l)
+                        gtxt = "\n".join(out_pause_lines) + ("\n" if gtxt.endswith("\n") else "")
                         data = gtxt.encode("utf-8")
-                        updated_md5_map[f"{item.filename}.md5"] = hashlib.md5(data).hexdigest().encode("ascii")
+                        updated_md5_map[f"{item.filename}.md5"] = hashlib.md5(data).hexdigest().upper().encode("ascii")
                         zout.writestr(item, data)
                         continue
 
@@ -7062,7 +7150,6 @@ PRESET_CONFLICT_RULES: List[Dict[str, Any]] = [
             "disable_tangle_detect",
             "disable_logo_lamp",
             "disable_motor_noise_cancel",
-            "disable_ams_unload_end",
         ],
         "msg_pl": "Ultra Start (Bez AMS) zastępuje cały fabryczny Start G-code i NIE ładuje AMS — dodatkowe wyłączniki startowe są zbędne.",
         "msg_en": "Ultra Start (No AMS) replaces the entire stock Start G-code and skips AMS load — extra start-skip presets have no effect.",

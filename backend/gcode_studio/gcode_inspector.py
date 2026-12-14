@@ -53,7 +53,11 @@ _RE_M620_S = re.compile(r"^M620\s+S(\d+)", re.I)
 _RE_M621_S = re.compile(r"^M621\s+S(\d+)", re.I)
 _RE_G01 = re.compile(r"^G[01]\b(.*)$", re.I)
 _RE_AXIS = re.compile(r"\b([XYZEF])(-?[0-9]+(?:\.[0-9]+)?)", re.I)
-_RE_UNEXPANDED = re.compile(r"\{[a-z_][a-z0-9_\[\]]*\}|\[[a-z_][a-z0-9_]*\]", re.I)
+_RE_UNEXPANDED = re.compile(
+    r"\{[a-z_][a-z0-9_\[\]]*\}|\[[a-z_][a-z0-9_]*\]"
+    r"|\{[^}\n]*(?:\b(?:layer_num|layer_z|max_layer_z|nozzle_temperature|bed_temperature|curr_bed_type|filament_type|first_layer_|initial_extruder|print_sequence)\b|\b(?:if|elsif|else|endif)\b)[^}\n]*\}",
+    re.I,
+)
 
 
 def _extract_gcode_text(raw_bytes: bytes, filename: str) -> tuple[str, str]:
@@ -82,7 +86,7 @@ def inspect_gcode_layers(
     printer_profile: str = "a1",
     max_points: int = 180,
 ) -> dict[str, Any]:
-    """Inspect full G-code for per-layer profiles, events, and 10 hardware safety checks."""
+    """Inspect full G-code for per-layer profiles, events, and 11 hardware safety checks."""
     text, source_name = _extract_gcode_text(raw_bytes, filename)
     vol_x, vol_y, vol_z = PRINTER_VOLUMES.get(str(printer_profile or "a1").lower(), (256.0, 256.0, 256.0))
     noz_limit, bed_limit = _inspector_thermal_limits(printer_profile)
@@ -131,6 +135,8 @@ def inspect_gcode_layers(
     total_lines = 0
     has_moved_since_layer_marker = False
     has_seen_layer_marker = False
+    zero_based_layers = False
+    in_start_gcode = True
 
     def _record_layer() -> None:
         layer_snapshots.append(
@@ -155,9 +161,13 @@ def inspect_gcode_layers(
             low_c = s.lower()
             if "machine_end_gcode_start" in low_c:
                 in_end_gcode = True
+                in_start_gcode = False
+            elif "machine_start_gcode_end" in low_c:
+                in_start_gcode = False
             elif "config_block_start" in low_c or "executable_block_end" in low_c:
                 break
             if low_c.startswith("; layer_change") or low_c.startswith(";layer_change") or low_c.startswith("; change_layer") or low_c.startswith(";change_layer"):
+                in_start_gcode = False
                 if not has_seen_layer_marker or has_moved_since_layer_marker:
                     if cur_layer > 0 or cur_z > 0:
                         _record_layer()
@@ -167,11 +177,16 @@ def inspect_gcode_layers(
             else:
                 ml = _RE_LAYER_NUM.match(s)
                 if ml:
+                    in_start_gcode = False
                     parsed_layer = int(ml.group(1))
-                    if parsed_layer != cur_layer:
+                    is_cura_layer = low_c.startswith(";layer:")
+                    if is_cura_layer and parsed_layer == 0:
+                        zero_based_layers = True
+                    eff_layer = (parsed_layer + 1) if (is_cura_layer and zero_based_layers) else parsed_layer
+                    if eff_layer != cur_layer:
                         if cur_layer > 0 and has_moved_since_layer_marker:
                             _record_layer()
-                        cur_layer = parsed_layer
+                        cur_layer = eff_layer
                         has_seen_layer_marker = True
                         has_moved_since_layer_marker = False
                 mz = _RE_Z_COMMENT.match(s)
@@ -250,15 +265,17 @@ def inspect_gcode_layers(
                 events.append({"line": line_no, "layer": cur_layer, "z_mm": round(cur_z, 2), "kind": "pause", "detail": code[:42]})
 
         mt = _RE_TOOL_T.match(up)
-        if mt and cur_layer > 0:
-            cur_tool = int(mt.group(1))
-            if len(events) < 80:
-                events.append({"line": line_no, "layer": cur_layer, "z_mm": round(cur_z, 2), "kind": "toolchange", "detail": f"T{cur_tool}"})
+        if mt and cur_layer > 0 and not in_end_gcode:
+            t_num = int(mt.group(1))
+            if t_num < 255:
+                cur_tool = t_num
+                if len(events) < 80:
+                    events.append({"line": line_no, "layer": cur_layer, "z_mm": round(cur_z, 2), "kind": "toolchange", "detail": f"T{cur_tool}"})
 
         mn = _RE_NOZ.match(up)
         if mn:
             cur_noz = float(mn.group(1))
-            if up.startswith("M109") and cur_noz >= 175.0 and cur_layer <= 1 and not in_end_gcode:
+            if up.startswith("M109") and cur_noz >= 175.0 and (in_start_gcode or cur_layer == 0) and not in_end_gcode:
                 has_start_working_m109 = True
             if cur_noz > max_noz:
                 max_noz = cur_noz

@@ -6,7 +6,7 @@ $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $RepoRoot
 
 $MainPyText = Get-Content (Join-Path $RepoRoot "backend\main.py") -Raw -ErrorAction SilentlyContinue
-$AppVersion = if ($MainPyText -match 'version="([^"]+)"') { $Matches[1] } else { "8.4.1" }
+$AppVersion = if ($MainPyText -match 'version="([^"]+)"') { $Matches[1] } else { "9.5.1" }
 
 function Resolve-ToolPath {
     param([string]$CmdName, [string[]]$Fallbacks)
@@ -94,7 +94,7 @@ print("CLEAN_APK_OK")
         Write-Host "Przebuduj czystą paczkę bez flagi -EmbedPersonalCreds komendą: .\build_apk.ps1" -ForegroundColor Yellow
         exit 1
     }
-    Write-Host "✅ Wnętrze BambuSpool-Android.apk zweryfikowane: 0 tokenów Cloud, 0 kodów access_code, 0 danych prywatnych!" -ForegroundColor Green
+    Write-Host "✅ Wnętrze SpoolPilot APK zweryfikowane: 0 tokenów Cloud, 0 kodów access_code, 0 danych prywatnych!" -ForegroundColor Green
 }
 
 Write-Host ""
@@ -155,32 +155,25 @@ $existingOrigin = ""
 try { $existingOrigin = (& $GitExe remote get-url origin 2>$null) } catch {}
 
 if ([string]::IsNullOrWhiteSpace($existingOrigin)) {
-    & $GhExe repo create $repoName $visFlag --source "." --remote "origin" --description "SpoolPilot v8.0 — Universal Multi-Vendor 3D Printer & Filament Command Center (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint, AI Spaghetti Guard, Burn-Rate & Slicer Bridge)" --push
+    & $GhExe repo create $repoName $visFlag --source "." --remote "origin" --description "SpoolPilot — Focused Bambu Lab 3D Printer, Filament Inventory & G-code Studio Command Center (Windows + Android)" --push
 } else {
     Write-Host "Wykryto istniejący zdalny adres origin: $existingOrigin — wypycham zmiany..." -ForegroundColor Cyan
     & $GitExe push -u origin main
 }
 
-# 4. Opcjonalna publikacja wydania Release v$AppVersion (.exe + .apk + .streamDeckPlugin)
-$sdBuilder = Join-Path $RepoRoot "integrations\streamdeck\build_plugin.py"
-$sdPluginFile = Join-Path $RepoRoot "dist\SpoolPilot-StreamDeck-v$AppVersion.streamDeckPlugin"
-if ((-not (Test-Path $sdPluginFile)) -and (Test-Path $sdBuilder) -and $PyExe) {
-    & $PyExe $sdBuilder
-}
-
+# 4. Opcjonalna publikacja wydania Release v$AppVersion (.exe + .apk)
 $setupFile = Join-Path $RepoRoot "dist\SpoolPilot_Setup_v$AppVersion.exe"
 $apkFile = Join-Path $RepoRoot "dist\SpoolPilot-v$AppVersion.apk"
 
 $releaseAssets = @()
 if (Test-Path $setupFile) { $releaseAssets += $setupFile }
 if (Test-Path $apkFile) { $releaseAssets += $apkFile }
-if (Test-Path $sdPluginFile) { $releaseAssets += $sdPluginFile }
 
 if ($releaseAssets.Count -gt 0) {
     Write-Host "`n[4/4] Publikacja instalatorów w GitHub Releases (opcjonalnie)..." -ForegroundColor Cyan
     Write-Host "Wykryte paczki do załączenia:" -ForegroundColor Gray
     $releaseAssets | ForEach-Object { Write-Host "  • $(Split-Path -Leaf $_)" -ForegroundColor Gray }
-    $relAns = Read-Host "Czy utworzyć wydanie v$AppVersion na GitHubie z powyższymi plikami (.exe / .apk / .streamDeckPlugin)? [t/N]"
+    $relAns = Read-Host "Czy utworzyć wydanie v$AppVersion na GitHubie z powyższymi plikami (.exe / .apk)? [t/N]"
     if ($relAns -match '^[tTyY]') {
         if (Test-Path $apkFile) {
             Assert-CleanApkForRelease -ApkPath $apkFile

@@ -325,7 +325,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="9.5.0", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.5.1", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -369,12 +369,12 @@ async def _remote_pair_auth_middleware(request: Request, call_next):
     path = request.url.path or ""
     if path.startswith("/api/") and not _is_local_request(request):
         method = request.method.upper()
-        # PATCH /api/settings enforces per-key pair_auth_only_keys inside patch_settings (403 on secrets/paths, 200 on UI lang)
+        # PATCH /api/settings enforces per-key pair auth inside patch_settings (403 on operational/secret keys, 200 on UI prefs)
         if method == "PATCH" and path == "/api/settings":
             return await call_next(request)
         is_public_read = method in ("GET", "HEAD", "OPTIONS") and path in _REMOTE_PUBLIC_API_GET_PATHS
         is_sensitive_get = method in ("GET", "HEAD") and path.startswith(
-            ("/api/backups/", "/api/backup/", "/api/settings", "/api/system/", "/api/updater/", "/api/ai-guard/", "/api/cloud/")
+            ("/api/backups/", "/api/backup/", "/api/settings", "/api/system/", "/api/updater/", "/api/cloud/")
         ) and path not in _REMOTE_PUBLIC_API_GET_PATHS
         if (not is_public_read and method not in ("GET", "HEAD", "OPTIONS")) or is_sensitive_get:
             if not await _request_has_pair_auth(request):
@@ -382,7 +382,15 @@ async def _remote_pair_auth_middleware(request: Request, call_next):
                     status_code=403,
                     content={"detail": "Remote API access requires local PC access or Authorization: Bearer <mobile_pair_token>."},
                 )
-    return await call_next(request)
+    response = await call_next(request)
+    if path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
+@app.get("/api/health")
+async def api_health():
+    return {"ok": True, "title": app.title, "version": app.version}
 
 from .gcode_studio.router import router as gcode_studio_router  # noqa: E402
 
@@ -4233,7 +4241,7 @@ async def restore_database_backup(request: Request, path: str | None = None, for
 
     if source_path and not raw_bytes:
         cand = Path(source_path)
-        known_paths = {b["path"].lower() for b in list_existing_backups(settings)}
+        known_paths = {b["path"].lower() for b in await asyncio.to_thread(list_existing_backups, settings)}
         allowed_roots = get_allowed_reveal_roots(settings)
         try:
             rp_str = str(cand.resolve()).lower()
@@ -4852,10 +4860,15 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
         if _bool_set(settings, "auto_calibrate_waste_factor", True):
             cur_waste_pct = _float_set(settings, "waste_multiplier_pct", 2.0)
             cal_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            # Shift both inputs by max(0, -expected_remaining_raw) so over-counted spools (weight_used > label_weight)
+            # still preserve exact signed drift_g = exp - meas and allow downward calibration.
+            cal_shift = max(0.0, -expected_remaining_raw)
+            cal_exp_rem = expected_remaining_raw + cal_shift
+            cal_meas_rem = remaining + cal_shift
             waste_cal = compute_self_calibrated_waste_pct(
                 cur_waste_pct,
-                expected_remaining_g=expected_remaining_raw,
-                measured_remaining_g=remaining,
+                expected_remaining_g=cal_exp_rem,
+                measured_remaining_g=cal_meas_rem,
                 grams_used_since_last_weigh=since_weigh_g,
             )
             if waste_cal.get("updated"):
@@ -4968,6 +4981,7 @@ class SpoolUndoFinishRequest(BaseModel):
     previous_waste_calibration_samples: int | None = None
     previous_waste_last_calibrated_at: str | None = None
     previous_waste_last_drift_g: float | None = None
+    previous_material_waste_factors_json: str | None = None
 
     @field_validator("previous_weight_used_g")
     @classmethod
@@ -5085,6 +5099,7 @@ async def _finish_spool_impl(
         prev_cal_samples = _int_set(settings, "waste_calibration_samples", 0)
         prev_cal_at = settings.get("waste_last_calibrated_at") or ""
         prev_cal_drift = _float_set(settings, "waste_last_drift_g", 0.0)
+        prev_mat_waste_json = settings.get("material_waste_factors_json") or "{}"
 
         # Self-learning waste calibration using exact physical ground truth: measured_remaining_g = 0.0 g!
         waste_cal: dict[str, Any] | None = None
@@ -5178,11 +5193,12 @@ async def _finish_spool_impl(
                 "previous_grams_used_since_last_weigh": round(raw_since_weigh, 2),
                 "previous_last_weighed_at": prev_last_weighed_at,
                 "usage_log_id": usage_log_id,
-                "revert_calibration": bool(waste_cal and waste_cal.get("updated")),
+                "revert_calibration": bool((waste_cal and waste_cal.get("updated")) or (mat_waste_cal and mat_waste_cal.get("updated"))),
                 "previous_waste_multiplier_pct": prev_cal_waste_pct,
                 "previous_waste_calibration_samples": prev_cal_samples,
                 "previous_waste_last_calibrated_at": prev_cal_at,
                 "previous_waste_last_drift_g": prev_cal_drift,
+                "previous_material_waste_factors_json": prev_mat_waste_json,
             },
             "spool": out_sp,
         }
@@ -5225,18 +5241,31 @@ async def undo_finish_spool(spool_id: int, payload: SpoolUndoFinishRequest | Non
             if req.previous_grams_used_since_last_weigh is not None
             else 0.0
         )
-        await conn.execute(
-            """
-            UPDATE spools
-            SET archived = 0,
-                weight_used = ?,
-                grams_used_since_last_weigh = ?,
-                last_weighed_at = COALESCE(?, last_weighed_at),
-                updated_at = datetime('now')
-            WHERE id = ?
-            """,
-            (round(max(0.0, restore_used), 2), round(restore_since, 2), req.previous_last_weighed_at, spool_id),
-        )
+        if "previous_last_weighed_at" in req.model_fields_set:
+            await conn.execute(
+                """
+                UPDATE spools
+                SET archived = 0,
+                    weight_used = ?,
+                    grams_used_since_last_weigh = ?,
+                    last_weighed_at = ?,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (round(max(0.0, restore_used), 2), round(restore_since, 2), req.previous_last_weighed_at, spool_id),
+            )
+        else:
+            await conn.execute(
+                """
+                UPDATE spools
+                SET archived = 0,
+                    weight_used = ?,
+                    grams_used_since_last_weigh = ?,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (round(max(0.0, restore_used), 2), round(restore_since, 2), spool_id),
+            )
         if del_log_id:
             await conn.execute(
                 "DELETE FROM spool_usage_logs WHERE id = ? AND spool_id = ? AND source = 'empty_spool'",
@@ -5256,6 +5285,8 @@ async def undo_finish_spool(spool_id: int, payload: SpoolUndoFinishRequest | Non
                 await set_setting(conn, "waste_last_calibrated_at", str(req.previous_waste_last_calibrated_at))
             if req.previous_waste_last_drift_g is not None:
                 await set_setting(conn, "waste_last_drift_g", f"{float(req.previous_waste_last_drift_g):.1f}")
+            if req.previous_material_waste_factors_json is not None:
+                await set_setting(conn, "material_waste_factors_json", str(req.previous_material_waste_factors_json))
         await conn.commit()
 
         settings = await get_all_settings(conn)
@@ -6438,7 +6469,12 @@ async def create_manual_print(payload: ManualPrintCreateRequest):
 
 
 @app.get("/api/prints/{print_id}/download-3mf")
-async def download_archived_3mf(print_id: int):
+async def download_archived_3mf(print_id: int, request: Request):
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Remote API access requires local PC access or Authorization: Bearer <mobile_pair_token>.",
+        )
     conn = await get_db()
     try:
         cur = await conn.execute("SELECT title, filename, archive_3mf_path FROM prints WHERE id = ?", (print_id,))
@@ -6448,10 +6484,17 @@ async def download_archived_3mf(print_id: int):
     if not row or not row["archive_3mf_path"]:
         raise HTTPException(status_code=404, detail="No archived .3mf file for this print")
     fpath = Path(row["archive_3mf_path"])
-    if not fpath.is_file():
+    try:
+        resolved = fpath.resolve()
+        data_root = get_data_dir().resolve()
+    except Exception:
+        raise HTTPException(status_code=403, detail="Invalid archived .3mf path")
+    if (resolved != data_root and data_root not in resolved.parents) or resolved.suffix.lower() != ".3mf":
+        raise HTTPException(status_code=403, detail="Access denied: archived file is outside allowed SpoolPilot data directory")
+    if not resolved.is_file():
         raise HTTPException(status_code=404, detail="The .3mf file no longer exists on disk")
     dl_name = row["filename"] if str(row["filename"] or "").endswith(".3mf") else f"{row['title']}.3mf"
-    return FileResponse(fpath, filename=dl_name)
+    return FileResponse(resolved, filename=dl_name)
 
 
 class QuickDeductPrintRequest(BaseModel):
@@ -7612,7 +7655,8 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
                     pass
 
         cur_l = await conn.execute(
-            "SELECT spool_id, SUM(grams_used) AS g FROM spool_usage_logs WHERE print_id = ? GROUP BY spool_id", (print_id,)
+            "SELECT spool_id, SUM(grams_used) AS g FROM spool_usage_logs WHERE print_id = ? AND COALESCE(source, '') != 'cloud_pre_weigh' GROUP BY spool_id",
+            (print_id,),
         )
         old_by_spool = {int(r["spool_id"]): round(float(r["g"] or 0.0), 2) for r in await cur_l.fetchall() if r["spool_id"] is not None}
         # Fallback for legacy / pre-ledger restored prints that had grams_deducted=1 without spool_usage_logs rows:
@@ -7804,9 +7848,12 @@ async def delete_print(print_id: int, restore_grams: bool = False):
                 await conn.execute("INSERT OR REPLACE INTO deleted_cloud_tasks (cloud_task_id) VALUES (?)", (tomb_s,))
 
         usage_rows = []
+        had_pre_weigh_logs = False
         if restore_grams:
-            cur = await conn.execute("SELECT spool_id, grams_used FROM spool_usage_logs WHERE print_id = ?", (print_id,))
-            usage_rows = await cur.fetchall()
+            cur = await conn.execute("SELECT spool_id, grams_used, source FROM spool_usage_logs WHERE print_id = ?", (print_id,))
+            all_u_rows = await cur.fetchall()
+            had_pre_weigh_logs = any(str(r["source"] or "") == "cloud_pre_weigh" for r in all_u_rows)
+            usage_rows = [r for r in all_u_rows if str(r["source"] or "") != "cloud_pre_weigh"]
             await conn.execute("DELETE FROM spool_usage_logs WHERE print_id = ?", (print_id,))
 
         cur_del = await conn.execute("DELETE FROM prints WHERE id = ?", (print_id,))
@@ -7821,7 +7868,7 @@ async def delete_print(print_id: int, restore_grams: bool = False):
                 g_val = float(r["grams_used"] or 0.0)
                 if g_val > 0.0 and r["spool_id"] is not None:
                     restore_pairs.append((int(r["spool_id"]), g_val))
-            if not restore_pairs and int(row_ct["grams_deducted"] or 0) == 1 and row_ct["slot_breakdown_json"]:
+            if not restore_pairs and not had_pre_weigh_logs and int(row_ct["grams_deducted"] or 0) == 1 and row_ct["slot_breakdown_json"]:
                 try:
                     bd = json.loads(str(row_ct["slot_breakdown_json"]))
                     if isinstance(bd, list):
@@ -9511,13 +9558,24 @@ async def _auto_import_bound_cloud_printers(token: str, region: str) -> int:
             ams_count = 1 if ams_type != "none" else 0
             make_active = 1 if (not has_active and imported == 0) else 0
             cur = await conn.execute(
-                """INSERT INTO printers (name, brand, driver_type, model, serial_number, ip_address, access_code, ams_type, ams_count, is_active)
-                   VALUES (?, 'Bambu Lab', 'bambu', ?, ?, '', '', ?, ?, ?)""",
-                (name, model, sn, ams_type, ams_count, make_active),
+                """INSERT INTO printers (name, brand, driver_type, model, serial_number, ip_address, access_code, ams_type, ams_count, bed_x, bed_y, bed_z, avg_watts, is_active)
+                   VALUES (?, 'Bambu Lab', 'bambu', ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    name,
+                    model,
+                    sn,
+                    ams_type,
+                    ams_count,
+                    int(spec.get("bed_x") or 256),
+                    int(spec.get("bed_y") or 256),
+                    int(spec.get("bed_z") or 256),
+                    float(spec.get("avg_watts") or 110.0),
+                    make_active,
+                ),
             )
             pid = cur.lastrowid
             if pid:
-                await _seed_default_maintenance(conn, int(pid))
+                await _seed_default_maintenance_if_empty(conn, int(pid), model, 0.0)
                 if make_active:
                     has_active = True
             existing_sns.add(sn.upper())
@@ -9642,6 +9700,7 @@ async def test_printer_connection_endpoint(payload: PrinterTestConnectionPayload
         camera_url=cam_url,
         model_code=model,
         timeout_sec=4.0,
+        hub=hub,
     )
     res = await driver.test_connection()
     if not res.get("ok"):
@@ -10470,12 +10529,12 @@ def _apply_windows_autostart_pref(enabled: bool) -> None:
 @app.patch("/api/settings")
 async def patch_settings(payload: dict[str, Any], request: Request):
     is_pair_auth = await _request_has_pair_auth(request)
-    pair_auth_only_keys = {
-        "backup_local_dir",
-        "ntfy_topic",
-        "thingiverse_api_token",
-        "start_with_windows",
-        "close_to_tray",
+    unpaired_ui_only_keys = {
+        "language",
+        "ui_theme",
+        "ui_density",
+        "ui_experience_mode",
+        "temp_unit",
     }
     allowed = {
         "language",
@@ -10483,6 +10542,14 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "update_channel",
         "default_cost_per_kg",
         "energy_cost_per_kwh",
+        "energy_night_tariff_enabled",
+        "energy_night_rate_kwh",
+        "energy_night_start",
+        "energy_night_end",
+        "machine_depreciation_pln_h",
+        "printer_purchase_price_pln",
+        "labor_rate_pln_h",
+        "csv_delimiter",
         "bambu_cloud_region",
         "printer_avg_watts",
         "auto_finish_photo",
@@ -10492,6 +10559,8 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "prints_since_pei_wash",
         "low_spool_threshold_g",
         "notify_low_spool",
+        "notify_ams_humidity",
+        "ams_humidity_alert_pct",
         "per_print_overhead_g",
         "dynamic_gcode_overhead",
         "m983_flow_cal_overhead_g",
@@ -10564,8 +10633,13 @@ async def patch_settings(payload: dict[str, Any], request: Request):
     numeric_setting_bounds: dict[str, tuple[float, float, bool]] = {
         "default_cost_per_kg": (0.0, 100000.0, False),
         "energy_cost_per_kwh": (0.0, 1000.0, False),
+        "energy_night_rate_kwh": (0.0, 1000.0, False),
+        "machine_depreciation_pln_h": (0.0, 10000.0, False),
+        "printer_purchase_price_pln": (0.0, 1000000.0, False),
+        "labor_rate_pln_h": (0.0, 10000.0, False),
         "printer_avg_watts": (0.0, 50000.0, False),
         "low_spool_threshold_g": (0.0, 50000.0, False),
+        "ams_humidity_alert_pct": (10.0, 95.0, True),
         "per_print_overhead_g": (0.0, 25.0, False),
         "m983_flow_cal_overhead_g": (0.0, 5.0, False),
         "manual_load_purge_g": (0.0, 10.0, False),
@@ -10596,7 +10670,8 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "ui_experience_mode": {"clean", "expert"},
         "update_channel": {"stable", "alpha"},
         "search_default_sort": {"smart", "popular", "newest"},
-        "bambu_cloud_region": {"global", "cn"},
+        "bambu_cloud_region": {"global", "cn", "china"},
+        "csv_delimiter": {";", ","},
     }
     bool_setting_keys = {
         "auto_check_updates",
@@ -10604,7 +10679,9 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "auto_clear_finished_after_cooldown",
         "blink_led_on_finish",
         "active_fan_until_bed_cooled",
+        "energy_night_tariff_enabled",
         "notify_low_spool",
+        "notify_ams_humidity",
         "dynamic_gcode_overhead",
         "track_manual_load_purge",
         "use_density_correction",
@@ -10641,13 +10718,15 @@ async def patch_settings(payload: dict[str, Any], request: Request):
     hhmm_setting_keys = {
         "quiet_hours_start",
         "quiet_hours_end",
+        "energy_night_start",
+        "energy_night_end",
     }
 
     validated_updates: list[tuple[str, str]] = []
     for k, v in payload.items():
         if k not in allowed or v is None:
             continue
-        if k in pair_auth_only_keys and not is_pair_auth:
+        if k not in unpaired_ui_only_keys and not is_pair_auth:
             raise HTTPException(
                 status_code=403,
                 detail=f"Setting '{k}' requires local PC access or a paired mobile token.",
@@ -10726,6 +10805,8 @@ async def patch_settings(payload: dict[str, Any], request: Request):
                     status_code=422,
                     detail=f"Setting '{k}' must be one of {sorted(enum_setting_values[k])}.",
                 )
+            if k == "bambu_cloud_region" and norm_ev == "china":
+                norm_ev = "cn"
             validated_updates.append((k, norm_ev))
             continue
 
@@ -12165,72 +12246,6 @@ def _iter_recent_3mf_in_dir(root: Path, *, max_depth: int = 1, max_scan: int = 4
     found.sort(key=lambda pair: pair[0], reverse=True)
     return [p for _, p in found[:max_scan]]
 
-
-
-
-def _resolve_sf_candidate_token(token: str) -> tuple[Path, str] | None:
-    clean_tok = str(token or "").strip()
-    if not clean_tok or not re.fullmatch(r"sf_[0-9a-f]{16}", clean_tok):
-        return None
-    hit = _SF_CANDIDATE_TOKENS.get(clean_tok)
-    if hit is None:
-        _discover_spool_finisher_candidates(limit=40)
-        hit = _SF_CANDIDATE_TOKENS.get(clean_tok)
-    if hit is None:
-        return None
-    path_obj, source = hit
-    if not path_obj.is_file() or path_obj.suffix.lower() != ".3mf":
-        return None
-    return path_obj, source
-
-
-async def _load_spool_finisher_input(
-    file: UploadFile | None,
-    source_token: str | None,
-    auto_latest: bool,
-) -> tuple[bytes, str, str, str | None]:
-    """Load `.gcode.3mf` bytes from uploaded file, auto-import token, or latest auto-discovered candidate."""
-    if file is not None and (file.filename or ""):
-        raw = await _read_upload_capped(
-            file,
-            250 * 1024 * 1024,
-            status_code=400,
-            detail="Empty or oversized .3mf file (max 250 MB).",
-        )
-        if not raw:
-            raise HTTPException(status_code=400, detail="Empty or oversized .3mf file (max 250 MB).")
-        return raw, file.filename or "plate.gcode.3mf", "uploaded", None
-
-    tok = str(source_token or "").strip()
-    if not tok and auto_latest:
-        cands = await asyncio.to_thread(_discover_spool_finisher_candidates, 10)
-        if not cands:
-            raise HTTPException(
-                status_code=404,
-                detail="No sliced .gcode.3mf file found automatically in Printer Cache, 3D Library, or Downloads. Export a sliced .gcode.3mf or upload one manually.",
-            )
-        tok = str(cands[0]["token"])
-
-    if not tok:
-        raise HTTPException(
-            status_code=400,
-            detail="Provide a .gcode.3mf upload, choose an auto-detected source_token, or enable auto_latest.",
-        )
-
-    resolved_hit = await asyncio.to_thread(_resolve_sf_candidate_token, tok)
-    if not resolved_hit:
-        raise HTTPException(status_code=404, detail="Selected auto-import .gcode.3mf candidate is no longer available. Refresh candidates and try again.")
-    cand_path, source_origin = resolved_hit
-    try:
-        st = cand_path.stat()
-        if st.st_size < 64 or st.st_size > 250 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Empty or oversized .3mf file (max 250 MB).")
-        raw = await asyncio.to_thread(cand_path.read_bytes)
-    except HTTPException:
-        raise
-    except OSError as exc:
-        raise HTTPException(status_code=404, detail=f"Could not read candidate file: {exc}") from exc
-    return raw, cand_path.name, source_origin, tok
 
 
 

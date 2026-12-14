@@ -44,7 +44,6 @@ jobs:
           BAMBUSPOOL_DATA_DIR: /tmp/spoolpilot_ci_data
         run: |
           python -m py_compile run_server.py desktop_app.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py scripts/build_apk_linux.py
-          python
           python - << 'EOF'
           import asyncio, json, re
           from pathlib import Path

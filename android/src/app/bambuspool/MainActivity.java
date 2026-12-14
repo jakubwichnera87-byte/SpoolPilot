@@ -588,19 +588,23 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             }
         } else if (requestCode == REQ_SAF_OPEN_BACKUP) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                Uri uri = data.getData();
-                try {
-                    InputStream is = getContentResolver().openInputStream(uri);
-                    if (is != null) {
-                        String raw = MqttHelper.readStreamUtf8(is);
-                        if (raw.startsWith("\uFEFF")) raw = raw.substring(1);
-                        triggerShortVibration();
-                        sendToJs("window.onNativeBackupRestored && window.onNativeBackupRestored(" + jsQuote(raw) + ")");
-                        return;
+                final Uri uri = data.getData();
+                ioPool.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            InputStream is = getContentResolver().openInputStream(uri);
+                            if (is != null) {
+                                String raw = MqttHelper.readStreamUtf8(is);
+                                if (raw.startsWith("\uFEFF")) raw = raw.substring(1);
+                                triggerShortVibration();
+                                sendToJs("window.onNativeBackupRestored && window.onNativeBackupRestored(" + jsQuote(raw) + ")");
+                            }
+                        } catch (Exception e) {
+                            sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Backup read error: " + e.getMessage()) + ")");
+                        }
                     }
-                } catch (Exception e) {
-                    sendToJs("window.onNativeExportResult && window.onNativeExportResult(false, " + jsQuote("Backup read error: " + e.getMessage()) + ")");
-                }
+                });
             }
         } else if (requestCode == REQ_WEB_FILE_CHOOSER) {
             ValueCallback<Uri[]> cb = pendingFileChooserCallback;
@@ -1392,7 +1396,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         if (act != null && !act.isEmpty()) {
             pendingActionShortcut = null;
             if ("scan_label".equals(act)) {
-                sendToJs("window.openMobileLabelScanner && window.openMobileLabelScanner()");
+                sendToJs("(window.openQrScannerModal ? window.openQrScannerModal() : (window.openMobileLabelScanner && window.openMobileLabelScanner()))");
             }
         }
         final String shared = pendingSharedUrl;
@@ -1545,7 +1549,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "9.5.0";
+            return "9.5.1";
         }
 
         @JavascriptInterface
@@ -2185,6 +2189,36 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         public boolean openBambuHandy() {
             triggerShortVibration();
             return launchBambuHandyApp(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public String saveTextToDownloads(String fileName, String content, String mimeType) {
+            try {
+                byte[] bytes = (content != null ? content : "").getBytes(StandardCharsets.UTF_8);
+                SavedFileResult res = writeBytesToPublicDownloads(
+                    fileName != null ? fileName : "SpoolPilot_macro.gcode",
+                    (mimeType != null && !mimeType.trim().isEmpty()) ? mimeType : "text/plain",
+                    bytes
+                );
+                JSONObject obj = new JSONObject();
+                obj.put("ok", res.ok);
+                obj.put("path", res.displayPath != null ? res.displayPath : "");
+                obj.put("error", res.error != null ? res.error : "");
+                if (res.ok) triggerShortVibration();
+                return obj.toString();
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":" + JSONObject.quote(String.valueOf(e.getMessage())) + "}";
+            }
+        }
+
+        @JavascriptInterface
+        public void updateWidgetsNow() {
+            ioPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try { PrinterAppWidget.updateAllWidgets(MainActivity.this); } catch (Exception ignored) {}
+                }
+            });
         }
 
     }

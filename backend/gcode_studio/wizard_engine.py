@@ -27,7 +27,10 @@ from .engine import (
     _MAX_ZIP_META_BYTES,
     BAMBU_EXE,
     ULTRA_START_GCODE_NO_AMS,
+    build_ultra_start_no_ams,
+    _get_all_slicer_user_dirs,
     _get_orca_slicer_root,
+    _merge_diff_list,
     _read_zip_member_capped,
     _apply_anti_ooze_clean_tip,
     _apply_auto_eject,
@@ -599,7 +602,7 @@ def build_wizard_gcodes(
 
     # --- START G-CODE ---
     if not cfg.ams_load:
-        start_g = ULTRA_START_GCODE_NO_AMS
+        start_g = build_ultra_start_no_ams(cfg.base_printer)
         saved_sec += 220
         changes.append("Tryb Ultra Start (BEZ ładowania AMS)")
         if cfg.pei_z_offset != "-0.02" or "Textured PEI" not in cfg.build_plate:
@@ -611,7 +614,7 @@ def build_wizard_gcodes(
         if smkey in MELODY_SPECS:
             start_g, note = _replace_start_melody(start_g, smkey, svol)
             changes.append(note)
-        elif smkey == "mute" or (not cfg.start_sound and smkey == "factory"):
+        elif smkey == "mute" or (not cfg.start_sound and smkey in ("factory", "")):
             start_g, c = _mute_m1006(start_g)
             if c:
                 saved_sec += 5
@@ -724,7 +727,7 @@ def build_wizard_gcodes(
     if mkey in MELODY_SPECS:
         end_g, note = _replace_melody(end_g, mkey, evol)
         changes.append(note)
-    elif mkey == "mute" or (not cfg.end_sound and mkey == "factory"):
+    elif mkey == "mute" or (not cfg.end_sound and mkey in ("factory", "")):
         end_g, _ = _mute_m1006(end_g)
         changes.append("Melodia końcowa OFF")
     elif evol < 100:
@@ -940,18 +943,19 @@ def _build_wizard_machine_overrides(cfg: WizardConfig) -> Tuple[Dict[str, Any], 
     above_str = _fmt_mm_opt(cfg.z_hop_above, 0.0, 50.0) or "0"
     below_str = _fmt_mm_opt(cfg.z_hop_below, 0.0, 350.0) or "0"
 
+    ext_n = 2 if "h2d" in str(cfg.base_printer or "").lower() else 1
     if zh_str is not None:
-        ov["z_hop"] = [zh_str]
+        ov["z_hop"] = [zh_str] * ext_n
     if zh_str == "0":
         notes.append("Z-Hop: OFF (0 mm — szybki przejazd bez podskoków)")
         return ov, notes
 
     if ztype in _VALID_ZHOP_TYPES:
-        ov["z_hop_types"] = [ztype]
+        ov["z_hop_types"] = [ztype] * ext_n
     if above_str != "0":
-        ov["retract_lift_above"] = [above_str]
+        ov["retract_lift_above"] = [above_str] * ext_n
     if below_str != "0":
-        ov["retract_lift_below"] = [below_str]
+        ov["retract_lift_below"] = [below_str] * ext_n
 
     if ov:
         parts = []
@@ -1017,13 +1021,14 @@ def save_wizard_profile_to_bambu(
     cfg: WizardConfig,
     override_gcodes: Optional[Dict[str, str]] = None,
     editing_path: Optional[str] = None,
+    disable_ams_auto_unload: Optional[bool] = None,
 ) -> Tuple[List[str], Dict[str, Any]]:
     """
-    Writes or updates in-place the permanent User Printer Profile (.json + .info) into Bambu Studio,
+    Writes or updates in-place the permanent User Printer Profile (.json + .info) into Bambu Studio / OrcaSlicer,
     syncs the selected build plate into BambuStudio.conf ('user_bed_type_list' + 'curr_bed_type' + MD5),
     and embeds a brace-free '; @WIZARD_STATE_B64 ...' comment for 100% lossless reload.
     """
-    built = build_wizard_gcodes(cfg)
+    built = build_wizard_gcodes(cfg, disable_ams_auto_unload=disable_ams_auto_unload)
     if override_gcodes:
         for k in ("machine_start_gcode", "machine_end_gcode", "time_lapse_gcode", "before_layer_change_gcode"):
             if k in override_gcodes and override_gcodes[k] is not None:
@@ -1055,9 +1060,11 @@ def save_wizard_profile_to_bambu(
     if built["before_layer_change_gcode"].strip():
         profile_data["before_layer_change_gcode"] = built["before_layer_change_gcode"]
 
-    targets = [(udir / "machine", uid) for udir, uid in _get_all_bambu_user_dirs()]
+    targets = [(udir / "machine", uid) for udir, uid, _slicer in _get_all_slicer_user_dirs()]
     if not targets:
-        raise FileNotFoundError("Nie znaleziono katalogu użytkownika Bambu Studio.")
+        targets = [(udir / "machine", uid) for udir, uid in _get_all_bambu_user_dirs()]
+    if not targets:
+        raise FileNotFoundError("Nie znaleziono katalogu użytkownika Bambu Studio ani OrcaSlicer.")
 
     now = int(time.time())
     base_id = built["base_setting_id"]
@@ -1480,13 +1487,17 @@ def test_wizard_in_cli(
 # ---------------------------------------------------------------------------
 
 def _get_custom_wizard_templates_path() -> Path:
-    data_dir = (os.environ.get("SPOOLPILOT_DATA_DIR") or "").strip()
-    if data_dir:
-        base = Path(data_dir)
-    else:
-        base = Path(__file__).resolve().parents[2] / "data"
+    from ..db import get_data_dir
+    base = get_data_dir()
     base.mkdir(parents=True, exist_ok=True)
     return base / "custom_wizard_templates.json"
+
+
+def _write_custom_wizard_templates_atomic(tpls: Dict[str, Dict[str, Any]]) -> None:
+    p = _get_custom_wizard_templates_path()
+    tmp_p = p.with_suffix(".json.tmp")
+    tmp_p.write_text(json.dumps(tpls, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp_p, p)
 
 
 def load_custom_wizard_templates() -> Dict[str, Dict[str, Any]]:
@@ -1507,17 +1518,17 @@ def save_custom_wizard_template(name: str, cfg_dict: Dict[str, Any]) -> Dict[str
     if not clean_name:
         raise ValueError("Template name cannot be empty.")
     tpls = load_custom_wizard_templates()
+    if clean_name not in tpls and len(tpls) >= 50:
+        raise ValueError("Maximum 50 custom templates reached. Delete an unused template first.")
     tpls[clean_name] = dict(cfg_dict or {})
-    p = _get_custom_wizard_templates_path()
-    p.write_text(json.dumps(tpls, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_custom_wizard_templates_atomic(tpls)
     return tpls
 
 
 def delete_custom_wizard_template(name: str) -> Dict[str, Dict[str, Any]]:
     tpls = load_custom_wizard_templates()
     tpls.pop(str(name or "").strip(), None)
-    p = _get_custom_wizard_templates_path()
-    p.write_text(json.dumps(tpls, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_custom_wizard_templates_atomic(tpls)
     return tpls
 
 
@@ -1659,6 +1670,7 @@ def apply_wizard_config_to_file(
     dst_path: str,
     override_gcodes: Optional[Dict[str, str]] = None,
     dry_run: bool = False,
+    disable_ams_auto_unload: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Apply a WizardConfig directly to a `.3mf` project or raw `.gcode` file.
 
@@ -1673,7 +1685,7 @@ def apply_wizard_config_to_file(
     if ext not in (".3mf", ".gcode"):
         raise ValueError("Only .3mf and .gcode files are supported.")
 
-    wiz_preview = build_wizard_gcodes(cfg)
+    wiz_preview = build_wizard_gcodes(cfg, disable_ams_auto_unload=disable_ams_auto_unload)
     if override_gcodes:
         for k in ("machine_start_gcode", "machine_end_gcode", "time_lapse_gcode", "before_layer_change_gcode"):
             if k in override_gcodes and isinstance(override_gcodes[k], str):
@@ -1739,19 +1751,28 @@ def apply_wizard_config_to_file(
         proj_cfg["machine_start_gcode"] = wiz_preview["machine_start_gcode"]
         proj_cfg["machine_end_gcode"] = wiz_preview["machine_end_gcode"]
         proj_cfg["time_lapse_gcode"] = wiz_preview["time_lapse_gcode"]
-        if wiz_preview.get("before_layer_change_gcode"):
-            proj_cfg["before_layer_change_gcode"] = wiz_preview["before_layer_change_gcode"]
+        proj_cfg["before_layer_change_gcode"] = wiz_preview.get("before_layer_change_gcode") or ""
 
+        changed_machine_keys: list[str] = ["machine_start_gcode", "machine_end_gcode", "time_lapse_gcode", "before_layer_change_gcode"]
         old_bed = str(proj_cfg.get("curr_bed_type", ""))
         if old_bed != target_bed:
             proj_cfg["curr_bed_type"] = target_bed
+            changed_machine_keys.append("curr_bed_type")
             config_diffs.append({"key": "curr_bed_type", "before": old_bed or "—", "after": target_bed})
 
+        existing_ext_n = len(proj_cfg.get("z_hop")) if isinstance(proj_cfg.get("z_hop"), list) and len(proj_cfg.get("z_hop")) > 1 else 1
         for mk, mv in (wiz_preview.get("machine_overrides") or {}).items():
+            eff_mv = (mv * existing_ext_n)[:existing_ext_n] if (isinstance(mv, list) and len(mv) == 1 and existing_ext_n > 1) else mv
             old_v = proj_cfg.get(mk)
-            if old_v != mv:
-                proj_cfg[mk] = mv
-                config_diffs.append({"key": mk, "before": str(old_v), "after": str(mv)})
+            if old_v != eff_mv:
+                proj_cfg[mk] = eff_mv
+                changed_machine_keys.append(mk)
+                config_diffs.append({"key": mk, "before": str(old_v), "after": str(eff_mv)})
+
+        diffs = proj_cfg.get("different_settings_to_system", [])
+        if isinstance(diffs, list) and len(diffs) >= 3:
+            diffs[-1] = _merge_diff_list(diffs[-1], changed_machine_keys)
+            proj_cfg["different_settings_to_system"] = diffs
 
         diff_lines.extend(_build_compact_diff(before_start, wiz_preview["machine_start_gcode"], max_lines=100))
         end_diff = _build_compact_diff(before_end, wiz_preview["machine_end_gcode"], max_lines=60)
@@ -1769,18 +1790,23 @@ def apply_wizard_config_to_file(
                         continue
                     if item.filename == "Metadata/slice_info.config":
                         continue
+                    lim = _MAX_ZIP_META_BYTES if item.filename.startswith("Metadata/") else _MAX_ZIP_MEMBER_BYTES
+                    raw_item = _read_zip_member_capped(zin, item, lim)
                     if item.filename == "Metadata/project_settings.config":
                         zout.writestr(item, json.dumps(proj_cfg, indent=4, ensure_ascii=False))
                     elif low_n.startswith("metadata/plate_") and low_n.endswith(".json"):
                         try:
-                            pj = json.loads(zin.read(item.filename).decode("utf-8", errors="replace"))
-                            if isinstance(pj, dict) and "gcode_file" in pj:
-                                pj["gcode_file"] = ""
+                            pj = json.loads(raw_item.decode("utf-8", errors="replace"))
+                            if isinstance(pj, dict):
+                                if "gcode_file" in pj:
+                                    pj["gcode_file"] = ""
+                                if target_bed:
+                                    pj["bed_type"] = target_bed
                             zout.writestr(item, json.dumps(pj, indent=2, ensure_ascii=False))
                         except Exception:
-                            zout.writestr(item, zin.read(item.filename))
+                            zout.writestr(item, raw_item)
                     else:
-                        zout.writestr(item, zin.read(item.filename))
+                        zout.writestr(item, raw_item)
             os.replace(tmp_dst, dst_path)
 
     return {

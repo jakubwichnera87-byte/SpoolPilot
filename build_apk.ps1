@@ -33,8 +33,10 @@ $env:PYTHONPATH = $appDir
 $env:BS_EMBED_PERSONAL_CREDS = if ($EmbedPersonalCreds) { "1" } else { "0" }
 if (-not $EmbedPersonalCreds) {
     New-Item -ItemType Directory -Force -Path "$work\clean_seed_db" | Out-Null
+    $env:SPOOLPILOT_DATA_DIR = "$work\clean_seed_db"
     $env:BAMBUSPOOL_DATA_DIR = "$work\clean_seed_db"
 } else {
+    Remove-Item Env:SPOOLPILOT_DATA_DIR -ErrorAction SilentlyContinue
     Remove-Item Env:BAMBUSPOOL_DATA_DIR -ErrorAction SilentlyContinue
 }
 @'
@@ -126,6 +128,7 @@ async def export_seed():
 asyncio.run(export_seed())
 '@ | & "$appDir\.venv\Scripts\python.exe" -
 $step1Exit = $LASTEXITCODE
+Remove-Item Env:SPOOLPILOT_DATA_DIR -ErrorAction SilentlyContinue
 Remove-Item Env:BAMBUSPOOL_DATA_DIR -ErrorAction SilentlyContinue
 if ($step1Exit -ne 0) { throw "Step 1 failed: seed_bundle.json export exited with code $step1Exit" }
 
@@ -212,7 +215,8 @@ embed_creds = os.environ.get("BS_EMBED_PERSONAL_CREDS", "0") == "1"
 with zipfile.ZipFile(apk_path, "r") as zf:
     names = set(zf.namelist())
     assert "classes.dex" in names, "CRITICAL: classes.dex missing from signed APK!"
-    assert zf.getinfo("classes.dex").file_size > 10000, "CRITICAL: classes.dex unexpectedly small!"
+    dex_sz = zf.getinfo("classes.dex").file_size
+    assert dex_sz > 10000, "CRITICAL: classes.dex unexpectedly small!"
     assert "AndroidManifest.xml" in names, "AndroidManifest.xml missing!"
     assert "assets/www/index.html" in names, "assets/www/index.html missing!"
     assert "assets/www/seed_bundle.json" in names, "assets/www/seed_bundle.json missing!"
@@ -223,13 +227,15 @@ with zipfile.ZipFile(apk_path, "r") as zf:
         assert not (seed.get("cloud") or {}).get("token"), "LEAK: cloud.token present in dist APK!"
         assert not (seed.get("printer") or {}).get("access_code"), "LEAK: printer.access_code present in dist APK!"
         assert not (seed.get("printer") or {}).get("ip_address"), "LEAK: printer.ip_address present in dist APK!"
+        assert not (seed.get("printer") or {}).get("serial_number"), "LEAK: printer.serial_number present in dist APK!"
         assert not seed.get("paired_gemini_api_key") and not seed.get("gemini_api_key"), "LEAK: gemini_api_key present in dist APK!"
         assert not (seed.get("settings") or {}).get("gemini_api_key"), "LEAK: settings.gemini_api_key present in dist APK!"
         assert "AIza" not in raw_seed, "LEAK: Google API key pattern (AIza...) detected in dist APK seed_bundle.json!"
-print(f"APK_INTEGRITY_VERIFIED: classes.dex={zf.getinfo('classes.dex').file_size}B, entries={len(names)}")
+print(f"APK_INTEGRITY_VERIFIED: classes.dex={dex_sz}B, entries={len(names)}")
 '@ | & "$appDir\.venv\Scripts\python.exe" -
 $step8Exit = $LASTEXITCODE
 Remove-Item Env:BS_VERIFY_APK_PATH -ErrorAction SilentlyContinue
+Remove-Item "$appDir\android\assets\www\seed_bundle.json" -Force -ErrorAction SilentlyContinue
 if ($step8Exit -ne 0) { throw "Step 8 failed: final APK integrity/privacy assertion failed!" }
 
 Get-Item "$outApk" | Select-Object FullName, @{N="SizeMB";E={[math]::Round($_.Length/1MB, 2)}}

@@ -186,16 +186,24 @@ def get_melodies_dict() -> Dict[str, Tuple[str, str]]:
 
 
 def melody_key_from_label(label: str) -> str:
-    """Resolves a Wizard dropdown label back to a MELODY_SPECS key (or '' for factory/mute)."""
+    """Resolves a Wizard dropdown label (PL or EN) back to a MELODY_SPECS key (or 'factory'/'mute')."""
     if not label:
         return ""
     low = label.lower()
     if "cisza" in low or "mute" in low:
         return "mute"
-    if "fabrycz" in low:
+    if "fabrycz" in low or "factory" in low or "stock" in low:
         return "factory"
+    try:
+        from . import i18n_en as _i18n_en
+        en_map = getattr(_i18n_en, "MELODY_EN", {}) or {}
+    except Exception:
+        en_map = {}
     for k, sp in MELODY_SPECS.items():
         if sp["label"].lower() in low or k in low:
+            return k
+        en_lbl = str((en_map.get(k) or {}).get("label") or "").lower()
+        if en_lbl and en_lbl in low:
             return k
     return ""
 

@@ -1258,7 +1258,7 @@
             </div>
             <div class="gs-chk-grid" style="margin-top:8px">
               ${chk("ams_unload_end", tr("Cofnij filament do AMS po druku", "Unload Filament to AMS at End"), tr("Odcina i zwija filament z powrotem do AMS po zakończeniu wydruku.", "Cuts and retracts filament back into AMS when print finishes."))}
-              ${chk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm — bez ryzyka zatkania hotendu), schładza dyszę do 140°C (M109 S140) i 3× strzepuje na wycieraczce.", "Safe -3 mm retract over chute (-4.8 mm total — zero clog risk), cools nozzle to 140°C (M109 S140) & snaps clean 3× on wiper."))}
+              ${chk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm — bez ryzyka zatkania hotendu), natychmiastowe wyłączenie grzałki (M104 S0 + 6 s na spadek ciśnienia) i 3× strzepnięcie na wycieraczce.", "Safe -3 mm retract over chute (-4.8 mm total — zero clog risk), instant heater off (M104 S0 + 6 s pressure drop) & 3× snap wipe on wiper."))}
               ${chk("present_print", tr("Wysuń stół z wydrukiem", "Present Print Forward"), tr("Bezpiecznie odjeżdża głowicą poza stół i wysuwa płytę do przodu.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
               ${chk("wait_bed_cool", tr("❄️ Chłodzenie CZASOWE w G-code (Autonomiczne / Bez PC)", "❄️ Timed Cooling in G-code (Autonomous / No PC)"), tr("Autonomiczny nadmuch +10 mm nad modelem w G-code (bez M190 R). Działa w 100% przez Bambu Cloud i przy wyłączonym PC!", "Autonomous +10 mm G-code fan blow (no M190 R). Works 100% with Bambu Cloud and even when PC is off!"))}
               ${chk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
@@ -1299,7 +1299,8 @@
               ? `<div class="gs-cli-test-box">
                   <div class="gs-field">
                     <span>🧪 ${esc(tr("Test składni w Bambu Studio CLI (wybierz przykładowy .3mf)", "Syntax Test in Bambu CLI (pick sample .3mf)"))}</span>
-                    <div class="btn-row wrap">
+                    <div class="row wrap" style="gap:8px;align-items:center">
+                      <input type="file" id="gs-wiz-cli-file" accept=".3mf" class="input select-sm" style="flex:1;min-width:180px" />
                       <button type="button" class="btn btn-secondary btn-sm" onclick="gsWizTestCli()">🧪 ${esc(tr("Test CLI", "Run CLI Test"))}</button>
                     </div>
                   </div>
@@ -1329,6 +1330,18 @@
     const cfgDiffHtml = (r.config_diffs && r.config_diffs.length)
       ? `<div class="gs-wiz-logs" style="margin-top:6px">${r.config_diffs.map((d) => `<span class="gs-kv">${esc(d.key)}: ${esc(d.before)} → <b>${esc(d.after)}</b></span>`).join("")}</div>`
       : "";
+    const warnItems = [];
+    if (Array.isArray(r.safety_warnings)) {
+      r.safety_warnings.forEach((w) => warnItems.push(`⚠️ ${esc(w)}`));
+    }
+    if (r.safety_after && Array.isArray(r.safety_after.checks)) {
+      r.safety_after.checks
+        .filter((ck) => ck && ck.status && ck.status !== "ok")
+        .forEach((ck) => warnItems.push(`${ck.status === "fail" ? "🔴" : "🟡"} ${esc(isPl() ? (ck.detail_pl || ck.name_pl || ck.id) : (ck.detail_en || ck.name_en || ck.id))}`));
+    }
+    const warnHtml = warnItems.length
+      ? `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:rgba(251,191,36,0.1);border:1px solid rgba(251,191,36,0.35);font-size:0.76rem;line-height:1.4">${warnItems.join("<br>")}</div>`
+      : "";
     return `<div class="gs-result-box" style="margin-top:6px">
       <div class="row wrap" style="justify-content:space-between;align-items:center;gap:8px">
         <div>
@@ -1339,6 +1352,7 @@
         </div>
         ${!r.dry_run && r.download_url ? `<a class="btn btn-primary btn-xs" href="${esc(r.download_url)}" download="${esc(r.output_filename || "")}">⬇️ ${esc(tr("Pobierz plik", "Download File"))}</a>` : ""}
       </div>
+      ${warnHtml}
       ${cfgDiffHtml}
       ${diffHtml}
     </div>`;
@@ -1405,7 +1419,11 @@
   window.gsWizApplyCustomTemplate = function (name) {
     const tpl = ((gs.catalog && gs.catalog.custom_wizard_templates) || {})[name];
     if (!tpl) return;
+    const keepName = gs.wizEditingPath ? gs.wizConfig?.profile_name : null;
+    const keepPrinter = gs.wizConfig?.base_printer || null;
     gs.wizConfig = Object.assign({}, gs.wizConfig || {}, tpl);
+    if (keepName) gs.wizConfig.profile_name = keepName;
+    if (keepPrinter && !tpl.base_printer) gs.wizConfig.base_printer = keepPrinter;
     gs.wizManualEdit = false;
     gs.wizOverrides = {};
     showToast(`⭐ ${tr("Wczytano szablon", "Loaded template")}: ${name}`);
@@ -1652,15 +1670,17 @@
     }
   };
   window.gsWizTestCli = async function () {
-    const libId = document.getElementById("gs-wiz-cli-lib")?.value;
-    if (!libId) return showToast(tr("Wybierz przykładowy plik .3mf z biblioteki.", "Select a sample .3mf from library."), "error");
+    const cliFile = document.getElementById("gs-wiz-cli-file")?.files?.[0] || document.getElementById("gs-wiz-apply-file")?.files?.[0];
+    if (!cliFile || !/\.3mf$/i.test(cliFile.name || "")) {
+      return showToast(tr("Wybierz przykładowy plik .3mf do testu CLI.", "Select a sample .3mf file for CLI test."), "error");
+    }
     const out = document.getElementById("gs-wiz-cli-out");
     if (out) out.textContent = tr("Uruchamianie testu w bambu-studio.exe CLI…", "Running Bambu CLI test…");
     const fd = new FormData();
     fd.append("config_json", JSON.stringify(gs.wizConfig));
     const overrides = getActiveWizardOverrides();
     if (overrides) fd.append("override_gcodes_json", JSON.stringify(overrides));
-    fd.append("library_model_id", libId);
+    fd.append("file", cliFile);
     try {
       const res = await gsFetch("/api/gcode-studio/wizard/test-cli", { method: "POST", body: fd });
       if (out) {
@@ -2751,6 +2771,18 @@
       if (!Number.isFinite(n)) return fb;
       return Math.max(lo, Math.min(hi, Math.round(n)));
     };
+    const pKey = String(gs.v84XrayPrinter || "a1").toLowerCase();
+    const capsMap = {
+      a1_mini: { maxZ: 175, maxBed: 80, maxNoz: 300, hasAux: false, parkX: 90, parkY: 20, purgeX: -13.0, purgeY: 90 },
+      a1:      { maxZ: 250, maxBed: 100, maxNoz: 300, hasAux: false, parkX: 128, parkY: 25, purgeX: -48.0, purgeY: 128 },
+      p1p:     { maxZ: 250, maxBed: 100, maxNoz: 300, hasAux: false, parkX: 128, parkY: 25, purgeX: 60, purgeY: 250 },
+      p1s:     { maxZ: 250, maxBed: 100, maxNoz: 300, hasAux: true,  parkX: 128, parkY: 25, purgeX: 60, purgeY: 250 },
+      x1c:     { maxZ: 250, maxBed: 110, maxNoz: 300, hasAux: true,  parkX: 128, parkY: 25, purgeX: 60, purgeY: 250 },
+      x1e:     { maxZ: 250, maxBed: 120, maxNoz: 320, hasAux: true,  parkX: 128, parkY: 25, purgeX: 60, purgeY: 250 },
+      h2d:     { maxZ: 320, maxBed: 120, maxNoz: 350, hasAux: true,  parkX: 160, parkY: 25, purgeX: 80, purgeY: 310 },
+      large_350: { maxZ: 340, maxBed: 120, maxNoz: 320, hasAux: true, parkX: 175, parkY: 25, purgeX: 80, purgeY: 340 },
+    };
+    const cap = capsMap[pKey] || capsMap.a1;
     const chime = [
       "M17",
       "M400 S1",
@@ -2761,66 +2793,70 @@
     ].join("\n");
 
     if (kind === "cold_pull") {
-      const meltC = num(p.meltC, 250, 180, 300);
+      const meltC = num(p.meltC, 250, 180, cap.maxNoz);
       const pullC = num(p.pullC, 95, 70, 160);
       const coolSec = num(p.coolSec, 45, 10, 180);
       return [
-        `; SpoolPilot v8.4.1 — Safe Cold-Pull Nozzle Clean (Melt ${meltC}C -> Pull ${pullC}C)`,
+        `; SpoolPilot — Safe Cold-Pull Nozzle Clean (${pKey}, Melt ${meltC}C -> Pull ${pullC}C)`,
         "; Cloud-Safe: uses timed fan cooldown (never M190 R)",
         "G90",
         "G28",
-        "G1 X90 Y20 Z80 F3000 ; Front service position",
+        `G1 X${cap.parkX} Y${cap.parkY} Z${Math.min(80, cap.maxZ)} F3000 ; Front service position`,
         `M109 S${meltC} ; Heat nozzle to melt residue`,
         "M83 ; Relative extrusion",
         "G1 E10 F120 ; Prime filament tip slightly",
+        "M400 ; Wait for prime extrusion to complete before cooling",
         `M104 S${pullC} ; Set cold-pull target`,
         "M106 P1 S255 ; Part fan 100% for fast controlled cooldown",
         `G4 S${coolSec} ; Timed cooldown to pull window`,
+        "M18 E ; Release extruder stepper so filament can be pulled manually",
         chime,
-        "M400 U1 ; PAUSE — firmly pull filament straight up out of extruder!",
+        "M400 U1 ; PAUSE — release extruder lever and firmly pull filament straight up!",
         "M106 P1 S0 ; Part fan OFF",
         "M104 S0 ; Hotend OFF",
         "M84 ; Motors OFF",
       ].join("\n");
     }
     if (kind === "heat_soak") {
-      const bedC = num(p.bedC, 100, 40, 120);
+      const bedC = num(p.bedC, Math.min(100, cap.maxBed), 40, cap.maxBed);
       const soakMin = num(p.soakMin, 15, 1, 60);
       const auxPct = num(p.auxFanPct, 40, 0, 100);
       const auxPwm = Math.round((auxPct * 255) / 100);
       return [
-        `; SpoolPilot v8.4.1 — Bed & Chamber Thermal Heat-Soak (${bedC}C for ${soakMin} min)`,
+        `; SpoolPilot — Bed & Chamber Thermal Heat-Soak (${pKey}, ${bedC}C / ${soakMin} min, max ${cap.maxBed}C)`,
         "G90",
         "G28",
         "G1 Z40 F1200 ; Position bed for air circulation",
         `M140 S${bedC} ; Start bed heating`,
         `M190 S${bedC} ; Wait for target bed temp (heating only)`,
-        `M106 P2 S${auxPwm} ; Aux fan ${auxPct}% to circulate warm chamber air`,
+        ...(cap.hasAux ? [`M106 P2 S${auxPwm} ; Aux fan ${auxPct}% to circulate warm chamber air`] : ["; Open-frame printer: skipping P2 Aux fan"]),
         `G4 S${soakMin * 60} ; Heat-soak timer (${soakMin} min)`,
-        "M106 P2 S0 ; Aux fan OFF",
+        ...(cap.hasAux ? ["M106 P2 S0 ; Aux fan OFF"] : []),
         chime,
-        "; Chamber is thermally stabilized — ready for ABS/ASA/PC print!",
+        "; Chamber is thermally stabilized — ready for print! (Bed stays warm; turn off manually if unused.)",
       ].join("\n");
     }
     if (kind === "nozzle_swap") {
-      const swapC = num(p.swapC, 220, 170, 290);
-      const liftZ = num(p.liftZ, 120, 60, 220);
+      const swapC = num(p.swapC, 220, 170, Math.min(290, cap.maxNoz));
+      const liftZ = num(p.liftZ, Math.min(120, cap.maxZ), 60, cap.maxZ);
       return [
-        `; SpoolPilot v8.4.1 — Safe Nozzle Swap / Hot-Tighten (${swapC}C, Z=${liftZ}mm)`,
+        `; SpoolPilot — Safe Nozzle Swap / Hot-Tighten (${pKey}, ${swapC}C, Z=${liftZ}mm <= ${cap.maxZ}mm)`,
         "G90",
         "G28",
-        `G1 X90 Y25 Z${liftZ} F3000 ; Ergonomic nozzle access position`,
-        `M109 S${swapC} ; Heat nozzle for safe filament retract / hot-tighten`,
+        `G1 X${cap.parkX} Y${cap.parkY} Z${liftZ} F3000 ; Ergonomic nozzle access position`,
+        `M109 S${swapC} ; Heat nozzle for safe unload / hot-tighten`,
         "M83",
-        "G1 E-15 F600 ; Retract filament clear of meltzone",
+        "G1 E-5 F600 ; Small anti-ooze retract (use filament cutter before full unload!)",
+        "M400",
+        "M104 S0 ; Turn hotend OFF before manual clip swap (A1 quick-swap MUST cool below 50C!)",
         chime,
-        "M400 U1 ; PAUSE — swap or hot-tighten nozzle safely, then Resume",
+        "M400 U1 ; PAUSE — wait for safe temp (<50C for A1 quick-swap) then swap nozzle",
         "M104 S0 ; Hotend OFF",
         "M84 ; Motors OFF",
       ].join("\n");
     }
     // color_flush
-    const purgeC = num(p.purgeC, 240, 180, 300);
+    const purgeC = num(p.purgeC, 240, 180, cap.maxNoz);
     const purgeMm = num(p.purgeMm, 80, 15, 250);
     const chunks = [];
     let rem = purgeMm;
@@ -2831,13 +2867,17 @@
       rem -= step;
     }
     return [
-      `; SpoolPilot v8.4.1 — Color-Flush Nozzle Purge (${purgeMm} mm @ ${purgeC}C)`,
-      "; Automatically split into <=25mm M83 chunks to avoid firmware extrude limits",
+      `; SpoolPilot — Color-Flush Nozzle Purge (${pKey}, ${purgeMm} mm @ ${purgeC}C)`,
+      "; Automatically homes, lifts Z safely, and splits into <=25mm M83 chunks",
       "G90",
+      "G28 ; Home before purge so nozzle is never on the build plate",
+      `G1 Z${Math.min(100, cap.maxZ)} F1800 ; Safe purge clearance above bed`,
+      `G1 X${cap.purgeX} Y${cap.purgeY} F6000 ; Move to purge chute / safe rear area`,
       `M109 S${purgeC} ; Heat nozzle for purge`,
       "M83 ; Relative extrusion",
       ...chunks,
       "G1 E-2 F1200 ; Anti-ooze retract",
+      "M400",
       "M104 S0 ; Hotend OFF",
       chime,
     ].join("\n");
@@ -3000,14 +3040,18 @@
 
       <div class="card" id="gs-v84-xray-card">
         <div class="card-header" style="margin-bottom:10px">
-          <h3>🔬 ${esc(tr("Inspektor Warstw X-Ray & Audyt 10 Reguł Bezpieczeństwa", "Deep Layer X-Ray & 10-Rule Safety Inspector"))}</h3>
+          <h3>🔬 ${esc(tr("Inspektor Warstw X-Ray & Audyt 11 Reguł Bezpieczeństwa", "Deep Layer X-Ray & 11-Rule Safety Inspector"))}</h3>
         </div>
         <div class="gs-form-grid">
-          <label class="gs-field"><span>${esc(tr("Pole robocze", "Build volume"))}</span>
+          <label class="gs-field"><span>${esc(tr("Profil drukarki / pole robocze", "Printer profile / build volume"))}</span>
             <select id="gs-xray-printer" class="input select-sm" onchange="gsV84SetField('v84XrayPrinter',this.value)">
-              <option value="a1_mini" ${gs.v84XrayPrinter === "a1_mini" ? "selected" : ""}>A1 mini (180³ mm)</option>
-              <option value="a1" ${gs.v84XrayPrinter === "a1" ? "selected" : ""}>A1 / P1 / X1 (256³ mm)</option>
-              <option value="h2d" ${gs.v84XrayPrinter === "h2d" ? "selected" : ""}>H2D (350×320×325 mm)</option>
+              <option value="a1_mini" ${gs.v84XrayPrinter === "a1_mini" ? "selected" : ""}>A1 mini (180³ mm • 80°C bed)</option>
+              <option value="a1" ${gs.v84XrayPrinter === "a1" ? "selected" : ""}>A1 (256³ mm • 100°C bed)</option>
+              <option value="p1p" ${gs.v84XrayPrinter === "p1p" ? "selected" : ""}>P1P (256³ mm • 100°C bed)</option>
+              <option value="p1s" ${gs.v84XrayPrinter === "p1s" ? "selected" : ""}>P1S (256³ mm • 100°C bed)</option>
+              <option value="x1c" ${gs.v84XrayPrinter === "x1c" ? "selected" : ""}>X1C (256³ mm • 110°C bed)</option>
+              <option value="x1e" ${gs.v84XrayPrinter === "x1e" ? "selected" : ""}>X1E (256³ mm • 120°C / 320°C)</option>
+              <option value="h2d" ${gs.v84XrayPrinter === "h2d" ? "selected" : ""}>H2D (350×320×325 mm • 350°C)</option>
               <option value="large_350" ${gs.v84XrayPrinter === "large_350" ? "selected" : ""}>Large 350³ mm</option>
             </select>
           </label>
@@ -3263,12 +3307,11 @@
   };
   window.gsV84RunEvents = async function () {
     const file = document.getElementById("gs-ev-file")?.files?.[0];
-    const libId = document.getElementById("gs-ev-lib")?.value || "";
-    if (!file && !libId) return showToast(tr("Wybierz plik .3mf lub .gcode.", "Choose a .3mf or .gcode file."), "error");
+    if (!file) return showToast(tr("Wybierz plik .3mf lub .gcode.", "Choose a .3mf or .gcode file."), "error");
     const fd = new FormData();
     fd.append("events_json", JSON.stringify(gs.v84Events));
-    if (file) fd.append("file", file);
-    else fd.append("library_model_id", libId);
+    if (gs.v84XrayPrinter) fd.append("printer_profile", gs.v84XrayPrinter);
+    fd.append("file", file);
     try {
       gs.v84EventsRes = await gsFetch("/api/gcode-studio/tools/inject-layer-events", { method: "POST", body: fd });
       showToast(tr("📌 Zdarzenia zostały wstrzyknięte!", "📌 Multi-layer events injected!"));
@@ -3297,23 +3340,26 @@
       renderGcodeStudio();
       if (playAudio && Array.isArray(res.preview_notes)) {
         try {
+          stopM1006Audio();
           const AudioCtx = window.AudioContext || window.webkitAudioContext;
           if (AudioCtx) {
-            const ctx = new AudioCtx();
-            let t0 = ctx.currentTime + 0.03;
+            if (!_audioCtx) _audioCtx = new AudioCtx();
+            if (_audioCtx.state === "suspended") _audioCtx.resume();
+            let t0 = _audioCtx.currentTime + 0.03;
             res.preview_notes.forEach((n) => {
               const dur = Math.max(0.02, Number(n.dur_ms || 80) / 1000);
               if (n.freq_hz > 0) {
-                const osc = ctx.createOscillator();
-                const g = ctx.createGain();
+                const osc = _audioCtx.createOscillator();
+                const g = _audioCtx.createGain();
                 osc.type = "triangle";
                 osc.frequency.value = n.freq_hz;
                 g.gain.setValueAtTime(Math.min(0.25, (Number(n.vol || 80) / 100) * 0.22), t0);
                 g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
                 osc.connect(g);
-                g.connect(ctx.destination);
+                g.connect(_audioCtx.destination);
                 osc.start(t0);
                 osc.stop(t0 + dur);
+                _audioOscs.push(osc);
               }
               t0 += dur + 0.015;
             });
@@ -3436,7 +3482,7 @@
       const targetInp =
         document.getElementById("gs-wiz-apply-file") ||
         document.getElementById("gs-xray-file") ||
-        document.getElementById("gs-layer-file") ||
+        document.getElementById("gs-ev-file") ||
         pane.querySelector('input[type="file"]');
       if (targetInp && typeof DataTransfer === "function") {
         const dt = new DataTransfer();

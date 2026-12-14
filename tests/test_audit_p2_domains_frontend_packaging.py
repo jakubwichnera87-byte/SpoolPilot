@@ -153,13 +153,13 @@ def test_programmatic_java_manifest_widgets_and_javac_check(tmp_path: Path) -> N
 
     main_java = (java_dir / "MainActivity.java").read_text(encoding="utf-8")
     js_iface_count = len(re.findall(r"@JavascriptInterface", main_java))
-    assert js_iface_count == 28, f"Expected 28 @JavascriptInterface methods, found {js_iface_count}"
+    assert js_iface_count == 30, f"Expected 30 @JavascriptInterface methods, found {js_iface_count}"
 
     manifest = (REPO_ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
     assert 'android:minSdkVersion="26"' in manifest
     assert 'android:targetSdkVersion="34"' in manifest
-    assert 'android:versionCode="201"' in manifest
-    assert 'android:versionName="9.5.0"' in manifest
+    assert 'android:versionCode="202"' in manifest
+    assert 'android:versionName="9.5.1"' in manifest
     for widget in ("PrinterAppWidget", "SpoolRackWidget", "MiniPrinterWidget", "SlimStatusWidget"):
         assert widget in manifest, f"AndroidManifest missing widget {widget}"
     for xml_name in ("shortcuts.xml", "widget_info.xml", "widget_info_mini.xml", "widget_info_slim.xml", "widget_info_spool_rack.xml"):

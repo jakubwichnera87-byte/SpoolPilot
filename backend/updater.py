@@ -886,7 +886,8 @@ async def _install_windows_update_locked(
             dl_kwargs["expected_sha256"] = expected_sha
         await _stream_verified_download(dl_url, dest_exe, current_version, **dl_kwargs)
 
-        launch_cmd = [str(dest_exe), "/SILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"]
+        # Inno Setup [Run] (Check: WizardSilent) launches the updated SpoolPilot.exe once; avoid /RESTARTAPPLICATIONS double-launch
+        launch_cmd = [str(dest_exe), "/SILENT", "/CLOSEAPPLICATIONS"]
         if dry_run or os.environ.get("PYTEST_CURRENT_TEST") or _is_temp_data_dir():
             _set_status(
                 status="ready",

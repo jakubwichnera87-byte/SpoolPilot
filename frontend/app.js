@@ -10428,8 +10428,8 @@ function _renderPairModalView() {
   if (isApk) {
     $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
     $("#pair-modal-desc").innerHTML = pl
-      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.0.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-      : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.0.apk</strong> directly from this PC over Wi-Fi:";
+      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.1.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+      : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.1.apk</strong> directly from this PC over Wi-Fi:";
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
@@ -12893,15 +12893,27 @@ const debouncedFetchDashboard = debounce(() => loadDashboard(), 400);
 
 let _wsHasConnectedOnce = false;
 let _wsOfflineTimer = null;
+let _wsReconnectTimer = null;
+let _wsReconnectDelayMs = 1500;
+
+window.addEventListener("beforeunload", () => {
+  if (_wsReconnectTimer) { clearTimeout(_wsReconnectTimer); _wsReconnectTimer = null; }
+  if (state.ws) { try { state.ws.onclose = null; state.ws.close(); } catch (_) {} }
+});
 
 function connectWebSocket() {
   if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
     return;
   }
+  if (_wsReconnectTimer) {
+    clearTimeout(_wsReconnectTimer);
+    _wsReconnectTimer = null;
+  }
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(`${proto}//${location.host}/ws`);
   state.ws = ws;
   ws.onopen = () => {
+    _wsReconnectDelayMs = 1500;
     if (_wsOfflineTimer) {
       clearTimeout(_wsOfflineTimer);
       _wsOfflineTimer = null;
@@ -13001,7 +13013,14 @@ function connectWebSocket() {
         }
       }, 4500);
     }
-    setTimeout(connectWebSocket, 3500);
+    if (!_wsReconnectTimer) {
+      const waitMs = _wsReconnectDelayMs;
+      _wsReconnectDelayMs = Math.min(15000, Math.round(_wsReconnectDelayMs * 1.6));
+      _wsReconnectTimer = setTimeout(() => {
+        _wsReconnectTimer = null;
+        connectWebSocket();
+      }, waitMs);
+    }
   };
 }
 
@@ -13870,6 +13889,11 @@ document.addEventListener("DOMContentLoaded", () => {
     setTimeout(() => {
       const el = typeof sel === "string" ? document.querySelector(sel) : sel;
       if (!el) return;
+      let p = el.parentElement;
+      while (p) {
+        if (p.tagName === "DETAILS") p.open = true;
+        p = p.parentElement;
+      }
       el.scrollIntoView({ behavior: "smooth", block: "start" });
       el.classList.add("feature-jump-highlight");
       setTimeout(() => el.classList.remove("feature-jump-highlight"), 1600);
@@ -15905,7 +15929,6 @@ window.reopenPrintInStudio = async (printId) => {
       serial_number: ($("#inp-pr-serial")?.value || "").trim(),
       ip_address: ($("#inp-pr-ip")?.value || "").trim(),
       port: 8883,
-      camera_url: "",
       access_code: ($("#inp-pr-code")?.value || "").trim(),
       model: effModel,
       bed_x: Number($("#inp-pr-bed-x")?.value || curCfg.bed_x || 220),

@@ -4,6 +4,26 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [9.5.1] - 2026-12-14
+
+### Fixed & Hardened
+- **Backend, Bambu Cloud & Filament Accounting:**
+  - Fixed PEI plate wash `TypeError` rollback crash in `printer_hub.py` when `pei_wash_by_printer_json` contains structured dict entries (previously rolled back spool deductions on subsequent completed prints).
+  - Fixed live Bambu Cloud MQTT completed prints deducting `1.5 g` cancel-overhead and locking out real Bambu Cloud weight & `amsDetailMapping` sync.
+  - Protected fresh / empty-DB installations from deleting existing `SpoolPilot #N` spools in Bambu Cloud Filament Manager (now safely imported instead).
+  - Fixed first-time Bambu Cloud login `NameError: _seed_default_maintenance` and populated full printer specs (`bed_x/y/z`, `avg_watts`).
+  - Fixed JSON backup restore SQLite `OperationalError` on `maintenance_items` and `maintenance_logs`.
+  - Fixed RFID slot sync reading wrong key (`ams` vs `ams_trays`), wrong `color_catalog` column names, P1P enclosed vs CoreXY fan classification, and `resync_slots_from_live_trays` `_active_serial` crash + empty-first ordering.
+  - Restored 10 active settings keys (`notify_ams_humidity`, `ams_humidity_alert_pct`, night tariff G12, depreciation/labor/CSV delimiter), normalized `bambu_cloud_region: "china" -> "cn"`, hardened remote LAN `PATCH /api/settings` & `GET /api/prints/{id}/download-3mf`, added `GET /api/health`, fixed `POST /api/printers/test-connection`, prevented phantom refunds on `weighed_after_print` (`cloud_pre_weigh`), credited Cloud print `runtime_seconds` & `auto_archive_empty_g`, fixed `weigh_spool` downward calibration on over-counted spools, and fixed `undo-finish` restoring `NULL` `last_weighed_at` & per-material calibration.
+- **G-code Studio (Backend + PC + Android):**
+  - Made `ULTRA_START_GCODE_NO_AMS` model-aware for CoreXY printers (avoids P1/X1 front-left cutter zone `X0..18, Y0..28` & A1-only opcodes); hardened offline Utility Macros with printer Z/bed thermal caps, homing before purge, `M18 E` cold-pull release, and hotend-off nozzle swap safety.
+  - Eliminated premature Start G-code triggers and mid-layer Z-hop oscillation in Calibration Towers & Multi-Layer Events; fixed 0-based `;LAYER:0`, invalid `{bed_temperature[current_extruder]}` placeholder & double-pause on M600 swap, Fan Tower slicer override, `.gcode.3mf` double extension preservation, `_remove_section` missing `re.M`, English `"Factory Bambu"` melody muting, H2D dual-nozzle Z-hop arrays, and OrcaSlicer save/validation parity.
+  - Fixed PC Wizard CLI test file picker, X-Ray 11-Rule title & 8-printer selector, Rule 5 expression detection & Rule 11 Start-only `M109`, Android Wizard safety warnings + Diff vs Factory + Dry-Run file preservation, Web Audio `AudioContext` leak, and native Android `saveTextToDownloads` macro saving.
+- **Windows Desktop, Installer, PC Frontend & Android Companion:**
+  - Eliminated duplicate `SpoolPilot.exe` & legacy `BambuSpool.exe` processes via Windows Named Mutex single-instance guard + window focus, fixed `quit_app()` `AttributeError: hud_window` & `on_closing()` premature quit guard, unified Windows autostart on `HKCU\...\Run\SpoolPilot`, cleaned legacy Startup `.lnk` & `BambuSpool` keys in `installer.iss`, removed `/RESTARTAPPLICATIONS` double-launch from updater, and made `SpoolPilot.spec` APK detection dynamic.
+  - Removed broken legacy PC UI stubs (URL import bridge, AI label dropzone, blank Calculators/Print Doctor buttons, dead AMS spoof banner), added night-tariff toggle checkbox, fixed WebSocket backoff + `beforeunload` cleanup, auto-opened parent `<details>` in Global Search jump, and added `/static/*` `Cache-Control: no-cache` + `?v=9.5.1`.
+  - Fixed Android Wi-Fi/VPN reconnect auto-sync (`"wifi".equalsIgnoreCase`), prevented missing DOM inputs from clobbering 27 settings or wiping IP/Access Code, cleared stuck Cloud session expired banner on re-login + JWT `uid` fallback, fixed `mobBambuCloudLogout()` restarting MQTT, respected `bg_watch` in `BootReceiver` & offline idle shutdown, moved SAF backup reads off the main thread, and fixed `build_apk.ps1` `SPOOLPILOT_DATA_DIR` isolation.
+
 ## [8.4.8] - 2026-12-09
 
 ### Added

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v8.4.2)"
+        description: "Release tag (e.g. v9.5.1)"
         required: true
         type: string
 
@@ -78,6 +78,8 @@ jobs:
           assert desk_m and desk_m.group(1) == ver, f"desktop_app.py mismatch: {desk_m}"
           man_m = re.search(r'android:versionName="([^"]+)"', Path("android/AndroidManifest.xml").read_text(encoding="utf-8"))
           assert man_m and man_m.group(1) == ver, f"AndroidManifest.xml mismatch: {man_m}"
+          iss_m = re.search(r'#define\s+AppVersion\s+"([^"]+)"', Path("installer.iss").read_text(encoding="utf-8"))
+          assert iss_m and iss_m.group(1) == ver, f"installer.iss mismatch: {iss_m}"
           print(f"Release version parity verified for v{ver}!")
           EOF
 

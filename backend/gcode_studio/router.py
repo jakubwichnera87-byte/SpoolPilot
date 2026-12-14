@@ -110,11 +110,27 @@ def _safe_filename(name: str, fallback: str = "output.3mf") -> str:
     return clean or fallback
 
 
-def _bambu_user_root() -> Path:
+def _split_3mf_stem_ext(filename: str, fallback_ext: str = ".3mf") -> tuple[str, str]:
+    """Preserve double `.gcode.3mf` suffix when deriving patched output filenames."""
+    name = str(filename or "").strip()
+    low = name.lower()
+    if low.endswith(".gcode.3mf"):
+        return (name[:-10] or "plate"), ".gcode.3mf"
+    p = Path(name)
+    return (p.stem or "plate"), (p.suffix.lower() or fallback_ext)
+
+
+def _slicer_user_roots() -> list[Path]:
+    roots: list[Path] = []
     bs_root = eng._get_bambu_studio_root()
-    if bs_root is None:
-        raise HTTPException(status_code=400, detail="Bambu Studio directory is not configured on this system.")
-    return (bs_root / "user").resolve()
+    if bs_root is not None:
+        roots.append((bs_root / "user").resolve())
+    orca_root = eng._get_orca_slicer_root()
+    if orca_root is not None:
+        roots.append((orca_root / "user").resolve())
+    if not roots:
+        raise HTTPException(status_code=400, detail="Bambu Studio / OrcaSlicer directory is not configured on this system.")
+    return roots
 
 
 def _validate_user_profile_path(
@@ -124,11 +140,15 @@ def _validate_user_profile_path(
     if not raw_path or not str(raw_path).strip():
         raise HTTPException(status_code=400, detail="Profile path is required.")
     p = Path(raw_path).resolve()
-    root = _bambu_user_root()
-    try:
-        rel = p.relative_to(root)
-    except ValueError as exc:
-        raise HTTPException(status_code=403, detail="Profile path must reside inside BambuStudio user directory.") from exc
+    rel = None
+    for root in _slicer_user_roots():
+        try:
+            rel = p.relative_to(root)
+            break
+        except ValueError:
+            continue
+    if rel is None:
+        raise HTTPException(status_code=403, detail="Profile path must reside inside BambuStudio or OrcaSlicer user directory.")
     if p.suffix.lower() != ".json":
         raise HTTPException(status_code=400, detail="Only .json profile files are allowed.")
     # Enforce exact <user_root>/<uid|default>/<kind>/<file>.json layout
@@ -138,7 +158,7 @@ def _validate_user_profile_path(
             detail=f"Profile path must reside inside an allowed profile folder ({', '.join(allowed_kinds)}).",
         )
     if rel.parts[0] != "default" and not rel.parts[0].isdigit():
-        raise HTTPException(status_code=403, detail="Invalid BambuStudio user account folder.")
+        raise HTTPException(status_code=403, detail="Invalid BambuStudio/OrcaSlicer user account folder.")
     return p
 
 
@@ -266,44 +286,8 @@ async def get_gcode_studio_catalog() -> dict[str, Any]:
         for p in eng.PRESETS
     ]
 
-    process_out = [
-        i18n_en.enrich_process_en(
-            {
-                "id": pid,
-                "nozzle": str(spec.get("nozzle", "0.4")),
-                "height": str(spec.get("height", "")),
-                "bambu_name": str(spec.get("bambu_name", pid)),
-                "parent_name": str(spec.get("parent_name", "")),
-                "desc": str(spec.get("desc", "")),
-                "watch_out": str(spec.get("watch_out", "")),
-                "process_ov": spec.get("process_ov", {}),
-                "official_compare": official_specs.build_process_official_comparison(pid, spec),
-            }
-        )
-        for pid, spec in eng.PROCESS_PRESET_SPECS.items()
-    ]
-
-    filaments_out = []
-    for fid, spec in eng.FILAMENT_PRESET_SPECS.items():
-        pr = eng.PRESET_BY_ID.get(fid)
-        filaments_out.append(
-            i18n_en.enrich_preset_en(
-                {
-                    "id": fid,
-                    "bambu_name": str(spec.get("bambu_name", fid)),
-                    "parent_name": str(spec.get("parent_name", "")),
-                    "name": pr.name if pr else fid,
-                    "badge": pr.badge if pr else "",
-                    "sub_group": pr.sub_group if pr else "",
-                    "short_desc": pr.short_desc if pr else "",
-                    "watch_out": pr.watch_out if pr else "",
-                    "filament_ov": spec.get("filament_ov", {}),
-                    "official_compare": official_specs.build_filament_official_comparison(
-                        fid, spec, eng._NO_02_NOZZLE_FILAMENTS
-                    ),
-                }
-            )
-        )
+    process_out: list[dict[str, Any]] = []
+    filaments_out: list[dict[str, Any]] = []
 
     melodies_out = [
         i18n_en.enrich_melody_en(
@@ -451,8 +435,8 @@ async def apply_presets_endpoint(
         raise HTTPException(status_code=400, detail="Please upload a .3mf or .gcode file.")
 
     ext = in_path.suffix.lower()
-    stem = Path(orig_name).stem
-    out_filename = _safe_filename(f"{stem}_modded{ext}", f"modded{ext}")
+    stem, out_ext_full = _split_3mf_stem_ext(orig_name, ext)
+    out_filename = _safe_filename(f"{stem}_modded{out_ext_full}", f"modded{out_ext_full}")
     out_path = _out_dir() / f"out_{secrets.token_hex(8)}_{out_filename}"
 
     eff_preset_ids = [str(x) for x in preset_ids]
@@ -671,8 +655,8 @@ async def wizard_apply_to_file(
         raise HTTPException(status_code=400, detail="Upload a .3mf or .gcode file to apply Wizard settings.")
     in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
     ext = in_path.suffix.lower()
-    stem = Path(orig_name).stem
-    out_filename = f"{stem}_SpoolPilot_Wizard{ext}"
+    stem, out_ext_full = _split_3mf_stem_ext(orig_name, ext)
+    out_filename = _safe_filename(f"{stem}_SpoolPilot_Wizard{out_ext_full}", f"SpoolPilot_Wizard{out_ext_full}")
     out_path = _out_dir() / f"wiz_{secrets.token_hex(8)}{ext}"
     try:
         res = await asyncio.to_thread(
@@ -1117,8 +1101,8 @@ async def create_temp_tower(
     else:
         raise HTTPException(status_code=400, detail="Please upload a .3mf or .gcode file.")
 
-    out_ext = in_path.suffix.lower()
-    out_name = _safe_filename(f"{Path(orig_name).stem}_temptower_{start_temp}-{end_temp}C{out_ext}", f"temptower{out_ext}")
+    stem_tt, out_ext_tt = _split_3mf_stem_ext(orig_name, in_path.suffix.lower())
+    out_name = _safe_filename(f"{stem_tt}_temptower_{start_temp}-{end_temp}C{out_ext_tt}", f"temptower{out_ext_tt}")
     out_path = _out_dir() / f"tt_{secrets.token_hex(8)}_{out_name}"
     try:
         logs = await asyncio.to_thread(
@@ -1240,8 +1224,8 @@ async def create_calibration_tower(
             except OSError:
                 pass
 
-    out_ext = in_path.suffix.lower()
-    out_name = _safe_filename(f"{Path(orig_name).stem}_{meta['mode']}_tower{out_ext}", f"cal_tower{out_ext}")
+    stem_ct, out_ext_ct = _split_3mf_stem_ext(orig_name, in_path.suffix.lower())
+    out_name = _safe_filename(f"{stem_ct}_{meta['mode']}_tower{out_ext_ct}", f"cal_tower{out_ext_ct}")
     out_path = _out_dir() / f"ct_{secrets.token_hex(8)}_{out_name}"
     await asyncio.to_thread(out_path.write_bytes, out_bytes)
     token = _register_download(out_path, out_name)
@@ -1320,8 +1304,8 @@ async def inject_multi_layer_events(
             except OSError:
                 pass
 
-    out_ext = in_path.suffix.lower()
-    out_name = _safe_filename(f"{Path(orig_name).stem}_events{out_ext}", f"events{out_ext}")
+    stem_ev, out_ext_ev = _split_3mf_stem_ext(orig_name, in_path.suffix.lower())
+    out_name = _safe_filename(f"{stem_ev}_events{out_ext_ev}", f"events{out_ext_ev}")
     out_path = _out_dir() / f"ev_{secrets.token_hex(8)}_{out_name}"
     await asyncio.to_thread(out_path.write_bytes, out_bytes)
     token = _register_download(out_path, out_name)

@@ -13,8 +13,8 @@ def test_android_replays_online_state_and_wakes_offline_backoff_on_attach():
     assert "svc.wakeOrRetryIfOffline();" in src
     # Replays connected status if printer already came online while UI was detached
     assert 'notifyUiStatus("connected", mode);' in src
-    # Wakes sleeping backoff immediately and drops offline Cloud socket on Wi-Fi to retry LAN
-    assert "bambuspool-lan-retry" in src
+    # Wakes sleeping backoff immediately and requests fresh Cloud pushall instead of tearing down active Cloud socket
+    assert "publishRequestAsync(serial, PUSHALL_PAYLOAD);" in src
     assert "long maxBackoffMs = (uiListener != null) ? 10_000L : 60_000L;" in src
     # Faster Cloud->LAN retry & pushall while offline (25s / 20s instead of 75s / 45s)
     assert "(now - lastProbeSentMs) >= 20_000L" in src

@@ -40,7 +40,6 @@ hiddenimports_list = [
     'backend.rpg_catalog',
     'backend.categories_catalog',
     'backend.printer_presets',
-    'backend.lan_discovery',
     'backend.updater',
     'backend.preflight_and_spoolman',
     'backend.drivers',
@@ -69,14 +68,20 @@ _build_info_path = os.path.join(ROOT_DIR, 'build_info.json')
 if os.path.isfile(_build_info_path):
     datas_list.append((_build_info_path, '.'))
 
+import re as _re
+_main_py_txt = open(os.path.join(ROOT_DIR, 'backend', 'main.py'), encoding='utf-8').read()
+_ver_m = _re.search(r'version="([^"]+)"', _main_py_txt)
+_cur_ver = _ver_m.group(1) if _ver_m else ''
 _dist_dir = os.path.join(ROOT_DIR, 'dist')
-_apk_candidates = [
-    os.path.join(_dist_dir, _n)
-    for _n in (
-        'SpoolPilot-v9.4.2.apk',
-        'SpoolPilot-alpha.apk',
-    )
-] + sorted(glob.glob(os.path.join(_dist_dir, 'SpoolPilot-*.apk')), reverse=True)
+_apk_candidates = []
+if _cur_ver:
+    _apk_candidates.append(os.path.join(_dist_dir, f'SpoolPilot-v{_cur_ver}.apk'))
+_apk_candidates.append(os.path.join(_dist_dir, 'SpoolPilot-alpha.apk'))
+_apk_candidates += sorted(
+    glob.glob(os.path.join(_dist_dir, 'SpoolPilot-*.apk')),
+    key=lambda p: os.path.getmtime(p),
+    reverse=True,
+)
 for _apk_path in _apk_candidates:
     if os.path.isfile(_apk_path):
         datas_list.append((_apk_path, 'dist'))

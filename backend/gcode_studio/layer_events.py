@@ -105,15 +105,13 @@ def _event_to_gcode(action: str, param: str, label: str, caps: dict[str, float] 
             if not math.isfinite(val) or not (160.0 <= val <= caps["nozzle_max"]):
                 raise ValueError(f"m600_swap target temperature must be between 160 and {int(caps['nozzle_max'])} °C")
             target_ovr = int(round(val))
-        ovr_line = f"\nM104 S{target_ovr}\nM109 S{target_ovr} ; target temperature override on resume" if target_ovr is not None else ""
+        noz_expr = str(target_ovr) if target_ovr is not None else "{nozzle_temperature[current_extruder]}"
         return (
-            f"M400 U1 ; Filament Swap{(' - ' + lbl) if lbl else ''}\n"
-            f"M140 S{{bed_temperature[current_extruder]}}\n"
+            f"M400 ; Filament Swap{(' - ' + lbl) if lbl else ''}\n"
+            f"M140 S[bed_temperature_initial_layer_single] ; keep bed warm during swap\n"
             f"M600\n"
-            f"M140 S{{bed_temperature[current_extruder]}}\n"
-            f"M104 S{target_ovr if target_ovr is not None else '{nozzle_temperature[current_extruder]}'}\n"
-            f"M109 S{target_ovr if target_ovr is not None else '{nozzle_temperature[current_extruder]}'} ; restore nozzle temp after swap"
-            + ("" if not ovr_line else "")
+            f"M104 S{noz_expr}\n"
+            f"M109 S{noz_expr} ; restore nozzle temp after swap"
         )
     if act == "beep":
         return f"M1006 S1\nM1006 A52 B10 L70 C52 D10 M70 E52 F10 N70\nM1006 W{cmt}"
@@ -192,7 +190,7 @@ def _render_raw_event_gcode(ev: dict[str, Any], last_noz: int | None, last_bed: 
     lbl = re.sub(r"[\r\n;]+", " ", str(ev.get("label") or "")).strip()[:60]
     param_raw = str(ev.get("param") or "").strip()
     target_noz = int(round(float(param_raw))) if param_raw else last_noz
-    lines = [f"M400 U1 ; Filament Swap{(' - ' + lbl) if lbl else ''}"]
+    lines = [f"M400 ; Filament Swap{(' - ' + lbl) if lbl else ''}"]
     if last_bed is not None and last_bed > 0:
         lines.append(f"M140 S{last_bed} ; keep bed warm during filament swap")
     lines.append("M600")
@@ -205,9 +203,11 @@ def _render_raw_event_gcode(ev: dict[str, Any], last_noz: int | None, last_bed: 
 
 
 def _inject_events_into_gcode_text(text: str, norm: list[dict[str, Any]]) -> tuple[str, int]:
+    lines_in = text.splitlines()
     out_lines: list[str] = []
     fired: set[int] = set()
     cur_layer = 0
+    zero_based_layers = False
     has_seen_marker = False
     has_moved_since_marker = False
     rel_xyz = False
@@ -216,11 +216,25 @@ def _inject_events_into_gcode_text(text: str, norm: list[dict[str, Any]]) -> tup
     z_cmt_re = re.compile(r"^;\s*(?:Z_HEIGHT|Z):\s*([0-9]+(?:\.[0-9]+)?)", re.I)
     z_cmd_re = re.compile(r"^G[01]\s+.*\bZ([0-9]+(?:\.[0-9]+)?)", re.I)
     l_re = re.compile(r"^;\s*(?:LAYER:|layer num/total_layer_count:)\s*(\d+)", re.I)
+    body_marker_re = re.compile(
+        r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER|LAYER:|layer num/total_layer_count:|MACHINE_START_GCODE_END)",
+        re.I,
+    )
+    end_marker_re = re.compile(r"^;\s*(?:MACHINE_END_GCODE_START|EXECUTABLE_BLOCK_END)", re.I)
 
-    for ln in text.splitlines():
+    has_body_markers = any(body_marker_re.match(ln.strip()) for ln in lines_in)
+    has_z_comments = any(z_cmt_re.match(ln.strip()) for ln in lines_in)
+    in_print_body = not has_body_markers
+
+    for ln in lines_in:
         out_lines.append(ln)
         s = ln.strip()
         low = s.lower()
+        if s.startswith(";"):
+            if end_marker_re.match(s):
+                in_print_body = False
+            elif body_marker_re.match(s):
+                in_print_body = True
         if not s.startswith(";"):
             code_hdr = s.split(";", 1)[0].strip().upper()
             mn = re.search(r"\bM10[49]\s+S(\d+(?:\.\d+)?)", code_hdr)
@@ -242,14 +256,20 @@ def _inject_events_into_gcode_text(text: str, norm: list[dict[str, Any]]) -> tup
         ml = l_re.match(s)
         if ml:
             parsed_l = int(ml.group(1))
-            if parsed_l != cur_layer:
-                cur_layer = parsed_l
+            is_cura_layer = low.startswith(";layer:")
+            if is_cura_layer and parsed_l == 0:
+                zero_based_layers = True
+            eff_l = (parsed_l + 1) if (is_cura_layer and zero_based_layers) else parsed_l
+            if eff_l != cur_layer:
+                cur_layer = eff_l
                 has_seen_marker = True
                 has_moved_since_marker = False
             for i, ev in enumerate(norm):
                 if i not in fired and ev["trigger"] == "layer" and int(ev["value"]) == cur_layer:
                     out_lines.append(_render_raw_event_gcode(ev, last_noz, last_bed))
                     fired.add(i)
+            continue
+        if not in_print_body:
             continue
         z_val: float | None = None
         if s.startswith(";"):
@@ -264,7 +284,7 @@ def _inject_events_into_gcode_text(text: str, norm: list[dict[str, Any]]) -> tup
                 rel_xyz = False
             elif code.startswith("G0 ") or code.startswith("G1 "):
                 has_moved_since_marker = True
-                if not rel_xyz:
+                if not rel_xyz and not has_z_comments:
                     mg = z_cmd_re.match(code)
                     if mg:
                         z_val = float(mg.group(1))

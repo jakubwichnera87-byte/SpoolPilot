@@ -4,6 +4,26 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [9.5.1] - 2026-12-14
+
+### Naprawiono i wzmocniono
+- **Backend, Bambu Cloud i rozliczanie filamentu:**
+  - Naprawiono krytyczny błąd `TypeError` po umyciu płyty PEI (`pei_wash_by_printer_json`), który powodował rollback transakcji i utratę odliczania gramów szpul w kolejnych wydrukach.
+  - Naprawiono nadpisywanie zakończonych wydruków na żywo z Bambu Cloud MQTT przez `1,5 g` narzutu anulowania (co na stałe blokowało synchronizację realnej wagi i podziału wielokolorowego z chmury).
+  - Zabezpieczono świeżą instalację (pusta lokalna baza) przed kasowaniem szpul użytkownika (`SpoolPilot #N`) w Bambu Cloud Filament Manager — są one bezpiecznie importowane.
+  - Naprawiono błąd HTTP 500 (`NameError: _seed_default_maintenance`) przy pierwszym logowaniu do Bambu Cloud oraz uzupełniono pełne parametry importowanych drukarek (`bed_x/y/z`, `avg_watts`).
+  - Naprawiono przywracanie backupu JSON (zgodność kolumn `maintenance_items` i `maintenance_logs` ze schematem SQLite).
+  - Naprawiono synchronizację slotów RFID (`ams_trays` zamiast nieistniejącego klucza `ams`, poprawne kolumny `color_catalog`, rozróżnienie P1P vs zamknięte CoreXY oraz naprawę `resync_slots_from_live_trays`).
+  - Przywrócono zapis 10 aktywnych ustawień (`notify_ams_humidity`, `ams_humidity_alert_pct`, taryfa nocna G12, amortyzacja/robocizna/separator CSV), znormalizowano region `"china" -> "cn"`, wzmocniono autoryzację LAN na `PATCH /api/settings` i ochronę ścieżek w `GET /api/prints/{id}/download-3mf`, dodano `GET /api/health`, naprawiono `POST /api/printers/test-connection`, zablokowano fantomowe zwroty gramów (`cloud_pre_weigh`), dodano naliczanie motogodzin i auto-archiwizację przy synchronizacji Cloud oraz naprawiono kalibrację w dół w `weigh_spool` i pełny `undo-finish`.
+- **G-code Studio (Backend + PC + Android):**
+  - `ULTRA_START_GCODE_NO_AMS` dostosowany do drukarek CoreXY (omija strefę obcinaka P1/X1 `X0..18, Y0..28` i komendy wyłącznie dla A1); bezpieczne makra serwisowe z limitami Z/stołu per model, bazowaniem przed płukaniem, `M18 E` w Cold-Pull i wyłączeniem grzałki przy wymianie dyszy.
+  - Usunięto przedwczesne wyzwalanie wież kalibracyjnych i zdarzeń warstw w Start G-code oraz oscylacje na Z-hop; naprawiono `;LAYER:0`, błędny placeholder `{bed_temperature[current_extruder]}` i podwójną pauzę przy M600, nadpisywanie wentylatora w Fan Tower, zachowanie rozszerzenia `.gcode.3mf`, flagę `re.M` w `_remove_section`, wyciszanie `"Factory Bambu"`, tablice dwudyszowe H2D oraz parytet zapisu i walidacji OrcaSlicer.
+  - Naprawiono wybór pliku `.3mf` w Teście CLI Kreatora PC, listę 8 drukarek i tytuł 11 reguł w X-Ray, wykrywanie wyrażeń w Regule 5 i `M109` wyłącznie w Start G-code w Regule 11, wyświetlanie ostrzeżeń i działający Diff + Dry-Run w Kreatorze Androida, wyciek `AudioContext` oraz natywny zapis makr `saveTextToDownloads` na Androidzie.
+- **Aplikacja Windows Desktop, Instalator, Frontend PC i Android Companion:**
+  - Wyeliminowano powielanie procesów `SpoolPilot.exe` i starego `BambuSpool.exe` (Windows Named Mutex single-instance + przywracanie okna, naprawa `quit_app()` z błędem `hud_window` i `on_closing()`, ujednolicony autostart w rejestrze `HKCU\...\Run\SpoolPilot`, czyszczenie starych skrótów `Startup\*.lnk` i wpisu `BambuSpool` w `installer.iss`, usunięcie `/RESTARTAPPLICATIONS` z updatera, dynamiczne wykrywanie APK w `SpoolPilot.spec`).
+  - Usunięto martwe/uszkodzone elementy UI z v8 (import URL, dropzone skanera AI, puste przyciski Kalkulatory/Print Doctor, martwy baner AMS), dodano checkbox taryfy nocnej G12, backoff WebSocket + zamykanie przy `beforeunload`, auto-rozwijanie `<details>` w Global Search i `Cache-Control: no-cache` + `?v=9.5.1`.
+  - Naprawiono auto-sync po powrocie na Wi-Fi/VPN na Androidzie (`"wifi".equalsIgnoreCase`), zachowywanie istniejących ustawień i IP/Access Code przy zapisie, znikanie banera wygasłej sesji Cloud po ponownym logowaniu + fallback JWT `uid`, zatrzymywanie MQTT po wylogowaniu z chmury, respektowanie `bg_watch` w `BootReceiver` i trybie offline, przeniesienie odczytu backupu SAF poza wątek UI oraz izolację `SPOOLPILOT_DATA_DIR` w `build_apk.ps1`.
+
 ## [8.4.8] - 2026-12-09
 
 ### Dodano

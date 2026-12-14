@@ -374,7 +374,7 @@ def _build_backup_zip_sync(
 
         manifest = {
             "app": "SpoolPilot",
-            "version": "9.5.0",
+            "version": "9.5.1",
             "created_at": now_iso,
             "db_filename": "bambuspool.db",
             "db_size_bytes": db_size,
@@ -1569,10 +1569,10 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
         if maint_items_in:
             cur_pids = [int(r[0]) for r in conn.execute("SELECT id FROM printers ORDER BY id ASC").fetchall()]
             def_pid = cur_pids[0] if cur_pids else None
-            if has_explicit_maint:
-                conn.execute("DELETE FROM maintenance_logs")
-                conn.execute("DELETE FROM maintenance_items")
+            conn.execute("DELETE FROM maintenance_logs")
+            conn.execute("DELETE FROM maintenance_items")
             item_id_map: dict[int, int] = {}
+            item_name_map: dict[int, str] = {}
             for mi in maint_items_in:
                 if not isinstance(mi, dict):
                     continue
@@ -1581,45 +1581,62 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     mi_pid = def_pid
                 if mi_pid is None:
                     continue
+                mi_name = str(mi.get("name") or "Maintenance")
+                mi_desc = str(mi.get("description") or mi.get("notes") or "")
+                mi_icon = str(mi.get("icon") or "🔧")
+                mi_last_at = mi.get("last_performed_at")
                 cur_mi = conn.execute(
                     """
-                    INSERT INTO maintenance_items (printer_id, name, category, interval_hours, last_performed_hours, notes, enabled)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO maintenance_items (printer_id, name, description, interval_hours, last_performed_hours, last_performed_at, icon, enabled)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         mi_pid,
-                        str(mi.get("name") or "Maintenance"),
-                        str(mi.get("category") or "general"),
+                        mi_name,
+                        mi_desc,
                         max(1.0, _opt_float(mi.get("interval_hours"), 100.0) or 100.0),
                         max(0.0, _opt_float(mi.get("last_performed_hours"), 0.0) or 0.0),
-                        str(mi.get("notes") or ""),
+                        mi_last_at,
+                        mi_icon,
                         1 if mi.get("enabled", 1) else 0,
                     ),
                 )
                 old_mi_id = _opt_int(mi.get("id"))
                 if old_mi_id is not None and cur_mi.lastrowid:
                     item_id_map[old_mi_id] = int(cur_mi.lastrowid)
+                    item_name_map[int(cur_mi.lastrowid)] = mi_name
             for ml in maint_logs_in:
                 if not isinstance(ml, dict):
                     continue
-                old_iid = _opt_int(ml.get("item_id"))
+                old_iid = _opt_int(ml.get("maintenance_item_id") if ml.get("maintenance_item_id") is not None else ml.get("item_id"))
                 new_iid = item_id_map.get(old_iid) if old_iid is not None else None
                 ml_pid = _opt_int(ml.get("printer_id"))
                 if ml_pid not in cur_pids:
                     ml_pid = def_pid
                 if new_iid is None or ml_pid is None:
                     continue
+                ml_name = str(ml.get("item_name") or item_name_map.get(new_iid) or "Maintenance")
+                ml_performed_at = ml.get("performed_at") or ml.get("created_at")
+                ml_hours = max(
+                    0.0,
+                    _opt_float(
+                        ml.get("hours_at_maintenance") if ml.get("hours_at_maintenance") is not None else ml.get("performed_at_hours"),
+                        0.0,
+                    )
+                    or 0.0,
+                )
                 conn.execute(
                     """
-                    INSERT INTO maintenance_logs (item_id, printer_id, performed_at_hours, notes, created_at)
-                    VALUES (?, ?, ?, ?, COALESCE(?, datetime('now')))
+                    INSERT INTO maintenance_logs (maintenance_item_id, printer_id, item_name, performed_at, hours_at_maintenance, notes)
+                    VALUES (?, ?, ?, COALESCE(?, datetime('now')), ?, ?)
                     """,
                     (
                         new_iid,
                         ml_pid,
-                        max(0.0, _opt_float(ml.get("performed_at_hours"), 0.0) or 0.0),
+                        ml_name,
+                        ml_performed_at,
+                        ml_hours,
                         str(ml.get("notes") or ""),
-                        ml.get("created_at"),
                     ),
                 )
 

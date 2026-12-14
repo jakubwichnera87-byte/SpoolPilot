@@ -168,10 +168,36 @@ def _inject_tower_into_gcode_text(text: str, mode_key: str, bands: list[dict[str
     rel_xyz = False
     z_cmt_re = re.compile(r"^;\s*(?:Z_HEIGHT|Z):\s*([0-9]+(?:\.[0-9]+)?)", re.I)
     z_cmd_re = re.compile(r"^G[01]\s+.*\bZ([0-9]+(?:\.[0-9]+)?)", re.I)
+    body_marker_re = re.compile(
+        r"^;\s*(?:LAYER_CHANGE|CHANGE_LAYER|LAYER:|layer num/total_layer_count:|MACHINE_START_GCODE_END)",
+        re.I,
+    )
+    end_marker_re = re.compile(r"^;\s*(?:MACHINE_END_GCODE_START|EXECUTABLE_BLOCK_END)", re.I)
+    fan_p1_re = re.compile(r"^M106\b(?:\s+P1\b)?(?:\s+S\d+(?:\.\d+)?)?\s*$", re.I)
+
+    has_body_markers = any(body_marker_re.match(ln.strip()) for ln in lines)
+    has_z_comments = any(z_cmt_re.match(ln.strip()) for ln in lines)
+    in_print_body = not has_body_markers
 
     for ln in lines:
-        out_lines.append(ln)
         s = ln.strip()
+        if s.startswith(";"):
+            if end_marker_re.match(s):
+                in_print_body = False
+            elif body_marker_re.match(s):
+                in_print_body = True
+
+        # In Fan Tower mode, prevent slicer per-layer M106 P1 from clobbering the active tower band
+        if mode_key == "fan" and in_print_body and cur_band_idx >= 0 and not s.startswith(";"):
+            code_raw = s.split(";", 1)[0].strip().upper()
+            if ("P2" not in code_raw and "P3" not in code_raw) and (fan_p1_re.match(code_raw) or code_raw.startswith("M107")):
+                out_lines.append(f"; [SpoolPilot Fan Tower overridden] {ln}")
+                continue
+
+        out_lines.append(ln)
+        if not in_print_body:
+            continue
+
         z_val: float | None = None
         if s.startswith(";"):
             mc = z_cmt_re.match(s)
@@ -183,7 +209,7 @@ def _inject_tower_into_gcode_text(text: str, mode_key: str, bands: list[dict[str
                 rel_xyz = True
             elif code.startswith("G90") and (len(code) == 3 or code[3].isspace()):
                 rel_xyz = False
-            elif not rel_xyz:
+            elif not rel_xyz and not has_z_comments:
                 mg = z_cmd_re.match(code)
                 if mg:
                     z_val = float(mg.group(1))
@@ -192,10 +218,11 @@ def _inject_tower_into_gcode_text(text: str, mode_key: str, bands: list[dict[str
             for idx, b in enumerate(bands):
                 if z_val >= b["z_from_mm"] - 1e-4:
                     target_idx = idx
-            if target_idx >= 0 and target_idx != cur_band_idx:
+            # Monotonic advancement prevents mid-layer Z-hop oscillation!
+            if target_idx >= 0 and target_idx > cur_band_idx:
                 b = bands[target_idx]
                 out_lines.append(
-                    f"{b['gcode_cmd']} ; SpoolPilot v8.4 {mode_key.upper()} Tower Step {b['step']} (Z={z_val:.2f}mm -> {b['display']})"
+                    f"{b['gcode_cmd']} ; SpoolPilot {mode_key.upper()} Tower Step {b['step']} (Z={z_val:.2f}mm -> {b['display']})"
                 )
                 cur_band_idx = target_idx
                 applied_steps += 1

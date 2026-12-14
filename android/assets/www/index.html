@@ -2267,7 +2267,7 @@
               <label class="muted"><span id="lbl-cfg-cloud-region">Region</span>
                 <select id="cfg-cloud-region" class="inp">
                   <option value="global">Global (EU / US)</option>
-                  <option value="china">China (CN)</option>
+                  <option value="cn">China (CN)</option>
                 </select>
               </label>
               <button type="button" class="btn btn-p btn-sm" id="btn-cfg-cloud-login" onclick="mobBambuCloudLoginStart()" style="margin-bottom:8px">☁️ Log in</button>
@@ -2593,7 +2593,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.5.0",
+      getAppVersion: () => "9.5.1",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3529,15 +3529,15 @@
         lbl_kwh_day: "Prąd dzienny (za kWh)", lbl_pr_price: "Cena zakupu drukarki (ROI)",
         adv_rates_sum: "Zaawansowane: Taryfa nocna G12, Amortyzacja i Robocizna", lbl_kwh_night: "Taryfa nocna G12 (za kWh)",
         lbl_avg_watts: "Średnia moc drukarki (W)", lbl_depr: "Amortyzacja (za godz.)", lbl_labor: "Robocizna (za godz.)",
-        sec_alerts_hdr: "Alerty Warsztatowe, Stół PEI, NFC i Automatyzacja", lbl_bed_cool: "Próg zimnego stołu PEI (°C)",
+        sec_alerts_hdr: "Alerty Warsztatowe, Stół PEI i Automatyzacja", lbl_bed_cool: "Próg zimnego stołu PEI (°C)",
         lbl_low_spool: "Próg końcówki szpuli (g)", lbl_reorder_days: "Dni na dostawę szpuli (wyprzedzenie „Zamów do”)",
-        lbl_gamif_on: "Włącz system grywalizacji (RPG, rangi, wyzwania i odznaki +XP)", lbl_haptic: "Wibracje haptyczne przy akcjach i NFC", lbl_bg_watch: "Czuwaj nad drukarką przy zamkniętej apce", lbl_bg_watch_hint: "Cicha, zwinięta notyfikacja — wydruk puszczony z PC/Studio/Handy i tak dostanie pasek postępu i alert o końcu.",
+        lbl_gamif_on: "Włącz system grywalizacji (RPG, rangi, wyzwania i odznaki +XP)", lbl_haptic: "Wibracje haptyczne przy akcjach", lbl_bg_watch: "Czuwaj nad drukarką przy zamkniętej apce", lbl_bg_watch_hint: "Cicha, zwinięta notyfikacja — wydruk puszczony z PC/Studio/Handy i tak dostanie pasek postępu i alert o końcu.",
         lbl_studio_sync: "Auto-Sync szpul do Slicerów na PC", btn_export_spools: "Eksportuj szpule",
-        adv_ai_sum: "Zaawansowane: AI Spaghetti Guard, Smart-Gniazdko i Dni Suszenia",
+        adv_ai_sum: "Zaawansowane: Automatyzacja, Powiadomienia i Dni Suszenia",
         lbl_ai_on: "Strażnik AI kamery aktywny na PC", lbl_ai_pause: "Bezpiecznik Auto-Pauzy po wykryciu spaghetti AI",
-        lbl_quiet_night: "Cisza nocna dla alertów głosowych (22:00 – 07:00)", lbl_dry_petg: "Suszenie PETG/TPU (dni)", lbl_dry_pla: "Suszenie PLA (dni)",
+        lbl_quiet_night: "Cisza nocna — wycisz dźwięki w nocy", lbl_dry_petg: "Suszenie PETG/TPU (dni)", lbl_dry_pla: "Suszenie PLA (dni)",
         lbl_plug_type: "Typ Smart-Gniazdka", lbl_plug_ip: "IP Smart-Gniazdka",
-        sec_fleet_hdr: "Uniwersalna Flota Drukarek, Parowanie QR & Tryby Sieci",
+        sec_fleet_hdr: "Flota Bambu Lab, Parowanie QR i Chmura",
         sec_upd_hdr: "Aktualizacje & Kanał Wydań", lbl_upd_channel: "Kanał wydań",
         opt_ch_stable: "Stable (Zalecany)", opt_ch_alpha: "Alpha (Pre-release)",
         upd_ch_hint: "Stable otrzymuje oficjalne wydania. Alpha otrzymuje testowe kompilacje z auto-alpha.",
@@ -3678,13 +3678,13 @@
         lbl_kwh_day: "Day electricity (/kWh)", lbl_pr_price: "Printer purchase price (ROI)",
         adv_rates_sum: "Advanced: Night Tariff, Depreciation & Labor", lbl_kwh_night: "Night tariff (/kWh)",
         lbl_avg_watts: "Avg. printer power (W)", lbl_depr: "Depreciation (/h)", lbl_labor: "Labor (/h)",
-        sec_alerts_hdr: "Workshop Alerts, PEI Bed, NFC & Automation", lbl_bed_cool: "Cooled PEI bed threshold (°C)",
+        sec_alerts_hdr: "Workshop Alerts, PEI Bed & Automation", lbl_bed_cool: "Cooled PEI bed threshold (°C)",
         lbl_low_spool: "Low spool threshold (g)", lbl_reorder_days: "Spool delivery lead time (days for \"Order by\")",
-        lbl_gamif_on: "Enable gamification (RPG, ranks, challenges & +XP badges)", lbl_haptic: "Haptic vibration on actions & NFC scan",
+        lbl_gamif_on: "Enable gamification (RPG, ranks, challenges & +XP badges)", lbl_haptic: "Haptic vibration on actions",
         lbl_studio_sync: "Auto-Sync spools to Desktop Slicers on PC", btn_export_spools: "Export Spools",
-        adv_ai_sum: "Advanced: AI Spaghetti Guard, Smart Plug & Drying Days",
+        adv_ai_sum: "Advanced: Automation, Notifications & Drying Days",
         lbl_ai_on: "AI camera guard active on PC", lbl_ai_pause: "Auto-Pause safety fuse on AI spaghetti detection",
-        lbl_quiet_night: "Quiet hours for voice alerts (22:00 – 07:00)", lbl_dry_petg: "PETG/TPU drying (days)", lbl_dry_pla: "PLA drying (days)",
+        lbl_quiet_night: "Quiet hours — mute sounds at night", lbl_dry_petg: "PETG/TPU drying (days)", lbl_dry_pla: "PLA drying (days)",
         lbl_plug_type: "Smart Plug Type", lbl_plug_ip: "Smart Plug IP",
         sec_fleet_hdr: "Bambu Lab Fleet, QR Pairing & Cloud",
         sec_upd_hdr: "Updates & Release Channel", lbl_upd_channel: "Release Channel",
@@ -14379,65 +14379,65 @@
       const prevPlugIp = String(s.smart_plug_ip || "").trim();
       const prevNtfy = String(s.ntfy_topic || "").trim();
       const prevDiscord = String(s.discord_webhook_url || "").trim();
-      const getChk = (id, defV) => { const el = document.getElementById(id); return el ? Boolean(el.checked) : defV; };
-      const getNum = (id, defV) => { const el = document.getElementById(id); const r = el ? String(el.value).trim() : ""; const n = r !== "" ? Number(r) : defV; return Number.isFinite(n) ? n : defV; };
+      const getChk = (id, defV, curV) => { const el = document.getElementById(id); return el ? Boolean(el.checked) : (curV !== undefined ? Boolean(curV) : defV); };
+      const getNum = (id, defV, curV) => { const el = document.getElementById(id); if (!el) return (curV !== undefined && Number.isFinite(Number(curV))) ? Number(curV) : defV; const r = String(el.value).trim(); const n = r !== "" ? Number(r) : defV; return Number.isFinite(n) ? n : defV; };
 
-      s.auto_daily_backup = getChk("st-auto-backup", true);
-      s.csv_delimiter = document.getElementById("st-csv-delim")?.value === "," ? "," : ";";
-      s.auto_check_updates = getChk("st-auto-check-upd", true);
-      s.default_cost_per_kg = Math.max(0, Math.min(100000, getNum("st-cost-kg", 60)));
-      s.currency = document.getElementById("st-currency").value || "PLN";
-      s.energy_cost_per_kwh = Math.max(0, Math.min(1000, getNum("st-kwh-day", 1.15)));
-      s.energy_night_tariff_enabled = getChk("st-night-enabled", false);
-      s.night_energy_cost_per_kwh = Math.max(0, Math.min(1000, getNum("st-kwh-night", 0.75)));
+      s.auto_daily_backup = getChk("st-auto-backup", true, s.auto_daily_backup);
+      if (document.getElementById("st-csv-delim")) s.csv_delimiter = document.getElementById("st-csv-delim").value === "," ? "," : ";";
+      s.auto_check_updates = getChk("st-auto-check-upd", true, s.auto_check_updates);
+      s.default_cost_per_kg = Math.max(0, Math.min(100000, getNum("st-cost-kg", 60, s.default_cost_per_kg)));
+      s.currency = document.getElementById("st-currency")?.value || s.currency || "PLN";
+      s.energy_cost_per_kwh = Math.max(0, Math.min(1000, getNum("st-kwh-day", 1.15, s.energy_cost_per_kwh)));
+      s.energy_night_tariff_enabled = getChk("st-night-enabled", false, s.energy_night_tariff_enabled);
+      s.night_energy_cost_per_kwh = Math.max(0, Math.min(1000, getNum("st-kwh-night", 0.75, s.night_energy_cost_per_kwh)));
       s.energy_night_rate_kwh = s.night_energy_cost_per_kwh;
-      s.energy_night_start = document.getElementById("st-night-start")?.value || "22:00";
-      s.energy_night_end = document.getElementById("st-night-end")?.value || "06:00";
-      s.printer_avg_watts = Math.max(0, Math.min(50000, getNum("st-watts", 95)));
-      s.machine_depreciation_pln_h = Math.max(0, Math.min(10000, getNum("st-depr", 1.5)));
-      s.labor_rate_pln_h = Math.max(0, Math.min(10000, getNum("st-labor", 40)));
-      s.printer_purchase_price_pln = Math.max(0, Math.min(10000000, getNum("st-pr-price", 899)));
-      s.ui_theme = (document.getElementById("st-ui-theme")?.value || "dark").toLowerCase();
-      s.ui_density = (document.getElementById("st-ui-density")?.value || "comfortable").toLowerCase();
-      s.temp_unit = (document.getElementById("st-temp-unit")?.value || "C").toUpperCase();
-      s.pei_wash_interval_prints = Math.max(0, Math.min(1000, Math.round(getNum("st-pei-wash-interval", 15))));
-      s.auto_archive_empty_g = Math.max(0, Math.min(100, getNum("st-auto-archive-empty", 0)));
-      s.default_spool_tare_g = Math.max(0, Math.min(2000, getNum("st-def-spool-tare", 250)));
-      s.default_filament_diameter_mm = Math.max(1.0, Math.min(3.5, getNum("st-def-fil-diam", 1.75)));
-      s.quote_default_margin_pct = Math.max(0, Math.min(500, getNum("st-quote-margin", 30)));
-      s.quote_default_vat_pct = Math.max(0, Math.min(100, getNum("st-quote-vat", 23)));
-      s.quote_default_waste_pct = Math.max(0, Math.min(100, getNum("st-quote-waste", 10)));
-      s.quote_default_risk_pct = Math.max(0, Math.min(100, getNum("st-quote-risk", 5)));
-      s.bed_cooled_temp_c = Math.max(20, Math.min(80, getNum("st-bed-cool", 35)));
-      s.low_spool_grams = Math.max(0, Math.min(50000, getNum("st-low-spool", 100)));
+      s.energy_night_start = document.getElementById("st-night-start")?.value || s.energy_night_start || "22:00";
+      s.energy_night_end = document.getElementById("st-night-end")?.value || s.energy_night_end || "06:00";
+      s.printer_avg_watts = Math.max(0, Math.min(50000, getNum("st-watts", 95, s.printer_avg_watts)));
+      s.machine_depreciation_pln_h = Math.max(0, Math.min(10000, getNum("st-depr", 1.5, s.machine_depreciation_pln_h)));
+      s.labor_rate_pln_h = Math.max(0, Math.min(10000, getNum("st-labor", 40, s.labor_rate_pln_h)));
+      s.printer_purchase_price_pln = Math.max(0, Math.min(10000000, getNum("st-pr-price", 899, s.printer_purchase_price_pln)));
+      s.ui_theme = (document.getElementById("st-ui-theme")?.value || s.ui_theme || "dark").toLowerCase();
+      s.ui_density = (document.getElementById("st-ui-density")?.value || s.ui_density || "comfortable").toLowerCase();
+      s.temp_unit = (document.getElementById("st-temp-unit")?.value || s.temp_unit || "C").toUpperCase();
+      s.pei_wash_interval_prints = Math.max(0, Math.min(1000, Math.round(getNum("st-pei-wash-interval", 15, s.pei_wash_interval_prints))));
+      s.auto_archive_empty_g = Math.max(0, Math.min(100, getNum("st-auto-archive-empty", 0, s.auto_archive_empty_g)));
+      s.default_spool_tare_g = Math.max(0, Math.min(2000, getNum("st-def-spool-tare", 250, s.default_spool_tare_g)));
+      s.default_filament_diameter_mm = Math.max(1.0, Math.min(3.5, getNum("st-def-fil-diam", 1.75, s.default_filament_diameter_mm)));
+      s.quote_default_margin_pct = Math.max(0, Math.min(500, getNum("st-quote-margin", 30, s.quote_default_margin_pct)));
+      s.quote_default_vat_pct = Math.max(0, Math.min(100, getNum("st-quote-vat", 23, s.quote_default_vat_pct)));
+      s.quote_default_waste_pct = Math.max(0, Math.min(100, getNum("st-quote-waste", 10, s.quote_default_waste_pct)));
+      s.quote_default_risk_pct = Math.max(0, Math.min(100, getNum("st-quote-risk", 5, s.quote_default_risk_pct)));
+      s.bed_cooled_temp_c = Math.max(20, Math.min(80, getNum("st-bed-cool", 35, s.bed_cooled_temp_c)));
+      s.low_spool_grams = Math.max(0, Math.min(50000, getNum("st-low-spool", 100, s.low_spool_grams)));
       s.low_spool_threshold_g = s.low_spool_grams;
-      s.reorder_lead_days = Math.max(1, Math.min(365, Math.round(getNum("st-reorder-days", 5))));
-      s.waste_multiplier_pct = Math.max(0, Math.min(15, getNum("st-waste-mult-pct", 2.0)));
-      s.per_print_overhead_g = Math.max(0, Math.min(25, getNum("st-per-print-overhead", 1.5)));
-      s.auto_calibrate_waste_factor = getChk("st-auto-cal-waste", true);
-      s.dynamic_gcode_overhead = getChk("st-dyn-gcode-overhead", true);
-      s.m983_flow_cal_overhead_g = Math.max(0, Math.min(5, getNum("st-m983-overhead", 0.95)));
-      s.track_manual_load_purge = getChk("st-track-manual-purge", true);
-      s.manual_load_purge_g = Math.max(0, Math.min(10, getNum("st-manual-purge-g", 1.0)));
-      s.use_density_correction = getChk("st-use-density-corr", true);
-      s.per_material_calibration = getChk("st-per-mat-cal", true);
-      s.ams_change_waste_g = Math.max(0, Math.min(3, getNum("st-ams-change-waste", 0.10)));
-      s.gamification_enabled = getChk("st-gamif-on", true);
-      s.dry_days_pa_tpu = Math.max(1, Math.min(3650, Math.round(getNum("st-dry-pa-tpu", 3))));
-      s.dry_days_petg_abs = Math.max(1, Math.min(3650, Math.round(getNum("st-dry-petg", 7))));
-      s.dry_days_pla = Math.max(1, Math.min(3650, Math.round(getNum("st-dry-pla", 30))));
-      s.haptic_enabled = getChk("st-haptic", true);
-      s.bg_watch = getChk("st-bg-watch", true);
-      s.quiet_hours_enabled = getChk("st-quiet-night", false);
-      s.quiet_hours_start = document.getElementById("st-quiet-start")?.value || "22:00";
-      s.quiet_hours_end = document.getElementById("st-quiet-end")?.value || "07:00";
-      s.studio_auto_sync_spools = getChk("st-studio-sync", true);
-      s.studio_inject_ams_spools = getChk("st-studio-inject", true);
-      s.export_all_slicers = getChk("st-export-all-slicers", false);
-      s.studio_sync_interval_min = Math.max(1, Math.min(1440, Math.round(getNum("st-studio-interval", 15))));
-      s.watch_windows_downloads = getChk("st-watch-dl", true);
-      s.auto_open_caught_in_studio = getChk("st-auto-open-studio", false);
-      s.search_bilingual_enabled = getChk("st-search-bilingual", true);
+      s.reorder_lead_days = Math.max(1, Math.min(365, Math.round(getNum("st-reorder-days", 5, s.reorder_lead_days))));
+      s.waste_multiplier_pct = Math.max(0, Math.min(15, getNum("st-waste-mult-pct", 2.0, s.waste_multiplier_pct)));
+      s.per_print_overhead_g = Math.max(0, Math.min(25, getNum("st-per-print-overhead", 1.5, s.per_print_overhead_g)));
+      s.auto_calibrate_waste_factor = getChk("st-auto-cal-waste", true, s.auto_calibrate_waste_factor);
+      s.dynamic_gcode_overhead = getChk("st-dyn-gcode-overhead", true, s.dynamic_gcode_overhead);
+      s.m983_flow_cal_overhead_g = Math.max(0, Math.min(5, getNum("st-m983-overhead", 0.95, s.m983_flow_cal_overhead_g)));
+      s.track_manual_load_purge = getChk("st-track-manual-purge", true, s.track_manual_load_purge);
+      s.manual_load_purge_g = Math.max(0, Math.min(10, getNum("st-manual-purge-g", 1.0, s.manual_load_purge_g)));
+      s.use_density_correction = getChk("st-use-density-corr", true, s.use_density_correction);
+      s.per_material_calibration = getChk("st-per-mat-cal", true, s.per_material_calibration);
+      s.ams_change_waste_g = Math.max(0, Math.min(3, getNum("st-ams-change-waste", 0.10, s.ams_change_waste_g)));
+      s.gamification_enabled = getChk("st-gamif-on", true, s.gamification_enabled);
+      s.dry_days_pa_tpu = Math.max(1, Math.min(3650, Math.round(getNum("st-dry-pa-tpu", 3, s.dry_days_pa_tpu))));
+      s.dry_days_petg_abs = Math.max(1, Math.min(3650, Math.round(getNum("st-dry-petg", 7, s.dry_days_petg_abs))));
+      s.dry_days_pla = Math.max(1, Math.min(3650, Math.round(getNum("st-dry-pla", 30, s.dry_days_pla))));
+      s.haptic_enabled = getChk("st-haptic", true, s.haptic_enabled);
+      s.bg_watch = getChk("st-bg-watch", true, s.bg_watch);
+      s.quiet_hours_enabled = getChk("st-quiet-night", false, s.quiet_hours_enabled);
+      s.quiet_hours_start = document.getElementById("st-quiet-start")?.value || s.quiet_hours_start || "22:00";
+      s.quiet_hours_end = document.getElementById("st-quiet-end")?.value || s.quiet_hours_end || "07:00";
+      s.studio_auto_sync_spools = getChk("st-studio-sync", true, s.studio_auto_sync_spools);
+      s.studio_inject_ams_spools = getChk("st-studio-inject", true, s.studio_inject_ams_spools);
+      s.export_all_slicers = getChk("st-export-all-slicers", false, s.export_all_slicers);
+      s.studio_sync_interval_min = Math.max(1, Math.min(1440, Math.round(getNum("st-studio-interval", 15, s.studio_sync_interval_min))));
+      s.watch_windows_downloads = getChk("st-watch-dl", true, s.watch_windows_downloads);
+      s.auto_open_caught_in_studio = getChk("st-auto-open-studio", false, s.auto_open_caught_in_studio);
+      s.search_bilingual_enabled = getChk("st-search-bilingual", true, s.search_bilingual_enabled);
       const rawSortVal = String(document.getElementById("st-search-sort")?.value || "smart").toLowerCase();
       s.search_default_sort = ["smart", "popular", "newest"].includes(rawSortVal) ? rawSortVal : "smart";
       const nextThingi = (document.getElementById("st-thingiverse-token")?.value || "").trim();
@@ -14468,45 +14468,45 @@
       const nextDropboxTok = (document.getElementById("st-dropbox-token")?.value || "").trim();
       s.webdav_url = nextWebdavUrl;
       s.webdav_user = nextWebdavUser;
-      s.smart_plug_auto_off_night = getChk("st-plug-auto-off-night", false);
-      s.cloud_sync_interval_sec = Math.max(15, Math.min(3600, Math.round(getNum("st-cloud-sync-int", 60))));
-      s.auto_clear_finished_after_cooldown = getChk("st-auto-clear-plate", true);
-      s.auto_finish_photo = getChk("st-finish-photo", true);
-      s.notify_print_finish = getChk("st-notif-finish", true);
-      s.notify_print_failed = getChk("st-notif-failed", true);
-      s.notify_bed_cooled = getChk("st-notif-bed", true);
-      s.notify_drying_reminder = getChk("st-notif-drying", true);
-      s.notify_low_spool = getChk("st-notif-low-spool", true);
-      s.notify_maintenance_due = getChk("st-notif-maint", true);
-      s.notify_ams_humidity = getChk("st-notif-ams-hum", true);
-      s.notify_stage_changes = getChk("st-notif-stages", true);
-      s.notify_progress_milestones = getChk("st-notif-milestones", true);
-      s.notify_printer_offline = getChk("st-notif-offline", true);
-      s.notify_printer_online = getChk("st-notif-online", true);
-      s.notify_sound = getChk("st-notif-sound", true);
-      s.maintenance_warn_before_hours = Math.max(0, Math.min(500, getNum("st-maint-warn-h", 5)));
-      s.ams_humidity_alert_pct = Math.max(10, Math.min(95, Math.round(getNum("st-ams-hum-pct", 35))));
-      s.ai_guard_enabled = getChk("st-ai-on", true);
-      s.ai_guard_auto_pause = getChk("st-ai-pause", false);
-      s.ai_guard_auto_light = getChk("st-ai-autolight", true);
-      s.ai_guard_interval_sec = Math.max(45, Math.min(900, Math.round(getNum("st-ai-interval", 150))));
-      s.ai_guard_sensitivity = Math.max(40, Math.min(95, getNum("st-ai-sens", 72)));
-      s.smart_plug_enabled = getChk("st-plug-enabled", false);
+      s.smart_plug_auto_off_night = getChk("st-plug-auto-off-night", false, s.smart_plug_auto_off_night);
+      s.cloud_sync_interval_sec = Math.max(15, Math.min(3600, Math.round(getNum("st-cloud-sync-int", 60, s.cloud_sync_interval_sec))));
+      s.auto_clear_finished_after_cooldown = getChk("st-auto-clear-plate", true, s.auto_clear_finished_after_cooldown);
+      s.auto_finish_photo = getChk("st-finish-photo", true, s.auto_finish_photo);
+      s.notify_print_finish = getChk("st-notif-finish", true, s.notify_print_finish);
+      s.notify_print_failed = getChk("st-notif-failed", true, s.notify_print_failed);
+      s.notify_bed_cooled = getChk("st-notif-bed", true, s.notify_bed_cooled);
+      s.notify_drying_reminder = getChk("st-notif-drying", true, s.notify_drying_reminder);
+      s.notify_low_spool = getChk("st-notif-low-spool", true, s.notify_low_spool);
+      s.notify_maintenance_due = getChk("st-notif-maint", true, s.notify_maintenance_due);
+      s.notify_ams_humidity = getChk("st-notif-ams-hum", true, s.notify_ams_humidity);
+      s.notify_stage_changes = getChk("st-notif-stages", true, s.notify_stage_changes);
+      s.notify_progress_milestones = getChk("st-notif-milestones", true, s.notify_progress_milestones);
+      s.notify_printer_offline = getChk("st-notif-offline", true, s.notify_printer_offline);
+      s.notify_printer_online = getChk("st-notif-online", true, s.notify_printer_online);
+      s.notify_sound = getChk("st-notif-sound", true, s.notify_sound);
+      s.maintenance_warn_before_hours = Math.max(0, Math.min(500, getNum("st-maint-warn-h", 5, s.maintenance_warn_before_hours)));
+      s.ams_humidity_alert_pct = Math.max(10, Math.min(95, Math.round(getNum("st-ams-hum-pct", 35, s.ams_humidity_alert_pct))));
+      s.ai_guard_enabled = getChk("st-ai-on", true, s.ai_guard_enabled);
+      s.ai_guard_auto_pause = getChk("st-ai-pause", false, s.ai_guard_auto_pause);
+      s.ai_guard_auto_light = getChk("st-ai-autolight", true, s.ai_guard_auto_light);
+      s.ai_guard_interval_sec = Math.max(45, Math.min(900, Math.round(getNum("st-ai-interval", 150, s.ai_guard_interval_sec))));
+      s.ai_guard_sensitivity = Math.max(40, Math.min(95, getNum("st-ai-sens", 72, s.ai_guard_sensitivity)));
+      s.smart_plug_enabled = getChk("st-plug-enabled", false, s.smart_plug_enabled);
       s.smart_plug_type = document.getElementById("st-plug-type")?.value || s.smart_plug_type || "shelly";
-      const nextPlugIp = (document.getElementById("st-plug-ip")?.value || "").trim();
-      const nextPlugUser = (document.getElementById("st-plug-user")?.value || "").trim();
+      const nextPlugIp = document.getElementById("st-plug-ip") ? (document.getElementById("st-plug-ip").value || "").trim() : String(s.smart_plug_ip || "").trim();
+      const nextPlugUser = document.getElementById("st-plug-user") ? (document.getElementById("st-plug-user").value || "").trim() : String(s.smart_plug_user || "").trim();
       const nextPlugPass = (document.getElementById("st-plug-pass")?.value || "").trim();
-      const nextPlugDevId = (document.getElementById("st-plug-devid")?.value || "").trim();
+      const nextPlugDevId = document.getElementById("st-plug-devid") ? (document.getElementById("st-plug-devid").value || "").trim() : String(s.smart_plug_device_id || "").trim();
       const nextPlugLocalKey = (document.getElementById("st-plug-local-key")?.value || "").trim();
       s.smart_plug_ip = nextPlugIp;
       s.smart_plug_user = nextPlugUser;
       s.smart_plug_device_id = nextPlugDevId;
-      s.smart_plug_off_nozzle_c = Math.max(20, Math.min(120, getNum("st-plug-off-noz", 50)));
+      s.smart_plug_off_nozzle_c = Math.max(20, Math.min(120, getNum("st-plug-off-noz", 50, s.smart_plug_off_nozzle_c)));
       applyMobAppearance(s);
-      s.cloud_sync_enabled = getChk("st-cloud-sync-on", true);
-      s.auto_create_rfid_spools = getChk("st-auto-rfid", true);
-      const nextNtfy = (document.getElementById("st-ntfy-topic")?.value || "").trim();
-      const nextDiscord = (document.getElementById("st-discord-webhook")?.value || "").trim();
+      s.cloud_sync_enabled = getChk("st-cloud-sync-on", true, s.cloud_sync_enabled);
+      s.auto_create_rfid_spools = getChk("st-auto-rfid", true, s.auto_create_rfid_spools);
+      const nextNtfy = document.getElementById("st-ntfy-topic") ? (document.getElementById("st-ntfy-topic").value || "").trim() : prevNtfy;
+      const nextDiscord = document.getElementById("st-discord-webhook") ? (document.getElementById("st-discord-webhook").value || "").trim() : prevDiscord;
       const nextGemini = (document.getElementById("st-gemini-key")?.value || "").trim();
       s.ntfy_topic = nextNtfy;
       s.discord_webhook_url = nextDiscord;
@@ -14517,7 +14517,7 @@
       const prefSlEl = document.getElementById("st-pref-slicer");
       if (prefSlEl) s.preferred_slicer = prefSlEl.value || "auto";
       const regVal = String(document.getElementById("cfg-cloud-region")?.value || s.bambu_cloud_region || store.cloud?.region || "global").trim().toLowerCase();
-      s.bambu_cloud_region = (regVal === "cn" || regVal === "china") ? "china" : "global";
+      s.bambu_cloud_region = (regVal === "cn" || regVal === "china") ? "cn" : "global";
       if (!store.cloud) store.cloud = {};
       store.cloud.region = s.bambu_cloud_region;
       s.energy_midday_cheap_enabled = asMobBool(s.energy_midday_cheap_enabled ?? s.energy_g12_midday_enabled, false);
@@ -20121,11 +20121,22 @@
           }
         }
       } catch (_) {}
+      if (!uid && accessToken && accessToken.split(".").length === 3) {
+        try {
+          const b64 = accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+          const pad = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+          const payloadObj = JSON.parse(atob(pad));
+          const jwtUid = payloadObj.uid || payloadObj.sub || payloadObj.user_id || "";
+          if (jwtUid) uid = String(jwtUid);
+        } catch (_) {}
+      }
       if (!store.cloud) store.cloud = {};
       store.cloud.token = accessToken;
       if (uid) store.cloud.uid = uid;
       if (email) store.cloud.email = email;
-      store.cloud.region = region;
+      store.cloud.region = (region === "cn" || region === "china") ? "cn" : "global";
+      store.cloud_session_expired = false;
+      store.cloud_session_error = "";
       const uidEl = document.getElementById("cfg-uid");
       const tokEl = document.getElementById("cfg-token");
       if (uidEl) uidEl.value = uid;
@@ -20201,12 +20212,16 @@
       const pl = isMobPl();
       if (!store.cloud) store.cloud = {};
       store.cloud.token = "";
+      store.cloud_session_expired = false;
+      store.cloud_session_error = "";
       const tokEl = document.getElementById("cfg-token");
       if (tokEl) tokEl.value = "";
       persist(true);
       try { Bridge.stopMqtt && Bridge.stopMqtt(); } catch (_) {}
-      try { connectMqttAuto(); } catch (_) {}
+      live.connected = false;
+      live.gcode_state = "OFFLINE";
       updateMobCloudLoginUi();
+      if (typeof renderLive === "function") renderLive();
       const msgEl = document.getElementById("cfg-cloud-msg");
       if (msgEl) msgEl.textContent = pl ? "Wylogowano z Bambu Cloud na tym telefonie." : "Logged out from Bambu Cloud on this phone.";
     }
@@ -20226,7 +20241,7 @@
 
     async function cleanupStudioDuplicatesFromMobile() {
       const pl = isMobPl();
-      const r = await callPcIfReachable("POST", "/api/studio/cleanup-duplicates", {}, { force: true });
+      const r = await callPcIfReachable("POST", "/api/gcode-studio/profiles/cleanup-duplicates", {}, { force: true });
       if (r && r.ok) {
         const d = safeJsonParse(r.body, {});
         showMobToast(pl ? `🧹 Usunięto duplikaty (${d.removed_files || 0} plików).` : `🧹 Cleaned duplicate presets (${d.removed_files || 0} files).`, "ok");
@@ -20825,12 +20840,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.0";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.1";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.0";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.1";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21307,9 +21322,11 @@
       store.printer.ams_type = newAmsType;
       store.printer.ams_count = newAmsCnt;
       store.printer.ht_count = newHtCnt;
-      store.printer.ip_address = (document.getElementById("cfg-ip")?.value || "").trim();
-      store.printer.serial_number = (document.getElementById("cfg-sn")?.value || "").trim();
-      store.printer.access_code = (document.getElementById("cfg-code")?.value || "").trim();
+      const cfgIpEl = document.getElementById("cfg-ip");
+      const cfgCodeEl = document.getElementById("cfg-code");
+      if (cfgIpEl) store.printer.ip_address = (cfgIpEl.value || "").trim();
+      store.printer.serial_number = (document.getElementById("cfg-sn")?.value || store.printer.serial_number || "").trim();
+      if (cfgCodeEl) store.printer.access_code = (cfgCodeEl.value || "").trim();
       store.printer.port = 8883;
       if (!store.cloud) store.cloud = {};
       const newUid = (document.getElementById("cfg-uid")?.value || "").trim();
@@ -21322,7 +21339,7 @@
       store.cloud.token = newTok;
       const cRegEl = document.getElementById("cfg-cloud-region");
       if (cRegEl && cRegEl.value) {
-        store.cloud.region = cRegEl.value === "china" ? "china" : "global";
+        store.cloud.region = (cRegEl.value === "cn" || cRegEl.value === "china") ? "cn" : "global";
       }
       if (store.printer.ip_address || store.printer.serial_number || store.lan_base_url) {
         store.has_configured_printer = true;

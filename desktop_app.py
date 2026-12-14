@@ -41,7 +41,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "9.5.0"
+APP_VERSION = "9.5.1"
 WINDOW_TITLE = "SpoolPilot — Bambu Lab 3D Printer & Filament Command Center"
 
 
@@ -343,10 +343,21 @@ def render_dynamic_tray_icon(base_img: Image.Image, state: str, pct: int, bed_c:
         draw.arc((4, 4, 60, 60), start=-90, end=270, fill=(56, 189, 248, 255), width=6)
         txt = f"{int(round(bed_c))}°"
 
-    font = ImageFont.load_default()
+    font = None
+    for _fp in ("segoeui.ttf", "arial.ttf", "DejaVuSans-Bold.ttf"):
+        try:
+            font = ImageFont.truetype(_fp, 24)
+            break
+        except Exception:
+            continue
+    if font is None:
+        try:
+            font = ImageFont.load_default(size=24)
+        except TypeError:
+            font = ImageFont.load_default()
     bbox = draw.textbbox((0, 0), txt, font=font)
     tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    draw.text(((64 - tw) / 2, (64 - th) / 2 - 1), txt, fill=(255, 255, 255, 255), font=font)
+    draw.text(((64 - tw) / 2 - bbox[0], (64 - th) / 2 - bbox[1]), txt, fill=(255, 255, 255, 255), font=font)
     return img
 
 
@@ -491,8 +502,58 @@ class DesktopController:
         self.quitting = False
         self._shutdown_lock = threading.Lock()
         self._shutdown_done = False
+        self._instance_mutex: int | None = None
+        self._close_to_tray: bool = self._detect_saved_close_to_tray()
         self.base_icon: Image.Image | None = None
         self.js_api = DesktopJsApi(self)
+
+    @staticmethod
+    def _detect_saved_close_to_tray() -> bool:
+        try:
+            import sqlite3
+            db_f = get_db_path()
+            if db_f.is_file():
+                con = sqlite3.connect(str(db_f))
+                try:
+                    row = con.execute("SELECT value FROM settings WHERE key = 'close_to_tray' LIMIT 1").fetchone()
+                    if row and row[0] is not None:
+                        return str(row[0]).strip().lower() not in ("false", "0", "no", "off")
+                finally:
+                    con.close()
+        except Exception:
+            pass
+        return True
+
+    def _acquire_single_instance_mutex(self) -> bool:
+        """Prevent duplicate SpoolPilot.exe instances & trays on Windows via a per-user Named Mutex."""
+        if sys.platform != "win32" or os.environ.get("SPOOLPILOT_ALLOW_MULTI_INSTANCE") == "1":
+            return True
+        try:
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.CreateMutexW(None, False, "Local\\SpoolPilot_SingleInstance")
+            last_err = kernel32.GetLastError()
+            if handle:
+                self._instance_mutex = int(handle)
+            if last_err == 183:  # ERROR_ALREADY_EXISTS
+                return False
+        except Exception as exc:
+            logging.debug("Single-instance mutex check skipped: %s", exc)
+        return True
+
+    @staticmethod
+    def _focus_existing_window() -> bool:
+        if sys.platform != "win32":
+            return False
+        try:
+            user32 = ctypes.windll.user32
+            hwnd = user32.FindWindowW(None, WINDOW_TITLE)
+            if hwnd:
+                user32.ShowWindow(int(hwnd), 9)  # SW_RESTORE
+                user32.SetForegroundWindow(int(hwnd))
+                return True
+        except Exception:
+            pass
+        return False
 
     def _set_port(self, port: int) -> None:
         self.port = int(port)
@@ -539,8 +600,9 @@ class DesktopController:
                 )
                 _terminate_stale_server_on_port(self.port, allow_python=True)
                 if is_port_open(self.port):
-                    logging.warning("Port %d still busy after takeover attempt; attaching to existing SpoolPilot listener.", self.port)
-                    return
+                    fallback_port = _find_free_local_port(self.port + 1)
+                    logging.warning("Port %d still busy after stale takeover attempt; starting v%s on fallback port %d.", self.port, APP_VERSION, fallback_port)
+                    self._set_port(fallback_port)
             else:
                 fallback_port = _find_free_local_port(self.port + 1)
                 logging.warning(
@@ -643,13 +705,11 @@ class DesktopController:
         if self.quitting:
             return
         self.quitting = True
-        if not from_closing:
-            for w in (self.hud_window, self.window):
-                if w is not None:
-                    try:
-                        w.destroy()
-                    except Exception:
-                        pass
+        if not from_closing and self.window is not None:
+            try:
+                self.window.destroy()
+            except Exception:
+                pass
         self._shutdown_backend_gracefully()
         if not from_closing:
             try:
@@ -806,7 +866,15 @@ class DesktopController:
         self.save_window_state(None, None, x, y)
 
     @staticmethod
-    def is_windows_autostart_enabled() -> bool:
+    def _legacy_startup_links() -> list[Path]:
+        appdata = os.environ.get("APPDATA") or ""
+        if not appdata:
+            return []
+        startup_dir = Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+        return [startup_dir / "SpoolPilot.lnk", startup_dir / "BambuSpool.lnk"]
+
+    @classmethod
+    def is_windows_autostart_enabled(cls) -> bool:
         if sys.platform != "win32":
             return False
         try:
@@ -814,9 +882,14 @@ class DesktopController:
 
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as k:
                 val, _ = winreg.QueryValueEx(k, "SpoolPilot")
-                return bool(str(val or "").strip())
+                if str(val or "").strip():
+                    return True
         except Exception:
-            return False
+            pass
+        for lnk in cls._legacy_startup_links():
+            if lnk.name == "SpoolPilot.lnk" and lnk.is_file():
+                return True
+        return False
 
     def toggle_windows_autostart(self, *_args) -> None:
         if sys.platform != "win32":
@@ -825,7 +898,18 @@ class DesktopController:
             import winreg  # type: ignore[import-not-found]
 
             currently_on = self.is_windows_autostart_enabled()
+            # Always clean up legacy Startup folder shortcuts and old BambuSpool Run key to prevent double-launches
+            for lnk in self._legacy_startup_links():
+                try:
+                    if lnk.is_file():
+                        lnk.unlink()
+                except OSError:
+                    pass
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as k:
+                try:
+                    winreg.DeleteValue(k, "BambuSpool")
+                except FileNotFoundError:
+                    pass
                 if currently_on:
                     try:
                         winreg.DeleteValue(k, "SpoolPilot")
@@ -881,8 +965,11 @@ class DesktopController:
         if self.quitting:
             return True
         if self.tray is None or not getattr(self, "_close_to_tray", True):
-            self.quitting = True
-            threading.Thread(target=self.quit_app, name="spoolpilot-close-quit", daemon=True).start()
+            threading.Thread(
+                target=lambda: self.quit_app(from_closing=True),
+                name="spoolpilot-close-quit",
+                daemon=True,
+            ).start()
             return True
         if self.window is not None:
             self.window.hide()
@@ -941,6 +1028,11 @@ class DesktopController:
 
     def run(self) -> None:
         setup_logging()
+        if not self._acquire_single_instance_mutex():
+            logging.info("Another SpoolPilot desktop instance is already running — focusing existing window and exiting.")
+            if not self.start_minimized:
+                self._focus_existing_window()
+            return
         self.ensure_backend_running()
         self.start_tray()
 

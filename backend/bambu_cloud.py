@@ -1583,6 +1583,16 @@ async def sync_cloud_tasks(
                     print_id = cur.lastrowid
 
                 # Deduct grams ONLY for completed prints newer than baseline_id!
+                auto_arch_g = 0.0
+                try:
+                    auto_arch_g = max(0.0, float(settings.get("auto_archive_empty_g") or 0.0))
+                except (TypeError, ValueError):
+                    auto_arch_g = 0.0
+                if existing is None and status_str == "completed" and eff_task_dur > 0 and task_printer_id is not None:
+                    await conn.execute(
+                        "UPDATE printers SET runtime_seconds = COALESCE(runtime_seconds, 0) + ? WHERE id = ?",
+                        (int(eff_task_dur), int(task_printer_id)),
+                    )
                 if effective_deduct:
                     for entry in breakdown:
                         sp_id = entry.get("spool_id")
@@ -1606,12 +1616,25 @@ async def sync_cloud_tasks(
                                     """,
                                     (g_used, g_used, dt_end_iso, dt_end_iso, dt_end_iso, dt_end_iso, sp_id),
                                 )
+                                if auto_arch_g > 0.0:
+                                    cur_sp_rem = await conn.execute(
+                                        "SELECT label_weight, weight_used FROM spools WHERE id = ?",
+                                        (sp_id,),
+                                    )
+                                    sp_rem_row = await cur_sp_rem.fetchone()
+                                    if sp_rem_row:
+                                        rem_after = max(0.0, float(sp_rem_row["label_weight"] or 1000.0) - float(sp_rem_row["weight_used"] or 0.0))
+                                        if rem_after <= auto_arch_g:
+                                            await conn.execute(
+                                                "UPDATE spools SET archived = 1, drying_started_at = NULL, drying_until = NULL, drying_target_temp = NULL, updated_at = datetime('now') WHERE id = ?",
+                                                (sp_id,),
+                                            )
                             await conn.execute(
                                 """
                                 INSERT INTO spool_usage_logs (
                                     spool_id, print_id, printer_id, print_title,
                                     grams_used, cost_pln, status, source, created_at
-                                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'cloud', ?)
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 """,
                                 (
                                     sp_id,
@@ -1621,6 +1644,7 @@ async def sync_cloud_tasks(
                                     g_used,
                                     entry.get("cost_pln") or 0.0,
                                     status_str,
+                                    "cloud_pre_weigh" if weighed_after_print else "cloud",
                                     dt_end_iso,
                                 ),
                             )
@@ -2385,6 +2409,7 @@ async def sync_cloud_filament_manager(
 
                 orphaned_tag_pat = re.compile(r"\b(?:SpoolPilot|BambuSpool)\s*#(\d+)\b", re.IGNORECASE)
                 spoolman_tag_pat = re.compile(r"\bSpoolman\s*#(\d+)\b", re.IGNORECASE)
+                has_local_inventory = bool(active_spool_ids or archived_local_ids or deleted_cloud_ids)
                 stale_cloud_to_delete: list[dict[str, Any]] = []
                 imported_from_cloud = 0
                 imported_rfids_this_run: set[str] = set()
@@ -2402,7 +2427,10 @@ async def sync_cloud_filament_manager(
                         or (bool(archived_client_uuids) and any(cu in h_note_str for cu in archived_client_uuids))
                         or (
                             m_orphan is not None
-                            and (int(m_orphan.group(1)) in archived_local_ids or int(m_orphan.group(1)) not in active_spool_ids)
+                            and (
+                                int(m_orphan.group(1)) in archived_local_ids
+                                or (has_local_inventory and int(m_orphan.group(1)) not in active_spool_ids)
+                            )
                         )
                     )
                     if is_deleted_or_archived:

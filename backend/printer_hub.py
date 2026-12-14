@@ -1459,8 +1459,26 @@ class PrinterHub:
         self._active_cool_sweep_task = None
 
     def _is_enclosed_bambu(self) -> bool:
-        model = str(self.state.get("model") or "").lower()
-        return any(k in model for k in ("x1", "p1", "p2", "h2"))
+        model = str(self.state.get("model") or "").strip()
+        if not model:
+            return False
+        low = model.lower()
+        if "p1p" in low:
+            return False
+        spec = get_printer_spec(model)
+        if spec and "enclosed" in spec:
+            return bool(spec.get("enclosed"))
+        return any(k in low for k in ("x1", "p1s", "p2", "h2"))
+
+    def _is_corexy_bambu(self) -> bool:
+        model = str(self.state.get("model") or "").strip()
+        if not model:
+            return False
+        spec = get_printer_spec(model)
+        if spec and spec.get("kinematics"):
+            return str(spec.get("kinematics")).lower() == "corexy"
+        low = model.lower()
+        return any(k in low for k in ("x1", "p1", "p2", "h2"))
 
     def _bed_xy_bounds(self) -> tuple[float, float, float]:
         """Returns safe (bed_min, bed_max, max_z) for the active printer."""
@@ -1663,7 +1681,7 @@ class PrinterHub:
             except (TypeError, ValueError):
                 raw_py = max_y
             z_up = round(max(15.0, min(max_z, raw_zup if math.isfinite(raw_zup) else max_z)), 1)
-            is_corexy = self._is_enclosed_bambu()
+            is_corexy = self._is_corexy_bambu()
             min_px = 0.0 if is_corexy else -50.0
             max_px = max_x + 15.0
             max_py = max_y + 20.0
@@ -2403,7 +2421,7 @@ class PrinterHub:
                 await conn.close()
             if self._notif_prefs:
                 self._notif_prefs["prints_since_pei_wash"] = "0"
-                if printer_id and "pei_wash_by_printer_json" in locals():
+                if printer_id and "pei_map" in locals():
                     self._notif_prefs["pei_wash_by_printer_json"] = json.dumps(pei_map, ensure_ascii=False)
 
         await self.broadcast("state")
@@ -2973,7 +2991,7 @@ class PrinterHub:
             try:
                 await self.wait_for_finalizations(timeout=10.0)
             except Exception as exc:
-                logger.debug("Could not archive temp 3MF for print #%s: %s", sess.print_db_id, exc)
+                logger.debug("REST driver wait_for_finalizations timed out/failed: %s", exc)
         return self.state
 
     async def _run_single_mqtt_session(
@@ -4580,7 +4598,7 @@ class PrinterHub:
         printer_id = self.state.get("printer_id")
         pushall_sent = False
         if request_pushall and self._mqtt_client is not None:
-            serial = str(self.state.get("serial_number") or self._active_serial or "").strip()
+            serial = str(self.state.get("serial_number") or "").strip()
             if serial:
                 try:
                     self._request_initial_push(self._mqtt_client, serial)
@@ -4610,12 +4628,12 @@ class PrinterHub:
         trays_snapshot = dict(self.state.get("ams_trays") or {})
         synced_trays = 0
         if printer_id and trays_snapshot:
-            # Process present trays first (RFID then non-RFID), then empty trays, so moves never lose a spool!
+            # Clear empty/unloaded slots FIRST so moved spools are freed before matching present trays (RFID then non-RFID).
             ordered_items = sorted(
                 trays_snapshot.items(),
                 key=lambda kv: (
-                    0 if (isinstance(kv[1], dict) and kv[1].get("present") and kv[1].get("is_rfid"))
-                    else (1 if (isinstance(kv[1], dict) and kv[1].get("present")) else 2),
+                    0 if not (isinstance(kv[1], dict) and kv[1].get("present"))
+                    else (1 if kv[1].get("is_rfid") else 2),
                     kv[0],
                 ),
             )
@@ -4942,10 +4960,10 @@ class PrinterHub:
                 cat_rows: list[tuple[str, str, str, str]] = []
                 try:
                     cur_cat = await conn.execute(
-                        "SELECT brand, material, color_name, hex FROM color_catalog WHERE LOWER(brand) LIKE '%bambu%'"
+                        "SELECT manufacturer, material, color_name, hex_color FROM color_catalog WHERE LOWER(manufacturer) LIKE '%bambu%'"
                     )
                     cat_rows = [
-                        (str(r["brand"]), str(r["material"]), str(r["color_name"]), str(r["hex"]))
+                        (str(r["manufacturer"]), str(r["material"]), str(r["color_name"]), str(r["hex_color"]))
                         for r in await cur_cat.fetchall()
                     ]
                 except Exception:
@@ -4962,17 +4980,14 @@ class PrinterHub:
                 # instead of inserting a duplicate row when the physical RFID roll is loaded into AMS.
                 occupied_elsewhere: set[int] = set()
                 live_present_slots: set[tuple[int, int]] = set()
-                for ams_u in (self.state.get("ams") or []):
+                for tkey, tr in (self.state.get("ams_trays") or {}).items():
+                    if not isinstance(tr, dict) or not tr.get("present"):
+                        continue
                     try:
-                        u_id = int(ams_u.get("id", 0))
+                        a_part, s_part = str(tkey).split(":", 1)
+                        live_present_slots.add((int(a_part), int(s_part)))
                     except (TypeError, ValueError):
                         continue
-                    for tr in (ams_u.get("trays") or []):
-                        if tr.get("present"):
-                            try:
-                                live_present_slots.add((u_id, int(tr.get("slot_id", 0))))
-                            except (TypeError, ValueError):
-                                pass
                 cur_asgn = await conn.execute(
                     "SELECT printer_id, ams_id, slot_id, spool_id, manual_lock FROM slot_assignments WHERE spool_id IS NOT NULL"
                 )
@@ -7028,7 +7043,11 @@ class PrinterHub:
                     )
                 else:
                     g_used = raw_single_g
-                if g_used <= 0.0 and ((sess.max_layer >= 1) or (float(sess.max_filament_mm or 0.0) > 0.0) or (sess.max_used_so_far_g > 0.0)):
+                if (
+                    g_used <= 0.0
+                    and outcome != "completed"
+                    and ((sess.max_layer >= 1) or (float(sess.max_filament_mm or 0.0) > 0.0) or (sess.max_used_so_far_g > 0.0))
+                ):
                     # Cancelled/aborted print without FTPS .3mf or hardware mm telemetry: deduct tracked used_so_far (or overhead on early cancel)
                     tracked_g = max(0.0, float(sess.max_used_so_far_g or 0.0))
                     if tracked_g > 0.0:
@@ -7282,8 +7301,16 @@ class PrinterHub:
                     except Exception:
                         pei_map = {}
                     p_key = str(int(printer_id))
-                    pei_map[p_key] = int(pei_map.get(p_key, 0) or 0) + 1
-                    await set_setting(conn, "pei_wash_by_printer_json", json.dumps(pei_map))
+                    prev_entry = pei_map.get(p_key)
+                    if isinstance(prev_entry, dict):
+                        cur_total = int(prev_entry.get("total", 0) or 0) + 1
+                        by_mat = prev_entry.get("by_material")
+                        if not isinstance(by_mat, dict):
+                            by_mat = {}
+                        pei_map[p_key] = {"total": cur_total, "by_material": by_mat}
+                    else:
+                        pei_map[p_key] = {"total": int(prev_entry or 0) + 1, "by_material": {}}
+                    await set_setting(conn, "pei_wash_by_printer_json", json.dumps(pei_map, ensure_ascii=False))
                 pei_thresh = max(1, int(_safe_float_pref(settings, "pei_wash_interval_prints", 10.0)))
                 if new_pei >= pei_thresh:
                     await emit_notification(
