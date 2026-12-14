@@ -19,14 +19,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v90_cross_file_version_parity():
-    assert app.version == "9.4.1"
+    assert app.version == "9.4.2"
     desk = (REPO_ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert re.search(r'APP_VERSION\s*=\s*"9\.4\.1"', desk)
+    assert re.search(r'APP_VERSION\s*=\s*"9\.4\.2"', desk)
     iss = (REPO_ROOT / "installer.iss").read_text(encoding="utf-8")
-    assert re.search(r'#define\s+AppVersion\s+"9\.4\.1"', iss)
+    assert re.search(r'#define\s+AppVersion\s+"9\.4\.2"', iss)
     man = (REPO_ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionName="9.4.1"' in man
-    assert 'android:versionCode="199"' in man
+    assert 'android:versionName="9.4.2"' in man
+    assert 'android:versionCode="200"' in man
     assert "android.permission.NFC" not in man
 
 
@@ -157,11 +157,11 @@ def test_v90_removed_endpoints_return_404_and_settings_validation():
         assert client.patch("/api/settings", json={"language": "en"}).status_code == 200
         assert client.patch("/api/settings", json={"language": "de"}).status_code == 422
 
-        # G-code Studio catalog works cleanly with 0 nozzle/filament profiles and 81 pure presets
+        # G-code Studio catalog works cleanly with 0 nozzle/filament profiles and 71 pure working presets
         cat = client.get("/api/gcode-studio/catalog")
         assert cat.status_code == 200
         cj = cat.json()
-        assert len(cj["presets"]) >= 80
+        assert len(cj["presets"]) >= 70
         assert cj["process_profiles"] == []
         assert cj["filament_profiles"] == []
         assert len(cj["melodies"]) == 12

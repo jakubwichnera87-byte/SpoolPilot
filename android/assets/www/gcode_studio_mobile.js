@@ -911,6 +911,32 @@
         <strong style="font-size:0.84rem">⚡ ${esc(tr("Zastosuj do pliku na PC", "Apply to File via PC"))} (${selObjs.length})</strong>
         ${selObjs.length ? `<button type="button" class="btn btn-sm" onclick="mobGsClearSel()">${esc(tr("Wyczyść", "Clear"))}</button>` : ""}
       </div>
+      ${(() => {
+        const ids = Array.from(ms.selected);
+        const rules = Array.isArray(c.conflict_rules) ? c.conflict_rules : [];
+        const issues = [];
+        for (const r of rules) {
+          const lHits = ids.filter((id) => Array.isArray(r.left) && r.left.includes(id));
+          const rHits = ids.filter((id) => Array.isArray(r.right) && r.right.includes(id));
+          if (lHits.length && rHits.length) {
+            issues.push({
+              severity: r.severity || "warn",
+              msg: isPl() ? (r.msg_pl || r.msg_en) : (r.msg_en || r.msg_pl),
+              dropId: rHits[0],
+            });
+          }
+        }
+        if (!issues.length) return "";
+        return `<div id="mob-gs-conflict-banner" style="display:grid;gap:6px;margin-bottom:8px">${issues.map((cf) => {
+          const isErr = cf.severity === "error";
+          const pDrop = (c.presets || []).find((p) => p.id === cf.dropId);
+          const dropLbl = pDrop ? pickText(pDrop, "name") : cf.dropId;
+          return `<div style="padding:7px 9px;border-radius:9px;font-size:0.74rem;line-height:1.35;border:1px solid ${isErr ? "rgba(239,68,68,0.45)" : "rgba(245,158,11,0.45)"};background:${isErr ? "rgba(239,68,68,0.11)" : "rgba(245,158,11,0.11)"}">
+            <div style="font-weight:600;color:${isErr ? "#fca5a5" : "#fcd34d"};margin-bottom:4px">${isErr ? "⛔" : "⚠️"} ${esc(cf.msg)}</div>
+            <button type="button" class="btn btn-sm" onclick="mobGsToggleSel('${esc(cf.dropId)}')">✕ ${esc(tr("Usuń", "Remove"))}: ${esc(dropLbl)}</button>
+          </div>`;
+        }).join("")}</div>`;
+      })()}
       ${
         paramPresets.length
           ? `<div style="margin-bottom:6px">
@@ -1184,7 +1210,29 @@
   };
   window.mobGsSetParam = function (k, v) { ms.presetParams[k] = v; };
   window.mobGsToggleSel = function (id) {
-    if (ms.selected.has(id)) ms.selected.delete(id); else ms.selected.add(id);
+    if (ms.selected.has(id)) {
+      ms.selected.delete(id);
+    } else {
+      const groups = (ms.catalog && ms.catalog.exclusive_groups) || {};
+      const labels = (ms.catalog && ms.catalog.exclusive_group_labels) || {};
+      for (const [grpKey, members] of Object.entries(groups)) {
+        if (Array.isArray(members) && members.includes(id)) {
+          let replaced = false;
+          for (const m of members) {
+            if (m !== id && ms.selected.has(m)) {
+              ms.selected.delete(m);
+              replaced = true;
+            }
+          }
+          if (replaced) {
+            const gl = labels[grpKey];
+            const gName = gl ? (isPl() ? gl.pl : gl.en) : grpKey;
+            mobToast(`🔄 ${tr("Przełączono w grupie", "Switched in group")}: ${gName}`);
+          }
+        }
+      }
+      ms.selected.add(id);
+    }
     const wrap = document.getElementById("mob-gs-cards-wrap");
     if (wrap) wrap.innerHTML = buildMobPresetCardsHtml();
     updateMobSelBarInPlace();

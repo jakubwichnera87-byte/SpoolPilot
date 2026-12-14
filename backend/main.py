@@ -325,7 +325,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="9.4.1", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.4.2", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.

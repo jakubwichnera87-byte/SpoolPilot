@@ -10428,8 +10428,8 @@ function _renderPairModalView() {
   if (isApk) {
     $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
     $("#pair-modal-desc").innerHTML = pl
-      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.4.1.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-      : "Scan with your phone camera to download <strong>SpoolPilot-v9.4.1.apk</strong> directly from this PC over Wi-Fi:";
+      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.4.2.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+      : "Scan with your phone camera to download <strong>SpoolPilot-v9.4.2.apk</strong> directly from this PC over Wi-Fi:";
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;

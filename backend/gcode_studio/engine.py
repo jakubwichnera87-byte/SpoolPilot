@@ -1836,14 +1836,10 @@ def _apply_turbo_start_ams(start_gcode: str) -> Tuple[str, List[str]]:
     if ok:
         notes.append("Pominięto długie czyszczenie dyszy (wipe nozzle)")
 
-    # 4. Skip dynamic extrusion / flow calibration block (M983/M984)
-    g, ok = _remove_section(
-        g,
-        r"M1002 judge_flag extrude_cali_flag",
-        r"M623\s*;\s*end of \"draw extrinsic para cali paint\"",
-        "; (Turbo Start) Skipped dynamic flow calibration M983/M984",
-    )
-    if ok:
+    # 4. Skip dynamic extrusion / flow calibration block (M983/M984) using balanced M622/M623 removal
+    g_fc, fc_notes = _apply_disable_flow_cal(g)
+    if g_fc != g:
+        g = g_fc
         notes.append("Pominięto kalibrację przepływu M983/M984")
 
     # 5. Shorten initial AMS flush E50 + E50 -> E18 + E12 at clog-safe F200 (still loads AMS cleanly!)
@@ -1877,17 +1873,99 @@ def _apply_half_flush(start_gcode: str) -> Tuple[str, List[str]]:
     return start_gcode, ["Nie znaleziono standardowych komend flush (E50)"]
 
 
+def _extract_balanced_flow_cal_blocks(section_text: str) -> List[str]:
+    """Extract active balanced `M1002 judge_flag extrude_cali_flag ... M623` blocks from a section."""
+    blocks: List[str] = []
+    start_re = re.compile(
+        r"(?:^[ \t]*M1002\s+set_flag\s+extrude_cali_flag=1[^\r\n]*\r?\n)?"
+        r"^[ \t]*M1002\s+judge_flag\s+extrude_cali_flag\b[^\r\n]*(?:\r?\n|$)",
+        flags=re.M,
+    )
+    line_re = re.compile(r"[^\n]*(?:\n|$)")
+    pos = 0
+    while True:
+        m = start_re.search(section_text, pos)
+        if not m:
+            break
+        scan = m.start()
+        depth = 0
+        seen_open = False
+        end_idx: Optional[int] = None
+        while scan < len(section_text):
+            lm = line_re.match(section_text, scan)
+            if not lm or lm.end() == scan:
+                break
+            raw_ln = lm.group(0)
+            scan = lm.end()
+            code = raw_ln.strip().split(";", 1)[0].strip()
+            if re.match(r"^M622\s+[JS]\d+", code):
+                depth += 1
+                seen_open = True
+            elif re.match(r"^M623\b", code):
+                if seen_open:
+                    depth -= 1
+                    if depth <= 0:
+                        end_idx = scan
+                        break
+                else:
+                    end_idx = scan
+                    break
+        if end_idx is None:
+            pos = m.end()
+            continue
+        blk = section_text[m.start() : end_idx]
+        if re.search(r"^\s*M98[34]\b", blk, flags=re.M):
+            blocks.append(blk.rstrip() + "\n")
+        pos = end_idx
+    return blocks
+
+
+def _has_working_nozzle_m109(gcode: str) -> bool:
+    """Return True if `gcode` contains an active print-temperature M109 (>=175C or slicer placeholder)."""
+    for m in re.finditer(r"^\s*M109\s+S([^\s;]+)", gcode, flags=re.M):
+        tok = m.group(1).strip()
+        if "nozzle_temperature" in tok:
+            return True
+        try:
+            if float(tok) >= 175.0:
+                return True
+        except ValueError:
+            pass
+    return False
+
+
+def _first_working_nozzle_m109(gcode: str) -> str:
+    """Return the first active print-temperature M109 line inside `gcode`, or empty string."""
+    for m in re.finditer(r"^\s*(M109\s+S([^\s;]+)[^\r\n]*)", gcode, flags=re.M):
+        tok = m.group(2).strip()
+        if "nozzle_temperature" in tok:
+            return m.group(1).strip() + "\n"
+        try:
+            if float(tok) >= 175.0:
+                return m.group(1).strip() + "\n"
+        except ValueError:
+            pass
+    return ""
+
+
 def _apply_no_prime_line(start_gcode: str, is_raw_gcode: bool = False) -> Tuple[str, List[str]]:
     # Full-size A1 (2026 template) comments out M109 in `nozzle load line` and puts the ONLY active M109
-    # inside `extrude cali test`; preserve an explicit M109 when removing that section so the nozzle always heats!
+    # inside `extrude cali test`; preserve an explicit M109 (and any active M983 flow cal block if user
+    # did NOT disable flow calibration) when removing the prime line section!
     m_sec = re.search(
         r";=====\s*extrude cali test\s*=+.*?(?=;========turn off light|;=====\s*for Textured PEI)",
         start_gcode,
         flags=re.S,
     )
+    preserved_flow = ""
     need_wait = False
-    if m_sec and re.search(r"^\s*M109\b", m_sec.group(0), flags=re.M):
-        need_wait = True
+    if m_sec:
+        sec_txt = m_sec.group(0)
+        flow_blocks = _extract_balanced_flow_cal_blocks(sec_txt)
+        if flow_blocks:
+            preserved_flow = "".join(flow_blocks)
+        if re.search(r"^\s*M109\b", sec_txt, flags=re.M):
+            need_wait = True
     if need_wait:
         if is_raw_gcode:
             temps = [int(t) for t in re.findall(r"^\s*M10[49]\s+S(\d{3})\b", start_gcode, flags=re.M) if int(t) >= 175]
@@ -1900,7 +1978,7 @@ def _apply_no_prime_line(start_gcode: str, is_raw_gcode: bool = False) -> Tuple[
         start_gcode,
         r";=====\s*extrude cali test\s*=+",
         r"(?=;========turn off light|;=====\s*for Textured PEI)",
-        f"; (Preset) Skipped prime line\n{wait_line}",
+        f"{preserved_flow}; (Preset) Skipped prime line\n{wait_line}",
     )
     if ok:
         return g, ["Usunięto linię rozruchową (extrude cali test)"]
@@ -1916,9 +1994,20 @@ def _apply_short_prime_line(start_gcode: str, is_raw_gcode: bool = False, base_p
         # Use M109 (wait) instead of M104 so full-size A1 (whose only active M109 is inside `extrude cali test`)
         # ALWAYS reaches print temperature before priming; on A1 mini (already at temp) M109 returns in 0 s.
         temp_line = "M109 S{nozzle_temperature_initial_layer[initial_extruder]}\n"
+    preserved_flow = ""
+    m_sec = re.search(
+        r";=====\s*extrude cali test\s*=+.*?(?=;========turn off light|;=====\s*for Textured PEI)",
+        start_gcode,
+        flags=re.S,
+    )
+    if m_sec:
+        flow_blocks = _extract_balanced_flow_cal_blocks(m_sec.group(0))
+        if flow_blocks:
+            preserved_flow = "".join(flow_blocks)
     env = _detect_printer_envelope(start_gcode, base_printer)
     prime_y = 2.0 if env.get("is_corexy") else (-0.5 if env["max_z"] >= 250.0 else -2.5)
     short_prime = (
+        f"{preserved_flow}"
         "; (Preset) Short 35mm prime line\n"
         "G90\nM83\n"
         "G0 Z5 F18000\n"
@@ -1953,13 +2042,59 @@ def _apply_disable_vibration_sweep(start_gcode: str) -> Tuple[str, List[str]]:
 
 
 def _apply_disable_flow_cal(start_gcode: str) -> Tuple[str, List[str]]:
-    g, ok = _remove_section(
-        start_gcode,
-        r"M1002 judge_flag extrude_cali_flag",
-        r"M623\s*;\s*end of \"draw extrinsic para cali paint\"",
-        "; (Preset) Skipped dynamic flow calibration M983/M984",
+    """Disable M983/M984 Flow Dynamics Calibration across legacy & 2025/2026 Bambu templates.
+
+    Uses balanced M622/M623 block matching (works whether the outer M623 has the legacy
+    `end of "draw extrinsic para cali paint"` comment or plain `M623`, and even with nested
+    `judge_last_extrude_cali_success` retry blocks), clears any forced `set_flag extrude_cali_flag=1`,
+    and preserves a working-temperature `M109` if the removed block held the only active nozzle wait.
+    """
+    had_working_m109 = _has_working_nozzle_m109(start_gcode)
+    flow_blocks = _extract_balanced_flow_cal_blocks(start_gcode)
+    rescued_m109 = ""
+    for blk in flow_blocks:
+        found = _first_working_nozzle_m109(blk)
+        if found:
+            rescued_m109 = found
+            break
+
+    fc_start_re = re.compile(
+        r"(?:^[ \t]*M1002\s+set_flag\s+extrude_cali_flag=1[^\r\n]*\r?\n)?"
+        r"^[ \t]*M1002\s+judge_flag\s+extrude_cali_flag\b[^\r\n]*(?:\r?\n|$)",
+        flags=re.M,
     )
-    if ok:
+    g, cnt = _remove_balanced_m622_blocks(
+        start_gcode,
+        fc_start_re,
+        "; (Preset) Skipped dynamic flow calibration M983/M984\n",
+    )
+    if cnt == 0:
+        # Legacy fallback when block has non-standard M622 nesting
+        g_leg, ok_leg = _remove_section(
+            start_gcode,
+            r"M1002 judge_flag extrude_cali_flag",
+            r"M623\s*;\s*end of \"draw extrinsic para cali paint\"",
+            "; (Preset) Skipped dynamic flow calibration M983/M984",
+        )
+        if ok_leg:
+            g = g_leg
+            cnt = 1
+
+    if cnt > 0:
+        # Clear any remaining forced flag so no orphaned `set_flag extrude_cali_flag=1` survives
+        g = re.sub(
+            r"^[ \t]*M1002\s+set_flag\s+extrude_cali_flag=1[^\r\n]*$",
+            "; (Preset) Cleared forced extrude_cali_flag",
+            g,
+            flags=re.M,
+        )
+        # Never strip the ONLY working-temperature M109 wait from the start sequence!
+        if had_working_m109 and rescued_m109 and not _has_working_nozzle_m109(g):
+            g = g.replace(
+                "; (Preset) Skipped dynamic flow calibration M983/M984",
+                f"; (Preset) Skipped dynamic flow calibration M983/M984\n{rescued_m109.rstrip()}",
+                1,
+            )
         return g, ["Wyłączono dynamiczną kalibrację przepływu M983/M984"]
     return start_gcode, ["Nie znaleziono sekcji kalibracji przepływu"]
 
@@ -3455,15 +3590,9 @@ def apply_presets_to_3mf(
             if pause_layer_nums:
                 log.append(f"[Pauza] Przygotowano pauzę M400 U1 na warstwach: {', '.join(map(str, pause_layer_nums))}")
 
-        # Ensure disable_ams_unload_end runs BEFORE anti_ooze_clean_tip regardless of caller ordering
-        # so Anti-Ooze runs its safe no-AMS pressure-relief pull + chute wipe + M104 S0 cleanly.
-        ordered_preset_ids = list(preset_ids)
-        if "disable_ams_unload_end" in ordered_preset_ids and "anti_ooze_clean_tip" in ordered_preset_ids:
-            idx_dis = ordered_preset_ids.index("disable_ams_unload_end")
-            idx_ao = ordered_preset_ids.index("anti_ooze_clean_tip")
-            if idx_dis > idx_ao:
-                ordered_preset_ids.pop(idx_dis)
-                ordered_preset_ids.insert(idx_ao, "disable_ams_unload_end")
+        # Deterministically resolve mutual-exclusion conflicts and enforce canonical preset ordering
+        ordered_preset_ids, conflict_notes = _resolve_preset_execution_order(preset_ids)
+        log.extend(conflict_notes)
         for pid in ordered_preset_ids:
             if pid == "daily_driver_start":
                 start_gcode, notes = _apply_daily_driver_start(start_gcode, base_printer=base_printer)
@@ -3791,9 +3920,11 @@ def apply_presets_to_3mf(
                     log.extend([f"[Ciepły stół] {n}" for n in notes])
 
             elif pid == "present_print":
-                if has_cool_park_center:
+                if has_auto_eject:
+                    log.append("[Prezentacja] Pominięto — konflikt z Auto-Eject (stół wykonuje pełny cykl zrzutu)")
+                elif has_cool_park_center:
                     log.append("[Prezentacja] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
-                elif "end_showcase_pose" in preset_ids:
+                elif "end_showcase_pose" in ordered_preset_ids:
                     log.append("[Prezentacja] Pominięto — zastąpiono przez Poza Foto (end_showcase_pose)")
                 else:
                     end_gcode, notes = _apply_present_print(end_gcode, base_printer=base_printer)
@@ -3830,7 +3961,9 @@ def apply_presets_to_3mf(
                 log.extend([f"[Mruganie Lampką] {n}" for n in notes])
 
             elif pid == "end_showcase_pose":
-                if has_cool_park_center:
+                if has_auto_eject:
+                    log.append("[Poza Foto] Pominięto — konflikt z Auto-Eject (stół wykonuje pełny cykl zrzutu)")
+                elif has_cool_park_center:
                     log.append("[Poza Foto] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
                 else:
                     end_gcode, notes = _apply_end_showcase_pose(end_gcode, base_printer=base_printer)
@@ -4192,7 +4325,9 @@ def apply_presets_to_gcode(
         new_txt, n = re.subn(pat2, r"\1" + snippet + "\n", gcode_txt, count=1)
         return new_txt, n > 0
 
-    for pid in preset_ids:
+    ordered_preset_ids, conflict_notes = _resolve_preset_execution_order(preset_ids)
+    log.extend(conflict_notes)
+    for pid in ordered_preset_ids:
         if pid == "daily_driver_start":
             text, notes = _apply_to_start_section(text, lambda s: _apply_daily_driver_start(s, is_raw_gcode=True, base_printer=base_printer))
             log.extend([f"[Codzienny Start] {n}" for n in notes])
@@ -4402,9 +4537,11 @@ def apply_presets_to_gcode(
                 log.extend([f"[Ciepły stół] {n}" for n in notes])
 
         elif pid == "present_print":
-            if has_cool_park_center:
+            if has_auto_eject:
+                log.append("[Prezentacja] Pominięto — konflikt z Auto-Eject (stół wykonuje pełny cykl zrzutu)")
+            elif has_cool_park_center:
                 log.append("[Prezentacja] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
-            elif "end_showcase_pose" in preset_ids:
+            elif "end_showcase_pose" in ordered_preset_ids:
                 log.append("[Prezentacja] Pominięto — zastąpiono przez Poza Foto (end_showcase_pose)")
             else:
                 text, notes = _apply_to_end_section(text, lambda s: _apply_present_print(s, base_printer=base_printer))
@@ -4453,6 +4590,9 @@ def apply_presets_to_gcode(
             pass  # Unified below
 
         elif pid in ("end_lamp_blink_signal", "end_showcase_pose"):
+            if pid == "end_showcase_pose" and has_auto_eject:
+                log.append("[Poza Foto] Pominięto — konflikt z Auto-Eject (stół wykonuje pełny cykl zrzutu)")
+                continue
             if pid == "end_showcase_pose" and has_cool_park_center:
                 log.append("[Poza Foto] Pominięto — głowica zostaje nad środkiem stołu dla chłodzenia LAN MQTT")
                 continue
@@ -4877,7 +5017,9 @@ def save_as_bambu_printer_profile(
     machine_ov: Dict[str, Any] = {}
     log: List[str] = []
 
-    for pid in preset_ids:
+    ordered_preset_ids, conflict_notes = _resolve_preset_execution_order(preset_ids)
+    log.extend(conflict_notes)
+    for pid in ordered_preset_ids:
         if pid == "daily_driver_start":
             start_gcode, notes = _apply_daily_driver_start(start_gcode)
             log.extend([f"[Codzienny Start] {n}" for n in notes])
@@ -6848,4 +6990,263 @@ def update_process_profile_params(json_path: str, updates: Dict[str, str]) -> Di
         _write_updated_info_preserve_cloud(src.with_suffix(".info"), info.get("user_id", ""), base_id, now)
     return data
 
-PRESETS = [p for p in PRESETS if not p.id.startswith("tuned_") and p.category != "filament"]
+PRESETS = [
+    p for p in PRESETS
+    if not p.id.startswith("tuned_") and p.category not in ("filament", "Filamenty (Tuned)")
+]
+PRESET_BY_ID = {p.id: p for p in PRESETS}
+
+
+# ---------------------------------------------------------------------------
+# Central G-code Preset Conflict & Mutual-Exclusion Engine (v9.4.2)
+# Single source of truth consumed by engine.py, router.py, PC UI & Android UI.
+# ---------------------------------------------------------------------------
+
+PRESET_EXCLUSIVE_GROUPS: Dict[str, List[str]] = {
+    "start_profile": ["daily_driver_start", "turbo_start_ams", "ultra_start_no_ams"],
+    "speed_mode": ["sport_mode_124", "ludicrous_166", "night_silent_mode"],
+    "prime_line": ["short_prime_line", "no_prime_line"],
+    "build_plate": [
+        "plate_textured_pei",
+        "plate_smooth_pei",
+        "plate_supertack",
+        "plate_3rdparty_peo",
+        "plate_cool",
+    ],
+    "zhop": sorted(ZHOP_PRESET_IDS),
+    "end_melody": list(MELODY_PRESET_MAP.keys()),
+    "z_offset": ["z_offset_plus_002", "z_offset_minus_002"],
+    "end_pose": ["present_print", "end_showcase_pose", "cool_park_center_mqtt", "auto_eject_cool"],
+}
+
+PRESET_EXCLUSIVE_GROUP_LABELS: Dict[str, Dict[str, str]] = {
+    "start_profile": {"pl": "Profil startowy", "en": "Start Profile"},
+    "speed_mode": {"pl": "Tryb prędkości (M220)", "en": "Speed Mode (M220)"},
+    "prime_line": {"pl": "Linia rozruchowa (Prime)", "en": "Prime Line"},
+    "build_plate": {"pl": "Płyta robocza", "en": "Build Plate"},
+    "zhop": {"pl": "Z-Hop / Podnoszenie dyszy", "en": "Z-Hop / Nozzle Lift"},
+    "end_melody": {"pl": "Melodia zakończenia", "en": "Finish Melody"},
+    "z_offset": {"pl": "Korekta Z-Offset", "en": "Z-Offset Adjustment"},
+    "end_pose": {"pl": "Pozycja końcowa stołu / chłodzenia", "en": "End Bed Pose / Eject"},
+}
+
+PRESET_CONFLICT_RULES: List[Dict[str, Any]] = [
+    {
+        "id": "force_cal_vs_disable_cal",
+        "severity": "error",
+        "left": ["force_full_calibration"],
+        "right": [
+            "disable_flow_calibration",
+            "disable_bed_leveling",
+            "daily_driver_start",
+            "turbo_start_ams",
+            "ultra_start_no_ams",
+        ],
+        "msg_pl": "Konflikt kalibracji: „Wymuś Pełny ABL + Flow Cal” jest sprzeczne z wyłączaniem kalibracji lub szybkim startem.",
+        "msg_en": "Calibration conflict: 'Force Full ABL + Flow Cal' contradicts disabling calibration or fast start presets.",
+    },
+    {
+        "id": "ultra_start_overrides_start",
+        "severity": "warn",
+        "left": ["ultra_start_no_ams"],
+        "right": [
+            "parallel_preheat",
+            "half_flush_poop",
+            "disable_vibration_sweep",
+            "disable_flow_calibration",
+            "disable_bed_leveling",
+            "skip_nozzle_wipe",
+            "short_prime_line",
+            "no_prime_line",
+            "disable_plate_detect",
+            "disable_tangle_detect",
+            "disable_logo_lamp",
+            "disable_motor_noise_cancel",
+            "disable_ams_unload_end",
+        ],
+        "msg_pl": "Ultra Start (Bez AMS) zastępuje cały fabryczny Start G-code i NIE ładuje AMS — dodatkowe wyłączniki startowe są zbędne.",
+        "msg_en": "Ultra Start (No AMS) replaces the entire stock Start G-code and skips AMS load — extra start-skip presets have no effect.",
+    },
+    {
+        "id": "ludicrous_plus_temp_boost",
+        "severity": "warn",
+        "left": ["ludicrous_166"],
+        "right": ["temp_boost_10"],
+        "msg_pl": "Podwójne podbicie temperatury: Ludicrous 166% już dodaje +10°C — razem z Temp Boost daje +20°C (silnik ogranicza bezpiecznie do +10°C).",
+        "msg_en": "Double temperature boost: Ludicrous 166% already adds +10°C — combining with Temp Boost would add +20°C (safely capped at +10°C).",
+    },
+    {
+        "id": "speed_benchy_vs_quality",
+        "severity": "error",
+        "left": ["speed_benchy_5min"],
+        "right": ["night_silent_mode", "silk_quality_walls", "bulletproof_first_layer"],
+        "msg_pl": "Konflikt procesu: SpeedBenchy (1 ściana, 400+ mm/s, 18k accel) koliduje z profilami ciszy i jakości.",
+        "msg_en": "Process conflict: SpeedBenchy (1 wall, 400+ mm/s, 18k accel) conflicts with quiet/quality profiles.",
+    },
+    {
+        "id": "melody_vs_mute_end",
+        "severity": "error",
+        "left": list(MELODY_PRESET_MAP.keys()),
+        "right": ["mute_sounds", "mute_end_sound_only"],
+        "msg_pl": "Konflikt dźwięku: wybrano jednocześnie melodię końca i wyciszenie (Mute) — wyciszenie ma pierwszeństwo.",
+        "msg_en": "Audio conflict: finish melody selected together with Mute — Mute takes precedence.",
+    },
+    {
+        "id": "keep_bed_warm_vs_cool",
+        "severity": "error",
+        "left": ["keep_bed_warm"],
+        "right": [
+            "wait_bed_cool_39",
+            "post_print_fan_cool_90s",
+            "slow_anneal_cooldown",
+            "cool_park_center_mqtt",
+            "auto_eject_cool",
+        ],
+        "msg_pl": "Konflikt termiczny: „Utrzymaj ciepły stół (55°C)” wyklucza się z chłodzeniem stołu i Auto-Eject.",
+        "msg_en": "Thermal conflict: 'Keep Bed Warm (55°C)' conflicts with bed cooling and Auto-Eject.",
+    },
+    {
+        "id": "pei_offset_off_vs_z_offset",
+        "severity": "warn",
+        "left": ["disable_pei_z_offset"],
+        "right": ["z_offset_plus_002", "z_offset_minus_002"],
+        "msg_pl": "Uwaga Z-Offset: wyłączono fabryczny offset PEI (-0.02 mm) i jednocześnie dodano ręczną korektę Z-Offset.",
+        "msg_en": "Z-Offset note: stock PEI Z-offset (-0.02 mm) disabled while also adding a manual Z-Offset delta.",
+    },
+]
+
+
+def detect_preset_conflicts(preset_ids: List[str]) -> List[Dict[str, Any]]:
+    """Detect all mutual-exclusion and cross-preset G-code conflicts for `preset_ids`."""
+    chosen = [str(p).strip() for p in (preset_ids or []) if str(p).strip()]
+    chosen_set = set(chosen)
+    issues: List[Dict[str, Any]] = []
+
+    for grp_key, members in PRESET_EXCLUSIVE_GROUPS.items():
+        present = [p for p in chosen if p in members]
+        if len(present) > 1:
+            lbl = PRESET_EXCLUSIVE_GROUP_LABELS.get(grp_key, {"pl": grp_key, "en": grp_key})
+            names_pl = [PRESET_BY_ID[p].name if p in PRESET_BY_ID else p for p in present]
+            issues.append(
+                {
+                    "id": f"mutex_{grp_key}",
+                    "kind": "exclusive_group",
+                    "group": grp_key,
+                    "severity": "error",
+                    "presets": present,
+                    "msg_pl": f"Konflikt w grupie „{lbl['pl']}”: wybrano naraz {', '.join(names_pl)} (zastosowany zostanie tylko ostatni).",
+                    "msg_en": f"Conflict in '{lbl['en']}': multiple mutually exclusive presets selected ({', '.join(present)}); only the last applies.",
+                }
+            )
+
+    for rule in PRESET_CONFLICT_RULES:
+        l_hits = [p for p in chosen if p in rule["left"]]
+        r_hits = [p for p in chosen if p in rule["right"]]
+        if l_hits and r_hits:
+            issues.append(
+                {
+                    "id": rule["id"],
+                    "kind": "rule",
+                    "severity": rule["severity"],
+                    "presets": l_hits + r_hits,
+                    "left": l_hits,
+                    "right": r_hits,
+                    "msg_pl": rule["msg_pl"],
+                    "msg_en": rule["msg_en"],
+                }
+            )
+    return issues
+
+
+def _resolve_preset_execution_order(preset_ids: List[str]) -> Tuple[List[str], List[str]]:
+    """Deterministically deduplicate, resolve mutex conflicts, and canonically order presets.
+
+    Preserves backward-compatible special end-pose handling (`present_print` + `end_showcase_pose` /
+    `cool_park_center_mqtt`) inside caller loops so existing log messages remain intact.
+    """
+    dedup: List[str] = []
+    for p in preset_ids or []:
+        ps = str(p).strip()
+        if ps and ps not in dedup:
+            dedup.append(ps)
+
+    notes: List[str] = []
+    skip: set[str] = set()
+
+    # 1. Mutual-exclusion groups (keep LAST chosen preset in each group, except end_pose which
+    #    has dedicated conflict messages in the caller loops for present_print/showcase/mqtt/eject).
+    for grp_key, members in PRESET_EXCLUSIVE_GROUPS.items():
+        if grp_key == "end_pose":
+            continue
+        present = [p for p in dedup if p in members]
+        if len(present) > 1:
+            winner = present[-1]
+            losers = present[:-1]
+            lbl = PRESET_EXCLUSIVE_GROUP_LABELS.get(grp_key, {"pl": grp_key})["pl"]
+            w_name = PRESET_BY_ID[winner].name if winner in PRESET_BY_ID else winner
+            for l in losers:
+                skip.add(l)
+                l_name = PRESET_BY_ID[l].name if l in PRESET_BY_ID else l
+                notes.append(f"[Konflikt: {lbl}] Pominięto „{l_name}” — zastąpiono przez „{w_name}”")
+
+    active = [p for p in dedup if p not in skip]
+    active_set = set(active)
+
+    # 2. Deterministic cross-preset conflict resolution (independent of click order!)
+    if ("mute_sounds" in active_set or "mute_end_sound_only" in active_set):
+        for p in list(active):
+            if p in MELODY_PRESET_MAP:
+                active.remove(p)
+                active_set.discard(p)
+                notes.append("[Konflikt: Dźwięk] Pominięto melodię końca — wybrano wyciszenie (Mute)")
+
+    if "ludicrous_166" in active_set and "temp_boost_10" in active_set:
+        active.remove("temp_boost_10")
+        active_set.discard("temp_boost_10")
+        notes.append("[Konflikt: Temp.] Pominięto osobny Temp Boost (+10°C) — Ludicrous 166% już podbija dyszę o +10°C (ochrona przed +20°C)")
+
+    if "force_full_calibration" in active_set:
+        if "ultra_start_no_ams" in active_set:
+            active.remove("force_full_calibration")
+            active_set.discard("force_full_calibration")
+            notes.append("[Konflikt: Kalibracja] Pominięto „Wymuś Pełny ABL + Flow Cal” — Ultra Start (Bez AMS) nie zawiera bloków G29/M983")
+        elif ("disable_bed_leveling" in active_set) and (
+            "disable_flow_calibration" in active_set
+            or "daily_driver_start" in active_set
+            or "turbo_start_ams" in active_set
+        ):
+            active.remove("force_full_calibration")
+            active_set.discard("force_full_calibration")
+            notes.append("[Konflikt: Kalibracja] Pominięto „Wymuś Pełny ABL + Flow Cal” — wyłączono zarówno ABL, jak i Flow Cal")
+
+    # 3. Canonical execution ordering so order of clicking NEVER breaks dependencies:
+    #    a) ultra_start_no_ams FIRST (so bed_heat_soak / z_offset / mute still layer on top)
+    #    b) disable_flow_calibration / disable_bed_leveling BEFORE force_full_calibration
+    #       (so force_full_calibration only sets flags for calibration blocks that remain!)
+    #    c) disable_flow_calibration BEFORE short_prime_line / no_prime_line
+    #       (so prime line helpers don't preserve a flow-cal block the user wanted disabled!)
+    #    d) disable_pei_z_offset BEFORE z_offset_plus_002 / z_offset_minus_002
+    #    e) disable_ams_unload_end BEFORE anti_ooze_clean_tip
+    def _move_before(first_id: str, second_id: str) -> None:
+        if first_id in active and second_id in active:
+            i1 = active.index(first_id)
+            i2 = active.index(second_id)
+            if i1 > i2:
+                active.pop(i1)
+                active.insert(i2, first_id)
+
+    if "ultra_start_no_ams" in active:
+        active.remove("ultra_start_no_ams")
+        active.insert(0, "ultra_start_no_ams")
+
+    for dis_id in ("daily_driver_start", "turbo_start_ams", "disable_flow_calibration", "disable_bed_leveling"):
+        _move_before(dis_id, "force_full_calibration")
+    for dis_fc in ("daily_driver_start", "turbo_start_ams", "disable_flow_calibration"):
+        _move_before(dis_fc, "short_prime_line")
+        _move_before(dis_fc, "no_prime_line")
+    _move_before("disable_pei_z_offset", "z_offset_plus_002")
+    _move_before("disable_pei_z_offset", "z_offset_minus_002")
+    _move_before("disable_ams_unload_end", "anti_ooze_clean_tip")
+
+    return active, notes
+

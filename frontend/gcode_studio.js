@@ -459,12 +459,50 @@
   // =========================================================================
   // VIEW 1: PRESETS & .3MF / .GCODE MODIFIER
   // =========================================================================
+  function detectPcPresetConflicts(catalog, selectedSet) {
+    const ids = Array.from(selectedSet || []);
+    const issues = [];
+    if (!catalog || ids.length < 2) return issues;
+    const rules = Array.isArray(catalog.conflict_rules) ? catalog.conflict_rules : [];
+    for (const r of rules) {
+      const lHits = ids.filter((id) => Array.isArray(r.left) && r.left.includes(id));
+      const rHits = ids.filter((id) => Array.isArray(r.right) && r.right.includes(id));
+      if (lHits.length && rHits.length) {
+        issues.push({
+          id: r.id,
+          severity: r.severity || "warn",
+          msg: isPl() ? (r.msg_pl || r.msg_en) : (r.msg_en || r.msg_pl),
+          dropId: lHits[0],
+          dropRightId: rHits[0],
+        });
+      }
+    }
+    return issues;
+  }
+
   function buildDockSelectionHtml() {
     const c = gs.catalog;
     const selectedObjs = Array.from(gs.selectedPresets)
       .map((id) => c.presets.find((p) => p.id === id))
       .filter(Boolean);
     const paramPresets = selectedObjs.filter((p) => p.requires_param);
+    const conflicts = detectPcPresetConflicts(c, gs.selectedPresets);
+    const conflictHtml = conflicts.length
+      ? `<div class="gs-conflict-box" id="gs-conflict-banner" style="margin:8px 0;display:grid;gap:6px">
+          ${conflicts
+            .map((cf) => {
+              const isErr = cf.severity === "error";
+              const pDrop = c.presets.find((p) => p.id === cf.dropRightId) || c.presets.find((p) => p.id === cf.dropId);
+              const dropTarget = pDrop ? pDrop.id : cf.dropRightId;
+              const dropLabel = pDrop ? pickText(pDrop, "name") : dropTarget;
+              return `<div style="padding:8px 10px;border-radius:10px;font-size:0.78rem;line-height:1.38;border:1px solid ${isErr ? "rgba(239,68,68,0.45)" : "rgba(245,158,11,0.45)"};background:${isErr ? "rgba(239,68,68,0.10)" : "rgba(245,158,11,0.10)"}">
+                <div style="font-weight:600;color:${isErr ? "#fca5a5" : "#fcd34d"};margin-bottom:4px">${isErr ? "⛔" : "⚠️"} ${esc(cf.msg)}</div>
+                <button type="button" class="btn btn-ghost btn-xs" onclick="gsTogglePreset('${esc(dropTarget)}')">✕ ${esc(tr("Usuń", "Remove"))}: ${esc(dropLabel)}</button>
+              </div>`;
+            })
+            .join("")}
+        </div>`
+      : "";
     return `
       <div class="card-header" style="margin-bottom:10px">
         <h3>⚡ ${esc(tr("Akcja na pliku", "Apply to File"))}</h3>
@@ -481,6 +519,7 @@
             : `<span class="muted-line">${esc(tr("Kliknij karty po lewej, aby wybrać presety.", "Select preset cards on the left."))}</span>`
         }
       </div>
+      ${conflictHtml}
       ${
         paramPresets.length
           ? `<div class="gs-params-box">
@@ -700,8 +739,29 @@
     renderGcodeStudio();
   };
   window.gsTogglePreset = function (id) {
-    if (gs.selectedPresets.has(id)) gs.selectedPresets.delete(id);
-    else gs.selectedPresets.add(id);
+    if (gs.selectedPresets.has(id)) {
+      gs.selectedPresets.delete(id);
+    } else {
+      const groups = (gs.catalog && gs.catalog.exclusive_groups) || {};
+      const labels = (gs.catalog && gs.catalog.exclusive_group_labels) || {};
+      for (const [grpKey, members] of Object.entries(groups)) {
+        if (Array.isArray(members) && members.includes(id)) {
+          let replaced = false;
+          for (const m of members) {
+            if (m !== id && gs.selectedPresets.has(m)) {
+              gs.selectedPresets.delete(m);
+              replaced = true;
+            }
+          }
+          if (replaced) {
+            const gl = labels[grpKey];
+            const gName = gl ? (isPl() ? gl.pl : gl.en) : grpKey;
+            showToast(`🔄 ${tr("Przełączono w grupie", "Switched in group")}: ${gName}`);
+          }
+        }
+      }
+      gs.selectedPresets.add(id);
+    }
     renderPresetsCardsOnly();
     updateDockSelectionInPlace();
   };

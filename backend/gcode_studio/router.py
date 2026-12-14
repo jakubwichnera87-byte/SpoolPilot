@@ -233,7 +233,6 @@ CATEGORIES_ORDER = [
     "Wyłączanie funkcji",
     "Szybkość & Sport",
     "Jakość & Cisza",
-    "Filamenty (Tuned)",
     "Koniec & Automatyzacja",
     "⭐ Moje Zestawy",
 ]
@@ -364,6 +363,9 @@ async def get_gcode_studio_catalog() -> dict[str, Any]:
         "categories": CATEGORIES_ORDER,
         "filament_subgroups": FILAMENT_SUBGROUPS,
         "presets": presets_out,
+        "exclusive_groups": eng.PRESET_EXCLUSIVE_GROUPS,
+        "exclusive_group_labels": eng.PRESET_EXCLUSIVE_GROUP_LABELS,
+        "conflict_rules": eng.PRESET_CONFLICT_RULES,
         "process_profiles": [],
         "filament_profiles": [],
         "melodies": melodies_out,
