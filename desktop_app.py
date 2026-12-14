@@ -41,8 +41,24 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "9.3.2"
-WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
+APP_VERSION = "9.4.0"
+WINDOW_TITLE = "SpoolPilot — Bambu Lab 3D Printer & Filament Command Center"
+
+
+def _apply_windows_dark_titlebar(hwnd: int, dark: bool = True) -> None:
+    """Apply Windows 10/11 immersive dark titlebar (DWMWA_USE_IMMERSIVE_DARK_MODE) so the native window chrome matches the UI."""
+    if sys.platform != "win32" or not hwnd:
+        return
+    try:
+        dwmapi = ctypes.windll.dwmapi
+        val = ctypes.c_int(1 if dark else 0)
+        for attr in (20, 19):  # Win11 / Win10 20H1 (20), Win10 1903 fallback (19)
+            try:
+                dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(int(hwnd)), ctypes.c_uint(attr), ctypes.byref(val), ctypes.sizeof(val))
+            except Exception:
+                pass
+    except Exception:
+        pass
 
 
 def _db_has_user_records(db_path: Path) -> bool:
@@ -956,6 +972,18 @@ class DesktopController:
                 win_kwargs["y"] = int(ws["y"])
             self.window = webview.create_window(**win_kwargs)
             self.window.events.closing += self.on_closing
+            if sys.platform == "win32":
+                def _on_win_shown() -> None:
+                    try:
+                        hwnd = ctypes.windll.user32.FindWindowW(None, WINDOW_TITLE)
+                        if hwnd:
+                            _apply_windows_dark_titlebar(int(hwnd), True)
+                    except Exception:
+                        pass
+                try:
+                    self.window.events.shown += _on_win_shown
+                except Exception:
+                    pass
             try:
                 self.window.events.resized += self._on_window_resized
                 self.window.events.moved += self._on_window_moved

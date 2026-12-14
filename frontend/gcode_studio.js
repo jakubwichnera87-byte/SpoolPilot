@@ -419,7 +419,7 @@
       ? c.bambu_studio_running
         ? `<span class="gs-status-pill warn">● ${esc(tr("Bambu Studio otwarte", "Bambu Studio Running"))}</span>`
         : `<span class="gs-status-pill ok">● ${esc(tr("Bambu Studio gotowe", "Bambu Studio Ready"))}</span>`
-      : `<span class="gs-status-pill muted">○ ${esc(tr("Brak Bambu Studio na tym PC", "Bambu Studio not installed"))}</span>`;
+      : "";
 
     const views = [
       { id: "presets", icon: "🎛️", label: tr(`Presety & Modyfikator (${c.presets.length})`, `Presets & Modifier (${c.presets.length})`) },

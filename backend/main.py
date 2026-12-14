@@ -325,7 +325,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="9.3.2", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.4.0", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -6066,6 +6066,59 @@ async def unassign_slot(payload: SlotUnassignRequest):
         await hub.reload_active_printer_meta()
     await hub.broadcast("refresh")
     return {"ok": True}
+
+
+class MountSpoolRequest(BaseModel):
+    spool_id: int | None = None
+    printer_id: int | None = None
+
+
+@app.post("/api/printer/mount-spool")
+async def mount_spool_on_printer(payload: MountSpoolRequest):
+    """Mount or unmount a spool on the active printer's External Spool holder (used by non-AMS PC & Android UI)."""
+    sid = int(payload.spool_id) if payload.spool_id and int(payload.spool_id) > 0 else None
+    conn = await get_db()
+    try:
+        if payload.printer_id is not None:
+            cur_p = await conn.execute("SELECT id FROM printers WHERE id = ? LIMIT 1", (int(payload.printer_id),))
+        else:
+            cur_p = await conn.execute("SELECT id FROM printers WHERE is_active = 1 LIMIT 1")
+        pr = await cur_p.fetchone()
+        if not pr:
+            raise HTTPException(status_code=400, detail="No active printer configured")
+        pr_id = int(pr["id"])
+        if sid is not None:
+            cur_s = await conn.execute("SELECT id FROM spools WHERE id = ? AND archived = 0 LIMIT 1", (sid,))
+            if not await cur_s.fetchone():
+                raise HTTPException(status_code=404, detail="Spool not found")
+            await conn.execute(
+                "UPDATE printers SET mounted_spool_id = ?, updated_at = datetime('now') WHERE id = ?",
+                (sid, pr_id),
+            )
+            await conn.execute(
+                """
+                INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
+                VALUES (?, ?, ?, ?, 0, datetime('now'))
+                ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE
+                SET spool_id = excluded.spool_id, manual_lock = 0, updated_at = datetime('now')
+                """,
+                (pr_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, sid),
+            )
+        else:
+            await conn.execute(
+                "UPDATE printers SET mounted_spool_id = NULL, updated_at = datetime('now') WHERE id = ?",
+                (pr_id,),
+            )
+            await conn.execute(
+                "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
+                (pr_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID),
+            )
+        await conn.commit()
+    finally:
+        await conn.close()
+    await hub.reload_active_printer_meta()
+    await hub.broadcast("refresh")
+    return {"ok": True, "mounted_spool_id": sid}
 
 
 class AmsSyncNowRequest(BaseModel):

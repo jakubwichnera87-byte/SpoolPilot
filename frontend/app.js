@@ -1373,7 +1373,7 @@ function renderPrinterLive(pr) {
             : `Cloud MQTT listening${lastSeenTxt ? ` • Last seen: ${lastSeenTxt}` : ""} — updates automatically when powered on`)
         : (lastSeenTxt
             ? (pl ? `Ostatnio online: ${lastSeenTxt} • SpoolPilot połączy się automatycznie` : `Last seen: ${lastSeenTxt} • SpoolPilot will reconnect automatically`)
-            : (pl ? "Włącz drukarkę lub sprawdź Wi-Fi / LAN w Ustawieniach" : "Power on printer or check Wi-Fi / LAN in Settings"));
+            : (pl ? "Włącz drukarkę lub sprawdź połączenie Bambu Cloud w Ustawieniach" : "Power on printer or check Bambu Cloud in Settings"));
       $("#live-job-stage").textContent = offlineDetail;
       $("#live-job-stage").title = "";
       $("#live-progress-pct").textContent = "OFF";
@@ -2479,7 +2479,7 @@ function renderTopbarAndFleetPrinters(printersList, activeCfg) {
                 <span class="model-spec-pill">${esc(mod)} • ${bx}×${by}×${bz} mm</span>
                 ${isAct ? `<span class="slot-tag rfid">${esc(_t("set.active_badge"))}</span>` : ""}
               </div>
-              <div class="muted-line">Host: <strong>${esc(hostDisp)}</strong>${drv === "bambu" && p.serial_number ? ` • SN: ${esc(p.serial_number)}` : ""} • ${esc(slotSummary)}</div>
+              <div class="muted-line">${drv === "bambu" ? `☁️ Bambu Cloud${p.serial_number ? ` • SN: ${esc(p.serial_number)}` : ""}` : `Host: <strong>${esc(hostDisp)}</strong>`} • ${esc(slotSummary)}</div>
             </div>
             <div class="btn-row">
               ${
@@ -2557,7 +2557,7 @@ function renderOnboardingWizard(data) {
     <div class="card-header" style="margin-bottom:4px">
       <div>
         <h2>${pl ? "🚀 Witaj w SpoolPilot — Szybki Start w 3 Krokach" : "🚀 Welcome to SpoolPilot — 3-Step Quick Start"}</h2>
-        <div class="muted-line">${pl ? "Skonfiguruj swój warsztat w 30 sekund: dowolna drukarka 3D (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint), magazyn szpul z wagą/QR/NFC i mostek do Slicerów." : "Set up your workshop in 30 seconds: auto-discover any 3D printer (Bambu Lab, Klipper/Moonraker, PrusaLink, OctoPrint), add spools with scale/QR/NFC, and sync your slicer."}</div>
+        <div class="muted-line">${pl ? "Skonfiguruj swój warsztat Bambu Lab w 30 sekund: połączenie Bambu Cloud (bez LAN Only), synchronizacja AMS/RFID i magazyn szpul z wagą i kodami QR." : "Set up your Bambu Lab workshop in 30 seconds: Bambu Cloud connection (no LAN Only), live AMS/RFID sync, and spool inventory with kitchen scale & QR labels."}</div>
       </div>
       <div class="btn-row wrap">
         ${(!hasPrinter && !hasSpools) ? `<button type="button" id="btn-onboarding-import-backup" class="btn btn-secondary btn-sm" onclick="document.getElementById('inp-restore-backup')?.click()">${pl ? "♻️ Importuj kopię (.db / .zip / .json)" : "♻️ Import Backup (.db / .zip / .json)"}</button>` : ""}
@@ -8533,7 +8533,7 @@ window.open3DViewer = async (modelId) => {
 
 function draw3DViewerFrame() {
   const canvas = $("#mesh-3d-canvas");
-  if (!canvas || $("#modal-3d-viewer").classList.contains("hidden")) {
+  if (!canvas || !$("#modal-3d-viewer") || $("#modal-3d-viewer").classList.contains("hidden")) {
     viewer3dState.raf = null;
     return;
   }
@@ -10428,8 +10428,8 @@ function _renderPairModalView() {
   if (isApk) {
     $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
     $("#pair-modal-desc").innerHTML = pl
-      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.3.2.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-      : "Scan with your phone camera to download <strong>SpoolPilot-v9.3.2.apk</strong> directly from this PC over Wi-Fi:";
+      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.4.0.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+      : "Scan with your phone camera to download <strong>SpoolPilot-v9.4.0.apk</strong> directly from this PC over Wi-Fi:";
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
@@ -11011,7 +11011,7 @@ async function loadMaintenanceAndAnalytics() {
     const r = ord.roi;
     if ($("#roi-summary-line")) $("#roi-summary-line").innerHTML =
       `💰 <strong>${fmtPln(r.total_revenue_pln)}</strong> • Net: <strong style="color:#4ade80">+${fmtPln(r.total_profit_pln)}</strong> / ${fmtPln(r.printer_price_pln)} → <strong>ROI ${r.roi_pct}% (${esc(spec.model)})</strong>`;
-    $("#roi-progress-bar").style.width = `${Math.min(100, r.roi_pct)}%`;
+    if ($("#roi-progress-bar")) $("#roi-progress-bar").style.width = `${Math.min(100, r.roi_pct)}%`;
     const orderStatusLabel = (st) => {
       const key = String(st || "").trim().toLowerCase();
       if (key === "rozliczone" || key === "paid") return _t("maint.paid_badge");
@@ -11047,10 +11047,10 @@ async function loadMaintenanceAndAnalytics() {
           const itemName = pl ? trMaintItemNamePl(it.name) : trMaintItemName(it.name);
           const itemDesc = pl ? trMaintItemDescPl(it.description) : trMaintItemDesc(it.description);
           return `
-            <div class="spool-card ${it.status === "due" ? "spool-due" : ""}">
-              <div style="display:flex;justify-content:space-between;gap:8px">
-                <div><h3>${esc(it.icon)} ${esc(itemName)}</h3><div class="muted-line">${esc(itemDesc)}</div></div>
-                <span class="dry-pill ${esc(it.status)}">${it.pct_worn.toFixed(0)}%</span>
+            <div class="spool-card maint-task-card ${it.status === "due" ? "spool-due" : ""}">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
+                <div style="min-width:0"><h3>${esc(it.icon)} ${esc(itemName)}</h3><div class="muted-line">${esc(itemDesc)}</div></div>
+                <span class="dry-pill ${esc(it.status)}" style="flex-shrink:0;align-self:flex-start">${it.pct_worn.toFixed(0)}%</span>
               </div>
               <div>
                 <div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:4px">

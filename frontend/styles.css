@@ -7160,6 +7160,194 @@ html[data-theme="light"] .tbl-swatch {
   border-color: rgba(15, 23, 42, 0.18);
 }
 
+/* ============================================================================
+   SpoolPilot v9.4.0 — Windows Desktop Cockpit UI Refresh (Dark & Light)
+   ============================================================================ */
+:root {
+  --bg: #0a0f17;
+  --bg-card: #111824;
+  --bg-elev: #172131;
+  --border: rgba(148, 163, 184, 0.15);
+  --border-hover: rgba(148, 163, 184, 0.30);
+  --accent: #00ae42;
+  --accent-hover: #00c44b;
+}
+
+.card,
+.kpi-card,
+.live-status-strip,
+.pro-table-wrap {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 4px 18px rgba(0, 0, 0, 0.22);
+  border-color: var(--border);
+  border-radius: 14px;
+}
+
+/* Full-width Dashboard AMS grid (eliminates wasted 35% right empty column) */
+.workshop-core-grid {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  gap: 14px !important;
+}
+.slots-grid {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)) !important;
+  gap: 12px !important;
+}
+.slots-grid .slot-card {
+  border-radius: 12px;
+  padding: 13px 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), rgba(255, 255, 255, 0.008));
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+.slots-grid .slot-card:hover {
+  border-color: rgba(148, 163, 184, 0.34);
+}
+
+/* Sleek Bambu Cloud pill on dark & light backgrounds */
+.live-mqtt-pill,
+button.live-mqtt-pill {
+  appearance: none;
+  background: rgba(16, 185, 129, 0.14) !important;
+  color: #34d399 !important;
+  border: 1px solid rgba(16, 185, 129, 0.30) !important;
+  font-size: 0.74rem;
+  font-weight: 650;
+  padding: 3px 10px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.live-mqtt-pill:hover,
+button.live-mqtt-pill:hover {
+  background: rgba(16, 185, 129, 0.22) !important;
+  border-color: rgba(16, 185, 129, 0.45) !important;
+}
+
+/* Cloud Onboarding Banner — crisp Dark & Light Mode contrast */
+.cloud-onboarding-banner {
+  margin-bottom: 14px;
+  padding: 14px 18px;
+  border: 1px solid rgba(0, 174, 66, 0.34);
+  background: linear-gradient(135deg, rgba(0, 174, 66, 0.13) 0%, rgba(17, 24, 36, 0.94) 70%);
+}
+html[data-theme="light"] .cloud-onboarding-banner {
+  background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 60%, #ffffff 100%) !important;
+  border-color: rgba(0, 143, 54, 0.30) !important;
+  color: #0f172a !important;
+}
+html[data-theme="light"] .cloud-onboarding-banner .muted-line {
+  color: #334155 !important;
+}
+
+/* Refined Sidebar & crisp Topbar */
+.sidebar-rail {
+  background: #0d131d;
+  border-right: 1px solid rgba(148, 163, 184, 0.12);
+}
+.nav-item {
+  border-radius: 10px;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.nav-item.active {
+  background: rgba(0, 174, 66, 0.14);
+  border: 1px solid rgba(0, 174, 66, 0.28);
+  box-shadow: inset 3px 0 0 #00ae42;
+}
+.workspace-col > .topbar {
+  background: #0b1019;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.13);
+}
+
+/* Light Mode harmony: crisp light topbar, soft shadow cards, legible pills */
+html[data-theme="light"] {
+  --bg: #f3f6fa;
+  --bg-card: #ffffff;
+  --bg-elev: #f8fafc;
+  --border: rgba(15, 23, 42, 0.11);
+  --border-hover: rgba(15, 23, 42, 0.24);
+  --text: #0f172a;
+  --text-muted: #475569;
+  --accent: #009438;
+}
+html[data-theme="light"] .workspace-col > .topbar {
+  background: #ffffff !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.10) !important;
+  color: #0f172a !important;
+}
+html[data-theme="light"] .topbar .status-pill,
+html[data-theme="light"] .topbar .topbar-tools-btn,
+html[data-theme="light"] .topbar .topbar-icon-btn,
+html[data-theme="light"] .topbar .global-search-wrap,
+html[data-theme="light"] .topbar select.status-pill {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+html[data-theme="light"] .topbar .global-search-wrap input {
+  color: #0f172a !important;
+}
+html[data-theme="light"] .topbar .global-search-kbd {
+  background: #e2e8f0 !important;
+  color: #334155 !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+html[data-theme="light"] .live-mqtt-pill,
+html[data-theme="light"] button.live-mqtt-pill {
+  background: rgba(0, 148, 56, 0.10) !important;
+  color: #15803d !important;
+  border-color: rgba(0, 148, 56, 0.28) !important;
+}
+html[data-theme="light"] .card,
+html[data-theme="light"] .kpi-card,
+html[data-theme="light"] .live-status-strip,
+html[data-theme="light"] .pro-table-wrap {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.04);
+}
+html[data-theme="light"] .slots-grid .slot-card {
+  background: #f8fafc;
+}
+html[data-theme="light"] .sidebar-rail {
+  background: #ffffff;
+  border-right: 1px solid rgba(15, 23, 42, 0.10);
+}
+
+/* Tabular numerals & polished Live Telemetry Cockpit */
+#live-nozzle-temp, #live-nozzle-target, #live-bed-temp, #live-bed-target,
+#live-chamber-temp, #live-progress-pct, #live-layers, #live-eta, #live-fan,
+.kpi-value, .spool-card .spool-grams, .pro-data-table td {
+  font-variant-numeric: tabular-nums;
+}
+.live-strip-temps .temp-chip {
+  border-radius: 11px;
+  padding: 8px 13px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(23, 33, 49, 0.72);
+}
+.btn-primary {
+  background: linear-gradient(180deg, #00ba47, #009c3b);
+  border-color: rgba(0, 210, 82, 0.35);
+  box-shadow: 0 2px 8px rgba(0, 174, 66, 0.24);
+  transition: filter 0.15s ease;
+}
+.btn-primary:hover {
+  filter: brightness(1.07);
+}
+.spool-card {
+  border-radius: 13px;
+  transition: border-color 0.15s ease;
+}
+.spool-card:hover {
+  border-color: var(--border-hover);
+}
+.progress-track {
+  border-radius: 999px;
+  overflow: hidden;
+}
+.progress-fill {
+  background: linear-gradient(90deg, #00ae42, #22c55e);
+  border-radius: 999px;
+}
+
 
 
 

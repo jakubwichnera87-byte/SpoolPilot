@@ -879,10 +879,10 @@
           ${statusBadge}
           <button type="button" class="btn btn-sm" onclick="initMobGcodeStudio(true)">🔄</button>
         </div>
-        <div class="mob-gs-chips">
+        <div class="mob-gs-main-tabs" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px">
           ${tabs
             .map(
-              (t) => `<button type="button" class="mob-gs-chip ${ms.subView === t.id ? "act" : ""}" onclick="mobGsSetView('${t.id}')">${esc(t.lbl)}</button>`
+              (t) => `<button type="button" class="mob-gs-chip ${ms.subView === t.id ? "act" : ""}" style="width:100%;justify-content:center;padding:7px 4px;font-size:0.72rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" onclick="mobGsSetView('${t.id}')">${esc(t.lbl)}</button>`
             )
             .join("")}
         </div>

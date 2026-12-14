@@ -617,7 +617,7 @@
       outline: 1px solid rgba(0, 174, 66, 0.42);
       padding: 3px 5px;
     }
-    /* v9.3.2 Pro Dashboard Polish — Calm Contrast, Tabular Nums & 5-Tab Bottom Nav */
+    /* v9.4.0 Pro Dashboard Polish — Calm Contrast, Tabular Nums & 5-Tab Bottom Nav */
     #pr-pct, #pr-noz, #pr-bed, #pr-chamber, #pr-layer, #pr-fan, #pr-eta, .tnum {
       font-variant-numeric: tabular-nums;
     }
@@ -646,6 +646,108 @@
       margin-top: 3px;
       font-size: 0.72rem;
       opacity: 0.88;
+    }
+
+    /* ========================================================================
+       SpoolPilot v9.4.0 — Android Mobile UI Refresh (Dark, OLED & Light)
+       ======================================================================== */
+    :root {
+      --bg: #0a0f17;
+      --card: #121926;
+      --elev: #182233;
+      --border: rgba(148, 163, 184, 0.15);
+      --border-hover: rgba(148, 163, 184, 0.28);
+      --accent: #00ae42;
+    }
+    .hdr {
+      background: #0c121c;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.13);
+    }
+    .bnav {
+      background: #0c121c;
+      border-top: 1px solid rgba(148, 163, 184, 0.14);
+      box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.30);
+    }
+    .bnav button {
+      border-radius: 11px;
+      transition: background 0.15s ease, color 0.15s ease, transform 0.12s ease;
+    }
+    .bnav button.act {
+      background: rgba(0, 174, 66, 0.14);
+      box-shadow: inset 0 2px 0 #00ae42;
+    }
+    .card {
+      border-radius: 15px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 4px 14px rgba(0, 0, 0, 0.20);
+    }
+    .btn-p {
+      background: linear-gradient(180deg, #00ba47, #009c3b);
+      border-color: rgba(0, 210, 82, 0.34);
+      box-shadow: 0 2px 8px rgba(0, 174, 66, 0.24);
+    }
+    .mob-subtabs {
+      border-radius: 12px;
+      padding: 4px;
+      gap: 4px;
+    }
+    .mob-subtab {
+      min-width: 0;
+      padding: 7px 6px;
+      font-size: 0.75rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      border-radius: 9px;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .bar {
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar > div,
+    #pr-bar {
+      background: linear-gradient(90deg, #00ae42, #22c55e);
+      border-radius: 999px;
+    }
+    .temp-pill-ro {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01));
+      border-radius: 12px;
+      padding: 9px 12px;
+    }
+    #mob-ams-title {
+      font-size: 0.90rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    /* Crisp Light Mode on Android */
+    html[data-theme="light"] {
+      --bg: #f3f6fa;
+      --card: #ffffff;
+      --elev: #f8fafc;
+      --border: rgba(15, 23, 42, 0.11);
+      --border-hover: rgba(15, 23, 42, 0.22);
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #009438;
+    }
+    html[data-theme="light"] .hdr,
+    html[data-theme="light"] .bnav {
+      background: rgba(255, 255, 255, 0.94);
+      border-color: rgba(15, 23, 42, 0.10);
+      box-shadow: 0 1px 10px rgba(15, 23, 42, 0.06);
+    }
+    html[data-theme="light"] .card {
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.04);
+    }
+    html[data-theme="light"] .temp-pill-ro {
+      background: #f8fafc;
+      border-color: rgba(15, 23, 42, 0.10);
+    }
+    html[data-theme="light"] .card.mob-onboard-card,
+    html[data-theme="light"] #mob-onboard-card {
+      background: linear-gradient(135deg, #ecfdf5 0%, #ffffff 70%) !important;
+      border-color: rgba(0, 148, 56, 0.28) !important;
     }
   </style>
 </head>
@@ -715,7 +817,7 @@
         <strong style="font-size:0.88rem;color:#bbf7d0" id="mob-onb-title">Welcome to SpoolPilot — 1-Tap Setup</strong>
         <span class="badge info" id="mob-onb-badge">Bambu Cloud</span>
       </div>
-      <div class="muted" style="margin-top:4px;color:#cbd5e1" id="mob-onb-sub">
+      <div class="muted" style="margin-top:4px" id="mob-onb-sub">
         Scan the QR code on your PC (auto-transfers your Bambu Cloud session for 4G/5G!) or sign in directly to Bambu Cloud.
       </div>
       <button class="btn btn-p btn-lg" style="width:100%;margin-top:8px" onclick="openQrScannerModal()" id="mob-onb-qr-btn">📷 Pair with PC via QR Code (1 Second!)</button>
@@ -747,7 +849,6 @@
             <span class="badge" id="pr-spec-badge">A1 Mini • 180³</span>
             <span class="hidden" id="pr-driver-badge">Bambu Cloud</span>
             <span class="badge hidden" id="pr-wifi-badge">Wi-Fi —</span>
-            <span>•</span>
             <span class="muted" id="pr-mode-lbl">Live telemetry</span>
           </div>
         </div>
@@ -1313,7 +1414,6 @@
       <div class="row" style="margin-bottom:8px;gap:6px">
         <div style="display:flex;align-items:center;gap:5px;min-width:0">
           <strong data-i18n="hdr_spool_inv" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Spools</strong>
-          <span class="badge purp" id="nfc-badge">NFC</span>
         </div>
         <div style="display:flex;gap:5px;flex-shrink:0">
           <button class="btn btn-sm" onclick="openQrScannerModal()" id="btn-spools-scan-qr">QR</button>
@@ -2082,7 +2182,7 @@
 
       <!-- SECTION 4: FLEET, QR PAIRING & BAMBU CLOUD (DEFAULT ACTIVE TAB) -->
       <div data-set-pane="fleet">
-      <div class="sec-hdr" id="sec-fleet" data-i18n="sec_fleet_hdr">Printer Fleet, QR Pairing &amp; Network Modes</div>
+      <div class="sec-hdr" id="sec-fleet" data-i18n="sec_fleet_hdr">Bambu Lab Fleet, QR Pairing &amp; Cloud</div>
       <div class="card" style="background:var(--elev)">
         <button type="button" class="btn btn-p btn-lg" style="width:100%;margin-bottom:9px" onclick="closeSettingsModal();openQrScannerModal()" id="btn-cfg-scan-qr">Scan QR Code on PC Screen (1-Scan Auto-Pair)</button>
         <div class="row" style="margin-bottom:7px">
@@ -2091,13 +2191,11 @@
         </div>
         <div id="cfg-fleet-list" class="chips" style="margin-bottom:9px"></div>
 
-        <div class="grid2">
-          <label class="muted"><span id="lbl-cfg-drv">Ecosystem / Driver</span>
-            <select id="cfg-driver" class="inp" onchange="onCfgDriverChange(this.value)">
-              <option value="bambu">Bambu Lab (Cloud &amp; LAN MQTT)</option>
-            </select>
-          </label>
-          <label class="muted"><span id="lbl-cfg-preset">Quick Model Preset</span>
+        <select id="cfg-driver" class="hidden" onchange="onCfgDriverChange(this.value)">
+          <option value="bambu" selected>Bambu Lab (Cloud MQTT)</option>
+        </select>
+        <div style="margin-bottom:6px">
+          <label class="muted"><span id="lbl-cfg-preset">Bambu Lab Printer Model</span>
             <select id="cfg-model" class="inp" onchange="onCfgModelChange(this.value)">
               <optgroup label="Bambu Lab">
                 <option value="A1 Mini">A1 Mini (180³)</option>
@@ -2513,7 +2611,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.3.2",
+      getAppVersion: () => "9.4.0",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3421,7 +3519,7 @@
         ph_spool_search: "Szukaj marki, materiału, koloru, #ID…", flt_all: "Wszystkie", roi_hdr: "Zwrot zakupu drukarki (ROI)", btn_rates: "Stawki",
         lbl_night_tariff: "Licz prąd wg taryfy nocnej", btn_save_friend: "Zapisz (Znajomy)", btn_save_client: "Zapisz zlecenie",
         btn_share_quote: "Udostępnij wycenę", hdr_orders: "Zlecenia Klientów", orders_tap_hint: "Kliknij status, aby zmienić etap",
-        sub_hist_csv: "Historia i CSV", sub_maint_fleet: "Serwis i Flota", sub_backup_drive: "Kopia & Drive",
+        sub_hist_csv: "Historia", sub_maint_fleet: "Serwis", sub_backup_drive: "Kopia & Drive",
         hdr_14d_chart: "Wykres 14-dniowy & Statystyki", btn_csv_dl: "CSV Pobrane", kpi_ok: "Udane", kpi_used: "Zużyto", kpi_cost: "Koszt + kWh",
         ph_hist_search: "Szukaj wydruku po nazwie, materiale, notatce…", flt_ok: "Udane", flt_fail: "Błędy", flt_fav: "Ulubione",
         hdr_maint: "Książka serwisowa", hdr_full_cfg: "Pełna Konfiguracja & Kopie Zapasowe", btn_open_pro_settings: "Otwórz Ustawienia Pro",
@@ -3570,7 +3668,7 @@
         ph_spool_search: "Search brand, material, color, #ID…", flt_all: "All", roi_hdr: "Printer Payback (ROI)", btn_rates: "Rates",
         lbl_night_tariff: "Use night electricity tariff", btn_save_friend: "Save (Friend)", btn_save_client: "Save Order",
         btn_share_quote: "Share Quote", hdr_orders: "Client Orders", orders_tap_hint: "Tap status to advance stage",
-        sub_hist_csv: "History & CSV", sub_maint_fleet: "Service & Fleet", sub_backup_drive: "Backup & Drive",
+        sub_hist_csv: "History", sub_maint_fleet: "Service", sub_backup_drive: "Backup & Drive",
         hdr_14d_chart: "14-Day Chart & Stats", btn_csv_dl: "CSV Downloads", kpi_ok: "Success", kpi_used: "Used", kpi_cost: "Cost + kWh",
         ph_hist_search: "Search prints by name, material, note…", flt_ok: "Success", flt_fail: "Failed", flt_fav: "Favorites",
         hdr_maint: "Maintenance Log", hdr_full_cfg: "Full Configuration & Backups", btn_open_pro_settings: "Open Pro Settings",
@@ -3606,7 +3704,7 @@
         lbl_ai_on: "AI camera guard active on PC", lbl_ai_pause: "Auto-Pause safety fuse on AI spaghetti detection",
         lbl_quiet_night: "Quiet hours for voice alerts (22:00 – 07:00)", lbl_dry_petg: "PETG/TPU drying (days)", lbl_dry_pla: "PLA drying (days)",
         lbl_plug_type: "Smart Plug Type", lbl_plug_ip: "Smart Plug IP",
-        sec_fleet_hdr: "Universal Printer Fleet, QR Pairing & Network Modes",
+        sec_fleet_hdr: "Bambu Lab Fleet, QR Pairing & Cloud",
         sec_upd_hdr: "Updates & Release Channel", lbl_upd_channel: "Release Channel",
         opt_ch_stable: "Stable (Recommended)", opt_ch_alpha: "Alpha (Pre-release)",
         upd_ch_hint: "Stable receives official tested releases. Alpha receives rolling pre-release builds from auto-alpha.",
@@ -5362,10 +5460,10 @@
         const drvSel = document.getElementById("cfg-driver");
         if (drvSel) drvSel.value = mv.driver;
         syncCfgDriverVisibility(mv.driver);
-        document.getElementById("cfg-port").value = String(mv.port);
-        document.getElementById("cfg-bed-x").value = String(mv.bed[0]);
-        document.getElementById("cfg-bed-y").value = String(mv.bed[1]);
-        document.getElementById("cfg-bed-z").value = String(mv.bed[2]);
+        const _pEl = document.getElementById("cfg-port"); if (_pEl) _pEl.value = String(mv.port);
+        const _bx = document.getElementById("cfg-bed-x"); if (_bx) _bx.value = String(mv.bed[0]);
+        const _by = document.getElementById("cfg-bed-y"); if (_by) _by.value = String(mv.bed[1]);
+        const _bz = document.getElementById("cfg-bed-z"); if (_bz) _bz.value = String(mv.bed[2]);
         const nameInp = document.getElementById("cfg-name");
         if (nameInp && (!nameInp.value.trim() || isDefaultPrinterName(nameInp.value) || Object.keys(MOB_MULTIVENDOR_PRESETS).includes(nameInp.value.trim()))) {
           nameInp.value = modelVal;
@@ -5528,7 +5626,8 @@
       store.settings.voice_tts_enabled = Boolean(store.tts_on);
       persist();
       queueMobSettingsPatch({ voice_tts_enabled: Boolean(store.tts_on) });
-      document.getElementById("btn-mob-tts").textContent = store.tts_on ? "🔊 TTS: ON" : "🔇 TTS: OFF";
+      const _ttsBtn = document.getElementById("btn-mob-tts");
+      if (_ttsBtn) _ttsBtn.textContent = store.tts_on ? "🔊 TTS: ON" : "🔇 TTS: OFF";
       if (store.tts_on) speakIfEnabled(tM("tts_on_voice"), true);
     }
 
@@ -11664,15 +11763,19 @@
       renderSpoolModalDryingLogs(sp.id);
       renderSpoolModalUsageLogs(sp.id, "all", false);
 
-      document.getElementById("sm-btn-nfc").onclick = () => {
+      const _nfcBtn = document.getElementById("sm-btn-nfc");
+      if (_nfcBtn) _nfcBtn.onclick = () => {
+        if (typeof Bridge?.isNfcSupported !== "function" || !Bridge.isNfcSupported() || typeof Bridge?.armNfcWrite !== "function") {
+          alert(isMobPl() ? "Zapis NFC nie jest dostępny w tej wersji." : "NFC tag writing is not available in this build.");
+          return;
+        }
         if (Number(sp.id) < 0) {
           alert(isMobPl()
             ? "Ta szpula została dodana offline i ma tymczasowe ID. Najpierw połącz z PC, aby nadać jej stałe ID przed zapisem tagu NFC."
             : "This spool was created offline with a temporary ID. Sync with PC first to assign a permanent ID before writing an NFC tag.");
           return;
         }
-        if (!Bridge.isNfcSupported()) { alert(isMobPl() ? "Włącz moduł NFC w ustawieniach systemu Android." : "Enable NFC in Android system settings."); return; }
-        document.getElementById("sm-nfc-wait").classList.remove("hidden");
+        document.getElementById("sm-nfc-wait")?.classList.remove("hidden");
         Bridge.armNfcWrite(Number(sp.id));
       };
 
@@ -14412,7 +14515,7 @@
       s.ai_guard_interval_sec = Math.max(45, Math.min(900, Math.round(getNum("st-ai-interval", 150))));
       s.ai_guard_sensitivity = Math.max(40, Math.min(95, getNum("st-ai-sens", 72)));
       s.smart_plug_enabled = getChk("st-plug-enabled", false);
-      s.smart_plug_type = document.getElementById("st-plug-type").value || "shelly";
+      s.smart_plug_type = document.getElementById("st-plug-type")?.value || s.smart_plug_type || "shelly";
       const nextPlugIp = (document.getElementById("st-plug-ip")?.value || "").trim();
       const nextPlugUser = (document.getElementById("st-plug-user")?.value || "").trim();
       const nextPlugPass = (document.getElementById("st-plug-pass")?.value || "").trim();
@@ -14445,7 +14548,8 @@
       s.energy_midday_end = String(s.energy_midday_end ?? s.energy_g12_midday_end ?? "15:00");
       s.energy_weekend_cheap_enabled = asMobBool(s.energy_weekend_cheap_enabled ?? s.energy_g12_weekend_enabled, false);
 
-      document.getElementById("q-kg").value = s.default_cost_per_kg;
+      const _qKgEl = document.getElementById("q-kg");
+      if (_qKgEl) _qKgEl.value = s.default_cost_per_kg;
       applyMobGamifVisibility();
       refreshMobWasteCalibrationUi();
 
@@ -14707,8 +14811,6 @@
         renderAmsSlotsSection();
         renderMobileDiscoverLocal();
       } else if (tabName === "spools") {
-        const nfcEl = document.getElementById("nfc-badge");
-        if (nfcEl) nfcEl.textContent = Bridge.isNfcSupported() ? tM("nfc_active") : tM("nfc_qr");
         renderSpoolsInventory();
       } else if (tabName === "search") {
         const savedBadge = document.getElementById("m-saved-cnt-badge");
@@ -14818,8 +14920,8 @@
         if (setTabMap[k]) b.textContent = setTabMap[k];
       });
       setT("btn-cfg-scan-qr", pl ? "📷 Skanuj kod QR z ekranu PC (1-klik parowanie)" : "📷 Scan QR Code on PC Screen (1-Scan Auto-Pair)");
-      setT("hdr-cfg-fleet", pl ? "Flota drukarek 3D (Multi-Vendor)" : "Multi-Vendor 3D Printer Fleet");
-      setT("lbl-cfg-drv", pl ? "Ekosystem / Sterownik" : "Ecosystem / Driver");
+      setT("hdr-cfg-fleet", pl ? "Flota drukarek Bambu Lab" : "Bambu Lab Printer Fleet");
+      setT("lbl-cfg-drv", pl ? "Ekosystem" : "Ecosystem");
       setT("lbl-cfg-preset", pl ? "Szybki preset modelu" : "Quick Model Preset");
       setT("btn-cfg-test-conn", pl ? "🔌 Testuj połączenie z drukarką" : "🔌 Test Printer Connection");
       setT("lbl-cfg-conn-mode", pl ? "📡 Preferowany tryb połączenia" : "📡 Preferred Connection Mode");
@@ -20749,12 +20851,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.3.2";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.4.0";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.3.2";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.4.0";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21337,7 +21439,8 @@
     })();
 
     ensurePrintersList();
-    document.getElementById("q-kg").value = Number(store.settings?.default_cost_per_kg ?? 60);
+    const _qKgBoot = document.getElementById("q-kg");
+    if (_qKgBoot) _qKgBoot.value = Number(store.settings?.default_cost_per_kg ?? 60);
 
     // --- Universal Live Omnibox 2.0 (Android Top Window Omnibox) ---
     const _mobNormStr = (s) =>
