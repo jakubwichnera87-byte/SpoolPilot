@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v9.4.2 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v9.5.0 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v9.4.2</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v9.5.0</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -1341,9 +1341,8 @@
                     </div>
                     <div id="archived-cal-preview-box" class="hidden" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--border);font-size:0.8rem"></div>
                   </div>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span data-i18n="set.chk_clear_plate">🧹 Auto-clear finished print banner once bed cools</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-blink-led-finish" /><span data-i18n="set.chk_blink_led_finish">💡 Flash printer LED 3× via Bambu Cloud MQTT when print finishes (A1 / A1 mini / P1S / X1C)</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-active-fan-bed-cool" /><span><span data-i18n="set.chk_active_fan_bed_cool">❄️ Keep cooling fan ON (100%) until bed cools to target °C (auto-OFF + 25 min safety cap; smartly yields if G-code Studio already ran timed cooling)</span>: ≤ <input type="number" min="20" max="80" step="1" id="inp-workshop-bed-cool-temp" style="width:58px;padding:2px 5px" class="input" value="35" /> °C</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span><span data-i18n="set.chk_clear_plate">🧹 Auto-clear finished print banner once bed cools</span> (≤ <input type="number" min="20" max="80" step="1" id="inp-workshop-bed-cool-temp" style="width:58px;padding:2px 5px" class="input" value="35" /> °C)</span></label>
+                  <div style="margin:4px 0 6px"><button type="button" id="btn-pc-set-open-gcode-wiz" class="btn btn-secondary btn-sm" onclick="switchTab('studio');if(typeof gsSetSubView==='function')gsSetSubView('wizard')">🧙 End-of-Print Automations (LED 3×, Cooling, AMS) → G-code Wizard</button></div>
                   <label class="checkbox-row"><input type="checkbox" id="chk-cloud-sync" /><span><span data-i18n="set.chk_cloud_sync">☁️ Auto-sync Cloud (s):</span> <input type="number" min="15" id="inp-sync-interval" style="width:62px;padding:2px 5px" class="input" value="60" /></span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-rfid" /><span data-i18n="set.chk_auto_rfid">🏷️ Auto-add Bambu RFID spools</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-start-with-windows" /><span data-i18n="set.chk_start_win">🪟 Start SpoolPilot automatically with Windows (minimized to tray)</span></label>
@@ -1475,7 +1474,7 @@
             <div class="card-header">
               <div>
                 <h2 data-i18n="set.dl_title">Windows Desktop &amp; Android Companion</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.4.2 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.5.0 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
               </div>
             </div>
             <div class="apps-download-grid">
@@ -1593,7 +1592,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v9.4.2 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v9.5.0 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

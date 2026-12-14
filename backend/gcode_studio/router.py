@@ -371,6 +371,7 @@ async def get_gcode_studio_catalog() -> dict[str, Any]:
         "melodies": melodies_out,
         "wizard_melody_options": wiz.WIZARD_MELODY_OPTIONS,
         "wizard_templates": {k: _serialize_wizard_config(v) for k, v in wiz.WIZARD_TEMPLATES.items()},
+        "custom_wizard_templates": await asyncio.to_thread(wiz.load_custom_wizard_templates),
         "wizard_default": _serialize_wizard_config(wiz.WizardConfig()),
         "library_files": lib_files,
         **sys_info,
@@ -592,8 +593,6 @@ class WizardPayload(BaseModel):
 @router.post("/wizard/preview")
 async def wizard_preview(payload: WizardPayload) -> dict[str, Any]:
     cfg = _dict_to_wizard_config(payload.config)
-    if await _is_global_ams_auto_unload_disabled():
-        cfg.ams_unload_end = False
     try:
         res = await asyncio.to_thread(wiz.build_wizard_gcodes, cfg)
     except Exception as exc:
@@ -604,8 +603,6 @@ async def wizard_preview(payload: WizardPayload) -> dict[str, Any]:
 @router.post("/wizard/save")
 async def wizard_save(payload: WizardPayload) -> dict[str, Any]:
     cfg = _dict_to_wizard_config(payload.config)
-    if await _is_global_ams_auto_unload_disabled():
-        cfg.ams_unload_end = False
     validated_edit: str | None = None
     if payload.editing_path and str(payload.editing_path).strip():
         validated_edit = str(_validate_user_profile_path(payload.editing_path, allowed_kinds=("machine",)))
@@ -622,6 +619,94 @@ async def wizard_save(payload: WizardPayload) -> dict[str, Any]:
         "ok": True,
         "saved_paths": saved,
         "bambu_running": running,
+        **res,
+    }
+
+
+class WizardTemplateSaveRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    config: dict[str, Any]
+
+
+@router.get("/wizard/templates")
+async def list_custom_wizard_templates() -> dict[str, Any]:
+    tpls = await asyncio.to_thread(wiz.load_custom_wizard_templates)
+    return {"ok": True, "templates": tpls}
+
+
+@router.post("/wizard/templates")
+async def save_custom_wizard_template_api(payload: WizardTemplateSaveRequest) -> dict[str, Any]:
+    cfg = _dict_to_wizard_config(payload.config)
+    try:
+        tpls = await asyncio.to_thread(wiz.save_custom_wizard_template, payload.name, _serialize_wizard_config(cfg))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "templates": tpls}
+
+
+@router.delete("/wizard/templates/{tpl_name:path}")
+async def delete_custom_wizard_template_api(tpl_name: str) -> dict[str, Any]:
+    tpls = await asyncio.to_thread(wiz.delete_custom_wizard_template, tpl_name)
+    return {"ok": True, "templates": tpls}
+
+
+@router.post("/wizard/apply-file")
+async def wizard_apply_to_file(
+    config_json: str = Form(...),
+    override_gcodes_json: str = Form(""),
+    dry_run: bool = Form(False),
+    file: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    try:
+        cfg = _dict_to_wizard_config(json.loads(config_json))
+        override_g = json.loads(override_gcodes_json) if override_gcodes_json.strip() else None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid wizard JSON.") from exc
+    if override_g is not None and not isinstance(override_g, dict):
+        raise HTTPException(status_code=400, detail="override_gcodes_json must be a JSON object.")
+
+    if file is None or not file.filename:
+        raise HTTPException(status_code=400, detail="Upload a .3mf or .gcode file to apply Wizard settings.")
+    in_path, orig_name = await _save_upload_temp(file, (".3mf", ".gcode"))
+    ext = in_path.suffix.lower()
+    stem = Path(orig_name).stem
+    out_filename = f"{stem}_SpoolPilot_Wizard{ext}"
+    out_path = _out_dir() / f"wiz_{secrets.token_hex(8)}{ext}"
+    try:
+        res = await asyncio.to_thread(
+            wiz.apply_wizard_config_to_file,
+            cfg,
+            str(in_path),
+            str(out_path),
+            override_g,
+            bool(dry_run),
+        )
+    except Exception as exc:
+        out_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        if in_path.exists():
+            try:
+                in_path.unlink()
+            except OSError:
+                pass
+
+    if dry_run:
+        out_path.unlink(missing_ok=True)
+        return {
+            "ok": True,
+            "output_filename": out_filename,
+            **res,
+        }
+
+    token = _register_download(out_path, out_filename)
+    return {
+        "ok": True,
+        "output_filename": out_filename,
+        "download_token": token,
+        "download_url": f"/api/gcode-studio/download/{token}",
         **res,
     }
 
@@ -646,14 +731,12 @@ async def wizard_load_profile(payload: WizardLoadProfileRequest) -> dict[str, An
 async def wizard_test_cli(
     config_json: str = Form(...),
     override_gcodes_json: str = Form(""),
-        file: UploadFile | None = File(None),
+    file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
     if eng._get_bambu_exe() is None:
         raise HTTPException(status_code=400, detail="Bambu Studio executable not found on this PC.")
     try:
         cfg = _dict_to_wizard_config(json.loads(config_json))
-        if await _is_global_ams_auto_unload_disabled():
-            cfg.ams_unload_end = False
         override_g = json.loads(override_gcodes_json) if override_gcodes_json.strip() else None
     except HTTPException:
         raise

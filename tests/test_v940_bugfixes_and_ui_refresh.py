@@ -93,9 +93,9 @@ def test_v940_android_zero_crash_guards_and_clean_ui():
     assert "Multi-Vendor 3D Printer Fleet" not in mob_html
     assert "Universal Printer Fleet" not in mob_html
 
-    # G-code Studio 4-tab bar uses 4-column grid (zero clipping on 360-390px screens)
+    # G-code Studio 3-tab bar (Wizard, Melodies, Tools) uses 3-column grid (zero clipping on 360-390px screens)
     assert "mob-gs-main-tabs" in mob_gs
-    assert "repeat(4,minmax(0,1fr))" in mob_gs
+    assert "repeat(3,minmax(0,1fr))" in mob_gs
 
     # v9.4.0 Mobile UI refresh block present
     assert "SpoolPilot v9.4.0 — Android Mobile UI Refresh" in mob_html

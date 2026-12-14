@@ -273,6 +273,66 @@ WIZARD_TEMPLATES: Dict[str, WizardConfig] = {
         auto_eject=False,
         layer2_speed="100%",
     ),
+    "🫧 TPU / Szpula Zewnętrzna": WizardConfig(
+        profile_name="Bambu Lab A1 mini 0.4 nozzle - TPU External",
+        ams_load=True,
+        flush_amount="25 mm (Poop Saver)",
+        start_sound=False,
+        parallel_preheat=True,
+        bed_heat_soak=False,
+        vibration_sweep=False,
+        nozzle_wipe=False,
+        abl_mode="checkbox",
+        flow_cal_mode="skip",
+        prime_line="short",
+        pei_z_offset="0.00",
+        tangle_detect=False,
+        plate_detect=True,
+        clump_detect=False,
+        spaghetti_detect=True,
+        motor_noise_cancel=True,
+        logo_lamp=True,
+        clear_timelapse=True,
+        end_sound=True,
+        ams_unload_end=False,
+        anti_ooze_tip=True,
+        end_bed_mode="off",
+        wait_bed_cool=False,
+        present_print=True,
+        auto_eject=False,
+        layer2_speed="100%",
+        z_hop_height="0",
+        z_hop_type="Auto Lift",
+    ),
+    "🧪 Nowa Płyta / Pełna Kalibracja": WizardConfig(
+        profile_name="Bambu Lab A1 mini 0.4 nozzle - Pelna Kalibracja",
+        ams_load=True,
+        flush_amount="50 mm (połowa)",
+        start_sound=True,
+        start_melody="Fabryczna Bambu",
+        parallel_preheat=False,
+        bed_heat_soak=True,
+        vibration_sweep=True,
+        nozzle_wipe=True,
+        abl_mode="force",
+        flow_cal_mode="force",
+        prime_line="factory",
+        pei_z_offset="-0.02",
+        tangle_detect=True,
+        plate_detect=True,
+        clump_detect=True,
+        spaghetti_detect=True,
+        motor_noise_cancel=True,
+        logo_lamp=True,
+        clear_timelapse=False,
+        end_sound=True,
+        ams_unload_end=True,
+        anti_ooze_tip=True,
+        end_bed_mode="off",
+        present_print=True,
+        auto_eject=False,
+        layer2_speed="100%",
+    ),
 }
 
 
@@ -432,6 +492,84 @@ def _apply_exact_pei_offset(start_gcode: str, offset_str: str, build_plate: str 
     return start_gcode + f"\n; (Wizard) Custom Z-offset\nG29.1 Z{{{formatted}}}\n"
 
 
+def _build_synthetic_fallback_template(base_printer: str) -> Dict[str, Any]:
+    """Built-in Bambu Lab A1/P1/X1/H2D baseline template used when Bambu Studio is not installed locally."""
+    safe_name = _validate_system_template_name(base_printer)
+    start_g = (
+        f";===== Built-in SpoolPilot Fallback Template ({safe_name}) =====\n"
+        "M1006 S1\n"
+        "M1006 A0 B0 L100 C37 D10 M100 E37 F10 N100\n"
+        "M1006 W\n"
+        ";===== heatbed preheat =====\n"
+        "M140 S[bed_temperature_initial_layer_single]\n"
+        "M190 S[bed_temperature_initial_layer_single]\n"
+        "M104 S140\n"
+        "G28\n"
+        "G29.2 S1\n"
+        ";===== prepare print temperature and material =====\n"
+        "M620 S[initial_no_support_extruder]A\n"
+        "M109 S[nozzle_temperature_initial_layer]\n"
+        "G92 E0\n"
+        "G1 E50 F200\n"
+        "M400\n"
+        "G92 E0\n"
+        "G1 E50 F200\n"
+        "M621 S[initial_no_support_extruder]A\n"
+        ";===== mech mode fast check =====\n"
+        "M970.3 Q1 A7 B30 C80 H15 K0\n"
+        ";===== auto bed leveling =====\n"
+        "M622.1 S1\n"
+        "M622 J1\n"
+        "G29 A X0 Y0 I180 J180\n"
+        "M623\n"
+        ";===== extrude cali test =====\n"
+        "M1002 judge_flag extrude_cali_flag\n"
+        "M622 J1\n"
+        "M109 S[nozzle_temperature_initial_layer]\n"
+        "M983 F0.8 A0.3 H[nozzle_diameter]\n"
+        "M106 P1 S178\n"
+        "M400 S3\n"
+        "M984 A0.1 E1 S1 F0.8 H[nozzle_diameter]\n"
+        "M623\n"
+        "M109 S[nozzle_temperature_initial_layer]\n"
+        ";===== nozzle load line =====\n"
+        "G90\n"
+        "M83\n"
+        "G1 X10 Y5 Z0.28 F3000\n"
+        "G1 X100 E12 F1200\n"
+        "G92 E0\n"
+        ";===== Textured PEI Plate offset =====\n"
+        "{if curr_bed_type==\"Textured PEI Plate\"}\n"
+        "G29.1 Z{-0.02}\n"
+        "{endif}\n"
+    )
+    end_g = (
+        ";===== machine_end_gcode =====\n"
+        "M400\n"
+        "G92 E0\n"
+        "G1 E-0.8 F1800\n"
+        "M104 S0\n"
+        "M140 S0\n"
+        "M106 P1 S0\n"
+        "M620 S255\n"
+        "M621 S255\n"
+        "G90\n"
+        "G1 X175 Y175 F6000\n"
+        "M1006 S1\n"
+        "M1006 A0 B0 L100 C52 D10 M100 E52 F10 N100\n"
+        "M1006 W\n"
+        "M84\n"
+    )
+    tl_g = ";===== time_lapse_gcode =====\nM622.1 S1\nM622 J1\nM400 P300\nM971 S11 C10 O0\nM623\n"
+    return {
+        "setting_id": "GM020_FALLBACK",
+        "machine_start_gcode": start_g,
+        "machine_end_gcode": end_g,
+        "time_lapse_gcode": tl_g,
+        "fallback_template": True,
+    }
+
+
 def build_wizard_gcodes(
     cfg: WizardConfig,
     *,
@@ -441,7 +579,12 @@ def build_wizard_gcodes(
     Generates Start, End, Before-Layer, and Timelapse G-code + live safety report
     + estimated seconds saved per print.
     """
-    tpl = load_printer_templates(cfg.base_printer)
+    using_fallback = False
+    try:
+        tpl = load_printer_templates(cfg.base_printer)
+    except FileNotFoundError:
+        tpl = _build_synthetic_fallback_template(cfg.base_printer)
+        using_fallback = True
     orig_start = tpl["machine_start_gcode"]
     orig_end = tpl["machine_end_gcode"]
     orig_tl = tpl["time_lapse_gcode"]
@@ -671,10 +814,10 @@ def build_wizard_gcodes(
             target_temp=cfg.cool_target_temp,
         )
         changes.extend(cp_notes)
-    elif cfg.end_showcase_pose:
+    elif cfg.end_showcase_pose and not cfg.auto_eject:
         end_g, _ = _apply_end_showcase_pose(end_g, base_printer=cfg.base_printer)
         changes.append("Poza Foto / Podgląd (Y180 + lampka ON)")
-    elif cfg.present_print:
+    elif cfg.present_print and not cfg.auto_eject:
         end_g, _ = _apply_present_print(end_g, base_printer=cfg.base_printer)
         changes.append("Prezentacja wydruku")
 
@@ -694,6 +837,7 @@ def build_wizard_gcodes(
     changes.extend(zhop_changes)
 
     # --- LIVE SAFETY CHECK ---
+    from .engine import _has_working_nozzle_m109
     safety_warnings: List[str] = []
     m620 = len(re.findall(r"^\s*M620\s+S", start_g, flags=re.M))
     m621 = len(re.findall(r"^\s*M621\s+S", start_g, flags=re.M))
@@ -701,6 +845,11 @@ def build_wizard_gcodes(
     m623 = len(re.findall(r"^\s*M623\b", start_g, flags=re.M))
     tl_622 = len(re.findall(r"^\s*M622\s+[JS]", tl_g, flags=re.M))
     tl_623 = len(re.findall(r"^\s*M623\b", tl_g, flags=re.M))
+    nozzle_heat_ok = _has_working_nozzle_m109(start_g)
+    has_m983 = bool(re.search(r"^\s*M983\b", start_g, flags=re.M))
+    flow_cal_forced = bool(re.search(r"^\s*M1002\s+set_flag\s+extrude_cali_flag=1\b", start_g, flags=re.M))
+    flow_cal_has_retry = bool(re.search(r"judge_last_extrude_cali_success", start_g))
+    flow_cal_status = "disabled" if not has_m983 else ("forced" if flow_cal_forced else "checkbox")
 
     if m620 != m621:
         safety_warnings.append(f"Niezbalansowane M620({m620})/M621({m621})")
@@ -710,6 +859,8 @@ def build_wizard_gcodes(
         safety_warnings.append(f"Niezbalansowane M622({tl_622})/M623({tl_623}) w Timelapse")
     if "G29.2 S1" not in start_g:
         safety_warnings.append("Brak G29.2 S1 (siatka stołu)!")
+    if not nozzle_heat_ok:
+        safety_warnings.append("Brak jawnego czekania na grzanie dyszy M109 (≥175°C) w Start G-code!")
     if re.search(r"^\s*M190\s+R\d+", start_g + "\n" + end_g, flags=re.M):
         safety_warnings.append("Wykryto M190 R (wywołuje błąd HMS limitu stołu na A1 mini!)")
     if not cfg.ams_load:
@@ -718,6 +869,25 @@ def build_wizard_gcodes(
         safety_warnings.append("Uwaga: Filament zostanie w głowicy po wydruku (przed zmianą użyj Unload)")
     if cfg.auto_eject:
         safety_warnings.append("Uwaga: Auto-Eject tylko dla małych modeli na Textured PEI!")
+
+    # Estimate startup filament saved per print (g) vs stock Bambu start
+    est_waste_saved_g = 0.0
+    if not cfg.ams_load:
+        est_waste_saved_g = 1.25
+    else:
+        if "50 mm" in cfg.flush_amount:
+            est_waste_saved_g += 0.15
+        elif "25 mm" in cfg.flush_amount:
+            est_waste_saved_g += 0.22
+        elif "10 mm" in cfg.flush_amount:
+            est_waste_saved_g += 0.27
+        if cfg.flow_cal_mode == "skip":
+            est_waste_saved_g += 0.95
+        if cfg.prime_line == "short":
+            est_waste_saved_g += 0.08
+        elif cfg.prime_line == "none":
+            est_waste_saved_g += 0.12
+    est_waste_saved_g = round(est_waste_saved_g, 2)
 
     return {
         "base_setting_id": tpl["setting_id"],
@@ -730,11 +900,16 @@ def build_wizard_gcodes(
         "orig_end": orig_end,
         "orig_tl": orig_tl,
         "saved_sec": saved_sec,
+        "est_waste_saved_g": est_waste_saved_g,
         "changes": changes,
         "safety_warnings": safety_warnings,
         "ams_ok": m620 >= 1 and m620 == m621,
         "balance_ok": (m620 == m621) and (m622 == m623) and (tl_622 == tl_623),
         "mesh_ok": "G29.2 S1" in start_g,
+        "nozzle_heat_ok": nozzle_heat_ok,
+        "flow_cal_status": flow_cal_status,
+        "flow_cal_has_retry": flow_cal_has_retry,
+        "fallback_template": using_fallback,
     }
 
 
@@ -1298,3 +1473,331 @@ def test_wizard_in_cli(
             "model_time": m_t.group(1).strip() if m_t else "?",
             "total_time": m_t.group(2).strip() if m_t else "?",
         }
+
+
+# ---------------------------------------------------------------------------
+# Custom User Wizard Templates (CRUD in SPOOLPILOT_DATA_DIR)
+# ---------------------------------------------------------------------------
+
+def _get_custom_wizard_templates_path() -> Path:
+    data_dir = (os.environ.get("SPOOLPILOT_DATA_DIR") or "").strip()
+    if data_dir:
+        base = Path(data_dir)
+    else:
+        base = Path(__file__).resolve().parents[2] / "data"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / "custom_wizard_templates.json"
+
+
+def load_custom_wizard_templates() -> Dict[str, Dict[str, Any]]:
+    p = _get_custom_wizard_templates_path()
+    if not p.is_file():
+        return {}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return {str(k): v for k, v in raw.items() if isinstance(v, dict)}
+    except Exception:
+        pass
+    return {}
+
+
+def save_custom_wizard_template(name: str, cfg_dict: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    clean_name = re.sub(r"\s+", " ", str(name or "").strip())[:64]
+    if not clean_name:
+        raise ValueError("Template name cannot be empty.")
+    tpls = load_custom_wizard_templates()
+    tpls[clean_name] = dict(cfg_dict or {})
+    p = _get_custom_wizard_templates_path()
+    p.write_text(json.dumps(tpls, indent=2, ensure_ascii=False), encoding="utf-8")
+    return tpls
+
+
+def delete_custom_wizard_template(name: str) -> Dict[str, Dict[str, Any]]:
+    tpls = load_custom_wizard_templates()
+    tpls.pop(str(name or "").strip(), None)
+    p = _get_custom_wizard_templates_path()
+    p.write_text(json.dumps(tpls, indent=2, ensure_ascii=False), encoding="utf-8")
+    return tpls
+
+
+# ---------------------------------------------------------------------------
+# Direct Apply Wizard Config to .3mf / .gcode (with Dry-Run Diff & X-Ray)
+# ---------------------------------------------------------------------------
+
+def _wizard_config_to_gcode_preset_ids(cfg: WizardConfig) -> List[str]:
+    """Translate a WizardConfig into equivalent raw .gcode engine preset IDs (zero placeholders!)."""
+    pids: List[str] = []
+    if not cfg.ams_load:
+        pids.append("ultra_start_no_ams")
+    else:
+        if cfg.parallel_preheat:
+            pids.append("parallel_preheat")
+        if cfg.bed_heat_soak:
+            pids.append("bed_heat_soak_2min")
+        if not cfg.vibration_sweep:
+            pids.append("disable_vibration_sweep")
+        if not cfg.nozzle_wipe:
+            pids.append("skip_nozzle_wipe")
+        if cfg.abl_mode == "skip":
+            pids.append("disable_bed_leveling")
+        if cfg.flow_cal_mode == "skip":
+            pids.append("disable_flow_calibration")
+        if cfg.abl_mode == "force" or cfg.flow_cal_mode == "force":
+            pids.append("force_full_calibration")
+        if cfg.prime_line == "short":
+            pids.append("short_prime_line")
+        elif cfg.prime_line == "none":
+            pids.append("no_prime_line")
+        if cfg.flush_amount != "100 mm (fabryczny)":
+            pids.append("half_flush_poop")
+        if not cfg.tangle_detect:
+            pids.append("disable_tangle_detect")
+        if not cfg.plate_detect or "Zamiennik" in cfg.build_plate:
+            pids.append("disable_plate_detect")
+        if not cfg.motor_noise_cancel:
+            pids.append("disable_motor_noise_cancel")
+        if not cfg.logo_lamp:
+            pids.append("disable_logo_lamp")
+        if cfg.pei_z_offset == "0.00":
+            pids.append("disable_pei_z_offset")
+        elif cfg.pei_z_offset == "+0.02":
+            pids.append("z_offset_plus_002")
+        elif cfg.pei_z_offset == "-0.04":
+            pids.append("z_offset_minus_002")
+
+        smkey = melody_key_from_label(cfg.start_melody)
+        if smkey == "mute" or (not cfg.start_sound and smkey == "factory"):
+            pids.append("mute_start_sound_only")
+
+    if cfg.clear_timelapse:
+        pids.append("disable_timelapse")
+    elif not cfg.clump_detect:
+        pids.append("disable_clump_detect")
+    if not cfg.spaghetti_detect:
+        pids.append("disable_spaghetti_detect")
+
+    if cfg.layer2_speed == "50%":
+        pids.append("night_silent_mode")
+    elif cfg.layer2_speed == "124%":
+        pids.append("sport_mode_124")
+    elif cfg.layer2_speed == "166%":
+        pids.append("ludicrous_166")
+
+    emkey = melody_key_from_label(cfg.end_melody)
+    if emkey == "mute" or (not cfg.end_sound and emkey == "factory"):
+        pids.append("mute_end_sound_only")
+    elif emkey in MELODY_SPECS:
+        from .engine import MELODY_PRESET_MAP
+        for m_pid, m_k in MELODY_PRESET_MAP.items():
+            if m_k == emkey:
+                pids.append(m_pid)
+                break
+
+    if not cfg.ams_unload_end:
+        pids.append("disable_ams_unload_end")
+    if cfg.anti_ooze_tip:
+        pids.append("anti_ooze_clean_tip")
+    if cfg.wait_bed_cool:
+        pids.append("wait_bed_cool_39")
+    if cfg.post_fan_cool_90s:
+        pids.append("post_print_fan_cool_90s")
+    if cfg.slow_anneal_cooldown:
+        pids.append("slow_anneal_cooldown")
+    if cfg.end_bed_mode in ("warm_55", "warm_70") and not (cfg.wait_bed_cool or cfg.post_fan_cool_90s or cfg.slow_anneal_cooldown or cfg.auto_eject):
+        pids.append("keep_bed_warm")
+    if cfg.end_lamp_blink:
+        pids.append("end_lamp_blink_signal")
+    if cfg.auto_eject:
+        pids.append("auto_eject_cool")
+    elif cfg.end_showcase_pose:
+        pids.append("end_showcase_pose")
+    elif cfg.present_print:
+        pids.append("present_print")
+    return pids
+
+
+def _build_compact_diff(before_txt: str, after_txt: str, max_lines: int = 160) -> List[str]:
+    import difflib
+    diff = list(
+        difflib.unified_diff(
+            before_txt.splitlines(),
+            after_txt.splitlines(),
+            fromfile="before",
+            tofile="after",
+            lineterm="",
+            n=1,
+        )
+    )
+    out = [ln for ln in diff if not ln.startswith(("---", "+++"))]
+    if len(out) > max_lines:
+        omitted = len(out) - max_lines
+        out = out[:max_lines] + [f"... (+{omitted} more diff lines)"]
+    return out
+
+
+def _printer_key_from_base(base_printer: str) -> str:
+    low = str(base_printer or "").lower()
+    if "a1 mini" in low or "a1m" in low:
+        return "a1_mini"
+    if "h2d" in low:
+        return "h2d"
+    if "x1e" in low:
+        return "x1e"
+    if "x1" in low:
+        return "x1c"
+    if "p1s" in low:
+        return "p1s"
+    if "p1p" in low:
+        return "p1p"
+    return "a1"
+
+
+def apply_wizard_config_to_file(
+    cfg: WizardConfig,
+    src_path: str,
+    dst_path: str,
+    override_gcodes: Optional[Dict[str, str]] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Apply a WizardConfig directly to a `.3mf` project or raw `.gcode` file.
+
+    When `dry_run=True`, writes nothing to `dst_path` and returns the full diff,
+    config changes, estimated savings, and 11-rule X-Ray safety audit.
+    """
+    from .engine import _MAX_ZIP_META_BYTES, _read_zip_member_capped, apply_presets_to_gcode
+    from .gcode_inspector import inspect_gcode_layers
+
+    src = Path(src_path)
+    ext = src.suffix.lower()
+    if ext not in (".3mf", ".gcode"):
+        raise ValueError("Only .3mf and .gcode files are supported.")
+
+    wiz_preview = build_wizard_gcodes(cfg)
+    if override_gcodes:
+        for k in ("machine_start_gcode", "machine_end_gcode", "time_lapse_gcode", "before_layer_change_gcode"):
+            if k in override_gcodes and isinstance(override_gcodes[k], str):
+                wiz_preview[k] = override_gcodes[k]
+
+    if ext == ".gcode":
+        before_txt = src.read_text(encoding="utf-8", errors="replace")
+        pids = _wizard_config_to_gcode_preset_ids(cfg)
+        with tempfile.TemporaryDirectory(prefix="sp_wiz_gc_") as td:
+            tmp_out = Path(td) / "patched.gcode"
+            logs = apply_presets_to_gcode(str(src), str(tmp_out), pids)
+            after_txt = tmp_out.read_text(encoding="utf-8", errors="replace")
+            if not dry_run:
+                Path(dst_path).write_text(after_txt, encoding="utf-8")
+        diff_lines = _build_compact_diff(before_txt, after_txt, max_lines=160)
+        insp = inspect_gcode_layers(
+            after_txt.encode("utf-8"),
+            filename=src.name,
+            printer_profile=_printer_key_from_base(cfg.base_printer),
+        )
+        return {
+            "ok": True,
+            "file_kind": "gcode",
+            "dry_run": bool(dry_run),
+            "changes": logs or wiz_preview["changes"],
+            "safety_warnings": wiz_preview["safety_warnings"],
+            "saved_sec": wiz_preview["saved_sec"],
+            "est_waste_saved_g": wiz_preview["est_waste_saved_g"],
+            "diff_lines": diff_lines,
+            "config_diffs": [],
+            "safety_after": {
+                "grade": insp["summary"]["safety_grade"],
+                "fails": insp["summary"]["safety_fails"],
+                "warns": insp["summary"]["safety_warns"],
+                "checks": insp["checks"],
+            },
+        }
+
+    # .3mf project patching: update project_settings.config with Wizard G-codes & Z-Hop overrides
+    bed_map = {
+        "Textured PEI": "Textured PEI Plate",
+        "Smooth PEI": "High Temp Plate",
+        "SuperTack": "Supertack Plate",
+        "Cool Plate": "Cool Plate",
+        "Zamiennik": "High Temp Plate",
+    }
+    target_bed = "Textured PEI Plate"
+    for tok, bval in bed_map.items():
+        if tok in cfg.build_plate:
+            target_bed = bval
+            break
+
+    config_diffs: List[Dict[str, str]] = []
+    diff_lines: List[str] = []
+    with zipfile.ZipFile(src, "r") as zin:
+        if "Metadata/project_settings.config" not in zin.namelist():
+            raise ValueError("Plik .3mf nie zawiera Metadata/project_settings.config.")
+        cfg_raw = _read_zip_member_capped(zin, "Metadata/project_settings.config", _MAX_ZIP_META_BYTES).decode("utf-8", errors="replace")
+        proj_cfg = json.loads(cfg_raw)
+
+        before_start = str(proj_cfg.get("machine_start_gcode", "") or "")
+        before_end = str(proj_cfg.get("machine_end_gcode", "") or "")
+        proj_cfg["machine_start_gcode"] = wiz_preview["machine_start_gcode"]
+        proj_cfg["machine_end_gcode"] = wiz_preview["machine_end_gcode"]
+        proj_cfg["time_lapse_gcode"] = wiz_preview["time_lapse_gcode"]
+        if wiz_preview.get("before_layer_change_gcode"):
+            proj_cfg["before_layer_change_gcode"] = wiz_preview["before_layer_change_gcode"]
+
+        old_bed = str(proj_cfg.get("curr_bed_type", ""))
+        if old_bed != target_bed:
+            proj_cfg["curr_bed_type"] = target_bed
+            config_diffs.append({"key": "curr_bed_type", "before": old_bed or "—", "after": target_bed})
+
+        for mk, mv in (wiz_preview.get("machine_overrides") or {}).items():
+            old_v = proj_cfg.get(mk)
+            if old_v != mv:
+                proj_cfg[mk] = mv
+                config_diffs.append({"key": mk, "before": str(old_v), "after": str(mv)})
+
+        diff_lines.extend(_build_compact_diff(before_start, wiz_preview["machine_start_gcode"], max_lines=100))
+        end_diff = _build_compact_diff(before_end, wiz_preview["machine_end_gcode"], max_lines=60)
+        if end_diff:
+            diff_lines.append("@@ END G-CODE @@")
+            diff_lines.extend(end_diff)
+
+        if not dry_run:
+            tmp_dst = Path(dst_path).with_suffix(".3mf.tmp")
+            with zipfile.ZipFile(tmp_dst, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+                for item in zin.infolist():
+                    low_n = item.filename.lower()
+                    # Strip stale sliced plate gcode so Bambu Studio re-slices cleanly with new Wizard G-code
+                    if low_n.startswith("metadata/plate_") and (low_n.endswith(".gcode") or low_n.endswith(".gcode.md5")):
+                        continue
+                    if item.filename == "Metadata/slice_info.config":
+                        continue
+                    if item.filename == "Metadata/project_settings.config":
+                        zout.writestr(item, json.dumps(proj_cfg, indent=4, ensure_ascii=False))
+                    elif low_n.startswith("metadata/plate_") and low_n.endswith(".json"):
+                        try:
+                            pj = json.loads(zin.read(item.filename).decode("utf-8", errors="replace"))
+                            if isinstance(pj, dict) and "gcode_file" in pj:
+                                pj["gcode_file"] = ""
+                            zout.writestr(item, json.dumps(pj, indent=2, ensure_ascii=False))
+                        except Exception:
+                            zout.writestr(item, zin.read(item.filename))
+                    else:
+                        zout.writestr(item, zin.read(item.filename))
+            os.replace(tmp_dst, dst_path)
+
+    return {
+        "ok": True,
+        "file_kind": "3mf",
+        "dry_run": bool(dry_run),
+        "changes": wiz_preview["changes"],
+        "safety_warnings": wiz_preview["safety_warnings"],
+        "saved_sec": wiz_preview["saved_sec"],
+        "est_waste_saved_g": wiz_preview["est_waste_saved_g"],
+        "diff_lines": diff_lines,
+        "config_diffs": config_diffs,
+        "safety_after": {
+            "grade": "FAIL" if not wiz_preview["balance_ok"] or not wiz_preview["nozzle_heat_ok"] else ("WARN" if wiz_preview["safety_warnings"] else "PASS"),
+            "fails": int(not wiz_preview["balance_ok"]) + int(not wiz_preview["nozzle_heat_ok"]),
+            "warns": len(wiz_preview["safety_warnings"]),
+            "checks": [],
+        },
+    }
+

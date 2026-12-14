@@ -2089,7 +2089,7 @@
             <div class="adv-details-body" style="padding-top:6px">
               <div id="st-per-mat-badges" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px"></div>
               <div class="grid2" style="margin-bottom:4px">
-                <label class="muted"><span id="lbl-mob-m983-ov">M983 Flow Cal (g)</span><input id="st-m983-overhead" type="number" min="0" max="5" step="0.05" value="0.95" class="inp" style="margin-bottom:4px" /></label>
+                <label class="muted"><span id="lbl-mob-m983-ov">Accounting: M983 Flow Cal (g)</span><input id="st-m983-overhead" type="number" min="0" max="5" step="0.05" value="0.95" class="inp" style="margin-bottom:4px" /></label>
                 <label class="muted"><span id="lbl-mob-man-purge">Idle Purge stg=24 (g)</span><input id="st-manual-purge-g" type="number" min="0" max="10" step="0.1" value="1.0" class="inp" style="margin-bottom:4px" /></label>
               </div>
               <label class="muted" style="display:block;margin-bottom:4px"><span id="lbl-mob-ams-sw-g">AMS color-change waste (g/swap)</span><input id="st-ams-change-waste" type="number" min="0" max="3" step="0.02" value="0.10" class="inp" style="margin-bottom:4px" /></label>
@@ -2110,9 +2110,7 @@
           <summary data-i18n="adv_ai_sum">Advanced: Automation, Notifications &amp; Drying</summary>
           <div class="adv-details-body">
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-auto-clear-plate">🧹 Auto-clear finished banner after bed cools</span><input type="checkbox" id="st-auto-clear-plate" checked /></label>
-            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-blink-led">💡 Flash printer LED 3× on print finish</span><input type="checkbox" id="st-blink-led" /></label>
-            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-active-fan-cool">❄️ Keep cooling fan ON via LAN MQTT until bed cools (PC LAN Developer Mode; smartly yields if G-code Studio already ran timed cooling)</span><input type="checkbox" id="st-active-fan-cool" /></label>
-            <label class="chk-row" style="background:var(--card)"><span id="lbl-st-disable-ams-unload">🧵 Disable automatic AMS filament unloading (keep filament loaded in toolhead)</span><input type="checkbox" id="st-disable-ams-unload" /></label>
+            <button type="button" class="btn btn-sm" style="width:100%;margin:4px 0 6px" id="btn-st-open-gcode-wiz" onclick="closeSettingsModal();mobTab('gcode');if(typeof mobGsSetView==='function')mobGsSetView('wizard')">🧙 End-of-Print Automations (LED 3×, Cooling, AMS) → G-code Wizard</button>
             <label class="chk-row" style="background:var(--card)"><span>📸 Capture finish snapshot photo on PC</span><input type="checkbox" id="st-finish-photo" checked /></label>
 
             <div class="muted" id="lbl-st-search-hdr" style="font-weight:700;margin:6px 0 4px">🔍 3D Search &amp; PC Desktop Options</div>
@@ -2595,7 +2593,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.4.2",
+      getAppVersion: () => "9.5.0",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -5796,9 +5794,7 @@
       }
       const setLbl = (id, plTxt, enTxt) => { const e = document.getElementById(id); if (e) e.textContent = pl ? plTxt : enTxt; };
       setLbl("lbl-st-auto-clear-plate", "🧹 Auto-ukryj baner po ostygnięciu stołu", "🧹 Auto-clear finished banner after bed cools");
-      setLbl("lbl-st-blink-led", "💡 Mrugnij LED drukarki 3× po zakończeniu wydruku", "💡 Flash printer LED 3× on print finish");
-      setLbl("lbl-st-active-fan-cool", "❄️💨 Chłodź wentylatorem aż stół ostygnie (nie koliduje z czasówką G-code Studio)", "❄️💨 Keep cooling fan ON until bed cools (yields if G-code Studio already ran timed cooling)");
-      setLbl("lbl-st-disable-ams-unload", "🧵 Wyłącz automatyczne cofanie (unloading) filamentu do AMS (zostawia filament w głowicy)", "🧵 Disable automatic AMS filament unloading (keep filament loaded in toolhead)");
+      setLbl("btn-st-open-gcode-wiz", "🧙 Automatyzacje końca druku (LED 3×, Chłodzenie, AMS) → Kreator G-code", "🧙 End-of-Print Automations (LED 3×, Cooling, AMS) → G-code Wizard");
       setLbl("lbl-st-export-all-slicers", "🔁 Synchronizuj szpule do WSZYSTKICH slicerów (Bambu + Orca + Prusa)", "🔁 Sync spools to ALL slicers (Bambu + Orca + Prusa)");
       setLbl("lbl-st-search-hdr", "🔍 Wyszukiwarka 3D i Ustawienia PC", "🔍 3D Search & PC Desktop Options");
       setLbl("lbl-st-search-bilingual", "🌐 Dwujęzyczne wyszukiwanie modeli 3D (PL + EN)", "🌐 Bilingual PL + EN 3D model search");
@@ -14475,9 +14471,6 @@
       s.smart_plug_auto_off_night = getChk("st-plug-auto-off-night", false);
       s.cloud_sync_interval_sec = Math.max(15, Math.min(3600, Math.round(getNum("st-cloud-sync-int", 60))));
       s.auto_clear_finished_after_cooldown = getChk("st-auto-clear-plate", true);
-      s.blink_led_on_finish = getChk("st-blink-led", false);
-      s.active_fan_until_bed_cooled = getChk("st-active-fan-cool", false);
-      s.disable_ams_auto_unload = getChk("st-disable-ams-unload", false);
       s.auto_finish_photo = getChk("st-finish-photo", true);
       s.notify_print_finish = getChk("st-notif-finish", true);
       s.notify_print_failed = getChk("st-notif-failed", true);
@@ -14600,9 +14593,6 @@
         smart_plug_auto_off_night: s.smart_plug_auto_off_night,
         cloud_sync_interval_sec: s.cloud_sync_interval_sec,
         auto_clear_finished_after_cooldown: s.auto_clear_finished_after_cooldown,
-        blink_led_on_finish: s.blink_led_on_finish,
-        active_fan_until_bed_cooled: s.active_fan_until_bed_cooled,
-        disable_ams_auto_unload: s.disable_ams_auto_unload,
         auto_finish_photo: s.auto_finish_photo,
         notify_print_finish: s.notify_print_finish,
         notify_print_failed: s.notify_print_failed,
@@ -20835,12 +20825,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.4.2";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.0";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.4.2";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.0";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21708,7 +21698,7 @@
       setT("sm-new-full-tare-sum", pl ? "⚖️ Ważysz NOWĄ pełną szpulę (1000 g)? Zapisz tarę" : "⚖️ Weighing a NEW full spool (1000 g)? Save exact tare");
       setT("sm-new-full-tare-btn", pl ? "💾 Tara" : "💾 Tare");
       setT("lbl-mob-prec-acct-sum", pl ? "🧪 Precyzyjne liczenie v2 (G-code, Gęstość, AMS)" : "🧪 Precision Filament Accounting v2 (G-code, Density, AMS)");
-      setT("lbl-mob-m983-ov", pl ? "M983 Flow Cal (g)" : "M983 Flow Cal (g)");
+      setT("lbl-mob-m983-ov", pl ? "Księgowość: M983 Flow Cal (g)" : "Accounting: M983 Flow Cal (g)");
       setT("lbl-mob-man-purge", pl ? "Ręczne płukanie stg=24 (g)" : "Idle Purge stg=24 (g)");
       setT("lbl-mob-ams-sw-g", pl ? "Odpad na zmianę koloru AMS (g/zmiana)" : "AMS color-change waste (g/swap)");
       setT("lbl-mob-dyn-ov", pl ? "⚡ Dynamiczny narzut z G-code + M983 (zero dublowania)" : "⚡ Dynamic startup overhead from G-code + M983");

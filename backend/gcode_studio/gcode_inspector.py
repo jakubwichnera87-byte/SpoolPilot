@@ -120,6 +120,11 @@ def inspect_gcode_layers(
     extreme_retract_lines: list[int] = []
     speed_anomaly_lines: list[int] = []
     has_hidden_modifiers = False
+    m983_count = 0
+    m984_count = 0
+    flow_cal_forced = False
+    flow_cal_has_retry = False
+    has_start_working_m109 = False
 
     layer_snapshots: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
@@ -205,6 +210,17 @@ def inspect_gcode_layers(
                 cur_e = float(mg92_e.group(1))
             continue
 
+        # Rule 11: M983/M984 Flow Dynamics Calibration & retry detection
+        if cur_layer <= 1 and not in_end_gcode:
+            if up == "M983" or up.startswith(("M983 ", "M983\t", "M983.1", "M983.3")):
+                m983_count += 1
+            elif up == "M984" or up.startswith(("M984 ", "M984\t")):
+                m984_count += 1
+            elif "SET_FLAG" in up and "EXTRUDE_CALI_FLAG=1" in up:
+                flow_cal_forced = True
+            elif "JUDGE_LAST_EXTRUDE_CALI_SUCCESS" in up:
+                flow_cal_has_retry = True
+
         # Rule 1: Bambu HMS M190 R trap
         if up.startswith("M190") and re.search(r"\bR\d", up):
             if len(m190_r_lines) < 5:
@@ -242,6 +258,8 @@ def inspect_gcode_layers(
         mn = _RE_NOZ.match(up)
         if mn:
             cur_noz = float(mn.group(1))
+            if up.startswith("M109") and cur_noz >= 175.0 and cur_layer <= 1 and not in_end_gcode:
+                has_start_working_m109 = True
             if cur_noz > max_noz:
                 max_noz = cur_noz
             continue
@@ -317,7 +335,37 @@ def inspect_gcode_layers(
     else:
         timeline = layer_snapshots
 
-    # Build 10-rule Safety Audit checklist
+    # Rule 11 summary for Flow Dynamics Calibration (M983/M984) & preheat safety
+    has_bambu_flow_context = bool(
+        has_mesh_enable
+        or m620_cnt > 0
+        or re.search(r"flow\s*(?:cal|dynamics)|m983|extrude_cali", text[:8000], re.I)
+    )
+    missing_heat_after_strip = (
+        has_bambu_flow_context
+        and (max_noz >= 175.0)
+        and (not has_start_working_m109)
+        and (cur_layer >= 1)
+        and (m983_count == 0)
+    )
+    if missing_heat_after_strip:
+        fc_status = "warn"
+        fc_en = "Flow Cal OFF, but no explicit M109 ≥175°C wait detected before Layer 1 (verify nozzle heat wait!)."
+        fc_pl = "Flow Cal wyłączone, ale brak jawnego M109 ≥175°C przed 1. warstwą (sprawdź grzanie dyszy!)."
+    elif m983_count == 0:
+        fc_status = "ok"
+        fc_en = "Disabled (0× M983) — fast start, ~0.95 g less startup waste."
+        fc_pl = "Wyłączona (0× M983) — szybki start i ok. 0,95 g mniej odpadu startowego."
+    elif flow_cal_forced:
+        fc_status = "info"
+        fc_en = f"Forced via set_flag extrude_cali_flag=1 ({m983_count}× M983" + (", includes factory retry block)" if flow_cal_has_retry else ")")
+        fc_pl = f"Wymuszona flagą extrude_cali_flag=1 ({m983_count}× M983" + (", zawiera fabryczny blok retry)" if flow_cal_has_retry else ")")
+    else:
+        fc_status = "ok"
+        fc_en = f"Controlled by Bambu Studio checkbox ({m983_count}× M983" + (", includes factory retry M622 J0)" if flow_cal_has_retry else ")")
+        fc_pl = f"Sterowana checkboxem w Bambu Studio ({m983_count}× M983" + (", zawiera fabryczny blok retry M622 J0)" if flow_cal_has_retry else ")")
+
+    # Build 11-rule Safety Audit checklist
     checks: list[dict[str, Any]] = [
         {
             "id": "m190_r_hms",
@@ -399,6 +447,14 @@ def inspect_gcode_layers(
             "detail_en": f"Peak F={max_f:.0f} mm/min" + (" (high feedrate!)" if speed_anomaly_lines else "") + (" (slow speed modifier detected)" if has_hidden_modifiers else ""),
             "detail_pl": f"Maks. posuw F={max_f:.0f} mm/min" + (" (bardzo wysoki!)" if speed_anomaly_lines else "") + (" (wykryto modyfikator zwalniający)" if has_hidden_modifiers else ""),
         },
+        {
+            "id": "flow_cal_status",
+            "status": fc_status,
+            "title_en": "Flow Dynamics Calibration (M983/M984)",
+            "title_pl": "Kalibracja przepływu Flow Dynamics (M983/M984)",
+            "detail_en": fc_en,
+            "detail_pl": fc_pl,
+        },
     ]
 
     fails = sum(1 for c in checks if c["status"] == "fail")
@@ -417,6 +473,9 @@ def inspect_gcode_layers(
             "bounds_x": [round(min_x, 1), round(max_x, 1)] if min_x <= max_x else None,
             "bounds_y": [round(min_y, 1), round(max_y, 1)] if min_y <= max_y else None,
             "events_count": len(events),
+            "m983_count": m983_count,
+            "flow_cal_forced": flow_cal_forced,
+            "flow_cal_has_retry": flow_cal_has_retry,
             "safety_fails": fails,
             "safety_warns": warns,
             "safety_grade": "FAIL" if fails > 0 else ("WARN" if warns > 0 else "PASS"),

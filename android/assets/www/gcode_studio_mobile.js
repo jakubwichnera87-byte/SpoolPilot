@@ -6,7 +6,7 @@
   "use strict";
 
   const ms = {
-    subView: "presets", // presets | nozzles | melodies | wizard | tools
+    subView: "wizard", // wizard | melodies | tools (v9.5.0: Presets removed)
     online: false,
     pcBase: "",
     catalog: null,
@@ -32,6 +32,8 @@
     wizEditingName: "",
     wizManualEdit: false,
     wizOverrides: {},
+    wizApplyRes: null,
+    wizApplyBusy: false,
     mgrData: null,
     mgrTab: "machine",
     mgrSearch: "",
@@ -49,6 +51,7 @@
   const LS_WIZ_DRAFT = "sp_mob_gs_wiz_draft_v1";
   const LS_MGR_CACHE = "sp_mob_gs_mgr_cache_v1";
   const LS_COMBOS = "sp_mob_gs_combos_v1";
+  const LS_CUSTOM_TPLS = "sp_mob_gs_custom_tpls_v1";
   const DEFAULT_BASE_PRINTERS = [
     "Bambu Lab A1 mini 0.4 nozzle",
     "Bambu Lab A1 mini 0.2 nozzle",
@@ -251,6 +254,8 @@
     "🌙 Nocny Cichy": "🌙 Night Silent",
     "🔁 Seryjny (Ten sam kolor)": "🔁 Batch (Same Color)",
     "❄️ PETG Safe (Czekaj 39°C)": "❄️ PETG Safe (Wait 39°C)",
+    "🫧 TPU / Szpula Zewnętrzna": "🫧 TPU / External Spool",
+    "🧪 Nowa Płyta / Pełna Kalibracja": "🧪 New Plate / Full Calibration",
   };
   function trLabel(raw) {
     const s = String(raw == null ? "" : raw);
@@ -828,8 +833,8 @@
   };
 
   window.mobGsSetView = function (v) {
-    const allowed = ["presets", "melodies", "wizard", "tools"];
-    ms.subView = allowed.includes(v) ? v : "presets";
+    const allowed = ["wizard", "melodies", "tools"];
+    ms.subView = allowed.includes(v) ? v : "wizard";
     renderMobGcodeStudio();
     if (ms.subView === "wizard") {
       if (ms.online && !ms.wizPreview) mobGsRefreshWizard();
@@ -857,32 +862,31 @@
       ? `<span class="badge">🟢 ${esc(tr("Online (PC)", "Online (PC)"))}</span>`
       : `<span class="badge warn">📴 ${esc(tr("Offline", "Offline"))}</span>`;
 
-    const pCnt = (ms.catalog?.presets || []).length || 81;
+    const tCnt = Object.keys(ms.catalog?.wizard_templates || {}).length || 7;
     const mCnt = Array.isArray(ms.catalog?.melodies)
       ? ms.catalog.melodies.length
       : (ms.catalog?.melodies && typeof ms.catalog.melodies === "object" ? Object.keys(ms.catalog.melodies).length : 14);
     const tabs = [
-      { id: "presets", lbl: `🎛️ ${tr("Presety", "Presets")}` },
-      { id: "melodies", lbl: `🎵 ${tr("Melodie", "Melodies")}` },
       { id: "wizard", lbl: `🧙 ${tr("Kreator", "Wizard")}` },
+      { id: "melodies", lbl: `🎵 ${tr("Melodie", "Melodies")}` },
       { id: "tools", lbl: `🔧 ${tr("Narzędzia", "Tools")}` },
     ];
-    if (!tabs.some((t) => t.id === ms.subView)) ms.subView = "presets";
+    if (!tabs.some((t) => t.id === ms.subView)) ms.subView = "wizard";
 
     root.innerHTML = `
       <div class="card" style="border-color:rgba(0,174,66,0.42)">
         <div class="row" style="gap:8px;margin-bottom:10px;align-items:center">
           <div style="min-width:0;flex:1">
             <strong style="font-size:0.94rem;display:block">⚙️ ${esc(tr("G-code Studio", "G-code Studio"))}</strong>
-            <div class="muted" style="font-size:0.71rem">${esc(tr(`${pCnt} presetów G-code • ${mCnt} melodii M1006 • Narzędzia`, `${pCnt} G-code presets • ${mCnt} M1006 melodies • Tools`))}</div>
+            <div class="muted" style="font-size:0.71rem">${esc(tr(`Kreator G-code (${tCnt} szablonów) • ${mCnt} melodii M1006 • Narzędzia`, `G-code Wizard (${tCnt} templates) • ${mCnt} M1006 melodies • Tools`))}</div>
           </div>
           ${statusBadge}
           <button type="button" class="btn btn-sm" onclick="initMobGcodeStudio(true)">🔄</button>
         </div>
-        <div class="mob-gs-main-tabs" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px">
+        <div class="mob-gs-main-tabs" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">
           ${tabs
             .map(
-              (t) => `<button type="button" class="mob-gs-chip ${ms.subView === t.id ? "act" : ""}" style="width:100%;justify-content:center;padding:7px 4px;font-size:0.72rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" onclick="mobGsSetView('${t.id}')">${esc(t.lbl)}</button>`
+              (t) => `<button type="button" class="mob-gs-chip ${ms.subView === t.id ? "act" : ""}" style="width:100%;justify-content:center;padding:8px 6px;font-size:0.76rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" onclick="mobGsSetView('${t.id}')">${esc(t.lbl)}</button>`
             )
             .join("")}
         </div>
@@ -892,10 +896,9 @@
 
     const body = document.getElementById("mob-gs-body");
     if (!body) return;
-    if (ms.subView === "presets") renderMobPresets(body);
-    else if (ms.subView === "melodies") renderMobMelodies(body);
-    else if (ms.subView === "wizard") renderMobWizard(body);
+    if (ms.subView === "melodies") renderMobMelodies(body);
     else if (ms.subView === "tools") renderMobTools(body);
+    else renderMobWizard(body);
   }
   window.renderMobGcodeStudio = renderMobGcodeStudio;
 
@@ -1581,16 +1584,17 @@
         );
       }
     }
-    if (c.present_print && !c.cool_park_center && !c.end_showcase_pose) {
+    const ejectActive = Boolean(c.auto_eject && !env.isCorexy);
+    if (c.present_print && !c.cool_park_center && !c.end_showcase_pose && !ejectActive) {
       endLines.push(`G1 X${parkX} F6000 ; Safe off-bed clearance\nG1 X${parkX} Y${parkY} F6000 ; Present print`);
     }
-    if (c.end_showcase_pose && !c.cool_park_center) {
+    if (c.end_showcase_pose && !c.cool_park_center && !ejectActive) {
       endLines.push(`; (Preset) Photo / Camera Showcase Pose\nG90\nG1 X${parkX} F6000\nG1 X${parkX} Y${parkY} F6000\nM960 S5 P1`);
     }
     if (c.end_lamp_blink) {
       endLines.push("; (Preset) Visual LED blink completion alert\nM400\nM960 S5 P0\nM400 P450\nM960 S5 P1");
     }
-    if (c.auto_eject && !env.isCorexy) {
+    if (ejectActive) {
       const bedMaxX = env.bedMaxX;
       const bedMaxY = env.bedMaxY;
       const backSafe = bedMaxY - 30;
@@ -1622,8 +1626,18 @@
       ? ["; Timelapse G-code cleared"]
       : ["; Factory Bambu Timelapse G-code (merged on PC)"];
 
+    const flushStr = String(c.flush_amount || "");
+    const flushSaved = flushStr.includes("10 mm") ? 0.72 : flushStr.includes("25 mm") ? 0.6 : flushStr.includes("50 mm") ? 0.4 : 0;
+    const primeSaved = c.prime_line === "none" ? 0.3 : c.prime_line === "short" ? 0.15 : 0;
+    const flowSaved = c.flow_cal_mode === "skip" ? 0.35 : 0;
+    const estWasteSaved = Math.round((flushSaved + primeSaved + flowSaved) * 100) / 100;
+    const flowCalStatus = c.flow_cal_mode === "skip" ? "disabled" : c.flow_cal_mode === "force" ? "forced" : "checkbox_no_retry";
+
     return {
       isOfflinePreview: true,
+      est_waste_saved_g: estWasteSaved,
+      flow_cal_status: flowCalStatus,
+      nozzle_heat_ok: true,
       gcodes: {
         machine_start_gcode: startLines.join("\n"),
         machine_end_gcode: endLines.join("\n"),
@@ -1631,6 +1645,45 @@
         time_lapse_gcode: tlLines.join("\n"),
       },
     };
+  }
+
+  function loadMobLocalCustomTpls() {
+    try {
+      const raw = localStorage.getItem(LS_CUSTOM_TPLS);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+  function saveMobLocalCustomTpls(obj) {
+    try { localStorage.setItem(LS_CUSTOM_TPLS, JSON.stringify(obj || {})); } catch (_) {}
+  }
+  function getMobCustomWizTemplates() {
+    const localTpls = loadMobLocalCustomTpls();
+    const srvTpls = (ms.catalog && ms.catalog.custom_wizard_templates && typeof ms.catalog.custom_wizard_templates === "object")
+      ? ms.catalog.custom_wizard_templates
+      : {};
+    return Object.assign({}, localTpls, srvTpls);
+  }
+  function getMobActivePrinterContext() {
+    const st = typeof store !== "undefined" ? store : (window.store || {});
+    const pr = st.printer || {};
+    const slots = Array.isArray(st.slots) ? st.slots : [];
+    const spools = Array.isArray(st.spools) ? st.spools : [];
+    const spoolById = new Map(spools.map((s) => [Number(s.id), s]));
+    const mounted = [];
+    for (const sl of slots) {
+      if (sl && sl.spool_id) {
+        const sp = spoolById.get(Number(sl.spool_id));
+        if (sp) mounted.push({ ams_id: Number(sl.ams_id), material: String(sp.material || "").toUpperCase(), brand: sp.brand || "" });
+      }
+    }
+    const model = String(pr.printer_model || pr.model || pr.name || "").trim();
+    const nozzle = String(pr.nozzle_diameter || pr.nozzle || "0.4").replace(/mm/i, "").trim() || "0.4";
+    const hasAms = Boolean(pr.ams_type && String(pr.ams_type).toLowerCase() !== "none" && String(pr.ams_type).toLowerCase() !== "external");
+    const mats = [...new Set(mounted.map((m) => m.material).filter(Boolean))];
+    return { model, nozzle, hasAms, mounted, mats };
   }
 
   async function mobGsRefreshWizard() {
@@ -1661,6 +1714,8 @@
     const cfg = ms.wizCfg || loadMobWizDraft(c.wizard_default || {});
     ms.wizCfg = cfg;
     const tpls = Object.keys(c.wizard_templates || {});
+    const customTpls = getMobCustomWizTemplates();
+    const customTplNames = Object.keys(customTpls);
     const pv = ms.wizPreview || (!ms.online ? buildMobOfflineWizPreview(cfg) : null);
     const hasManual = ms.wizManualEdit && typeof ms.wizOverrides[ms.wizCodeTab] === "string";
     const gcodeTxt = hasManual ? ms.wizOverrides[ms.wizCodeTab] : (pv ? (pv.gcodes || pv)[ms.wizCodeTab] || "" : "");
@@ -1703,12 +1758,77 @@
         </span>
       </label>`;
 
+    const pCtx = getMobActivePrinterContext();
+    const hasPetg = pCtx.mats.some((m) => m.includes("PETG"));
+    const hasTpu = pCtx.mats.some((m) => m.includes("TPU"));
+    const coolActive = Boolean(cfg.wait_bed_cool || cfg.slow_anneal_cooldown);
+    const flowSt = pv ? String(pv.flow_cal_status || "") : "";
+    const flowBadge = flowSt === "disabled"
+      ? `<span class="badge">⚡ Flow Cal: ${esc(tr("Pominięty", "Skipped"))}</span>`
+      : flowSt === "forced"
+        ? `<span class="badge warn">🧪 Flow Cal: ${esc(tr("Wymuszony (1×)", "Forced (1×)"))}</span>`
+        : flowSt === "checkbox_no_retry"
+          ? `<span class="badge">✅ Flow Cal: ${esc(tr("Checkbox (1× bez retry)", "Checkbox (1× no retry)"))}</span>`
+          : "";
+    const wasteG = pv ? Number(pv.est_waste_saved_g || 0) : 0;
+
+    const applyRes = ms.wizApplyRes;
+    const applyResHtml = applyRes
+      ? (() => {
+          const xray = applyRes.safety_after || {};
+          const grade = xray.grade || "PASS";
+          const gradeCls = grade === "PASS" ? "" : (grade === "WARN" ? "warn" : "off");
+          const diffLines = Array.isArray(applyRes.diff_lines) ? applyRes.diff_lines : [];
+          const chCnt = Array.isArray(applyRes.changes) ? applyRes.changes.length : 0;
+          const outName = applyRes.output_filename || "patched.3mf";
+          return `
+            <div style="margin-top:8px;padding:8px;border-radius:10px;background:rgba(0,174,66,0.08);border:1px solid rgba(0,174,66,0.3)">
+              <div class="row" style="gap:6px;align-items:center;margin-bottom:6px;flex-wrap:wrap">
+                <strong style="font-size:0.78rem">${esc(applyRes.dry_run ? tr("🔍 Wynik Dry-Run (plik niezmieniony)", "🔍 Dry-Run Result (file unchanged)") : ("✅ " + outName))}</strong>
+                <span class="badge ${gradeCls}">X-Ray: ${esc(grade)} (${Number(xray.fails || 0)}F / ${Number(xray.warns || 0)}W)</span>
+                ${applyRes.file_kind ? `<span class="badge">${esc(String(applyRes.file_kind).toUpperCase())}</span>` : ""}
+              </div>
+              <div class="muted" style="font-size:0.72rem;margin-bottom:6px">${esc(tr(`Zastosowanych zmian: ${chCnt}${applyRes.saved_sec ? " • ~" + applyRes.saved_sec + " s szybciej" : ""}`, `Changes applied: ${chCnt}${applyRes.saved_sec ? " • ~" + applyRes.saved_sec + " s faster" : ""}`))}</div>
+              ${
+                diffLines.length
+                  ? `<pre style="max-height:140px;overflow:auto;font-size:0.65rem;line-height:1.35;background:rgba(0,0,0,0.35);padding:6px;border-radius:7px;margin:0 0 6px 0;white-space:pre-wrap">${esc(diffLines.slice(0, 45).join("\n"))}</pre>`
+                  : ""
+              }
+              ${
+                !applyRes.dry_run && applyRes.download_url
+                  ? `<div class="row" style="gap:6px">
+                      <button type="button" class="btn btn-p btn-sm" style="flex:1" onclick="mobGsDownloadFile(${esc(JSON.stringify(applyRes.download_url))}, ${esc(JSON.stringify(outName))}, false)">⬇️ ${esc(tr("Pobierz", "Download"))}</button>
+                      <button type="button" class="btn btn-sm" style="flex:1" onclick="mobGsDownloadFile(${esc(JSON.stringify(applyRes.download_url))}, ${esc(JSON.stringify(outName))}, true)">📤 ${esc(tr("Udostępnij", "Share"))}</button>
+                    </div>`
+                  : ""
+              }
+            </div>`;
+        })()
+      : "";
+
     body.innerHTML = `
       ${
         !ms.online
-          ? `<div class="mob-gs-offline-note">📴 ${esc(tr("Tryb offline — możesz przeklikać wszystkie szablony, opcje i edytor G-code. Twoje ustawienia zapisują się jako szkic w telefonie, a zapis na PC zadziała po powrocie do sieci.", "Offline mode — click through all templates, options & G-code editor freely. Your settings save as a phone draft and push to PC when reconnected."))}</div>`
+          ? `<div class="mob-gs-offline-note">📴 ${esc(tr("Tryb offline — możesz przeklikać wszystkie szablony, własne konfiguracje i edytor G-code. Zapis na PC i aplikowanie do plików .3mf/.gcode zadziała po powrocie do sieci.", "Offline mode — browse all templates, custom configs & G-code editor freely. PC save & .3mf/.gcode patching activate when reconnected."))}</div>`
           : ""
       }
+
+      <div id="mob-wiz-smart-preflight" class="card" style="border-color:rgba(56,189,248,0.35)">
+        <div class="row" style="gap:6px;align-items:center;margin-bottom:6px">
+          <strong style="font-size:0.82rem;flex:1">🧭 ${esc(tr("Smart Preflight (Aktywna drukarka)", "Smart Preflight (Active Printer)"))}</strong>
+          ${pCtx.model ? `<span class="badge">${esc(pCtx.model)}</span>` : ""}
+        </div>
+        <div class="muted" style="font-size:0.72rem;margin-bottom:7px">
+          ${esc(pCtx.model
+            ? tr(`Dysza ${pCtx.nozzle} mm • ${pCtx.hasAms ? "AMS aktywny" : "Szpula zewnętrzna"}${pCtx.mats.length ? " • Materiały: " + pCtx.mats.join(", ") : ""}`, `Nozzle ${pCtx.nozzle} mm • ${pCtx.hasAms ? "AMS active" : "External spool"}${pCtx.mats.length ? " • Materials: " + pCtx.mats.join(", ") : ""}`)
+            : tr("Dopasuj bazową drukarkę i tryb AMS/materiału 1 kliknięciem.", "Match base printer, AMS & material mode in 1 tap."))}
+        </div>
+        <div class="mob-gs-chips">
+          <button type="button" class="mob-gs-chip act" onclick="mobGsWizSyncFromActivePrinter()">🎯 ${esc(tr("Dopasuj do drukarki", "Match Active Printer"))}</button>
+          ${hasPetg ? `<button type="button" class="mob-gs-chip" onclick="mobGsWizQuickMaterial('PETG')">🌀 ${esc(tr("Tryb PETG Safe", "PETG Safe Mode"))}</button>` : ""}
+          ${hasTpu ? `<button type="button" class="mob-gs-chip" onclick="mobGsWizQuickMaterial('TPU')">🫧 ${esc(tr("Tryb TPU Zewn.", "TPU External Mode"))}</button>` : ""}
+        </div>
+      </div>
 
       <div class="card">
         <strong style="font-size:0.86rem;display:block;margin-bottom:6px">📂 ${esc(ms.online ? tr("Wczytaj istniejący profil drukarki z PC", "Load Existing PC Printer Profile") : effMgr.isCached ? tr("Wczytaj zapisany profil drukarki (kopia z PC)", "Load Saved Printer Profile (PC Cache)") : tr("Wczytaj przykładowy profil drukarki (podgląd offline)", "Load Sample Printer Profile (Offline Preview)"))}</strong>
@@ -1733,8 +1853,27 @@
 
       <div class="card">
         <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🧙 ${esc(tr("Kreator Stałego G-code", "Permanent G-code Wizard"))}</strong>
-        <div class="mob-gs-chips" style="margin-bottom:10px">
+        <div class="mob-gs-chips" style="margin-bottom:8px">
           ${tpls.map((t) => `<button type="button" class="mob-gs-chip" onclick="mobGsWizTpl(${esc(JSON.stringify(t))})">${esc(trLabel(t))}</button>`).join("")}
+        </div>
+
+        <div id="mob-wiz-custom-tpls" style="margin-bottom:10px;padding:7px 9px;border-radius:9px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08)">
+          <div class="row" style="gap:6px;align-items:center;margin-bottom:${customTplNames.length ? "6px" : "0"}">
+            <span class="muted" style="font-size:0.72rem;font-weight:700;flex:1">⭐ ${esc(tr(`Moje Szablony (${customTplNames.length})`, `My Templates (${customTplNames.length})`))}</span>
+            <button type="button" class="btn btn-sm" onclick="mobGsWizSaveCustomTemplate()">💾 ${esc(tr("Zapisz jako mój", "Save Current"))}</button>
+          </div>
+          ${
+            customTplNames.length
+              ? `<div class="mob-gs-chips">
+                  ${customTplNames.map((nm) => `
+                    <span style="display:inline-flex;align-items:center;gap:2px;flex-shrink:0">
+                      <button type="button" class="mob-gs-chip" onclick="mobGsWizApplyCustomTemplate(${esc(JSON.stringify(nm))})">⭐ ${esc(nm)}</button>
+                      <button type="button" class="btn btn-sm" style="padding:4px 7px;min-width:0" onclick="mobGsWizDeleteCustomTemplate(${esc(JSON.stringify(nm))})" title="${esc(tr("Usuń szablon", "Delete template"))}">🗑️</button>
+                    </span>
+                  `).join("")}
+                </div>`
+              : `<div class="muted" style="font-size:0.69rem;margin-top:4px">${esc(tr("Zapisz aktualną konfigurację jako własny szablon 1-klik.", "Save your current setup as a 1-tap personal template."))}</div>`
+          }
         </div>
 
         <label class="mob-gs-field-lbl">${esc(tr("Drukarka bazowa (szablon startowy)", "Base Printer (factory template)"))}</label>
@@ -1824,22 +1963,21 @@
 
         <div class="mob-gs-field-lbl" style="font-weight:700;color:#eef4fb;margin-bottom:6px">🚀 ${esc(tr("Start, czujniki i zakończenie druku", "Start, Sensors & End Behavior"))}</div>
         <div class="mob-gs-chk-list">
-          ${mobChk("ams_load", tr("Ładowanie filamentu z AMS", "AMS Filament Loading"), tr("Zachowuje automatyczne pobranie szpuli z AMS na starcie (wyłącz tylko bez AMS).", "Keeps automatic AMS spool loading at start (disable only without AMS)."))}
+          ${mobChk("ams_load", tr("Ładowanie filamentu z AMS", "AMS Filament Loading"), tr("Zachowuje automatyczne pobranie szpuli z AMS na starcie (wyłącz tylko bez AMS / dla TPU).", "Keeps automatic AMS spool loading at start (disable only without AMS / for TPU)."))}
           ${mobChk("ams_unload_end", tr("Rozładowanie AMS na końcu", "AMS Unload at End"), tr("Odblokowuje/cofa filament z powrotem do AMS po zakończeniu wydruku (M621).", "Unloads filament back to AMS after print completes (M621)."))}
           ${mobChk("parallel_preheat", tr("Równoległe grzanie stołu i dyszy", "Parallel Bed & Nozzle Preheat"), tr("Grzeje stół i dyszę jednocześnie zamiast po kolei (~45 s krótszy start).", "Heats bed & nozzle together instead of sequentially (~45s faster start)."))}
           ${mobChk("vibration_sweep", tr("Test rezonansu silników (Input Shaper)", "Vibration Resonance Sweep"), tr("Krótki test wibracji przed drukiem — można wyłączyć, gdy drukarka stoi stabilnie.", "Pre-print vibration sweep — safe to skip if printer hasn't been moved."))}
-          ${mobChk("nozzle_wipe", tr("Długie szorowanie dyszy", "Long Nozzle Wipe Scrub"), tr("Pełna fabryczna procedura czyszczenia dyszy na wycieraczce (~70 s wolniej).", "Full factory wiper scrub before printing (~70s slower slower start)."))}
+          ${mobChk("nozzle_wipe", tr("Długie szorowanie dyszy", "Long Nozzle Wipe Scrub"), tr("Pełna fabryczna procedura czyszczenia dyszy na wycieraczce (~70 s wolniej).", "Full factory wiper scrub before printing (~70s slower start)."))}
           ${mobChk("clump_detect", tr("Wykrywanie brył (Nozzle Clump)", "Nozzle Clump Detection"), tr("Sprawdza czy na dyszy nie skleiła się bryła filamentu przed startem.", "Detects filament blobs on nozzle prior to printing."))}
           ${mobChk("start_sound", tr("Dźwięk startowy drukarki", "Printer Start Sound"), tr("Włącza lub całkowicie wycisza melodię startową (M1006).", "Enables or mutes startup chime (M1006)."))}
           ${mobChk("end_sound", tr("Dźwięk zakończenia druku", "Print Finish Sound"), tr("Włącza lub całkowicie wycisza melodię końcową (M1006).", "Enables or mutes completion chime (M1006)."))}
-          ${mobChk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm — bez ryzyka zatkania hotendu), natychmiastowe M104 S0 + 6 s podmuchu chłodzącego końcówkę i strzepnięcie.", "Safe -3 mm retract over chute (-4.8 mm total — zero clog risk), instant M104 S0 + 6s tip-freeze blast & wiper snap."))}
+          ${mobChk("anti_ooze_tip", tr("Czysta końcówka (Anty-nitka / Anti-Ooze)", "Anti-Ooze Clean Tip"), tr("Bezpieczna retrakcja -3 mm nad zsypem (łącznie -4.8 mm — bez ryzyka zatkania hotendu), natychmiastowe M104 S0 + 6 s podmuchu chłodzącego końcówkę.", "Safe -3 mm retract over chute (-4.8 mm total — zero clog risk), instant M104 S0 + 6s tip-freeze blast."))}
           ${mobChk("present_print", tr("Wysuń stół po zakończeniu", "Present Print Forward"), tr("Odjeżdża bezpiecznie głowicą poza stół i wysuwa płytę do przodu do łatwego odbioru.", "Clears toolhead off-bed and slides plate forward for easy removal."))}
-          ${mobChk("end_lamp_blink", tr("3× Mruganie LED po wydruku", "3× Finish LED Blink Alert"), tr("Mruga lampką komory/głowicy 3 razy po zakończeniu druku (M960 + MQTT).", "Blinks printer lamp 3 times on completion (M960 + MQTT)."))}
+          ${mobChk("end_lamp_blink", tr("3× Mruganie LED po wydruku", "3× Finish LED Blink Alert"), tr("Mruga lampką komory/głowicy 3 razy po zakończeniu druku (M960 w G-code).", "Blinks printer lamp 3 times on completion (M960 in G-code)."))}
           ${mobChk("end_showcase_pose", tr("Poza Foto / Podgląd (Lampka ON)", "Photo Showcase Pose (Lamp ON)"), tr("Wysuwa stół z lampką włączoną i parkuje głowicę z dala od kadru kamery.", "Presents print with lamp ON and parks toolhead out of camera view."))}
-          ${mobChk("cool_park_center", tr("❄️💨 Chłodzenie LIVE do dokładnej °C (Termistor stołu)", "❄️💨 Live Cooling to Exact °C (Bed Thermistor)"), tr("Omiata +10 mm nad modelem do dokładnej temp. stołu poniżej (np. 35°C), po czym sam odjeżdża, wysuwa stół i wyłącza silniki.", "Sweeps +10 mm over the model until the live bed sensor hits the exact °C below (e.g. 35°C), then auto-parks & disables steppers."))}
-          ${mobChk("wait_bed_cool", tr("❄️ Chłodzenie CZASOWE w G-code (Autonomiczne / Bez PC)", "❄️ Timed Cooling in G-code (Autonomous / No PC)"), tr("Stały czas nadmuchu +10 mm nad modelem (90 s – 7 min wg trybu poniżej). Działa w 100% bez PC i z Bambu Cloud.", "Fixed-duration +10 mm fan sweep (90s – 7 min via mode below). Works standalone with Bambu Cloud and even with PC off."))}
+          ${mobChk("wait_bed_cool", tr("❄️ Chłodzenie CZASOWE w G-code (Autonomiczne / Cloud Safe)", "❄️ Timed Cooling in G-code (Autonomous / Cloud Safe)"), tr("Stały czas nadmuchu +10 mm nad modelem (90 s – 7 min wg trybu poniżej). Działa w 100% bez PC i z Bambu Cloud.", "Fixed-duration +10 mm fan sweep (90s – 7 min via mode below). Works 100% standalone with Bambu Cloud and even with PC off."))}
           ${mobChk("slow_anneal_cooldown", tr("🌡️ Powolne studzenie Anti-Warp (55°C przez 2 min)", "🌡️ Slow Anneal Anti-Warp (55°C for 2 min)"), tr("Najpierw wyłącza wentylator i trzyma stół na 55°C przez 2 min (odpręża grube PETG), dopiero potem uruchamia chłodzenie.", "First holds bed at 55°C for 2 min with fan OFF (relieves thick PETG warp), then cools down."))}
-          ${mobChk("auto_eject", tr("Auto-Eject — miękki zrzut M17 Y0.3 (⚠️ eksperymentalne)", "Auto-Eject — Soft-Torque M17 Y0.3 (⚠️ experimental)"), tr("Obniża moc silnika Y do 30% (odpuści przy oporze!), zsuwa mały model PLA, podnosi Z i bazuje Y (G28 Y). Blokuje tył płyty!", "Drops Y-motor to 30% torque (stalls gently if stuck!), pushes small PLA part off, lifts Z & re-homes Y (G28 Y). Back-clearance guarded!"))}
+          ${mobChk("auto_eject", tr("Auto-Eject — miękki zrzut M17 Y0.3 (⚠️ eksperymentalne)", "Auto-Eject — Soft-Torque M17 Y0.3 (⚠️ experimental)"), tr("Obniża moc silnika Y do 30% (odpuści przy oporze!), zsuwa mały model PLA, podnosi Z i bazuje Y (G28 Y). Wyłącza Wysuń stół/Pozę Foto.", "Drops Y-motor to 30% torque (stalls gently if stuck!), pushes small PLA part off, lifts Z & re-homes Y (G28 Y). Disables Present/Showcase."))}
           ${mobChk("tangle_detect", tr("Czujnik splątania AMS", "AMS Tangle Detection"), tr("Pauzuje druk, gdy wykryje zablokowaną lub splątaną szpulę filamentu.", "Pauses print automatically if a tangled or jammed spool is detected."))}
           ${mobChk("plate_detect", tr("Wykrywanie kodu QR płyty roboczej", "Build Plate QR Detection"), tr("Sprawdza kod QR na płycie (wyłącz dla zamienników PEO/PEY bez kodu QR).", "Verifies plate QR code (disable for 3rd-party PEO/PEY plates without QR)."))}
           ${mobChk("motor_noise_cancel", tr("Tłumienie hałasu silników", "Motor Noise Cancellation"), tr("Aktywne wyciszanie silników krokowych podczas druku (zalecane ON).", "Active stepper motor noise reduction during printing (recommended ON)."))}
@@ -1875,20 +2013,15 @@
           </div>
         </div>
 
-        <div style="opacity:${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown || cfg.cool_park_center) ? "0.55" : "1"}">
-          <label class="mob-gs-field-lbl">${esc(tr("Grzanie stołu po zakończeniu druku", "Bed Heater After Print"))}${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown || cfg.cool_park_center) ? ` (${esc(tr("wyłączone przez chłodzenie", "overridden by cooling"))})` : ""}</label>
-          <select id="mob-wiz-end-bed" class="inp" style="margin-bottom:8px" ${(cfg.wait_bed_cool || cfg.slow_anneal_cooldown || cfg.cool_park_center) ? "disabled" : ""} onchange="mobGsWizSet('end_bed_mode', this.value, true)">
+        <div style="opacity:${coolActive ? "0.55" : "1"}">
+          <label class="mob-gs-field-lbl">${esc(tr("Grzanie stołu po zakończeniu druku", "Bed Heater After Print"))}${coolActive ? ` (${esc(tr("wyłączone przez chłodzenie", "overridden by cooling"))})` : ""}</label>
+          <select id="mob-wiz-end-bed" class="inp" style="margin-bottom:8px" ${coolActive ? "disabled" : ""} onchange="mobGsWizSet('end_bed_mode', this.value, true)">
             ${optHtml(["off", "warm_55", "warm_70"], cfg.end_bed_mode || "off", "end_bed_mode")}
           </select>
         </div>
 
-        <div style="opacity:${cfg.cool_park_center ? "1" : "0.5"}">
-          <label class="mob-gs-field-lbl">🎯 ${esc(tr("Docelowa temp. stołu (°C)", "Live Target Bed Temp (°C)"))}</label>
-          <input id="mob-wiz-mqtt-target" type="number" class="inp" style="margin-bottom:8px" min="20" max="65" step="1" ${cfg.cool_park_center ? "" : "disabled"} value="${Number(cfg.cool_target_temp || 35)}" oninput="mobGsWizSet('cool_target_temp', Math.max(20, Math.min(65, Number(this.value || 35))))" />
-        </div>
-
         <div style="opacity:${cfg.wait_bed_cool ? "1" : "0.5"}">
-          <label class="mob-gs-field-lbl">❄️ ${esc(tr("Tryb chłodzenia CZASOWEGO (offline)", "Timed Cooling Mode (Offline)"))}</label>
+          <label class="mob-gs-field-lbl">❄️ ${esc(tr("Tryb chłodzenia CZASOWEGO (Autonomiczne G-code)", "Timed Cooling Mode (Autonomous G-code)"))}</label>
           <select id="mob-wiz-cool-temp" class="inp" style="margin-bottom:8px" ${cfg.wait_bed_cool ? "" : "disabled"} onchange="mobGsWizSet('wait_bed_cool_temp', this.value, true)">
             ${optHtml(["90s", "45", "42", "39", "35"], String(cfg.wait_bed_cool_temp || "39"), "wait_bed_cool_temp")}
           </select>
@@ -1898,7 +2031,6 @@
           <label class="mob-gs-field-lbl">⏱️ ${esc(tr("Własny czas nadmuchu w sek. (0 = wg trybu powyżej)", "Custom Fan Duration in sec (0 = use mode above)"))}</label>
           <input id="mob-wiz-cool-sec" type="number" class="inp" min="0" max="1800" step="15" ${cfg.wait_bed_cool ? "" : "disabled"} value="${Number(cfg.wait_bed_cool_sec || 0)}" oninput="mobGsWizSet('wait_bed_cool_sec', Number(this.value || 0))" placeholder="${esc(tr("0 = wg trybu", "0 = use mode"))}" />
         </div>
-        <button type="button" class="btn ${cfg.wait_bed_cool && cfg.cool_park_center ? "btn-p" : "btn-c"} btn-sm" style="width:100%;margin-bottom:9px" onclick="mobGsWizEnableHybridCool()">${esc(cfg.wait_bed_cool && cfg.cool_park_center ? tr(`✅ Hybrydowe Chłodzenie ON (do ${Number(cfg.cool_target_temp || 35)}°C)`, `✅ Hybrid Cooling ON (to ${Number(cfg.cool_target_temp || 35)}°C)`) : tr("❄️⚡ Włącz Hybrydowe Chłodzenie (G-code + Bambu Cloud)", "❄️⚡ Enable Hybrid Cooling (G-code + Bambu Cloud)"))}</button>
 
         <div class="row" style="gap:6px;flex-wrap:wrap">
           <button type="button" class="btn btn-sm" style="flex:1" onclick="mobGsWizPreviewBtn()">👁️ ${esc(tr("Podgląd", "Preview"))}</button>
@@ -1918,8 +2050,13 @@
                   <button type="button" class="mob-gs-chip ${ms.wizCodeTab === "before_layer_change_gcode" ? "act" : ""}" onclick="mobGsWizTab('before_layer_change_gcode')">Layer</button>
                   <button type="button" class="mob-gs-chip ${ms.wizCodeTab === "time_lapse_gcode" ? "act" : ""}" onclick="mobGsWizTab('time_lapse_gcode')">Timelapse</button>
                   <button type="button" class="mob-gs-chip ${ms.wizShowDiff ? "act" : ""}" onclick="mobGsWizToggleDiff()">🔍 ${esc(tr("Diff", "Diff"))}</button>
+                  <button type="button" class="mob-gs-chip" onclick="mobGsWizCopyActiveCode()">📋 ${esc(tr("Kopiuj", "Copy"))}</button>
                 </div>
-                ${Number(pv.saved_sec || 0) > 0 ? `<div class="muted" style="font-size:0.72rem;margin-bottom:5px;color:var(--ok)">⚡ ${esc(tr(`Oszczędność startu: ~${pv.saved_sec} s`, `Start time saved: ~${pv.saved_sec} s`))}</div>` : ""}
+                <div class="row" style="gap:5px;flex-wrap:wrap;margin-bottom:6px">
+                  ${Number(pv.saved_sec || 0) > 0 ? `<span class="badge">⚡ ~${Number(pv.saved_sec)} s ${esc(tr("szybciej", "faster"))}</span>` : ""}
+                  ${wasteG > 0 ? `<span class="badge">♻️ -${wasteG.toFixed(2)} g</span>` : ""}
+                  ${flowBadge}
+                </div>
                 <label style="display:flex;align-items:center;gap:6px;font-size:0.75rem;margin-bottom:6px">
                   <input type="checkbox" ${ms.wizManualEdit ? "checked" : ""} onchange="mobGsWizManualToggle(this.checked)" />
                   <span>✏️ ${esc(tr("Edytuj G-code ręcznie", "Edit G-code manually"))}</span>
@@ -1933,8 +2070,170 @@
             : ""
         }
       </div>
+
+      <div id="mob-wiz-apply-card" class="card" style="border-color:rgba(0,174,66,0.35)">
+        <strong style="font-size:0.86rem;display:block;margin-bottom:4px">⚡ ${esc(tr("Zastosuj Kreator do pliku .3mf / .gcode", "Apply Wizard Directly to .3mf / .gcode"))}</strong>
+        <div class="muted" style="font-size:0.72rem;margin-bottom:8px">${esc(tr("Wstrzykuje powyższą konfigurację Kreatora prosto w pocięty plik + robi 11-punktowy skan X-Ray bezpieczeństwa.", "Patches your sliced file with the Wizard config above + runs the 11-rule X-Ray safety audit."))}</div>
+        <input id="mob-wiz-apply-file" type="file" accept=".3mf,.gcode,.gco" class="inp" style="margin-bottom:8px" />
+        <div class="row" style="gap:6px">
+          <button type="button" class="btn btn-sm" style="flex:1" ${ms.wizApplyBusy ? "disabled" : ""} onclick="mobGsWizApplyFile(true)">🔍 ${esc(tr("Dry-Run Diff", "Dry-Run Diff"))}</button>
+          <button type="button" class="btn btn-p btn-sm" style="flex:1" ${ms.wizApplyBusy ? "disabled" : ""} onclick="mobGsWizApplyFile(false)">⚡ ${esc(ms.wizApplyBusy ? tr("Przetwarzam…", "Working…") : tr("Zastosuj i Pobierz", "Apply & Download"))}</button>
+        </div>
+        ${applyResHtml}
+      </div>
     `;
   }
+
+  window.mobGsWizCopyActiveCode = async function () {
+    const pv = ms.wizPreview || (!ms.online ? buildMobOfflineWizPreview(ms.wizCfg || {}) : null);
+    const hasManual = ms.wizManualEdit && typeof ms.wizOverrides[ms.wizCodeTab] === "string";
+    const txt = hasManual ? ms.wizOverrides[ms.wizCodeTab] : (pv ? (pv.gcodes || pv)[ms.wizCodeTab] || "" : "");
+    if (!txt) return mobToast(tr("Brak kodu do skopiowania.", "No G-code to copy."), true);
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(txt);
+      } else {
+        const ta = document.getElementById("mob-wiz-code-ta");
+        if (ta) { ta.select(); document.execCommand("copy"); }
+      }
+      mobToast(tr("📋 Skopiowano G-code do schowka!", "📋 G-code copied to clipboard!"));
+    } catch (_) {
+      mobToast(tr("⚠️ Nie udało się skopiować — zaznacz tekst ręcznie.", "⚠️ Copy failed — select text manually."), true);
+    }
+  };
+  window.mobGsWizSyncFromActivePrinter = function () {
+    if (!ms.wizCfg) ms.wizCfg = loadMobWizDraft(ms.catalog?.wizard_default || {});
+    const pCtx = getMobActivePrinterContext();
+    const rawPrinters = ms.catalog?.available_printers || ms.catalog?.base_printers || DEFAULT_BASE_PRINTERS;
+    if (pCtx.model) {
+      const mLow = pCtx.model.toLowerCase();
+      const noz = pCtx.nozzle;
+      const match = rawPrinters.find((p) => {
+        const pl = String(p).toLowerCase();
+        return (pl.includes(mLow) || mLow.includes(pl.replace(/bambu lab\s+/i, "").replace(/\s+0\.\d\s*nozzle/i, ""))) && pl.includes(noz);
+      }) || rawPrinters.find((p) => String(p).toLowerCase().includes(mLow));
+      if (match) ms.wizCfg.base_printer = match;
+    }
+    ms.wizCfg.ams_load = pCtx.hasAms;
+    ms.wizCfg.ams_unload_end = pCtx.hasAms;
+    if (pCtx.mats.some((m) => m.includes("TPU"))) {
+      ms.wizCfg.ams_load = false;
+      ms.wizCfg.ams_unload_end = false;
+      ms.wizCfg.z_hop_height = "0.4";
+      ms.wizCfg.z_hop_type = "Spiral Lift";
+    } else if (pCtx.mats.some((m) => m.includes("PETG"))) {
+      ms.wizCfg.z_hop_height = "0.4";
+      ms.wizCfg.z_hop_type = "Spiral Lift";
+      ms.wizCfg.slow_anneal_cooldown = true;
+      ms.wizCfg.end_bed_mode = "off";
+    }
+    saveMobWizDraft();
+    mobToast(tr(`🎯 Dopasowano Kreator do: ${ms.wizCfg.base_printer}`, `🎯 Matched Wizard to: ${ms.wizCfg.base_printer}`));
+    renderMobGcodeStudio();
+    mobGsRefreshWizard();
+  };
+  window.mobGsWizQuickMaterial = function (mat) {
+    if (!ms.wizCfg) ms.wizCfg = loadMobWizDraft(ms.catalog?.wizard_default || {});
+    if (mat === "PETG") {
+      ms.wizCfg.z_hop_height = "0.4";
+      ms.wizCfg.z_hop_type = "Spiral Lift";
+      ms.wizCfg.z_hop_above = "0.2";
+      ms.wizCfg.slow_anneal_cooldown = true;
+      ms.wizCfg.end_bed_mode = "off";
+      ms.wizCfg.anti_ooze_tip = true;
+    } else if (mat === "TPU") {
+      ms.wizCfg.ams_load = false;
+      ms.wizCfg.ams_unload_end = false;
+      ms.wizCfg.z_hop_height = "0.4";
+      ms.wizCfg.z_hop_type = "Spiral Lift";
+      ms.wizCfg.anti_ooze_tip = true;
+    }
+    saveMobWizDraft();
+    mobToast(tr(`✅ Ustawiono tryb ${mat}!`, `✅ Applied ${mat} mode!`));
+    renderMobGcodeStudio();
+    mobGsRefreshWizard();
+  };
+  window.mobGsWizSaveCustomTemplate = async function () {
+    if (!ms.wizCfg) return;
+    const defName = (ms.wizCfg.profile_name || "Mój Profil").trim().slice(0, 40);
+    const name = typeof prompt === "function" ? prompt(tr("Nazwa własnego szablonu Kreatora:", "Custom Wizard template name:"), defName) : defName;
+    if (!name || !String(name).trim()) return;
+    const clean = String(name).trim();
+    const localTpls = loadMobLocalCustomTpls();
+    localTpls[clean] = Object.assign({}, ms.wizCfg);
+    saveMobLocalCustomTpls(localTpls);
+    if (ms.online) {
+      try {
+        const res = await apiPc("/api/gcode-studio/wizard/templates", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: clean, config: ms.wizCfg }),
+        });
+        if (ms.catalog && res.templates) ms.catalog.custom_wizard_templates = res.templates;
+      } catch (err) {
+        mobToast(tr("Zapisano lokalnie w telefonie (PC: ", "Saved on phone (PC: ") + err.message + ")", true);
+        renderMobGcodeStudio();
+        return;
+      }
+    }
+    mobToast(tr(`⭐ Zapisano szablon „${clean}”!`, `⭐ Saved template "${clean}"!`));
+    renderMobGcodeStudio();
+  };
+  window.mobGsWizApplyCustomTemplate = function (name) {
+    const tpls = getMobCustomWizTemplates();
+    const found = tpls[name];
+    if (!found) return;
+    ms.wizCfg = Object.assign({}, ms.catalog?.wizard_default || {}, found);
+    ms.wizOverrides = {};
+    ms.wizPreview = null;
+    saveMobWizDraft();
+    mobToast(tr(`⭐ Wczytano „${name}”`, `⭐ Loaded "${name}"`));
+    renderMobGcodeStudio();
+    mobGsRefreshWizard();
+  };
+  window.mobGsWizDeleteCustomTemplate = async function (name) {
+    const localTpls = loadMobLocalCustomTpls();
+    delete localTpls[name];
+    saveMobLocalCustomTpls(localTpls);
+    if (ms.catalog && ms.catalog.custom_wizard_templates) {
+      delete ms.catalog.custom_wizard_templates[name];
+    }
+    if (ms.online) {
+      try {
+        const res = await apiPc(`/api/gcode-studio/wizard/templates/${encodeURIComponent(name)}`, { method: "DELETE" });
+        if (ms.catalog && res.templates) ms.catalog.custom_wizard_templates = res.templates;
+      } catch (_) {}
+    }
+    mobToast(tr(`🗑️ Usunięto szablon „${name}”`, `🗑️ Deleted template "${name}"`));
+    renderMobGcodeStudio();
+  };
+  window.mobGsWizApplyFile = async function (dryRun) {
+    if (!ms.online) {
+      return mobToast(tr("Połącz z PC (LAN / Tailscale), aby zastosować Kreator do pliku .3mf/.gcode.", "Connect to PC (LAN / Tailscale) to patch .3mf/.gcode files."), true);
+    }
+    const inp = document.getElementById("mob-wiz-apply-file");
+    const file = inp && inp.files && inp.files[0];
+    if (!file) {
+      return mobToast(tr("Wybierz najpierw plik .3mf lub .gcode.", "Select a .3mf or .gcode file first."), true);
+    }
+    ms.wizApplyBusy = true;
+    renderMobGcodeStudio();
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("config_json", JSON.stringify(ms.wizCfg || {}));
+      fd.append("override_gcodes_json", JSON.stringify(getMobWizOverrides() || {}));
+      fd.append("dry_run", dryRun ? "true" : "false");
+      const res = await apiPc("/api/gcode-studio/wizard/apply-file", { method: "POST", body: fd });
+      ms.wizApplyRes = res;
+      mobToast(dryRun ? tr("🔍 Dry-Run Diff & X-Ray gotowy!", "🔍 Dry-Run Diff & X-Ray ready!") : tr("✅ Plik zmodyfikowany przez Kreator!", "✅ File patched with Wizard!"));
+    } catch (err) {
+      mobToast(err.message, true);
+    } finally {
+      ms.wizApplyBusy = false;
+      renderMobGcodeStudio();
+    }
+  };
 
   window.mobGsWizTpl = function (t) {
     const keepName = ms.wizEditingPath ? ms.wizCfg?.profile_name : null;
@@ -1972,16 +2271,12 @@
     }
   };
   window.mobGsWizEnableHybridCool = function () {
+    // v9.5.0: Backward-compatible shim mapping to autonomous G-code timed cooling
     if (!ms.wizCfg) ms.wizCfg = loadMobWizDraft(ms.catalog?.wizard_default || {});
     ms.wizCfg.wait_bed_cool = true;
-    ms.wizCfg.cool_park_center = true;
+    ms.wizCfg.cool_park_center = false;
     ms.wizCfg.post_fan_cool_90s = false;
-    ms.wizCfg.end_showcase_pose = false;
-    ms.wizCfg.present_print = false;
     ms.wizCfg.end_bed_mode = "off";
-    const t = Math.max(20, Math.min(65, Number(ms.wizCfg.cool_target_temp || 35)));
-    ms.wizCfg.cool_target_temp = t;
-    ms.wizCfg.wait_bed_cool_temp = String(t <= 37 ? "35" : t <= 40 ? "39" : t <= 43 ? "42" : "45");
     saveMobWizDraft();
     if (!ms.online) {
       ms.wizPreview = buildMobOfflineWizPreview(ms.wizCfg);
@@ -1994,12 +2289,15 @@
   window.mobGsWizSet = function (k, v, refresh) {
     if (!ms.wizCfg) ms.wizCfg = loadMobWizDraft(ms.catalog?.wizard_default || {});
     ms.wizCfg[k] = v;
-    if (k === "cool_park_center" && v) {
-      ms.wizCfg.post_fan_cool_90s = false;
-      ms.wizCfg.end_showcase_pose = false;
+    if (k === "auto_eject" && v) {
       ms.wizCfg.present_print = false;
+      ms.wizCfg.end_showcase_pose = false;
     } else if ((k === "present_print" || k === "end_showcase_pose") && v) {
+      ms.wizCfg.auto_eject = false;
       ms.wizCfg.cool_park_center = false;
+    }
+    if ((k === "wait_bed_cool" || k === "slow_anneal_cooldown") && v) {
+      ms.wizCfg.end_bed_mode = "off";
     }
     if (k === "wait_bed_cool" || k === "wait_bed_cool_temp" || k === "wait_bed_cool_sec") {
       ms.wizCfg.post_fan_cool_90s = false;

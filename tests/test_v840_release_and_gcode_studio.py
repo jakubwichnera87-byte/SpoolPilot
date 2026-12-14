@@ -154,7 +154,7 @@ def test_gcode_studio_v840_additive_power_suite(tmp_path: Path, monkeypatch):
         assert d_xr["summary"]["total_layers"] >= 4
         assert d_xr["summary"]["peak_nozzle_c"] == 220.0
         assert d_xr["summary"]["peak_bed_c"] == 60.0
-        assert len(d_xr["checks"]) == 10
+        assert len(d_xr["checks"]) == 11
         assert any(ev["kind"] == "pause" for ev in d_xr["events"])
 
         # Unsafe G-code with M190 R + unbalanced M622 + unexpanded placeholder must score FAIL

@@ -10428,8 +10428,8 @@ function _renderPairModalView() {
   if (isApk) {
     $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
     $("#pair-modal-desc").innerHTML = pl
-      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.4.2.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-      : "Scan with your phone camera to download <strong>SpoolPilot-v9.4.2.apk</strong> directly from this PC over Wi-Fi:";
+      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.0.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+      : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.0.apk</strong> directly from this PC over Wi-Fi:";
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
@@ -13289,9 +13289,13 @@ async function runPrinterConnectionTest(payload, resultBoxId) {
   }
 }
 
-function applyWorkshopAppearance(s) {
+function applyWorkshopAppearance(s, fromUser = false) {
   if (!s) return;
-  const theme = String(s.ui_theme || localStorage.getItem("sp_ui_theme") || "dark").toLowerCase();
+  let rawTheme = String(s.ui_theme || localStorage.getItem("sp_ui_theme") || "dark").toLowerCase();
+  if (!fromUser && window._spLastLocalTheme && (Date.now() - window._spLastLocalTheme.ts) < 2500) {
+    rawTheme = window._spLastLocalTheme.theme;
+  }
+  const theme = rawTheme;
   const density = String(s.ui_density || localStorage.getItem("sp_ui_density") || "comfortable").toLowerCase();
   const expMode = String(s.ui_experience_mode || localStorage.getItem("sp_ui_exp_mode") || "clean").toLowerCase();
   const tUnit = String(s.temp_unit || localStorage.getItem("sp_temp_unit") || "C").toUpperCase();
@@ -13348,9 +13352,10 @@ window.togglePcUiExperienceMode = () => {
 
 window.quickSetPcTheme = async (theme) => {
   const clean = ["dark", "oled", "light"].includes(String(theme || "").toLowerCase()) ? String(theme).toLowerCase() : "dark";
+  window._spLastLocalTheme = { theme: clean, ts: Date.now() };
   if ($("#sel-ui-theme")) $("#sel-ui-theme").value = clean;
   if (state.dashboard?.settings) state.dashboard.settings.ui_theme = clean;
-  applyWorkshopAppearance({ ...(state.dashboard?.settings || {}), ui_theme: clean });
+  applyWorkshopAppearance({ ...(state.dashboard?.settings || {}), ui_theme: clean }, true);
   try {
     await api("/api/settings", { method: "PATCH", body: JSON.stringify({ ui_theme: clean }) });
     if (state.dashboard?.settings) state.dashboard.settings.ui_theme = clean;
@@ -15968,9 +15973,6 @@ window.reopenPrintInStudio = async (printId) => {
           currency: $("#sel-currency")?.value || "PLN",
           csv_delimiter: $("#sel-csv-delimiter")?.value || ";",
           auto_clear_finished_after_cooldown: Boolean($("#chk-auto-clear-plate")?.checked),
-          blink_led_on_finish: Boolean($("#chk-blink-led-finish")?.checked),
-          active_fan_until_bed_cooled: Boolean($("#chk-active-fan-bed-cool")?.checked),
-          disable_ams_auto_unload: Boolean($("#chk-disable-ams-auto-unload")?.checked),
           bed_cooled_temp_c: Math.max(20, Math.min(80, Number($("#inp-workshop-bed-cool-temp")?.value || 35))),
           auto_finish_photo: false,
           watch_windows_downloads: $("#chk-watch-downloads")?.checked ?? true,
