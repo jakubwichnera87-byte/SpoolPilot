@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v9.3.0 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v9.3.1 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v9.3.0</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v9.3.1</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -1264,22 +1264,22 @@
             <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
               <div style="min-width:220px;flex:1">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                  <strong style="font-size:0.86rem" id="lbl-mqtt-cloud-safe-title">🛡️ Bambu Cloud MQTT Mode</strong>
-                  <span id="mqtt-cloud-safe-status-badge" class="badge">Auto</span>
+                  <strong style="font-size:0.86rem" id="lbl-mqtt-cloud-safe-title">☁️ Bambu Cloud Connection</strong>
+                  <span id="mqtt-cloud-safe-status-badge" class="badge">☁️ Bambu Cloud</span>
                 </div>
                 <div class="muted-line" id="lbl-mqtt-cloud-safe-sub" style="font-size:0.78rem;margin-top:3px">Live telemetry, AMS slot &amp; RFID sync, Chamber LED and print history work 100% via Bambu Cloud without LAN Only mode.</div>
               </div>
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                <select id="sel-mqtt-cloud-safe-mode" class="input" style="width:auto;min-width:230px;font-size:0.82rem" onchange="setPcMqttCloudSafeMode(this.value, this.value !== 'on')">
-                  <option value="auto" data-i18n="set.mqtt_opt_auto">Auto (detect HMS 0500_0500_0001_0007)</option>
-                  <option value="on" data-i18n="set.mqtt_opt_on">Cloud-Safe Read-Only + LED (zero popups)</option>
+              <div class="hidden" aria-hidden="true">
+                <select id="sel-mqtt-cloud-safe-mode" class="input" onchange="setPcMqttCloudSafeMode(this.value, this.value !== 'on')">
+                  <option value="auto" data-i18n="set.mqtt_opt_auto">Auto</option>
+                  <option value="on" data-i18n="set.mqtt_opt_on">Read-Only + LED</option>
                 </select>
-                <button type="button" class="btn btn-ghost btn-sm" id="btn-mqtt-retry-writes" onclick="setPcMqttCloudSafeMode('auto', true)">🔄 Retry Writes</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-mqtt-retry-writes" onclick="setPcMqttCloudSafeMode('auto', true)">🔄</button>
               </div>
             </div>
-            <details id="pc-mqtt-mode-matrix-details" style="margin-top:10px;border:1px solid var(--border);border-radius:10px;padding:8px 12px;background:rgba(15,23,42,0.28)">
-              <summary id="lbl-pc-mqtt-matrix-sum" style="cursor:pointer;font-weight:700;font-size:0.83rem">📋 What works in Cloud-Safe vs Full LAN (Developer Mode) vs Offline?</summary>
-              <div id="pc-mqtt-mode-matrix-body" style="margin-top:8px;overflow-x:auto"></div>
+            <details id="pc-mqtt-mode-matrix-details" class="hidden" aria-hidden="true">
+              <summary id="lbl-pc-mqtt-matrix-sum"></summary>
+              <div id="pc-mqtt-mode-matrix-body"></div>
             </details>
           </div>
 
@@ -1503,7 +1503,7 @@
             <div class="card-header">
               <div>
                 <h2 data-i18n="set.dl_title">Windows Desktop &amp; Android Companion</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.3.0 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.3.1 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
               </div>
             </div>
             <div class="apps-download-grid">
@@ -1621,7 +1621,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v9.3.0 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v9.3.1 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

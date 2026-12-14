@@ -834,7 +834,6 @@
     if (ms.subView === "wizard") {
       if (ms.online && !ms.wizPreview) mobGsRefreshWizard();
     }
-    if (ms.subView === "tools" && ms.online && (!ms.mgrData || ms.mgrData.isCached)) mobGsLoadProfiles();
   };
 
   function badgeCls(b) {
@@ -866,7 +865,7 @@
       { id: "presets", lbl: `🎛️ ${tr("Presety", "Presets")}` },
       { id: "melodies", lbl: `🎵 ${tr("Melodie", "Melodies")}` },
       { id: "wizard", lbl: `🧙 ${tr("Kreator", "Wizard")}` },
-      { id: "tools", lbl: `🔧 ${tr("Profile & Narzędzia", "Profiles & Tools")}` },
+      { id: "tools", lbl: `🔧 ${tr("Narzędzia", "Tools")}` },
     ];
     if (!tabs.some((t) => t.id === ms.subView)) ms.subView = "presets";
 
@@ -874,8 +873,8 @@
       <div class="card" style="border-color:rgba(0,174,66,0.42)">
         <div class="row" style="gap:8px;margin-bottom:10px;align-items:center">
           <div style="min-width:0;flex:1">
-            <strong style="font-size:0.94rem;display:block">⚙️ ${esc(tr("G-code & Profile Studio", "G-code & Profile Studio"))}</strong>
-            <div class="muted" style="font-size:0.71rem">${esc(tr(`${pCnt} presetów G-code • ${mCnt} melodii M1006 • Narzędzia v9.1`, `${pCnt} G-code presets • ${mCnt} M1006 melodies • v9.1 Tools`))}</div>
+            <strong style="font-size:0.94rem;display:block">⚙️ ${esc(tr("G-code Studio", "G-code Studio"))}</strong>
+            <div class="muted" style="font-size:0.71rem">${esc(tr(`${pCnt} presetów G-code • ${mCnt} melodii M1006 • Narzędzia`, `${pCnt} G-code presets • ${mCnt} M1006 melodies • Tools`))}</div>
           </div>
           ${statusBadge}
           <button type="button" class="btn btn-sm" onclick="initMobGcodeStudio(true)">🔄</button>
@@ -2211,8 +2210,6 @@
   }
 
   function renderMobTools(body) {
-    const d = getEffectiveMgrData();
-    const profs = d.profiles || { machine: [], filament: [], process: [] };
     const lib3mf = (ms.catalog.library_files || [])
       .filter((f) => {
         const ext = String(f.file_ext || "").toLowerCase();
@@ -2221,50 +2218,7 @@
       .map((f) => `<option value="${f.id}">${esc(f.title || f.filename)}</option>`)
       .join("");
 
-    const offlineNotice = !ms.online
-      ? `<div class="mob-gs-offline-note">📴 ${esc(
-          d.isCached
-            ? tr("Tryb offline — widzisz ostatnio zsynchronizowane profile z PC. Możesz je przeglądać i otwierać edytor; zapis na dysku PC wymaga połączenia.", "Offline mode — showing your last synced PC profiles. Browse & open editors freely; saving to PC requires connection.")
-            : tr("Tryb offline (Podgląd) — możesz przeklikać zakładki Drukarki / Filamenty / Procesy, edytor parametrów i JSON. Po połączeniu z PC załadują się Twoje prawdziwe profile Bambu Studio.", "Offline Preview — click through Printers / Filaments / Processes, Parameter & JSON editors freely. Connect to PC to load your real Bambu Studio profiles.")
-        )}</div>`
-      : "";
-
     body.innerHTML = `
-      ${offlineNotice}
-      ${renderMobMgrEditor()}
-
-      <div class="card">
-        <div class="row" style="margin-bottom:8px;gap:6px;flex-wrap:wrap">
-          <strong style="font-size:0.86rem;flex:1">🗂️ ${esc(tr("Profile Bambu Studio", "Bambu Studio Profiles"))}</strong>
-          ${
-            ms.online && (d.duplicate_profiles_count || 0) > 0
-              ? `<button type="button" class="btn btn-sm" style="border-color:rgba(245,158,11,0.5)" onclick="mobGsCleanupDups(${Number(d.duplicate_profiles_count)})">🧹 ${esc(tr(`Duplikaty (${d.duplicate_profiles_count})`, `Duplicates (${d.duplicate_profiles_count})`))}</button>`
-              : ""
-          }
-          ${
-            d.cloud_sync_enabled !== null && d.cloud_sync_enabled !== undefined
-              ? `<button type="button" class="btn btn-sm" onclick="mobGsToggleCloud(${d.cloud_sync_enabled ? "false" : "true"})">☁️ ${d.cloud_sync_enabled ? "ON" : "OFF"}</button>`
-              : ""
-          }
-          <button type="button" class="btn btn-sm" onclick="mobGsReloadProfs()">🔄</button>
-        </div>
-        <div class="mob-gs-chips" style="margin-bottom:8px">
-          <button type="button" class="mob-gs-chip ${ms.mgrTab === "machine" ? "act" : ""}" onclick="mobGsMgrTab('machine')">🖨️ ${esc(tr("Drukarki", "Printers"))} (${(profs.machine || []).length})</button>
-          <button type="button" class="mob-gs-chip ${ms.mgrTab === "filament" ? "act" : ""}" onclick="mobGsMgrTab('filament')">🧵 ${esc(tr("Filamenty", "Filaments"))} (${(profs.filament || []).length})</button>
-          <button type="button" class="mob-gs-chip ${ms.mgrTab === "process" ? "act" : ""}" onclick="mobGsMgrTab('process')">⚙️ ${esc(tr("Procesy", "Processes"))} (${(profs.process || []).length})</button>
-        </div>
-        <input type="search" id="mob-gs-mgr-search" class="inp" value="${esc(ms.mgrSearch)}" oninput="mobGsMgrSearch(this.value)" placeholder="${esc(tr("Szukaj profilu…", "Search profiles…"))}" style="margin-bottom:6px" />
-        ${
-          ms.mgrTab === "filament"
-            ? `<label style="display:flex;align-items:center;gap:6px;font-size:0.74rem;margin-bottom:8px">
-                <input type="checkbox" ${ms.mgrHideBambuSpool ? "checked" : ""} onchange="mobGsToggleHideSpools(this.checked)" />
-                <span>${esc(tr("Ukryj auto-szpule BambuSpool #", "Hide auto BambuSpool # spools"))}</span>
-              </label>`
-            : ""
-        }
-        <div id="mob-gs-mgr-list">${buildMobMgrListHtml()}</div>
-      </div>
-
       <div class="card">
         <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🌡️ ${esc(tr("Generator Wieży Temperatur (.3mf / .gcode)", "Temperature Tower Generator"))}</strong>
         <div class="grid2" style="gap:6px;margin-bottom:6px">

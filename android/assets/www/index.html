@@ -617,7 +617,7 @@
       outline: 1px solid rgba(0, 174, 66, 0.42);
       padding: 3px 5px;
     }
-    /* v9.3.0 Pro Dashboard Polish — Calm Contrast, Tabular Nums & 5-Tab Bottom Nav */
+    /* v9.3.1 Pro Dashboard Polish — Calm Contrast, Tabular Nums & 5-Tab Bottom Nav */
     #pr-pct, #pr-noz, #pr-bed, #pr-chamber, #pr-layer, #pr-fan, #pr-eta, .tnum {
       font-variant-numeric: tabular-nums;
     }
@@ -2197,27 +2197,24 @@
           <div id="cfg-cloud-connected-actions" class="hidden" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
             <button type="button" class="btn btn-c btn-sm" id="btn-cfg-cloud-sync-now" onclick="syncBambuCloudNow(false, true)" style="flex:1">🔄 Sync Cloud Now</button>
             <button type="button" class="btn btn-sm" onclick="mobPcCloudAction('detect-printers')">🖨️ Detect Printers</button>
-            <button type="button" class="btn btn-sm" onclick="mobPcCloudAction('refresh-code')">🔑 Access Code</button>
             <button type="button" class="btn btn-sm" onclick="mobPcCloudAction('full-history')">📚 Full History</button>
             <button type="button" class="btn btn-sm" id="btn-cfg-cloud-logout" onclick="mobBambuCloudLogout()">Log out</button>
           </div>
           <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
-            <div class="row" style="margin-bottom:4px">
-              <span class="muted" id="lbl-cfg-mqtt-mode" style="font-weight:700">🛡️ Bambu MQTT Control Mode</span>
-              <span class="badge" id="cfg-mqtt-cloud-safe-badge">✅ Auto LAN</span>
-            </div>
-            <div class="muted" id="cfg-mqtt-mode-explain" style="font-size:0.7rem;margin-bottom:5px;line-height:1.35"></div>
-            <label class="muted" style="display:block;margin-bottom:4px">
+            <div class="hidden" aria-hidden="true">
+              <span id="lbl-cfg-mqtt-mode">☁️ Bambu Cloud</span>
+              <span class="badge" id="cfg-mqtt-cloud-safe-badge">☁️ Bambu Cloud</span>
+              <div id="cfg-mqtt-mode-explain"></div>
               <select id="cfg-mqtt-cloud-safe" class="inp" onchange="setMobMqttCloudSafeMode(this.value)">
-                <option value="auto" id="opt-mob-mqtt-auto">Auto (detect HMS 0500_0500_0001_0007)</option>
-                <option value="on" id="opt-mob-mqtt-on">Cloud-Safe Read-Only + LED (zero popups)</option>
-                <option value="off" id="opt-mob-mqtt-off">Full LAN Writes (Developer Mode)</option>
+                <option value="auto" id="opt-mob-mqtt-auto">Auto</option>
+                <option value="on" id="opt-mob-mqtt-on">Read-Only + LED</option>
+                <option value="off" id="opt-mob-mqtt-off">Full</option>
               </select>
-            </label>
-            <details id="mob-mqtt-mode-matrix-details" class="adv-details" style="margin:6px 0">
-              <summary id="lbl-mob-mqtt-matrix-sum">📋 What works in Cloud-Safe vs Full LAN vs Offline?</summary>
-              <div id="mob-mqtt-mode-matrix-body" class="adv-details-body" style="font-size:0.72rem;line-height:1.4;display:grid;gap:5px"></div>
-            </details>
+              <details id="mob-mqtt-mode-matrix-details" class="adv-details">
+                <summary id="lbl-mob-mqtt-matrix-sum"></summary>
+                <div id="mob-mqtt-mode-matrix-body"></div>
+              </details>
+            </div>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-cloud-sync-on">☁️ Auto-sync Bambu Cloud on PC</span><input type="checkbox" id="st-cloud-sync-on" checked /></label>
             <label class="muted"><span id="lbl-st-cloud-sync-int">☁️ Cloud sync interval on PC (sec)</span><input id="st-cloud-sync-int" type="number" min="15" max="3600" value="60" class="inp" /></label>
             <label class="chk-row" style="background:var(--card);margin-bottom:0"><span id="lbl-st-auto-rfid">🏷️ Auto-add Bambu RFID spools</span><input type="checkbox" id="st-auto-rfid" checked /></label>
@@ -2385,7 +2382,7 @@
         <button class="btn btn-lg more-tile" data-more-kw="calibration samokalibracja odpad straty waste ema waga" onclick="closeMoreDrawer();openSettingsModal('alerts');setTimeout(()=>document.getElementById('st-waste-cal-card')?.scrollIntoView({behavior:'smooth',block:'center'}),120)">🧠 <span id="more-cal-lbl">Self-Calibration</span></button>
         <button class="btn btn-lg more-tile" data-more-kw="stats statystyki wykresy analytics heatmapa koszty" onclick="closeMoreDrawer();mobTab('cfg');setMobHistSub('stats')">📊 <span id="more-stats-lbl">Analytics</span></button>
         <button class="btn btn-lg more-tile" style="grid-column:1/-1" data-more-kw="guides sciagawki poradniki print doctor" onclick="closeMoreDrawer();mobTab('guides')">📘 <span id="more-guides-lbl">Studio Guides</span></button>
-        <button class="btn btn-lg more-tile" style="grid-column:1/-1" data-more-kw="gcode studio presety profile dysz melodie wizard z-hop" onclick="closeMoreDrawer();mobTab('gcode')">⚙️ <span id="more-gcode-lbl">G-code &amp; Profile Studio</span></button>
+        <button class="btn btn-lg more-tile" style="grid-column:1/-1" data-more-kw="gcode studio presety melodie wizard z-hop" onclick="closeMoreDrawer();mobTab('gcode')">⚙️ <span id="more-gcode-lbl">G-code Studio</span></button>
         <button class="btn btn-lg more-tile ui-expert-only" style="grid-column:1/-1" data-more-kw="3d picks models modele makerworld printables rpg" onclick="closeMoreDrawer();mobTab('search')">🎯 <span id="more-picks-lbl">3D Picks &amp; RPG</span></button>
       </div>
       <div class="more-sec-lbl" id="more-sec-quick">Quick Tools &amp; System</div>
@@ -2516,7 +2513,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.3.0",
+      getAppVersion: () => "9.3.1",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -5552,7 +5549,7 @@
       const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
       setT("more-drawer-title", pl ? "☰ Więcej narzędzi i modułów" : "☰ More Tools & Modules");
       setT("more-guides-lbl", pl ? "Ściągawki Studio" : "Studio Guides");
-      setT("more-gcode-lbl", pl ? "G-code i Profile Studio" : "G-code & Profile Studio");
+      setT("more-gcode-lbl", "G-code Studio");
       setT("more-qr-lbl", pl ? "Paruj PC QR" : "Pair PC QR");
       setT("more-ai-scan-lbl", pl ? "Skanuj etykietę AI" : "AI Label Scan");
       setT("more-settings-lbl", pl ? "Ustawienia" : "Settings");
@@ -5694,18 +5691,7 @@
       const pl = isMobPl();
       const drv = String(store.printer?.driver_type || "bambu").toLowerCase();
       const isBambu = drv === "bambu";
-      const mode = String(store.mqtt_cloud_safe_mode || "auto").toLowerCase();
-      const restricted = isMobMqttWriteRestricted();
-      const authFwSuspected = Boolean(store.auth_locked_fw_suspected);
       const fwVer = String(store.printer_fw_version || store.printer_info?.firmware_version || "").trim();
-      const modeBadgeTxt = restricted
-        ? (pl ? "🛡️ Cloud-Safe (LED + Odczyt)" : "🛡️ Cloud-Safe (LED + Read)")
-        : mode === "off"
-          ? (pl ? "🔓 Pełny LAN (Developer Mode)" : "🔓 Full LAN (Developer Mode)")
-          : authFwSuspected
-            ? (pl ? "⚠️ Auto (Nowy FW • Cloud-Safe zalecany)" : "⚠️ Auto (Auth FW • Cloud-Safe advised)")
-            : (pl ? "✅ Auto LAN (Pełny MQTT)" : "✅ Auto LAN (Full MQTT)");
-      const modeBadgeCls = (restricted || (mode === "auto" && authFwSuspected)) ? "badge warn" : "badge";
 
       const liveBadge = document.getElementById("pr-mqtt-mode-badge");
       if (liveBadge) {
@@ -5713,41 +5699,22 @@
           liveBadge.classList.add("hidden");
         } else {
           liveBadge.classList.remove("hidden");
-          liveBadge.className = modeBadgeCls;
-          liveBadge.textContent = modeBadgeTxt;
+          liveBadge.className = "badge";
+          liveBadge.textContent = "☁️ Bambu Cloud";
           liveBadge.title = pl
-            ? `Aktualny tryb połączenia Bambu MQTT${fwVer ? ` (FW ${fwVer})` : ""} — dotknij, aby zmienić w Ustawieniach`
-            : `Current Bambu MQTT control mode${fwVer ? ` (FW ${fwVer})` : ""} — tap to change in Settings`;
+            ? `Połączenie Bambu Cloud MQTT${fwVer ? ` (FW ${fwVer})` : ""} — dotknij, aby otworzyć Ustawienia`
+            : `Bambu Cloud MQTT connection${fwVer ? ` (FW ${fwVer})` : ""} — tap to open Settings`;
         }
       }
       const cfgBadge = document.getElementById("cfg-mqtt-cloud-safe-badge");
       if (cfgBadge) {
-        cfgBadge.className = modeBadgeCls;
-        cfgBadge.textContent = modeBadgeTxt;
+        cfgBadge.className = "badge";
+        cfgBadge.textContent = "☁️ Bambu Cloud";
       }
-      const explainEl = document.getElementById("cfg-mqtt-mode-explain");
-      if (explainEl) {
-        const trMode = String((typeof live === "object" && live && live.mode) ? live.mode : (pl ? "Brak połączenia" : "Disconnected"));
-        const fwTxt = fwVer ? ` • FW: ${fwVer}` : "";
-        const detTxt = restricted
-          ? (pl ? "Zablokowane komendy zapisu są bezpiecznie wyciszone (zero błędów na ekranie drukarki)." : "Restricted MQTT write commands are safely muted (zero printer popups).")
-          : authFwSuspected
-            ? (pl ? "Wykryto nowszy firmware z Bambu Authorization Control — bez trybu LAN Developer Mode wybierz Cloud-Safe." : "Newer firmware with Bambu Authorization Control detected — unless LAN Developer Mode is active, pick Cloud-Safe.")
-            : (pl ? "Pełne sterowanie LAN MQTT odblokowane." : "Full LAN MQTT write control unlocked.");
-        explainEl.textContent = `${pl ? "Połączenie" : "Link"}: ${trMode}${fwTxt} — ${detTxt}`;
-      }
-      const lblMqtt = document.getElementById("lbl-cfg-mqtt-mode");
-      if (lblMqtt) lblMqtt.textContent = pl ? "🛡️ Tryb sterowania Bambu MQTT" : "🛡️ Bambu MQTT Control Mode";
-      const optAuto = document.getElementById("opt-mob-mqtt-auto");
-      if (optAuto) optAuto.textContent = pl ? "Auto (wykrywa blokadę HMS 0500_0500_0001_0007)" : "Auto (detect HMS 0500_0500_0001_0007)";
-      const optOn = document.getElementById("opt-mob-mqtt-on");
-      if (optOn) optOn.textContent = pl ? "Cloud-Safe Tylko Odczyt + LED (zero błędów)" : "Cloud-Safe Read-Only + LED (zero popups)";
-      const optOff = document.getElementById("opt-mob-mqtt-off");
-      if (optOff) optOff.textContent = pl ? "Pełny zapis LAN (Developer Mode)" : "Full LAN Writes (Developer Mode)";
       const setLbl = (id, plTxt, enTxt) => { const e = document.getElementById(id); if (e) e.textContent = pl ? plTxt : enTxt; };
       setLbl("lbl-st-auto-clear-plate", "🧹 Auto-ukryj baner po ostygnięciu stołu", "🧹 Auto-clear finished banner after bed cools");
       setLbl("lbl-st-blink-led", "💡 Mrugnij LED drukarki 3× po zakończeniu wydruku", "💡 Flash printer LED 3× on print finish");
-      setLbl("lbl-st-active-fan-cool", "❄️💨 Chłodź wentylatorem przez LAN MQTT aż stół ostygnie (PC + LAN Developer Mode; nie koliduje z czasówką G-code Studio)", "❄️💨 Keep cooling fan ON via LAN MQTT until bed cools (PC LAN Developer Mode; yields if G-code Studio already ran timed cooling)");
+      setLbl("lbl-st-active-fan-cool", "❄️💨 Chłodź wentylatorem aż stół ostygnie (nie koliduje z czasówką G-code Studio)", "❄️💨 Keep cooling fan ON until bed cools (yields if G-code Studio already ran timed cooling)");
       setLbl("lbl-st-disable-ams-unload", "🧵 Wyłącz automatyczne cofanie (unloading) filamentu do AMS (zostawia filament w głowicy)", "🧵 Disable automatic AMS filament unloading (keep filament loaded in toolhead)");
       setLbl("lbl-st-export-all-slicers", "🔁 Synchronizuj szpule do WSZYSTKICH slicerów (Bambu + Orca + Prusa)", "🔁 Sync spools to ALL slicers (Bambu + Orca + Prusa)");
       setLbl("lbl-st-search-hdr", "🔍 Wyszukiwarka 3D i Ustawienia PC", "🔍 3D Search & PC Desktop Options");
@@ -5771,56 +5738,12 @@
       setLbl("lbl-st-bak-dir", "Własny folder kopii na PC (opcjonalnie)", "Custom PC Backup Folder (optional)");
       setLbl("lbl-st-bak-mirrors", "📂 Lokalne kopie w folderach chmury na PC", "📂 Local PC Folder Mirrors");
       setLbl("lbl-st-bak-cloud", "🌐 Synchronizacja chmury API (WebDAV / Dropbox)", "🌐 Cloud API Sync (WebDAV / Dropbox)");
-      setLbl("lbl-mob-mqtt-matrix-sum", "📋 Co działa w jakim trybie? (🛡️ Cloud-Safe vs 🔓 Pełny LAN vs 📴 Offline)", "📋 What works in each mode? (🛡️ Cloud-Safe vs 🔓 Full LAN vs 📴 Offline)");
-      const mobMatBody = document.getElementById("mob-mqtt-mode-matrix-body");
-      if (mobMatBody) {
-        const mRows = pl
-          ? [
-              ["Telemetria Live, Oś zmian koloru, Licznik gramów", "🛡️ Cloud-Safe: ✅ 100% • 🔓 LAN Dev: ✅ 100% • 📴 Offline: ✅ Cache/Cloud"],
-              ["💡 Światło LED komory / głowicy (ledctrl)", "🛡️ Cloud-Safe: ✅ 100% (bez błędów!) • 🔓 LAN Dev: ✅ 100%"],
-              ["📷 Kamera + AI Spaghetti Guard", "🛡️ Cloud-Safe: ✅ Alerty • 🔓 LAN Dev: ✅ Alerty + Auto-Pauza"],
-              ["🌲 G-code Studio (124 profile Anti-Knock, 27 filamentów, .3mf)", "✅ 100% we WSZYSTKICH trybach (również 100% Offline!)"],
-              ["❄️⚡ Hybrydowe Chłodzenie Stołu (G-code + LAN MQTT naraz)", "🛡️ Cloud-Safe / PC OFF: czasówka G-code + alert • 🔓 LAN Dev: + dogaszenie MQTT do dokładnej °C!"],
-              ["❄️ Ciche chłodzenie pasywne na A1 / A1 mini", "Tylko gdy model dotyka sufitu (>175/251 mm, brak miejsca nad wydrukiem dla P1) lub Cloud-Safe blokuje MQTT — chłodzenie w G-code działa zawsze!"],
-              ["⏸️ Pauza / Stop / Prędkość / Ręczny nawiew MQTT", "🛡️ Cloud-Safe: 🔒 Zablokowane (1-tap Bambu Handy) • 🔓 LAN Dev: ✅ 100%"],
-              ["🔀 Końcówka szpuli (AMS Swap) & Smart Plug & Kopie", "✅ 100% (Cloud-Safe: Spool-Finisher .3mf + Suszarka • LAN Dev: + 1-klik MQTT)"],
-            ]
-          : [
-              ["Live Telemetry, Color Timeline, Gram Tracking", "🛡️ Cloud-Safe: ✅ 100% • 🔓 LAN Dev: ✅ 100% • 📴 Offline: ✅ Cache/Cloud"],
-              ["💡 Chamber / Toolhead LED Light (ledctrl)", "🛡️ Cloud-Safe: ✅ 100% (popup-free!) • 🔓 LAN Dev: ✅ 100%"],
-              ["📷 Live Camera + AI Spaghetti Guard", "🛡️ Cloud-Safe: ✅ Alerts • 🔓 LAN Dev: ✅ Alerts + Auto-Pause"],
-              ["🌲 G-code Studio (124 Anti-Knock profiles, 27 filaments, .3mf)", "✅ 100% in ALL modes (including 100% Offline!)"],
-              ["❄️⚡ Hybrid Bed Cooling (G-code + LAN MQTT together)", "🛡️ Cloud-Safe / PC OFF: G-code timer + alert • 🔓 LAN Dev: + MQTT top-up to exact °C!"],
-              ["❄️ Silent passive cooldown on A1 / A1 mini", "Only when a model touches ceiling (>175/251 mm, no overhead space for P1) or Cloud-Safe blocks MQTT — G-code cooling always runs!"],
-              ["⏸️ Pause / Stop / Speed / Manual MQTT Fan", "🛡️ Cloud-Safe: 🔒 Blocked (1-tap Bambu Handy) • 🔓 LAN Dev: ✅ 100%"],
-              ["🔀 Low-Spool Continuation & Smart Plug & Backups", "✅ 100% (Cloud-Safe: Spool-Finisher .3mf + Dryer Feed • LAN Dev: + 1-click MQTT)"],
-            ];
-        mobMatBody.innerHTML = mRows
-          .map(([t, d]) => `<div style="padding:6px 8px;border-radius:8px;background:var(--card);border:1px solid var(--border)"><strong>${escM(t)}</strong><div class="muted" style="margin-top:2px">${escM(d)}</div></div>`)
-          .join("");
-      }
 
       const el = document.getElementById("mob-mqtt-auth-lock-banner");
-      if (!el) return;
-      if (!restricted) {
+      if (el) {
         el.classList.add("hidden");
         el.innerHTML = "";
-        return;
       }
-      el.classList.remove("hidden");
-      el.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <div style="flex:1;min-width:180px;font-size:0.78rem;line-height:1.4">
-            <strong>🛡️ ${pl ? "Tryb Cloud-Safe aktywny" : "Cloud-Safe Mode Active"}</strong>
-            <div class="muted" style="margin-top:3px;font-size:0.72rem">
-              ${pl
-                ? "✅ Działają: 💡 Światło LED (ledctrl), Telemetria, Kamera, Licznik gramów i Podajnik Suszarki (programowy). Zablokowane komendy MQTT wyciszone (zero błędów na drukarce)."
-                : "✅ Active: 💡 Chamber LED (ledctrl), Telemetry, Camera, Gram Tracking &amp; Software Dryer Feed. Blocked MQTT writes are muted (zero printer popups)."}
-            </div>
-          </div>
-          <button type="button" class="btn btn-sm" onclick="retryMobMqttWrites()">🔄 ${pl ? "Ponów MQTT" : "Retry MQTT"}</button>
-        </div>
-      `;
     }
 
     function sendBambuMqttDirect(payloadObj) {
@@ -5909,7 +5832,7 @@
         vibrateIfEnabled();
         showMobToast(pl ? `⚡ Prędkość ustawiona bezpośrednio (MQTT: ${lv}).` : `⚡ Speed set via direct MQTT (${lv}).`, "ok");
       } else {
-        showMobToast(pl ? "⚠️ Brak aktywnego połączenia (lub aktywny tryb Cloud-Safe)." : "⚠️ Printer unreachable (or Cloud-Safe mode active).", "warn");
+        showMobToast(pl ? "⚠️ Drukarka nieosiągalna przez Bambu Cloud." : "⚠️ Printer unreachable via Bambu Cloud.", "warn");
       }
     }
 
@@ -14908,7 +14831,7 @@
       setT("lbl-cfg-cloud-adv", pl ? "Zaawansowane: UID / Token (uzupełniane logowaniem lub QR)" : "Advanced: UID / Token (auto-filled by login or PC QR)");
       setT("more-drawer-title", pl ? "☰ Więcej modułów i narzędzi" : "☰ More Modules & Tools");
       setT("more-guides-lbl", pl ? "Ściągawki i Kalkulatory" : "Studio Guides");
-      setT("more-gcode-lbl", pl ? "G-code i Profile Studio" : "G-code & Profile Studio");
+      setT("more-gcode-lbl", "G-code Studio");
       setT("more-qr-lbl", pl ? "Sparuj PC (QR)" : "Pair PC QR");
       setT("more-ai-scan-lbl", pl ? "Skan etykiety AI" : "AI Label Scan");
       setT("mpill-foryou", pl ? "Dla Ciebie (250+)" : "For You (250+)");
@@ -20645,12 +20568,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.3.0";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.3.1";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.3.0";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.3.1";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21373,7 +21296,7 @@
       { id: "m_gs_presets", ico: "🎛️", en: "G-code Studio: 81 Presets & Z-Hop (.3mf / .gcode)", pl: "G-code Studio: 81 Presetów i Z-Hop (.3mf / .gcode)", catEn: "G-code", catPl: "G-code", kw: "gcode studio presety modyfikator turbo start poop saver sport m600 z-offset zhop z-hop spiral slope normal lift", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("presets"); } },
       { id: "m_gs_melodies", ico: "🎵", en: "G-code Studio: M1006 Printer Melodies", pl: "G-code Studio: Melodie drukarki M1006", catEn: "G-code", catPl: "G-code", kw: "melodies melodie dzwieki m1006 mario star wars nokia tetris glosnik", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("melodies"); } },
       { id: "m_gs_wizard", ico: "🧙", en: "G-code Studio: Printer Profile Wizard & Z-Hop", pl: "G-code Studio: Kreator profilu drukarki i Z-Hop", catEn: "G-code", catPl: "G-code", kw: "wizard kreator profilu drukarki staly gcode zhop z-hop chlodzenie mqtt", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("wizard"); } },
-      { id: "m_gs_dups", ico: "🧹", en: "Profile Manager, Duplicate Cleaner & Temp Tower", pl: "Menedżer profili, Usuwanie duplikatów i Wieża Temp.", catEn: "G-code", catPl: "G-code", kw: "duplikaty duplicates menedzer profili wieza temperatur temp tower", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("tools"); } },
+      { id: "m_gs_dups", ico: "🔧", en: "G-code Tools & Temp Tower Generator", pl: "Narzędzia G-code i Generator Wieży Temperatur", catEn: "G-code", catPl: "G-code", kw: "narzedzia tools wieza temperatur temp tower xray gcode", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("tools"); } },
       { id: "m_hist", ico: "📜", en: "Print History (Bambu Cloud & Manual)", pl: "Historia wydruków (Bambu Cloud i ręczne)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki zuzycie korekta ulubione", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); } },
       { id: "m_manual_print", ico: "✍️", en: "Log Manual / External Print", pl: "Dodaj ręczny wydruk i odejmij gramy ze szpuli", catEn: "History", catPl: "Historia", kw: "manual print reczny wydruk dodaj wpis odejmij gramy", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); setTimeout(() => { const mc = document.getElementById("mob-manual-print-card"); if (mc && mc.classList.contains("hidden") && typeof toggleMobManualPrintForm === "function") toggleMobManualPrintForm(); mc?.scrollIntoView({ behavior: "smooth" }); }, 80); } },
       { id: "m_maint", ico: "🛠️", en: "Printer Maintenance & Service", pl: "Konserwacja i serwis drukarki", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad paski ptfe", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("maint"); } },

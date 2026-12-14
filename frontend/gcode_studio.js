@@ -424,9 +424,9 @@
     const views = [
       { id: "presets", icon: "🎛️", label: tr(`Presety & Modyfikator (${c.presets.length})`, `Presets & Modifier (${c.presets.length})`) },
       { id: "wizard", icon: "🧙", label: tr("Kreator Stałego G-code", "Permanent G-code Wizard") },
-      { id: "manager", icon: "🗂️", label: tr("Menedżer Profili", "Profile Manager") },
       { id: "tools", icon: "🔧", label: tr("Narzędzia & Melodie", "Tools & Melodies") },
     ];
+    if (!views.some((v) => v.id === gs.subView)) gs.subView = "presets";
 
     root.innerHTML = `
       <div class="gs-topbar card">
@@ -452,8 +452,7 @@
     const body = document.getElementById("gs-view-body");
     if (!body) return;
     if (gs.subView === "presets") renderPresetsView(body);
-        else if (gs.subView === "wizard") renderWizardView(body);
-    else if (gs.subView === "manager") renderManagerView(body);
+    else if (gs.subView === "wizard") renderWizardView(body);
     else if (gs.subView === "tools") renderToolsView(body);
   }
 
@@ -1005,7 +1004,6 @@
             </select>
             <button type="button" class="btn btn-secondary btn-sm" onclick="gsWizLoadSelected()">📂 ${esc(tr("Wczytaj do edycji", "Load for Editing"))}</button>
           </div>
-          <button type="button" class="btn btn-ghost btn-sm" onclick="gsSetSubView('manager');gsMgrSetTab('machine')">🗂️ ${esc(tr("Otwórz Menedżer Profili", "Open Profile Manager"))}</button>
         </div>
         ${editingBanner}
       </div>

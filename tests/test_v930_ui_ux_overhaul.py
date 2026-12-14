@@ -16,12 +16,12 @@ MANIFEST = ROOT / "android" / "AndroidManifest.xml"
 def test_v930_version_parity() -> None:
     from backend.main import app
 
-    assert app.version == "9.3.0"
-    assert 'APP_VERSION = "9.3.0"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert '#define AppVersion "9.3.0"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert app.version == "9.3.1"
+    assert 'APP_VERSION = "9.3.1"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.3.1"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     man = MANIFEST.read_text(encoding="utf-8")
-    assert 'android:versionName="9.3.0"' in man
-    assert 'android:versionCode="195"' in man
+    assert 'android:versionName="9.3.1"' in man
+    assert 'android:versionCode="196"' in man
 
 
 def test_v930_pc_dashboard_live_first_compact_kpis_and_clean_copy() -> None:
@@ -103,3 +103,27 @@ def test_v930_android_five_tab_bottom_nav_and_cleaned_dashboard() -> None:
     assert "AMS Swap, Bed Alert, Lock Bar" not in mob
     assert "Cool Bed, Bed Alert, Lock Bar" in mob
     assert 'id="btn-mob-cool-now"' in mob
+
+
+def test_v931_no_cloud_safe_mode_or_bambu_studio_profiles_ui() -> None:
+    pc_js = PC_JS.read_text(encoding="utf-8")
+    pc_gs = (ROOT / "frontend" / "gcode_studio.js").read_text(encoding="utf-8")
+    mob = ANDROID_HTML.read_text(encoding="utf-8")
+    mob_gs = (ROOT / "android" / "assets" / "www" / "gcode_studio_mobile.js").read_text(encoding="utf-8")
+
+    # Neither Android nor PC renders Cloud-Safe Mode banners or Full LAN Developer Mode pill labels
+    assert "Cloud-Safe Mode Active" not in mob
+    assert "Tryb Cloud-Safe aktywny" not in mob
+    assert "Cloud-Safe (LED + Read)" not in mob
+    assert "Auto LAN (Full MQTT)" not in mob
+    assert "mobPcCloudAction('refresh-code')" not in mob
+
+    assert "Cloud-Safe Mode Active" not in pc_js
+    assert "Tryb Cloud-Safe aktywny" not in pc_js
+    assert "Cloud-Safe (LED + Read)" not in pc_js
+    assert "Auto LAN (Full MQTT)" not in pc_js
+
+    # Neither Android nor PC renders the Bambu Studio Profiles / Profile Manager tab or card
+    assert "Bambu Studio Profiles" not in mob_gs
+    assert "Profile Bambu Studio" not in mob_gs
+    assert 'id: "manager"' not in pc_gs

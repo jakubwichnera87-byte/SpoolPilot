@@ -71,25 +71,10 @@ def test_android_gcode_studio_all_menus_clickable_offline_pl_and_en():
             overflow = page.evaluate("Math.max(0, document.documentElement.scrollWidth - window.innerWidth)")
             assert overflow == 0, f"{lang} wizard overflow: {overflow}px"
 
-            # 3. Profile Manager & Temp Tower tab: Printers / Filaments / Processes + In-Place Parameter & Raw JSON editors work offline
+            # 3. Tools & Temp Tower tab: Temp Tower & G-code Reference work offline (Bambu Studio Profiles card removed)
             page.evaluate("mobGsSetView('tools')")
-            page.wait_for_selector("#mob-gs-mgr-list", timeout=5000)
             page.wait_for_selector("#mob-tt-start", timeout=5000)
-            assert "A1 Mini 0.4" in page.locator("#mob-gs-mgr-list").inner_text()
-
-            page.evaluate("mobGsMgrTab('filament')")
-            page.wait_for_timeout(150)
-            assert "Sunlu PLA+" in page.locator("#mob-gs-mgr-list").inner_text()
-            page.evaluate("mobGsOpenEdit('offline-preview://filament/sunlu-pla-plus.json', 'params')")
-            page.wait_for_selector("#mob-gs-edit-grid", timeout=5000)
-            page.evaluate("mobGsEditTab('json')")
-            page.wait_for_selector("#mob-gs-raw-json", timeout=5000)
-            assert "nozzle_temperature" in page.locator("#mob-gs-raw-json").input_value()
-            page.evaluate("mobGsCloseEdit()")
-
-            page.evaluate("mobGsMgrTab('process')")
-            page.wait_for_timeout(150)
-            assert "0.20mm Quiet Detail" in page.locator("#mob-gs-mgr-list").inner_text()
+            assert page.locator("#mob-gs-mgr-list").count() == 0
             overflow = page.evaluate("Math.max(0, document.documentElement.scrollWidth - window.innerWidth)")
             assert overflow == 0, f"{lang} tools overflow: {overflow}px"
 

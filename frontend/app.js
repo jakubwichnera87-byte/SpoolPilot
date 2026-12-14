@@ -5769,112 +5769,38 @@ function renderMqttAuthLockBanner(pr) {
   const badge = document.getElementById("mqtt-cloud-safe-status-badge");
   const lblTitle = document.getElementById("lbl-mqtt-cloud-safe-title");
   const lblSub = document.getElementById("lbl-mqtt-cloud-safe-sub");
-  const retryBtn = document.getElementById("btn-mqtt-retry-writes");
   const mode = String(pr?.mqtt_cloud_safe_mode || "auto").toLowerCase();
-  const restricted = Boolean(pr?.mqtt_write_restricted || pr?.mqtt_write_blocked || mode === "on");
-  const authFwSuspected = Boolean(pr?.auth_locked_fw_suspected || pr?.mqtt_capabilities?.auth_locked_fw_suspected);
   const fwStr = String(pr?.firmware_version || pr?.mqtt_capabilities?.firmware_version || "").trim();
   if (modeSel && modeSel.value !== mode) modeSel.value = mode;
-  if (lblTitle) lblTitle.textContent = pl ? "🛡️ Tryb sterowania Bambu MQTT" : "🛡️ Bambu MQTT Control Mode";
+  if (lblTitle) lblTitle.textContent = pl ? "☁️ Połączenie Bambu Cloud" : "☁️ Bambu Cloud Connection";
   if (lblSub) {
-    const fwNote = fwStr
-      ? (authFwSuspected
-          ? (pl ? ` Wykryto firmware ${fwStr} z Bambu Authorization Control — bez LAN Developer Mode drukarka wymaga trybu Cloud-Safe.` : ` Detected firmware ${fwStr} with Bambu Authorization Control — without LAN Developer Mode, use Cloud-Safe.`)
-          : (pl ? ` Wykryto firmware ${fwStr}.` : ` Detected firmware ${fwStr}.`))
-      : "";
+    const fwNote = fwStr ? ` (FW ${fwStr})` : "";
     lblSub.textContent = (pl
-      ? "Światło LED (ledctrl), Telemetria na żywo, Synchronizacja AMS, Licznik gramów i Bambu Cloud działają zawsze — nawet na zablokowanym firmware w chmurze."
-      : "Chamber LED (ledctrl), Live Telemetry, AMS Sync, Gram Tracking & Bambu Cloud always work — even on locked Cloud firmware.") + fwNote;
+      ? "Telemetria na żywo, synchronizacja slotów AMS i RFID, światło LED oraz historia wydruków działają w 100% przez Bambu Cloud."
+      : "Live telemetry, AMS slot & RFID sync, Chamber LED and print history work 100% via Bambu Cloud.") + fwNote;
   }
-  if (retryBtn) retryBtn.textContent = pl ? "🔄 Ponów zapis MQTT" : "🔄 Retry Writes";
+  if (badge) {
+    badge.className = "badge";
+    badge.textContent = "☁️ Bambu Cloud";
+  }
   const livePill = document.getElementById("live-mqtt-mode-pill");
   const isBambu = String(pr?.driver_type || "bambu").toLowerCase() === "bambu";
-  const badgeText = restricted
-    ? (pl ? "🛡️ Cloud-Safe (LED + Odczyt)" : "🛡️ Cloud-Safe (LED + Read)")
-    : mode === "off"
-      ? (pl ? "🔓 Pełny LAN (Developer Mode)" : "🔓 Full LAN (Developer Mode)")
-      : authFwSuspected
-        ? (pl ? "⚠️ Auto (Nowy FW • Cloud-Safe zalecany)" : "⚠️ Auto (Auth FW • Cloud-Safe advised)")
-        : (pl ? "✅ Auto LAN (Pełny MQTT)" : "✅ Auto LAN (Full MQTT)");
-  const badgeCls = (restricted || (mode === "auto" && authFwSuspected)) ? "badge warn" : "badge";
-  if (badge) {
-    badge.className = badgeCls;
-    badge.textContent = badgeText;
-  }
   if (livePill) {
     if (!isBambu) {
       livePill.classList.add("hidden");
     } else {
       livePill.classList.remove("hidden");
-      livePill.className = badgeCls;
-      livePill.textContent = badgeText;
+      livePill.className = "badge live-mqtt-pill";
+      livePill.textContent = "☁️ Bambu Cloud";
       livePill.title = pl
-        ? "Aktualny tryb połączenia Bambu MQTT (kliknij, aby zmienić w Ustawieniach)"
-        : "Current Bambu MQTT control mode (click to change in Settings)";
+        ? "Połączenie Bambu Cloud MQTT (kliknij, aby otworzyć Ustawienia)"
+        : "Bambu Cloud MQTT connection (click to open Settings)";
     }
   }
-  const matSum = document.getElementById("lbl-pc-mqtt-matrix-sum");
-  const matBody = document.getElementById("pc-mqtt-mode-matrix-body");
-  if (matSum) {
-    matSum.textContent = pl
-      ? "📋 Co działa w jakim trybie? (🛡️ Cloud-Safe vs 🔓 Pełny LAN Developer Mode vs 📴 Offline)"
-      : "📋 What works in each mode? (🛡️ Cloud-Safe vs 🔓 Full LAN Developer Mode vs 📴 Offline)";
-  }
-  if (matBody) {
-    const rows = pl
-      ? [
-          ["Telemetria Live, Temp., Warstwy, AMS + RFID, Licznik gramów", "✅ 100% (Cloud + LAN)", "✅ 100%", "✅ (Cloud / Cache)"],
-          ["💡 Światło LED komory / głowicy (ledctrl)", "✅ 100% (bez błędów!)", "✅ 100%", "—"],
-          ["🌲 G-code Studio (124 profile Anti-Knock, 27 filamentów, .3mf, Melodie)", "✅ 100%", "✅ 100%", "✅ 100% (Offline)"],
-          ["❄️⚡ Hybrydowe Chłodzenie Stołu (G-code + LAN MQTT razem!)", "✅ Czasówka G-code + alert termistora", "✅ G-code + dogaszenie MQTT do dokładnej °C", "✅ Autonomiczna czasówka G-code"],
-          ["⏸️ Pauza / Stop / Prędkość / Ruch osi / Ręczny nawiew MQTT", "🔒 Zablokowane (1-klik Bambu Handy)", "✅ 100%", "—"],
-          ["💾 Kopie zapasowe, Powiadomienia, Historia, Serwis, Statystyki", "✅ 100%", "✅ 100%", "✅ 100%"],
-        ]
-      : [
-          ["Live Telemetry, Temps, Layers, AMS + RFID, Gram Tracking", "✅ 100% (Cloud + LAN)", "✅ 100%", "✅ (Cloud / Cache)"],
-          ["💡 Chamber / Toolhead LED Light (ledctrl)", "✅ 100% (popup-free!)", "✅ 100%", "—"],
-          ["🌲 G-code Studio (124 Anti-Knock profiles, 27 filaments, .3mf, Melodies)", "✅ 100%", "✅ 100%", "✅ 100% (Offline)"],
-          ["❄️⚡ Hybrid Dual-Mode Bed Cooling (G-code + LAN MQTT together!)", "✅ G-code timer + thermistor alert", "✅ G-code + MQTT top-up to exact °C", "✅ Autonomous G-code timer"],
-          ["⏸️ Pause / Stop / Speed / Axis Jog / Manual MQTT Fan", "🔒 Blocked (use 1-tap Bambu Handy)", "✅ 100%", "—"],
-          ["💾 Backups, Notifications, History, Service, Statistics", "✅ 100%", "✅ 100%", "✅ 100%"],
-        ];
-    matBody.innerHTML = `<table class="data-table" style="font-size:0.78rem;width:100%">
-      <thead><tr>
-        <th>${esc(pl ? "Funkcja" : "Feature")}</th>
-        <th>🛡️ ${esc(pl ? "Cloud-Safe (Nowy FW)" : "Cloud-Safe (Auth FW)")}</th>
-        <th>🔓 ${esc(pl ? "Pełny LAN (Dev Mode)" : "Full LAN (Dev Mode)")}</th>
-        <th>📴 ${esc(pl ? "PC Wyłączony / Offline" : "PC Off / Offline")}</th>
-      </tr></thead>
-      <tbody>${rows.map(([f, a, b, c]) => `<tr><td><strong>${esc(f)}</strong></td><td>${esc(a)}</td><td>${esc(b)}</td><td>${esc(c)}</td></tr>`).join("")}</tbody>
-    </table>`;
-  }
-  if (!banner) return;
-  if (!isBambu || !restricted) {
+  if (banner) {
     banner.classList.add("hidden");
     banner.innerHTML = "";
-    return;
   }
-  banner.classList.remove("hidden");
-  const srcNote = pr?.mqtt_write_blocked_source === "hms_0500_0500_0001_0007"
-    ? "HMS 0500_0500_0001_0007"
-    : (mode === "on" ? (pl ? "tryb ręczny Cloud-Safe" : "manual Cloud-Safe") : "Bambu Authorization Control");
-  banner.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;width:100%">
-      <div style="min-width:220px;flex:1;font-size:0.84rem;line-height:1.45">
-        <strong>🛡️ ${pl ? "Tryb Cloud-Safe aktywny" : "Cloud-Safe Mode Active"}</strong>
-        <span class="badge warn" style="margin-left:6px">${esc(srcNote)}</span>
-        <div class="muted-line" style="margin-top:4px;font-size:0.79rem">
-          ${pl
-            ? "✅ Działają w 100% bez błędów: <strong>💡 Światło LED (ledctrl)</strong>, Telemetria na żywo, Synchronizacja AMS, Licznik gramów i Bambu Cloud. Zablokowane komendy zapisu MQTT zostały wyciszone (zero popupów na drukarce)."
-            : "✅ Working 100% popup-free: <strong>💡 Chamber LED (ledctrl)</strong>, Live Telemetry, AMS Sync, Gram Tracking &amp; Bambu Cloud. Restricted MQTT write packets are muted so the printer never pops up errors."}
-        </div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn btn-secondary btn-sm" onclick="setPcMqttCloudSafeMode('auto', true)">🔄 ${pl ? "Ponów zapis MQTT" : "Retry MQTT Writes"}</button>
-        <button type="button" class="btn btn-ghost btn-sm" onclick="switchTab('settings');setPcSettingsCat('printers')">⚙️ ${pl ? "Ustawienia MQTT" : "MQTT Settings"}</button>
-      </div>
-    </div>
-  `;
 }
 
 window.setPcMqttCloudSafeMode = async (mode, clearBlock = false) => {
@@ -10513,8 +10439,8 @@ function _renderPairModalView() {
   if (isApk) {
     $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
     $("#pair-modal-desc").innerHTML = pl
-      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.3.0.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-      : "Scan with your phone camera to download <strong>SpoolPilot-v9.3.0.apk</strong> directly from this PC over Wi-Fi:";
+      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.3.1.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+      : "Scan with your phone camera to download <strong>SpoolPilot-v9.3.1.apk</strong> directly from this PC over Wi-Fi:";
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
