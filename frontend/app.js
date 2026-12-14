@@ -5311,6 +5311,9 @@ window.setPcStudioSub = (sub) => {
     document.getElementById("nav-btn-gcode")?.classList.toggle("active", target === "gcode");
   }
   window.syncPcSidebarSubGroups();
+  if (target === "cheatsheets") {
+    try { window.scrollTo({ top: 0, behavior: "instant" }); } catch (_) { window.scrollTo(0, 0); }
+  }
   if (target === "gcode" && typeof window.initGcodeStudioTab === "function") {
     window.initGcodeStudioTab();
   }
@@ -10427,9 +10430,14 @@ function _renderPairModalView() {
 
   if (isApk) {
     $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
-    $("#pair-modal-desc").innerHTML = pl
-      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.1.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-      : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.1.apk</strong> directly from this PC over Wi-Fi:";
+    const isGitHubApk = /^https:\/\/github\.com\//i.test(String(_lastPairInfo.apk_url || ""));
+    $("#pair-modal-desc").innerHTML = isGitHubApk
+      ? (pl
+        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.2.apk</strong> bezpośrednio z GitHub Releases:"
+        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.2.apk</strong> directly from GitHub Releases:")
+      : (pl
+        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.2.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.2.apk</strong> directly from this PC over Wi-Fi:");
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
@@ -10630,7 +10638,7 @@ function renderPrintsList(items) {
           <div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <button class="fav-btn ${p.is_favorite ? "active" : ""}" onclick="toggleFavoritePrint(${p.id}, ${!p.is_favorite})">⭐</button>
-              <strong>${esc(p.title)}</strong>
+              <strong class="print-title-trigger" onclick="togglePrintCardDetails(this, ${Number(p.id)})" title="${pl ? "Pokaż szczegóły wydruku" : "Show print details"}">${esc(p.title)}</strong>
               <span class="source-pill ${esc(p.source)}">${esc(p.source)}</span>
               <span class="state-badge ${statusCls}" style="font-size:0.65rem;padding:2px 7px">${esc(statusLbl)}</span>
               ${safeUrl(p.makerworld_url) ? `<a href="${safeUrl(p.makerworld_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">🌐 MakerWorld ↗</a>` : ""}
@@ -10799,6 +10807,18 @@ function renderLiveJobInfo(anchor, pr) {
   }`;
 }
 
+window.togglePrintCardDetails = (el, printId) => {
+  const card = el?.closest?.(".print-row-card");
+  const det = card?.querySelector?.("details.print-details");
+  if (det) {
+    det.open = !det.open;
+    return;
+  }
+  if (typeof window.openUsageCorrection === "function" && Number(printId) > 0) {
+    window.openUsageCorrection(Number(printId));
+  }
+};
+
 // Correct what a finished print used, per spool (e.g. a cancelled print charged in full, or the wrong spool).
 window.openUsageCorrection = async (printId) => {
   const pl = isPlLang();
@@ -10847,7 +10867,7 @@ window.openUsageCorrection = async (printId) => {
       .map(
         (s) => `<label style="display:flex;align-items:center;gap:8px"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${esc(s.hex || "#888")};border:1px solid #fff6"></span>
         <span style="flex:1">${esc(`${s.material} ${s.subtype || ""} ${s.color_name || ""}`.replace(/\s+/g, " "))}${s.archived ? ` <span class="muted-line" style="display:inline">(${pl ? "archiwum" : "archived"})</span>` : ""}${(s.assigned_slots || []).length ? ` <span class="muted-line" style="display:inline">(${esc(s.assigned_slots.map((a) => a.label).join(", "))})</span>` : ""}</span>
-        <input type="number" min="0" step="0.1" class="usage-fix-inp" data-spool="${Number(s.id)}" value="${cur[s.id] ? Number(cur[s.id]).toFixed(2) : ""}" placeholder="0" style="width:90px"> g</label>`,
+        <input type="number" min="0" step="0.1" class="input usage-fix-inp" data-spool="${Number(s.id)}" value="${cur[s.id] ? Number(cur[s.id]).toFixed(2) : ""}" placeholder="0" style="width:90px"> g</label>`,
       )
       .join("")}</div>
     <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="usage-fix-adjust" checked> ${pl ? "Popraw też stan szpul (odznacz, jeśli szpule już poprawiłeś ręcznie)" : "Also adjust the spools (untick if you already fixed the spools by hand)"}</label>
@@ -13650,13 +13670,20 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     const plNow = isPlLang();
     if ($("#pc-an-hdr-title")) $("#pc-an-hdr-title").textContent = plNow ? "📊 Zaawansowane statystyki i planowanie zakupów szpul" : "📊 Advanced Analytics & Spool Restock Advisor";
-    if ($("#pc-an-hdr-sub")) $("#pc-an-hdr-sub").textContent = plNow ? "Wydajność, koszty, rytm druku, najczęstsze kolory i prognoza kiedy oraz jakie szpule zamówić" : "Output, costs, printing rhythm, top colors & forecast of when and which spools to buy";
+    if ($("#pc-an-hdr-sub")) $("#pc-an-hdr-sub").textContent = plNow ? "Wydajność, koszty, rytm druku, najczęstsze kolory i prognoza kiedy oraz jakie szpule zamówić" : "Efficiency, costs, printing rhythm, top colors, and forecast of when & which spools to buy";
     if ($("#pc-an-colors-title")) $("#pc-an-colors-title").textContent = plNow ? "🎨 Najczęściej używane kolory i filamenty" : "🎨 Most Used Colors & Filaments";
     if ($("#pc-an-colors-sub")) $("#pc-an-colors-sub").textContent = plNow ? "Pełne nazwy (materiał + typ + kolor), gramy i koszt" : "Full names (material + subtype + color), grams & cost";
     if ($("#pc-an-rhythm-title")) $("#pc-an-rhythm-title").textContent = plNow ? "📅 Kiedy drukujesz, serie i rekordy" : "📅 Printing Rhythm, Streaks & Records";
     if ($("#pc-an-rhythm-sub")) $("#pc-an-rhythm-sub").textContent = plNow ? "Rozkład dni tygodnia, pory dnia, rekordy i kondycja magazynu" : "Weekday/time distribution, records & inventory health";
-    const allPill = document.querySelector('#pc-analytics-period-pills [data-an-days="0"]');
-    if (allPill) allPill.textContent = plNow ? "Wszystko" : "All";
+    document.querySelectorAll("#pc-analytics-period-pills [data-an-days]").forEach((b) => {
+      const d = Number(b.dataset.anDays);
+      b.textContent = d === 0 ? (plNow ? "Wszystko" : "All time") : (plNow ? `${d} dni` : `${d}d`);
+    });
+    if ($("#pc-monthly-bal-title")) $("#pc-monthly-bal-title").textContent = plNow ? "💰 Miesięczny bilans kosztów i skuteczności wydruków" : "💰 Monthly Cost & Print Success Balance";
+    if ($("#pc-monthly-bal-sub")) $("#pc-monthly-bal-sub").textContent = plNow ? "Podział na filament + prąd oraz wskaźnik udanych vs nieudanych wydruków dla wybranego miesiąca" : "Filament + electricity cost breakdown & completed vs failed success rate per month";
+    if (typeof window.renderPcMonthlyBalance === "function") {
+      window.renderPcMonthlyBalance($("#sel-analytics-month")?.value || null);
+    }
     if ($("#pc-drying-hist-title")) $("#pc-drying-hist-title").textContent = plNow ? "🔥 Historia suszenia filamentów" : "🔥 Filament Drying History";
     if ($("#pc-drying-hist-sub")) $("#pc-drying-hist-sub").textContent = plNow ? "Wszystkie zapisane sesje suszenia z możliwością usunięcia" : "All recorded drying sessions with one-click delete";
     const dryAllOpt = document.querySelector('#pc-drying-spool-filter option[value=""]');

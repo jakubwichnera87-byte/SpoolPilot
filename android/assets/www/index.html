@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>SpoolPilot v8.4 — Universal Mobile Companion</title>
+  <title>SpoolPilot v9.5.2 — Universal Mobile Companion</title>
   <style>
     :root {
       --bg: #0a0e13; --card: #121821; --elev: #18202c; --border: #222d3d; --border-hover: #324258;
@@ -641,6 +641,8 @@
     }
     .temp-pill-ro strong {
       font-size: 0.96rem;
+      white-space: nowrap;
+      flex-shrink: 0;
     }
     .mob-live-sub-row {
       margin-top: 3px;
@@ -716,9 +718,8 @@
     }
     #mob-ams-title {
       font-size: 0.90rem;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      white-space: normal;
+      line-height: 1.25;
     }
     /* Crisp Light Mode on Android */
     html[data-theme="light"] {
@@ -1057,7 +1058,7 @@
 
     <div id="msub-trend" class="card hidden">
       <div class="row">
-        <strong data-i18n="hdr_hot_trends">48 Curated Categories in 8 Departments</strong>
+        <strong data-i18n="hdr_hot_trends">49 Curated Categories in 8 Departments</strong>
         <span class="badge info" id="m-cat-cnt-pill">48 cat.</span>
       </div>
       <input id="m-cat-search-inp" class="inp" style="margin-top:7px;margin-bottom:6px" data-i18n-ph="ph_cat_filter" placeholder="Filter 48 categories (e.g. BMW, Gridfinity, DUMMY 13, drones, kitchen)…" oninput="renderMobCategoriesBar()" />
@@ -1948,12 +1949,12 @@
                 <button class="btn" onclick="downloadPcSqliteDb(false)" data-i18n="btn_dl_db">Download .db from PC</button>
                 <button class="btn btn-c" onclick="downloadPcSqliteDb(true)" data-i18n="btn_db_drv">Database .db → Google Drive</button>
               </div>
-              <button type="button" class="btn btn-p" onclick="runPcZipBackupFromMobile()">📦 Create Full PC Backup (.zip)</button>
+              <button type="button" id="btn-pc-zip-bak" class="btn btn-p" onclick="runPcZipBackupFromMobile()">📦 Create Full PC Backup (.zip)</button>
             </div>
           </details>
 
           <details class="adv-details" style="margin-top:2px">
-            <summary id="sum-mob-pc-backup-cfg">☁️ PC Auto-Backup, Local Cloud Mirrors &amp; WebDAV / Dropbox</summary>
+            <summary id="sum-mob-pc-backup-cfg">☁️ PC Auto-Backup &amp; Local Cloud Mirrors</summary>
             <div class="adv-details-body" style="display:grid;gap:6px">
               <label class="chk-row" style="background:var(--card)"><span id="lbl-st-bak-auto">🔄 Enable automatic PC backups (.zip)</span><input type="checkbox" id="st-bak-auto" checked /></label>
               <label class="chk-row" style="background:var(--card)"><span id="lbl-st-bak-after">🖨️ Auto-backup on PC after every finished print</span><input type="checkbox" id="st-bak-after" checked /></label>
@@ -1964,18 +1965,11 @@
               </div>
               <label class="muted"><span id="lbl-st-bak-dir">Custom PC Backup Folder (optional)</span><input id="st-bak-dir" type="text" class="inp" placeholder="e.g. D:\Backups\SpoolPilot" /></label>
               <div class="muted" id="lbl-st-bak-mirrors" style="font-weight:700;margin-top:2px">📂 Local PC Folder Mirrors</div>
-              <label class="chk-row" style="background:var(--card)"><span>📁 Windows Documents</span><input type="checkbox" id="st-bak-sync-docs" /></label>
-              <label class="chk-row" style="background:var(--card)"><span>🟢 Google Drive (local PC folder)</span><input type="checkbox" id="st-bak-sync-gdrive" /></label>
-              <label class="chk-row" style="background:var(--card)"><span>☁️ OneDrive (local PC folder)</span><input type="checkbox" id="st-bak-sync-onedrive" /></label>
-              <label class="chk-row" style="background:var(--card)"><span>📦 Dropbox (local PC folder)</span><input type="checkbox" id="st-bak-sync-dropbox" /></label>
-              <label class="chk-row" style="background:var(--card)"><span>🔴 MEGA (local PC folder)</span><input type="checkbox" id="st-bak-sync-mega" /></label>
-              <div class="muted" id="lbl-st-bak-cloud" style="font-weight:700;margin-top:2px">🌐 Cloud API Sync (WebDAV / Dropbox)</div>
-              <label class="muted"><span>WebDAV URL (Nextcloud / ownCloud)</span><input id="st-webdav-url" type="url" class="inp" placeholder="https://cloud.example.com/remote.php/dav/files/user/SpoolPilot" /></label>
-              <div class="grid2">
-                <label class="muted"><span>WebDAV User</span><input id="st-webdav-user" type="text" class="inp" placeholder="username" /></label>
-                <label class="muted"><span>WebDAV Password</span><input id="st-webdav-pass" type="password" class="inp" placeholder="Leave blank to keep" /></label>
-              </div>
-              <label class="muted"><span>Dropbox Access Token (optional)</span><input id="st-dropbox-token" type="password" class="inp" placeholder="Leave blank to keep" /></label>
+              <label class="chk-row" style="background:var(--card)"><span id="lbl-st-bak-docs">📁 Windows Documents</span><input type="checkbox" id="st-bak-sync-docs" /></label>
+              <label class="chk-row" style="background:var(--card)"><span id="lbl-st-bak-gdrive">🟢 Google Drive (local PC folder)</span><input type="checkbox" id="st-bak-sync-gdrive" /></label>
+              <label class="chk-row" style="background:var(--card)"><span id="lbl-st-bak-onedrive">☁️ OneDrive (local PC folder)</span><input type="checkbox" id="st-bak-sync-onedrive" /></label>
+              <label class="chk-row" style="background:var(--card)"><span id="lbl-st-bak-dropbox">📦 Dropbox (local PC folder)</span><input type="checkbox" id="st-bak-sync-dropbox" /></label>
+              <label class="chk-row" style="background:var(--card)"><span id="lbl-st-bak-mega">🔴 MEGA (local PC folder)</span><input type="checkbox" id="st-bak-sync-mega" /></label>
             </div>
           </details>
         </div>
@@ -2057,7 +2051,7 @@
       <div data-set-pane="alerts" class="hidden">
       <div class="sec-hdr" data-i18n="sec_alerts_hdr">Workshop Alerts, PEI Bed &amp; Automation</div>
       <div class="card" style="background:var(--elev)">
-        <div class="grid2">
+        <div class="grid2" style="align-items:end">
           <label class="muted"><span data-i18n="lbl_bed_cool">Cooled PEI bed threshold (°C)</span><input id="st-bed-cool" type="number" min="20" max="80" step="1" class="inp" /></label>
           <label class="muted"><span data-i18n="lbl_low_spool">Low spool threshold (g)</span><input id="st-low-spool" type="number" min="0" max="50000" step="10" class="inp" /></label>
         </div>
@@ -2203,7 +2197,7 @@
           <label class="muted"><span data-i18n="lbl_pr_name">Printer Name</span>
             <input id="cfg-name" class="inp" placeholder="Bambu P1S / A1 Mini" />
           </label>
-          <label class="muted">Serial Number (SN)
+          <label class="muted"><span id="lbl-cfg-sn">Serial Number (SN)</span>
             <input id="cfg-sn" class="inp" placeholder="e.g. 01P00A..." />
           </label>
         </div>
@@ -2333,7 +2327,7 @@
         <div class="muted" style="font-size:0.72rem;margin-bottom:8px" data-i18n="upd_ch_hint">
           Stable receives official tested releases. Alpha receives rolling pre-release builds from auto-alpha.
         </div>
-        <label class="chk-row" style="background:var(--card);margin-bottom:8px"><span>Automatically check for app updates</span><input type="checkbox" id="st-auto-check-upd" checked /></label>
+        <label class="chk-row" style="background:var(--card);margin-bottom:8px"><span id="lbl-st-auto-check-upd">Automatically check for app updates</span><input type="checkbox" id="st-auto-check-upd" checked /></label>
         <div style="display:grid;gap:7px">
           <button type="button" class="btn btn-c" onclick="checkMobileAppUpdates(true)" data-i18n="btn_check_upd">Check for Updates</button>
           <button type="button" class="btn btn-w hidden" id="btn-mob-switch-stable" onclick="switchMobileToStableChannel()" data-i18n="btn_switch_stable">Switch back to Stable</button>
@@ -2593,7 +2587,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.5.1",
+      getAppVersion: () => "9.5.2",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -2685,26 +2679,47 @@
     };
 
     let _mobToastTimer = null;
-    function showMobToast(msg, tone) {
+    function showMobToast(msg, tone, opts) {
       let el = document.getElementById("mob-live-toast");
       if (!el) {
         el = document.createElement("div");
         el.id = "mob-live-toast";
-        el.style.cssText = "position:fixed;left:12px;right:12px;bottom:76px;z-index:9999;padding:10px 14px;border-radius:12px;font-size:0.82rem;font-weight:700;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,0.45);transition:opacity 0.25s ease;pointer-events:none;";
+        el.style.cssText = "position:fixed;left:12px;right:12px;bottom:76px;z-index:9999;padding:10px 14px;border-radius:12px;font-size:0.82rem;font-weight:700;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,0.45);transition:opacity 0.25s ease;pointer-events:none;display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;";
         document.body.appendChild(el);
       }
       const isErr = tone === "warn" || tone === "err";
       el.style.background = isErr ? "rgba(180,83,9,0.96)" : "rgba(6,95,70,0.96)";
       el.style.border = isErr ? "1px solid rgba(251,191,36,0.65)" : "1px solid rgba(52,211,153,0.65)";
       el.style.color = "#f8fafc";
-      el.textContent = msg;
+      el.innerHTML = "";
+      const txtSpan = document.createElement("span");
+      txtSpan.textContent = msg;
+      el.appendChild(txtSpan);
+      if (opts && opts.actionLabel && typeof opts.onAction === "function") {
+        el.style.pointerEvents = "auto";
+        const actBtn = document.createElement("button");
+        actBtn.type = "button";
+        actBtn.className = "btn btn-sm";
+        actBtn.style.cssText = "min-height:28px;padding:3px 10px;font-size:0.74rem;background:rgba(255,255,255,0.18);border-color:rgba(255,255,255,0.45);color:#fff;";
+        actBtn.textContent = opts.actionLabel;
+        actBtn.onclick = () => {
+          if (_mobToastTimer) clearTimeout(_mobToastTimer);
+          el.style.opacity = "0";
+          setTimeout(() => el.classList.add("hidden"), 180);
+          try { opts.onAction(); } catch (_) {}
+        };
+        el.appendChild(actBtn);
+      } else {
+        el.style.pointerEvents = "none";
+      }
       el.style.opacity = "1";
       el.classList.remove("hidden");
       if (_mobToastTimer) clearTimeout(_mobToastTimer);
+      const dur = Number(opts?.durationMs || 3800);
       _mobToastTimer = setTimeout(() => {
         el.style.opacity = "0";
         setTimeout(() => el.classList.add("hidden"), 260);
-      }, 3800);
+      }, dur);
     }
 
     window.onNativeLockBarStatus = function(ok, code) {
@@ -3471,7 +3486,7 @@
         rsub_near: "Blisko 100%", rsub_trees: "16 Drzewek (96)", rsub_ch: "60 Wyzwań", rsub_ranks: "50 Rang & 10 Lig", rsub_badges: "12 Odznak",
         ph_ch_search: "Szukaj wyzwania (np. PETG, BMW, nocny, wielokolor)…",
         ideas_hdr: "Katalog Sprawdzonych Pomysłów (260)", ideas_cnt_badge: "260 projektów",
-        ph_ideas_filter: "Filtruj 260 pomysłów (np. BMW, Gridfinity, DUMMY 13, lampa, PETG)…",
+        ph_ideas_filter: "Filtruj sprawdzone pomysły (np. BMW, Gridfinity, DUMMY 13, lampa, PETG)…",
         btn_global_top: "TOP Wszech Czasów", ttl_global_top: "Globalny Ranking Wszech Czasów (puste zapytanie)",
         eng_all: "Wszystkie 6 baz", eng_bookmarks: "Zakładki",
         og_ai_printer: "AI & Moja Drukarka (7)", og_time: "Czas & Bezpieczeństwo (5)", og_cost: "Koszt, Waga & ROI (6)", og_community: "Społeczność & Odkrywanie (10)",
@@ -3581,7 +3596,7 @@
         dry_alert_hdr: "Dry filament ({n}):", dry_now: "Dry {mat}!", dry_due_days: "Dry! ({d}d)", dried_ago: "Dried {d}d ago", dry_snoozed: "Snoozed",
         btn_spin_idea: "What to print?", xp_sub: "{xp} / {next} XP • Challenges: {done}/{tot}", xp_tip: "Earn XP for prints, multicolor AMS, drying, and orders.",
         pill_trend: "48 Categories", pill_ch: "Challenges ({done}/{tot})", pill_ideas: "Blueprints (260)", pill_search: "6-Engines",
-        hdr_hot_trends: "48 Curated Categories in 8 Departments", hdr_3d_search: "Mega-Search 3.0 (6 Engines)",
+        hdr_hot_trends: "49 Curated Categories in 8 Departments", hdr_3d_search: "Mega-Search 3.0 (6 Engines)",
         search_share_hint: "Enter a keyword or leave empty for All-Time Global TOP (PC & 4G/5G LTE).",
         ph_search: "Leave empty for All-Time TOP or search e.g. gridfinity, holder, BMW…", btn_search: "Search",
         hdr_paste_url: "Paste 3D link → Open on build plate in Bambu Studio (PC)", ph_url: "MakerWorld / Printables / GitHub / .stl / .zip URL", btn_send_pc: "Send",
@@ -3620,7 +3635,7 @@
         rsub_near: "Near 100%", rsub_trees: "16 Trees (96)", rsub_ch: "60 Challenges", rsub_ranks: "50 Ranks & 10 Leagues", rsub_badges: "12 Badges",
         ph_ch_search: "Search challenge (e.g. PETG, BMW, overnight, multicolor)…",
         ideas_hdr: "Proven Ideas Catalog (260)", ideas_cnt_badge: "260 projects",
-        ph_ideas_filter: "Filter 260 ideas (e.g. BMW, Gridfinity, DUMMY 13, lamp, PETG)…",
+        ph_ideas_filter: "Filter curated ideas (e.g. BMW, Gridfinity, DUMMY 13, lamp, PETG)…",
         btn_global_top: "All-Time TOP", ttl_global_top: "All-Time Global Ranking (empty query)",
         eng_all: "All 6 Engines", eng_bookmarks: "Bookmarks",
         og_ai_printer: "AI & My Printer (7)", og_time: "Time & Safety (5)", og_cost: "Cost, Weight & ROI (6)", og_community: "Community & Discovery (10)",
@@ -5808,7 +5823,8 @@
       setLbl("lbl-st-cloud-sync-on", "☁️ Auto-synchronizacja Bambu Cloud na PC", "☁️ Auto-sync Bambu Cloud on PC");
       setLbl("lbl-st-cloud-sync-int", "☁️ Interwał synchronizacji Cloud na PC (sek.)", "☁️ Cloud sync interval on PC (sec)");
       setLbl("lbl-st-auto-rfid", "🏷️ Auto-dodawanie szpul Bambu RFID", "🏷️ Auto-add Bambu RFID spools");
-      setLbl("sum-mob-pc-backup-cfg", "☁️ Auto-Kopia PC, Lokalne Lustra Chmury i WebDAV / Dropbox", "☁️ PC Auto-Backup, Local Cloud Mirrors & WebDAV / Dropbox");
+      setLbl("sum-mob-pc-backup-cfg", "☁️ Auto-Kopia PC i Lokalne Lustra Chmury", "☁️ PC Auto-Backup & Local Cloud Mirrors");
+      setLbl("btn-pc-zip-bak", "📦 Utwórz pełną kopię PC (.zip)", "📦 Create Full PC Backup (.zip)");
       setLbl("lbl-st-bak-auto", "🔄 Włącz automatyczne kopie zapasowe na PC (.zip)", "🔄 Enable automatic PC backups (.zip)");
       setLbl("lbl-st-bak-after", "🖨️ Kopia na PC po każdym zakończonym wydruku", "🖨️ Auto-backup on PC after every finished print");
       setLbl("lbl-st-bak-thumbs", "🖼️ Dołączaj miniaturki 3D do kopii PC", "🖼️ Include 3D thumbnails in PC backups");
@@ -5816,7 +5832,19 @@
       setLbl("lbl-st-bak-keep", "Zachowaj ostatnich kopii", "Keep last N backups");
       setLbl("lbl-st-bak-dir", "Własny folder kopii na PC (opcjonalnie)", "Custom PC Backup Folder (optional)");
       setLbl("lbl-st-bak-mirrors", "📂 Lokalne kopie w folderach chmury na PC", "📂 Local PC Folder Mirrors");
-      setLbl("lbl-st-bak-cloud", "🌐 Synchronizacja chmury API (WebDAV / Dropbox)", "🌐 Cloud API Sync (WebDAV / Dropbox)");
+      setLbl("lbl-st-bak-docs", "📁 Dokumenty Windows", "📁 Windows Documents");
+      setLbl("lbl-st-bak-gdrive", "🟢 Google Drive (lokalny folder PC)", "🟢 Google Drive (local PC folder)");
+      setLbl("lbl-st-bak-onedrive", "☁️ OneDrive (lokalny folder PC)", "☁️ OneDrive (local PC folder)");
+      setLbl("lbl-st-bak-dropbox", "📦 Dropbox (lokalny folder PC)", "📦 Dropbox (local PC folder)");
+      setLbl("lbl-st-bak-mega", "🔴 MEGA (lokalny folder PC)", "🔴 MEGA (local PC folder)");
+      setLbl("lbl-cfg-sn", "Numer seryjny (SN)", "Serial Number (SN)");
+      setLbl("lbl-st-auto-check-upd", "Automatycznie sprawdzaj aktualizacje aplikacji", "Automatically check for app updates");
+      const tsHint = document.getElementById("cfg-tailscale-hint");
+      if (tsHint) {
+        tsHint.innerHTML = pl
+          ? "Wskazówka: Zeskanuj kod QR na komputerze PC (<code>Paruj telefon QR</code>), aby automatycznie uzupełnić Wi-Fi LAN i Tailscale. Bez PC aplikacja przełącza się w <strong>Tryb 3 (Samodzielny 4G/5G LTE / Bezpośredni LAN)</strong>."
+          : "Tip: Scan the QR code on your PC (<code>Pair Phone QR</code>) to fill Wi-Fi LAN &amp; Tailscale automatically. Without PC, SpoolPilot switches to <strong>Mode 3 (Standalone 4G/5G LTE / Direct LAN)</strong>.";
+      }
 
       const el = document.getElementById("mob-mqtt-auth-lock-banner");
       if (el) {
@@ -11499,7 +11527,12 @@
         pl
           ? `🏁 Skończono: ${title} (${remG.toFixed(0)} g → 0 g)${calMsg}${shellMsg}`
           : `🏁 Finished: ${title} (${remG.toFixed(0)} g → 0 g)${calMsg}${shellMsg}`,
-        "ok"
+        "ok",
+        {
+          actionLabel: pl ? "↩️ Cofnij" : "↩️ Undo",
+          durationMs: 7000,
+          onAction: () => { if (typeof mobRestoreSpool === "function") mobRestoreSpool(idNum || idStr); }
+        }
       );
     }
 
@@ -14122,6 +14155,7 @@
     }
 
     function runAutoDailyBackupIfEnabled() {
+      if (!window.NativeBridge) return;
       if (store.settings?.auto_daily_backup === false) return;
       const today = new Date().toISOString().slice(0, 10);
       if (store.last_auto_backup_date === today) return;
@@ -14228,14 +14262,6 @@
       setChk("st-bak-sync-onedrive", asMobBool(st.backup_sync_onedrive_local, false));
       setChk("st-bak-sync-dropbox", asMobBool(st.backup_sync_dropbox_local, false));
       setChk("st-bak-sync-mega", asMobBool(st.backup_sync_mega_local, false));
-      setVal("st-webdav-url", st.webdav_url || "");
-      setVal("st-webdav-user", st.webdav_user || "");
-      setVal("st-webdav-pass", "");
-      setVal("st-dropbox-token", "");
-      const dbxEl = document.getElementById("st-dropbox-token");
-      if (dbxEl) dbxEl.placeholder = st.dropbox_configured
-        ? (isMobPl() ? "✓ Zapisany (zostaw puste aby zachować)" : "✓ Saved (leave blank to keep)")
-        : (isMobPl() ? "Zostaw puste aby zachować" : "Leave blank to keep");
       setChk("st-plug-auto-off-night", asMobBool(st.smart_plug_auto_off_night, false));
       setVal("st-cloud-sync-int", st.cloud_sync_interval_sec ?? 60);
       setChk("st-auto-clear-plate", asMobBool(st.auto_clear_finished_after_cooldown, true));
@@ -14460,14 +14486,6 @@
       s.backup_sync_onedrive_local = getChk("st-bak-sync-onedrive", false);
       s.backup_sync_dropbox_local = getChk("st-bak-sync-dropbox", false);
       s.backup_sync_mega_local = getChk("st-bak-sync-mega", false);
-      const prevWebdavUrl = String(s.webdav_url || "").trim();
-      const prevWebdavUser = String(s.webdav_user || "").trim();
-      const nextWebdavUrl = (document.getElementById("st-webdav-url")?.value || "").trim();
-      const nextWebdavUser = (document.getElementById("st-webdav-user")?.value || "").trim();
-      const nextWebdavPass = (document.getElementById("st-webdav-pass")?.value || "").trim();
-      const nextDropboxTok = (document.getElementById("st-dropbox-token")?.value || "").trim();
-      s.webdav_url = nextWebdavUrl;
-      s.webdav_user = nextWebdavUser;
       s.smart_plug_auto_off_night = getChk("st-plug-auto-off-night", false, s.smart_plug_auto_off_night);
       s.cloud_sync_interval_sec = Math.max(15, Math.min(3600, Math.round(getNum("st-cloud-sync-int", 60, s.cloud_sync_interval_sec))));
       s.auto_clear_finished_after_cooldown = getChk("st-auto-clear-plate", true, s.auto_clear_finished_after_cooldown);
@@ -14649,10 +14667,6 @@
       if (nextGemini) privPatch.gemini_api_key = nextGemini;
       if (nextThingi) privPatch.thingiverse_api_token = nextThingi;
       if (nextBakDir !== prevBakDir) privPatch.backup_local_dir = nextBakDir;
-      if (nextWebdavUrl !== prevWebdavUrl) privPatch.webdav_url = nextWebdavUrl;
-      if (nextWebdavUser !== prevWebdavUser) privPatch.webdav_user = nextWebdavUser;
-      if (nextWebdavPass) privPatch.webdav_password = nextWebdavPass;
-      if (nextDropboxTok) privPatch.dropbox_access_token = nextDropboxTok;
       if (s.start_with_windows !== prevStartWin) privPatch.start_with_windows = s.start_with_windows;
       if (s.close_to_tray !== prevCloseTray) privPatch.close_to_tray = s.close_to_tray;
       if (Object.keys(privPatch).length > 0) {
@@ -14950,17 +14964,41 @@
     }
 
     const MOB_MAINT_PL_MAP = {
-      "wash pei build plate": "Mycie płyty PEI ciepłą wodą z płynem",
-      "wash pei plate": "Mycie płyty PEI ciepłą wodą z płynem",
+      "wash pei build plate": "Mycie płyty stołu PEI",
+      "wash pei plate": "Mycie płyty stołu PEI",
+      "lubricate linear rails / rods (x/y/z)": "Smarowanie prowadnic liniowych / prętów (X/Y/Z)",
+      "lubricate linear rails & z lead screws": "Smarowanie prowadnic liniowych i śrub osi Z",
       "lubricate x/y/z rails": "Smarowanie prowadnic X/Y/Z",
       "lubricate x/y rails": "Smarowanie prowadnic X/Y",
-      "lubricate z lead screws": "Smarowanie śrub trapezowych Z",
-      "clean nozzle & silicone sock": "Czyszczenie dyszy i skarpety silikonowej",
+      "lubricate z-axis lead screws": "Smarowanie śrub trapezowych osi Z",
+      "lubricate z lead screws": "Smarowanie śrub trapezowych osi Z",
+      "clean x-axis carbon rods (ipa)": "Czyszczenie prętów węglowych osi X (IPA)",
       "clean carbon rods (ipa)": "Czyszczenie prętów węglowych (IPA)",
+      "inspect nozzle, extruder & silicone sock": "Przegląd dyszy, ekstrudera i osłony silikonowej",
+      "inspect nozzle, extruder & filament cutter": "Przegląd dyszy, ekstrudera i obcinaka filamentu",
+      "inspect dual-nozzle toolhead & cutters": "Przegląd głowicy dwudyszowej i obcinaków",
+      "check belt tension, rollers & ptfe tubes": "Kontrola naciągu pasków, rolek i rurek PTFE",
+      "check corexy belts, pulleys & chamber filter": "Kontrola pasków CoreXY, kół pasowych i filtra komory",
+      "replace activated carbon chamber filter": "Wymiana filtra węglowego komory",
+      "clean laser module lens & shields": "Czyszczenie optyki i osłon modułu lasera",
+      "clean nozzle & silicone sock": "Czyszczenie dyszy i skarpety silikonowej",
       "check belt tension & extruder": "Kontrola naciągu pasków i ekstrudera",
       "check belt tension": "Kontrola naciągu pasków",
       "clean filament cutter & wiper": "Czyszczenie nożyka filamentu i wycieraczki",
-      "inspect ptfe tubes": "Kontrola rurek PTFE (AMS / głowica)"
+      "inspect ptfe tubes": "Kontrola rurek PTFE (AMS / głowica)",
+      "clean & grease z lead screws": "Czyszczenie i smarowanie śrub osi Z",
+      "clean lead screws": "Czyszczenie śrub osi Z",
+      "clean x/y carbon rods": "Czyszczenie prętów węglowych X/Y",
+      "clean x-axis linear rail": "Czyszczenie i smarowanie prowadnicy osi X",
+      "lubricate y/z linear rails": "Smarowanie prowadnic liniowych Y/Z",
+      "check & clean extruder": "Kontrola i czyszczenie ekstrudera",
+      "inspect hotend & nozzle": "Kontrola hotendu i dyszy",
+      "replace activated carbon filter": "Wymiana filtra węglowego komory",
+      "inspect ams feeders & ptfe": "Kontrola podajników AMS i rurek PTFE",
+      "clean extruder gears & nozzle tip": "Czyszczenie zębatek ekstrudera i końcówki dyszy",
+      "check nozzle wiper & silicone sock": "Kontrola wycieraczki dyszy i skarpety silikonowej",
+      "wipe lidar / chamber camera lens": "Czyszczenie soczewki kamery / LiDAR",
+      "check cooling fans & air ducts": "Kontrola wentylatorów chłodzenia i kanałów"
     };
 
     function translateMobMaintTitle(rawName, pl) {
@@ -14972,7 +15010,16 @@
         .replace(/^Wash PEI Build Plate\b/i, "Mycie płyty PEI")
         .replace(/^Lubricate\b/i, "Smarowanie:")
         .replace(/^Clean\b/i, "Czyszczenie:")
-        .replace(/^Check\b/i, "Kontrola:");
+        .replace(/^Inspect\b/i, "Kontrola:")
+        .replace(/^Replace\b/i, "Wymiana:")
+        .replace(/^Check\b/i, "Kontrola:")
+        .replace(/\bX-axis linear rail\b/gi, "prowadnicy osi X")
+        .replace(/\bY\/Z linear rails\b/gi, "prowadnic osi Y/Z")
+        .replace(/\bZ lead screws\b/gi, "śrub osi Z")
+        .replace(/\bcarbon rods\b/gi, "prętów węglowych")
+        .replace(/\bextruder\b/gi, "ekstrudera")
+        .replace(/\bnozzle\b/gi, "dyszy")
+        .replace(/\bPTFE tubes?\b/gi, "rurek PTFE");
     }
 
     function markMaintMobile(maintId) {
@@ -18589,11 +18636,21 @@
       const m = document.getElementById("mw-modal"), body = document.getElementById("mwm-body");
       m.classList.remove("hidden");
       body.innerHTML = `<div class="muted">${escM(tM("connecting"))}</div>`;
-      const r = await httpAsync("GET", `https://api.bambulab.com/v1/design-service/design/${encodeURIComponent(designId)}`, "", store.cloud.token || "");
-      if (!r || !r.ok) { body.innerHTML = `<div class="muted">HTTP ${escM(r?.status || 0)}</div>`; return; }
-      const d = safeJsonParse(r.body, null);
+      const mwWebUrl = "https://makerworld.com/en/models/" + encodeURIComponent(designId);
+      let d = null;
+      let lastStatus = 0;
+      // Prefer PC proxy when reachable (avoids browser CORS & enriches profiles); fall back to direct Android NativeBridge HTTP
+      const pcRes = await callPcIfReachable("GET", `/api/models/makerworld/${encodeURIComponent(designId)}`, null, { force: false }).catch(() => null);
+      if (pcRes && pcRes.ok && pcRes.body) {
+        d = safeJsonParse(pcRes.body, null);
+      }
       if (!d || typeof d !== "object") {
-        body.innerHTML = `<div class="muted">${isMobPl() ? "Nieprawidłowa odpowiedź serwera MakerWorld." : "Invalid response from MakerWorld."}</div>`;
+        const r = await httpAsync("GET", `https://api.bambulab.com/v1/design-service/design/${encodeURIComponent(designId)}`, "", store.cloud.token || "");
+        lastStatus = Number(r?.status || 0);
+        if (r && r.ok) d = safeJsonParse(r.body, null);
+      }
+      if (!d || typeof d !== "object") {
+        body.innerHTML = `<div class="muted" style="margin-bottom:8px">${isMobPl() ? "Bezpośredni podgląd MakerWorld jest ograniczony w tej przeglądarce — otwórz stronę modelu bezpośrednio:" : "Direct MakerWorld preview is restricted in this browser — open the model page directly:"}${lastStatus ? ` (HTTP ${escM(lastStatus)})` : ""}</div><button class="btn btn-p" onclick='Bridge.openExternalUrl(${jsArgM(mwWebUrl)})'>🌐 ${isMobPl() ? "Otwórz na MakerWorld ↗" : "Open on MakerWorld ↗"}</button>`;
         return;
       }
       lastInspectedMw = d;
@@ -20840,12 +20897,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.1";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.2";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.1";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.2";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21660,6 +21717,13 @@
       const setPh = (id, txt) => { const el = document.getElementById(id); if (el) el.placeholder = txt; };
       setPh("st-settings-filter", pl ? "🔍 Filtruj ustawienia (kalibracja, chmura, backup, stół…)" : "🔍 Filter settings (calibration, cloud, backup, bed…)");
       setPh("mob-more-filter", pl ? "🔍 Znajdź narzędzie (samokalibracja, AMS, suszarka, g-code…)" : "🔍 Find tool (calibration, AMS, dryer, stats, g-code…)");
+      setT("more-drawer-title", pl ? "☰ Więcej narzędzi i modułów" : "☰ More Tools & Modules");
+      setT("more-guides-lbl", pl ? "Ściągawki Studio" : "Studio Guides");
+      setT("more-gcode-lbl", "G-code Studio");
+      setT("more-qr-lbl", pl ? "Paruj PC QR" : "Pair PC QR");
+      setT("more-ai-scan-lbl", pl ? "Skanuj etykietę AI" : "AI Label Scan");
+      setT("more-settings-lbl", pl ? "Ustawienia" : "Settings");
+      setT("more-check-upd-btn", pl ? "🚀 Sprawdź aktualizacje SpoolPilot (GitHub)" : "🚀 Check for SpoolPilot Updates (GitHub)");
       setT("more-sec-workshop", pl ? "Warsztat i Magazyn" : "Workshop & Inventory");
       setT("more-sec-smart", pl ? "Inteligentne Narzędzia, AMS i Statystyki" : "Smart Tools, AMS & Analytics");
       setT("more-sec-quick", pl ? "Szybkie Akcje i System" : "Quick Tools & System");

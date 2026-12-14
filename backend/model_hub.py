@@ -562,17 +562,29 @@ def _bambu_headers(token: str | None = None) -> dict[str, str]:
     return h
 
 
-def build_external_platform_links(query: str) -> list[dict[str, str]]:
+def build_external_platform_links(query: str, lang: str = "en") -> list[dict[str, str]]:
     q = quote_plus(query.strip() or "a1 mini")
+    is_pl = str(lang or "en").lower().startswith("pl")
+    if is_pl:
+        return [
+            {"platform": "Thangs (Meta-Index 3D)", "badge": "🟣 Thangs (wszystkie portale)", "url": f"https://thangs.com/search/{q}?scope=all", "hint": "Kliknij Pobierz na stronie — SpoolPilot sam rozpakuje .ZIP/.STL!"},
+            {"platform": "Thingiverse", "badge": "🔵 Thingiverse", "url": f"https://www.thingiverse.com/search?q={q}&type=things", "hint": "Kliknij Download — Strażnik Pobranych automatycznie rozpakuje paczkę .ZIP!"},
+            {"platform": "Cults3D (Darmowe)", "badge": "🟣 Cults3D Free", "url": f"https://cults3d.com/en/search?only_free=true&q={q}", "hint": "Pobierz .ZIP/.STL — SpoolPilot od razu policzy wymiary i gramy!"},
+            {"platform": "MyMiniFactory", "badge": "🟢 MyMiniFactory", "url": f"https://www.myminifactory.com/search#/?{{\"searchString\":\"{q}\"}}", "hint": "Automatyczne przechwytywanie pobranych modeli do Biblioteki 3D"},
+            {"platform": "Smithsonian 3D (CC0)", "badge": "🏛️ Smithsonian CC0", "url": f"https://3d.si.edu/explore?q={q}", "hint": "Skany muzealne i kosmiczne NASA/Apollo na licencji CC0"},
+            {"platform": "GrabCAD (STEP/CAD)", "badge": "⚙️ GrabCAD", "url": f"https://grabcad.com/library?query={q}", "hint": "Modele inżynieryjne .STEP otwierane prosto w Bambu Studio"},
+            {"platform": "MakerOnline", "badge": "🟠 MakerOnline", "url": f"https://www.makeronline.com/en/model/search.html?keyword={q}", "hint": "Dodatkowa baza modeli .3MF i .STL"},
+            {"platform": "Printables Web", "badge": "🟠 Printables", "url": f"https://www.printables.com/search/models?q={q}", "hint": "Pełny katalog Printables"},
+        ]
     return [
-        {"platform": "Thangs (Meta-Index 3D)", "badge": "🟣 Thangs (wszystkie portale)", "url": f"https://thangs.com/search/{q}?scope=all", "hint": "Kliknij Pobierz na stronie — BambuSpool sam rozpakuje .ZIP/.STL!"},
-        {"platform": "Thingiverse", "badge": "🔵 Thingiverse", "url": f"https://www.thingiverse.com/search?q={q}&type=things", "hint": "Kliknij Download — Strażnik Pobranych automatycznie rozpakuje paczkę .ZIP!"},
-        {"platform": "Cults3D (Darmowe)", "badge": "🟣 Cults3D Free", "url": f"https://cults3d.com/en/search?only_free=true&q={q}", "hint": "Pobierz .ZIP/.STL — BambuSpool od razu policzy wymiary i gramy!"},
-        {"platform": "MyMiniFactory", "badge": "🟢 MyMiniFactory", "url": f"https://www.myminifactory.com/search#/?{{\"searchString\":\"{q}\"}}", "hint": "Automatyczne przechwytywanie pobranych modeli do Biblioteki 3D"},
-        {"platform": "Smithsonian 3D (CC0)", "badge": "🏛️ Smithsonian CC0", "url": f"https://3d.si.edu/explore?q={q}", "hint": "Skany muzealne i kosmiczne NASA/Apollo na licencji CC0"},
-        {"platform": "GrabCAD (STEP/CAD)", "badge": "⚙️ GrabCAD", "url": f"https://grabcad.com/library?query={q}", "hint": "Modele inżynieryjne .STEP otwierane prosto w Bambu Studio"},
-        {"platform": "MakerOnline", "badge": "🟠 MakerOnline", "url": f"https://www.makeronline.com/en/model/search.html?keyword={q}", "hint": "Dodatkowa baza modeli .3MF i .STL"},
-        {"platform": "Printables Web", "badge": "🟠 Printables", "url": f"https://www.printables.com/search/models?q={q}", "hint": "Pełny katalog Printables"},
+        {"platform": "Thangs (Meta-Index 3D)", "badge": "🟣 Thangs (all portals)", "url": f"https://thangs.com/search/{q}?scope=all", "hint": "Click Download on the page — SpoolPilot automatically unpacks .ZIP/.STL!"},
+        {"platform": "Thingiverse", "badge": "🔵 Thingiverse", "url": f"https://www.thingiverse.com/search?q={q}&type=things", "hint": "Click Download — Downloads Watcher automatically unpacks .ZIP packages!"},
+        {"platform": "Cults3D (Free)", "badge": "🟣 Cults3D Free", "url": f"https://cults3d.com/en/search?only_free=true&q={q}", "hint": "Download .ZIP/.STL — SpoolPilot calculates dimensions and filament weight!"},
+        {"platform": "MyMiniFactory", "badge": "🟢 MyMiniFactory", "url": f"https://www.myminifactory.com/search#/?{{\"searchString\":\"{q}\"}}", "hint": "Automatic capture of downloaded models into your 3D Library"},
+        {"platform": "Smithsonian 3D (CC0)", "badge": "🏛️ Smithsonian CC0", "url": f"https://3d.si.edu/explore?q={q}", "hint": "Museum and NASA/Apollo space scans under CC0 license"},
+        {"platform": "GrabCAD (STEP/CAD)", "badge": "⚙️ GrabCAD", "url": f"https://grabcad.com/library?query={q}", "hint": "Engineering .STEP models ready to open in Bambu Studio"},
+        {"platform": "MakerOnline", "badge": "🟠 MakerOnline", "url": f"https://www.makeronline.com/en/model/search.html?keyword={q}", "hint": "Additional .3MF and .STL model catalog"},
+        {"platform": "Printables Web", "badge": "🟠 Printables", "url": f"https://www.printables.com/search/models?q={q}", "hint": "Full Printables catalog"},
     ]
 
 

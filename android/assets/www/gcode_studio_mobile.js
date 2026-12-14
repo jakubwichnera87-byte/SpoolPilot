@@ -375,13 +375,54 @@
   function resolvePcBase() {
     try {
       if (typeof getPreferredConnMode === "function" && getPreferredConnMode() === "standalone") return "";
-      if (typeof lastActiveConnMode !== "undefined" && (lastActiveConnMode === "standalone" || lastActiveConnMode === "lte")) {
-        const remOnly = typeof store !== "undefined" ? String(store?.remote_base_url || "").trim().replace(/\/+$/, "") : "";
-        if (!remOnly) return "";
+      if (typeof getReachablePcBase === "function") {
+        const reach = String(getReachablePcBase() || "").replace(/\/+$/, "");
+        if (reach) return reach;
       }
-      if (typeof getReachablePcBase === "function") return String(getReachablePcBase() || "").replace(/\/+$/, "");
+      if (typeof store !== "undefined" && store) {
+        const cleanUrl = (u) => {
+          const s = String(u || "").trim().replace(/\/+$/, "");
+          return /^https?:\/\//i.test(s) ? s : "";
+        };
+        const lan = cleanUrl(store.lan_base_url);
+        const rem = cleanUrl(store.remote_base_url);
+        if (lan) return lan;
+        if (rem) return rem;
+      }
     } catch (_) {}
     return "";
+  }
+
+  function localizeMobDefaultProfileName(name) {
+    const s = String(name || "");
+    if (isPl() || !s) return s;
+    return s
+      .replace(/ - Moj Start$/i, " - My Start")
+      .replace(/ - Codzienny Express$/i, " - Daily Express")
+      .replace(/ - Wlasny$/i, " - Custom")
+      .replace(/ - Fabryczny$/i, " - Factory")
+      .replace(/ - Nocny Cichy$/i, " - Night Silent")
+      .replace(/ - Seryjny$/i, " - Batch")
+      .replace(/ - PETG Chlodzenie 39C$/i, " - PETG Cooldown 39C");
+  }
+
+  function mobGsTranslateNotice(rawTxt) {
+    const s = String(rawTxt || "");
+    if (isPl() || !s) return s;
+    const reps = [
+      [/\(Teksturowana\)/gi, ""],
+      [/\(Gładka\)/gi, ""],
+      [/Zamiennik PEO \/ PEY \/ Holo \(Bez QR\)/gi, "3rd-Party PEO / PEY / Holo (No QR)"],
+      [/Niezbalansowane/gi, "Unbalanced"],
+      [/w Start/gi, "in Start"],
+      [/w Timelapse/gi, "in Timelapse"],
+      [/Brak G29\.2 S1 \(siatka stołu\)!/gi, "Missing G29.2 S1 (bed mesh)!"],
+      [/Brak jawnego czekania na grzanie dyszy M109 \(≥175°C\) w Start G-code!/gi, "Missing explicit M109 nozzle heat wait (≥175°C) in Start G-code!"],
+      [/Wykryto M190 R \(wywołuje błąd HMS limitu stołu na A1 mini!\)/gi, "Detected M190 R (triggers bed-limit HMS error on A1 mini!)"],
+    ];
+    let out = s;
+    for (const [rx, en] of reps) out = out.replace(rx, en);
+    return out.replace(/\s{2,}/g, " ").trim();
   }
 
   function loadMobWizDraft(defaultCfg) {
@@ -709,7 +750,7 @@
       if (o.body !== undefined && o.body !== null && method !== "GET" && method !== "HEAD") {
         bodyObj = typeof o.body === "string" ? JSON.parse(o.body) : o.body;
       }
-      const r = await callPcIfReachable(method, path, bodyObj, { force: method !== "GET" });
+      const r = await callPcIfReachable(method, path, bodyObj, { force: Boolean(o.force || method !== "GET") });
       if (!r || !r.ok) {
         let errDetail = r?.error || (r?.status ? `HTTP ${r.status}` : tr("Wymagane połączenie z PC (LAN / Tailscale).", "Requires PC connection (LAN / Tailscale)."));
         if (r?.body) {
@@ -780,17 +821,20 @@
     ms.pcBase = base;
     if (!ms.catalog) {
       ms.catalog = window.GCODE_STUDIO_OFFLINE ? Object.assign({ library_files: [], combos: {} }, window.GCODE_STUDIO_OFFLINE) : null;
-      if (ms.catalog && !ms.wizCfg) ms.wizCfg = loadMobWizDraft(ms.catalog.wizard_default || {});
+      if (ms.catalog && !ms.wizCfg) {
+        ms.wizCfg = loadMobWizDraft(ms.catalog.wizard_default || {});
+        if (ms.wizCfg) ms.wizCfg.profile_name = localizeMobDefaultProfileName(ms.wizCfg.profile_name);
+      }
     }
     if (!ms.mgrData) {
       const cached = loadMobMgrCache();
       if (cached) ms.mgrData = cached;
     }
-    renderMobGcodeStudio();
-
     if (base && (!ms.online || forceRefresh)) {
+      ms.connecting = true;
+      renderMobGcodeStudio();
       try {
-        const liveCat = await apiPc("/api/gcode-studio/catalog");
+        const liveCat = await apiPc("/api/gcode-studio/catalog", { force: true });
         // If APK offline bundle is newer than PC server, merge any missing/upgraded entries so new profiles never vanish!
         const offCat = window.GCODE_STUDIO_OFFLINE;
         if (offCat && liveCat) {
@@ -818,16 +862,24 @@
         }
         ms.catalog = liveCat;
         ms.online = true;
-        if (!ms.wizCfg && liveCat.wizard_default) ms.wizCfg = loadMobWizDraft(liveCat.wizard_default);
+        ms.connecting = false;
+        if (!ms.wizCfg && liveCat.wizard_default) {
+          ms.wizCfg = loadMobWizDraft(liveCat.wizard_default);
+        }
+        if (ms.wizCfg) ms.wizCfg.profile_name = localizeMobDefaultProfileName(ms.wizCfg.profile_name);
         renderMobGcodeStudio();
         if (ms.subView === "wizard") mobGsRefreshWizard();
         if (ms.subView === "tools" || !ms.mgrData || ms.mgrData.isCached) mobGsLoadProfiles();
       } catch (_) {
         ms.online = false;
+        ms.connecting = false;
         renderMobGcodeStudio();
       }
     } else if (!base) {
       ms.online = false;
+      ms.connecting = false;
+      renderMobGcodeStudio();
+    } else {
       renderMobGcodeStudio();
     }
   };
@@ -860,7 +912,9 @@
 
     const statusBadge = ms.online
       ? `<span class="badge">🟢 ${esc(tr("Online (PC)", "Online (PC)"))}</span>`
-      : `<span class="badge warn">📴 ${esc(tr("Offline", "Offline"))}</span>`;
+      : ms.connecting
+        ? `<span class="badge info">⏳ ${esc(tr("Łączenie z PC…", "Connecting (PC)…"))}</span>`
+        : `<span class="badge warn">📴 ${esc(tr("Offline", "Offline"))}</span>`;
 
     const tCnt = Object.keys(ms.catalog?.wizard_templates || {}).length || 7;
     const mCnt = Array.isArray(ms.catalog?.melodies)
@@ -1773,7 +1827,7 @@
     const wasteG = pv ? Number(pv.est_waste_saved_g || 0) : 0;
     const safetyWarns = (pv && Array.isArray(pv.safety_warnings)) ? pv.safety_warnings : [];
     const safetyWarnHtml = safetyWarns.length
-      ? `<div style="margin:6px 0;padding:6px 8px;border-radius:8px;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.35);font-size:0.72rem;line-height:1.35">${safetyWarns.map((w) => `⚠️ ${esc(w)}`).join("<br>")}</div>`
+      ? `<div style="margin:6px 0;padding:6px 8px;border-radius:8px;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.35);font-size:0.72rem;line-height:1.35">${safetyWarns.map((w) => `⚠️ ${esc(mobGsTranslateNotice(w))}`).join("<br>")}</div>`
       : "";
     const origKeyMap = {
       machine_start_gcode: "orig_start",
@@ -2280,6 +2334,7 @@
     const keepPrinter = ms.wizCfg?.base_printer || null;
     ms.wizCfg = Object.assign({}, ms.catalog.wizard_templates[t]);
     if (keepName) ms.wizCfg.profile_name = keepName;
+    else ms.wizCfg.profile_name = localizeMobDefaultProfileName(ms.wizCfg.profile_name);
     if (keepPrinter) ms.wizCfg.base_printer = keepPrinter;
     ms.wizOverrides = {};
     ms.wizPreview = null;
@@ -2399,6 +2454,7 @@
     ms.wizOverrides = {};
     ms.wizPreview = null;
     ms.wizCfg = Object.assign({}, ms.catalog.wizard_default || {});
+    ms.wizCfg.profile_name = localizeMobDefaultProfileName(ms.wizCfg.profile_name);
     saveMobWizDraft();
     renderMobGcodeStudio();
     mobGsRefreshWizard();
@@ -3069,7 +3125,7 @@
           return `<div style="margin-top:8px">
             <div style="font-size:0.78rem;font-weight:700;margin-bottom:4px">${sm.safety_grade === "PASS" ? "🟢 PASS" : (sm.safety_grade === "WARN" ? "🟡 WARN" : "🔴 FAIL")} — ${esc(ms.v84XrayRes.source_name || "")}</div>
             <div class="muted" style="font-size:0.7rem;margin-bottom:6px">${sm.total_layers} ${esc(tr("warstw", "layers"))} • Z ${sm.max_z_mm} mm • ${sm.peak_nozzle_c}°C / ${sm.peak_bed_c}°C</div>
-            ${tl.length >= 2 ? `<div class="grid2" style="gap:6px;margin-bottom:6px"><div><div class="muted" style="font-size:0.66rem">🔥 Nozzle</div>${mobBuildSparklineSvg(tl, "nozzle_c", "#f97316", 260)}</div><div><div class="muted" style="font-size:0.66rem">❄️ Fan %</div>${mobBuildSparklineSvg(tl, "fan_pct", "#38bdf8", 100)}</div></div>` : ""}
+            ${tl.length >= 2 ? `<div class="grid2" style="gap:6px;margin-bottom:6px"><div><div class="muted" style="font-size:0.66rem">🔥 ${esc(tr("Dysza", "Nozzle"))}</div>${mobBuildSparklineSvg(tl, "nozzle_c", "#f97316", 260)}</div><div><div class="muted" style="font-size:0.66rem">❄️ ${esc(tr("Wentylator %", "Fan %"))}</div>${mobBuildSparklineSvg(tl, "fan_pct", "#38bdf8", 100)}</div></div>` : ""}
             <div style="display:grid;gap:4px">${chks.map((c) => `<div style="font-size:0.7rem;padding:4px 6px;border-radius:6px;background:var(--elev);border-left:3px solid ${c.status === "fail" ? "#ef4444" : (c.status === "warn" ? "#f59e0b" : (c.status === "info" ? "#38bdf8" : "#22c55e"))}"><b>${esc(pl ? c.title_pl : c.title_en)}</b> — <span class="muted">${esc(pl ? c.detail_pl : c.detail_en)}</span></div>`).join("")}</div>
           </div>`;
         })()
@@ -3077,17 +3133,17 @@
 
     return `
       <div class="card">
-        <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🧪 ${esc(tr("Wieże Kalibracyjne v8.4 (PA K / Flow / Prędkość / Went.)", "Calibration Towers v8.4 (PA K / Flow / Speed / Fan)"))}</strong>
+        <strong style="font-size:0.86rem;display:block;margin-bottom:6px">🧪 ${esc(tr("Wieże Kalibracyjne (PA K / Flow / Prędkość / Went.)", "Calibration Towers (PA K / Flow / Speed / Fan)"))}</strong>
         <div class="mob-gs-chips" style="margin-bottom:6px">
           <button type="button" class="mob-gs-chip ${ms.v84CalMode === "pa_k" ? "act" : ""}" onclick="mobGsV84CalMode('pa_k','0.010','0.060','0.005')">PA K</button>
           <button type="button" class="mob-gs-chip ${ms.v84CalMode === "flow" ? "act" : ""}" onclick="mobGsV84CalMode('flow','92','108','2')">Flow %</button>
-          <button type="button" class="mob-gs-chip ${ms.v84CalMode === "speed" ? "act" : ""}" onclick="mobGsV84CalMode('speed','60','160','20')">Speed %</button>
-          <button type="button" class="mob-gs-chip ${ms.v84CalMode === "fan" ? "act" : ""}" onclick="mobGsV84CalMode('fan','0','100','20')">Fan %</button>
+          <button type="button" class="mob-gs-chip ${ms.v84CalMode === "speed" ? "act" : ""}" onclick="mobGsV84CalMode('speed','60','160','20')">${esc(tr("Prędkość %", "Speed %"))}</button>
+          <button type="button" class="mob-gs-chip ${ms.v84CalMode === "fan" ? "act" : ""}" onclick="mobGsV84CalMode('fan','0','100','20')">${esc(tr("Wentylator %", "Fan %"))}</button>
         </div>
         <div class="grid3" style="gap:6px;margin-bottom:6px">
-          <input type="number" step="any" class="inp" value="${esc(ms.v84CalStart)}" oninput="mobGsV84SetField('v84CalStart',this.value)" placeholder="Start" />
-          <input type="number" step="any" class="inp" value="${esc(ms.v84CalEnd)}" oninput="mobGsV84SetField('v84CalEnd',this.value)" placeholder="End" />
-          <input type="number" step="any" class="inp" value="${esc(ms.v84CalStep)}" oninput="mobGsV84SetField('v84CalStep',this.value)" placeholder="Step" />
+          <input type="number" step="any" class="inp" value="${esc(ms.v84CalStart)}" oninput="mobGsV84SetField('v84CalStart',this.value)" placeholder="${esc(tr("Start", "Start"))}" />
+          <input type="number" step="any" class="inp" value="${esc(ms.v84CalEnd)}" oninput="mobGsV84SetField('v84CalEnd',this.value)" placeholder="${esc(tr("Koniec", "End"))}" />
+          <input type="number" step="any" class="inp" value="${esc(ms.v84CalStep)}" oninput="mobGsV84SetField('v84CalStep',this.value)" placeholder="${esc(tr("Krok", "Step"))}" />
         </div>
         <div class="grid2" style="gap:6px;margin-bottom:6px">
           <div>
@@ -3131,19 +3187,19 @@
             <div style="padding:6px;border-radius:8px;background:var(--elev);border:1px solid var(--border);display:grid;gap:5px">
               <div style="display:grid;grid-template-columns:1fr 0.7fr 1.2fr 30px;gap:4px">
                 <select class="inp" onchange="mobGsV84UpdEvent(${idx},'trigger',this.value)">
-                  <option value="layer" ${ev.trigger === "layer" ? "selected" : ""}>Layer #</option>
+                  <option value="layer" ${ev.trigger === "layer" ? "selected" : ""}>${esc(tr("Warstwa #", "Layer #"))}</option>
                   <option value="z_mm" ${ev.trigger === "z_mm" ? "selected" : ""}>Z mm</option>
                 </select>
                 <input type="number" step="any" class="inp" value="${esc(ev.value)}" oninput="mobGsV84UpdEvent(${idx},'value',Number(this.value))" />
                 <select class="inp" onchange="mobGsV84UpdEvent(${idx},'action',this.value)">
-                  <option value="pause" ${ev.action === "pause" ? "selected" : ""}>⏸️ Pause</option>
+                  <option value="pause" ${ev.action === "pause" ? "selected" : ""}>⏸️ ${esc(tr("Pauza", "Pause"))}</option>
                   <option value="m600_swap" ${ev.action === "m600_swap" ? "selected" : ""}>🎨 M600</option>
-                  <option value="beep" ${ev.action === "beep" ? "selected" : ""}>🔔 Beep</option>
-                  <option value="nozzle_temp" ${ev.action === "nozzle_temp" ? "selected" : ""}>🔥 Nozzle</option>
-                  <option value="bed_temp" ${ev.action === "bed_temp" ? "selected" : ""}>🛏️ Bed</option>
-                  <option value="speed_pct" ${ev.action === "speed_pct" ? "selected" : ""}>⚡ Speed</option>
-                  <option value="fan_pct" ${ev.action === "fan_pct" ? "selected" : ""}>❄️ Fan</option>
-                  <option value="custom" ${ev.action === "custom" ? "selected" : ""}>⌨️ Custom G-code</option>
+                  <option value="beep" ${ev.action === "beep" ? "selected" : ""}>🔔 ${esc(tr("Dźwięk", "Beep"))}</option>
+                  <option value="nozzle_temp" ${ev.action === "nozzle_temp" ? "selected" : ""}>🔥 ${esc(tr("Dysza", "Nozzle"))}</option>
+                  <option value="bed_temp" ${ev.action === "bed_temp" ? "selected" : ""}>🛏️ ${esc(tr("Stół", "Bed"))}</option>
+                  <option value="speed_pct" ${ev.action === "speed_pct" ? "selected" : ""}>⚡ ${esc(tr("Prędkość", "Speed"))}</option>
+                  <option value="fan_pct" ${ev.action === "fan_pct" ? "selected" : ""}>❄️ ${esc(tr("Wentylator", "Fan"))}</option>
+                  <option value="custom" ${ev.action === "custom" ? "selected" : ""}>⌨️ ${esc(tr("Własny G-code", "Custom G-code"))}</option>
                 </select>
                 <button type="button" class="btn btn-sm" onclick="mobGsV84DelEvent(${idx})">✕</button>
               </div>

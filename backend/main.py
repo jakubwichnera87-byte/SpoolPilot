@@ -325,7 +325,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="9.5.1", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.5.2", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -6200,8 +6200,11 @@ async def list_prints(
             q = f"%{search.strip().lower()}%"
             params.extend([q, q, q, q, q])
         if status != "all":
-            clauses.append("status = ?")
-            params.append(status)
+            if status == "failed":
+                clauses.append("status IN ('failed', 'cancelled')")
+            else:
+                clauses.append("status = ?")
+                params.append(status)
         if source != "all":
             if source == "cloud":
                 clauses.append("source IN ('cloud', 'hybrid')")

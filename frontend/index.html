@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v9.5.1 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v9.5.2 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=9.5.1" />
+  <link rel="stylesheet" href="/static/styles.css?v=9.5.2" />
 </head>
 <body>
   <div class="app-shell">
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v9.5.1</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v9.5.2</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -494,14 +494,14 @@
 
                 <label>
                   <span data-i18n="disc.flt_community">Min Rating / Downloads / Likes</span>
-                  <div style="display:flex;gap:5px">
-                    <select id="sel-flt-min-rating" class="input select-sm" style="width:38%">
+                  <div style="display:flex;gap:5px;flex-wrap:wrap">
+                    <select id="sel-flt-min-rating" class="input select-sm" style="flex:1;min-width:74px">
                       <option value="0">All</option>
                       <option value="4.0">≥4.0</option>
                       <option value="4.5">≥4.5</option>
                     </select>
-                    <input type="number" id="inp-flt-min-downloads" class="input select-sm" min="0" step="50" placeholder="Min DL" style="width:31%" />
-                    <input type="number" id="inp-flt-min-likes" class="input select-sm" min="0" step="10" placeholder="Min Likes" style="width:31%" />
+                    <input type="number" id="inp-flt-min-downloads" class="input select-sm" min="0" step="50" placeholder="Min DL" style="flex:1;min-width:74px" />
+                    <input type="number" id="inp-flt-min-likes" class="input select-sm" min="0" step="10" placeholder="Min Likes" style="flex:1;min-width:78px" />
                   </div>
                 </label>
               </div>
@@ -779,7 +779,7 @@
             <div class="card-header">
               <div>
                 <h2 data-i18n="studio.cs_title">📘 Bambu 3D Tips &amp; Settings Guides (Bambu Studio / OrcaSlicer — 53 Categories)</h2>
-                <div class="muted-line" data-i18n="studio.cs_sub">53 categories (430+ practical tips): slicer settings, tree support anti-knock, PLA Matte/TPU/CF-GF materials, multi-material AMS, RPG miniatures, overhangs, Print-in-Place, Vase/Fuzzy Skin, CAD/DFM, Gridfinity, cosplay, G-code pauses, maintenance, acoustics, safety, Klipper, pricing &amp; 3D calculators</div>
+                <div class="muted-line" data-i18n="studio.cs_sub">53 categories (420+ practical tips): slicer settings, tree support anti-knock, PLA Matte/TPU/CF-GF materials, multi-material AMS, RPG miniatures, overhangs, Print-in-Place, Vase/Fuzzy Skin, CAD/DFM, Gridfinity, cosplay, G-code pauses, maintenance, acoustics, safety, Klipper, pricing &amp; 3D calculators</div>
               </div>
               <div class="btn-row" style="gap:6px">
                 <input type="search" id="studio-cs-search" class="input select-sm" style="min-width:220px" data-i18n-placeholder="studio.cs_search_ph" placeholder="Search tip, e.g. Gyroid, Matte, TPU, M3, Pause..." oninput="renderStudioCheatSheets()" />
@@ -1067,9 +1067,9 @@
               <label>
                 <span data-i18n="set.theme_quick_lbl">Theme</span>
                 <select id="sel-settings-theme-quick" class="input" onchange="quickSetPcTheme(this.value)">
-                  <option value="dark">🌙 Dark</option>
-                  <option value="oled">🖤 OLED Black</option>
-                  <option value="light">☀️ Light</option>
+                  <option value="dark" data-i18n="set.theme_dark">🌙 Dark Slate (Default)</option>
+                  <option value="oled" data-i18n="set.theme_oled">⬛ OLED Pure Black</option>
+                  <option value="light" data-i18n="set.theme_light">☀️ Workshop Light</option>
                 </select>
               </label>
             </div>
@@ -1210,10 +1210,10 @@
                 <div class="muted-line" data-i18n="set.rates_card_sub">Default filament cost, electricity tariff, depreciation, labor and automatic workshop behaviors</div>
               </div>
             </div>
-            <form id="form-settings" class="form-stack">
+            <form id="form-settings" class="form-stack" novalidate>
               <div class="form-row three-col">
-                <label><span data-i18n="set.def_cost_lbl">Default filament cost (per 1 kg)</span><input type="number" min="0" step="0.01" id="inp-default-cost" class="input" /></label>
-                <label><span data-i18n="set.energy_lbl">Electricity — standard rate (per kWh)</span><input type="number" min="0" step="0.01" id="inp-energy-cost" class="input" /></label>
+                <label><span data-i18n="set.def_cost_lbl">Default filament cost (per 1 kg)</span><input type="number" min="0" step="any" id="inp-default-cost" class="input" /></label>
+                <label><span data-i18n="set.energy_lbl">Electricity — standard rate (per kWh)</span><input type="number" min="0" step="any" id="inp-energy-cost" class="input" /></label>
                 <label><span data-i18n="set.currency_lbl">Currency</span>
                   <select id="sel-currency" class="input">
                     <option value="PLN" data-i18n="set.cur_pln">PLN (zł)</option>
@@ -1233,9 +1233,9 @@
                     <span data-i18n="set.night_tariff_chk">🌙 Enable dual-zone night electricity tariff (G12 / off-peak)</span>
                   </label>
                   <div class="form-row three-col">
-                    <label><span data-i18n="set.night_rate_lbl">Electricity — night tariff (per kWh)</span><input type="number" min="0" step="0.01" id="inp-energy-night-cost" class="input" value="0.75" /></label>
+                    <label><span data-i18n="set.night_rate_lbl">Electricity — night tariff (per kWh)</span><input type="number" min="0" step="any" id="inp-energy-night-cost" class="input" value="0.75" /></label>
                     <label><span data-i18n="set.watts_lbl">Average printer power (W)</span><input type="number" min="0" step="1" id="inp-avg-watts" class="input" /></label>
-                    <label><span data-i18n="set.depr_lbl">Printer depreciation (/hr)</span><input type="number" min="0" step="0.1" id="inp-depr-rate" class="input" value="1.5" /></label>
+                    <label><span data-i18n="set.depr_lbl">Printer depreciation (/hr)</span><input type="number" min="0" step="any" id="inp-depr-rate" class="input" value="1.5" /></label>
                   </div>
                   <div class="form-row three-col">
                     <label><span data-i18n="set.printer_price_lbl">Printer purchase price (ROI)</span><input type="number" min="0" step="1" id="inp-printer-price" class="input" value="899" /></label>
@@ -1256,10 +1256,10 @@
                   </div>
                   <div class="form-row three-col">
                     <label><span data-i18n="set.overhead_lbl">Per-print overhead (g)</span>
-                      <input type="number" min="0" max="25" step="0.1" id="inp-per-print-overhead" class="input" value="1.5" />
+                      <input type="number" min="0" max="25" step="any" id="inp-per-print-overhead" class="input" value="1.5" />
                     </label>
                     <label><span data-i18n="set.waste_mult_lbl">Filament waste factor (%)</span>
-                      <input type="number" min="0" max="15" step="0.1" id="inp-waste-mult-pct" class="input" value="2.0" />
+                      <input type="number" min="0" max="15" step="any" id="inp-waste-mult-pct" class="input" value="2.0" />
                     </label>
                     <label><span data-i18n="set.waste_cal_lbl">Self-calibration status</span>
                       <div id="lbl-waste-cal-status" class="muted-line" style="padding-top:8px">—</div>
@@ -1273,13 +1273,13 @@
                     </div>
                     <div class="form-row three-col" style="margin-bottom:6px">
                       <label><span data-i18n="set.m983_overhead_lbl">M983 Flow Cal purge (g)</span>
-                        <input type="number" min="0" max="5" step="0.05" id="inp-m983-overhead" class="input" value="0.95" />
+                        <input type="number" min="0" max="5" step="any" id="inp-m983-overhead" class="input" value="0.95" />
                       </label>
                       <label><span data-i18n="set.manual_purge_lbl">Idle Load/Purge stg_cur=24 (g)</span>
-                        <input type="number" min="0" max="10" step="0.1" id="inp-manual-purge-g" class="input" value="1.0" />
+                        <input type="number" min="0" max="10" step="any" id="inp-manual-purge-g" class="input" value="1.0" />
                       </label>
                       <label><span data-i18n="set.ams_swap_waste_lbl">AMS color-change waste (g/swap)</span>
-                        <input type="number" min="0" max="3" step="0.02" id="inp-ams-change-waste-g" class="input" value="0.10" />
+                        <input type="number" min="0" max="3" step="any" id="inp-ams-change-waste-g" class="input" value="0.10" />
                       </label>
                     </div>
                     <label class="checkbox-row"><input type="checkbox" id="chk-dynamic-gcode-overhead" checked /><span data-i18n="set.chk_dyn_overhead">⚡ Dynamic startup overhead from G-code pre-layer-1 + M983 (replaces flat 1.5 g — never double-counted)</span></label>
@@ -1292,7 +1292,7 @@
                     <div id="archived-cal-preview-box" class="hidden" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--border);font-size:0.8rem"></div>
                   </div>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span><span data-i18n="set.chk_clear_plate">🧹 Auto-clear finished print banner once bed cools</span> (≤ <input type="number" min="20" max="80" step="1" id="inp-workshop-bed-cool-temp" style="width:58px;padding:2px 5px" class="input" value="35" /> °C)</span></label>
-                  <div style="margin:4px 0 6px"><button type="button" id="btn-pc-set-open-gcode-wiz" class="btn btn-secondary btn-sm" onclick="switchTab('studio');if(typeof gsSetSubView==='function')gsSetSubView('wizard')">🧙 End-of-Print Automations (LED 3×, Cooling, AMS) → G-code Wizard</button></div>
+                  <div style="margin:4px 0 6px"><button type="button" id="btn-pc-set-open-gcode-wiz" class="btn btn-secondary btn-sm" onclick="switchTab('studio');if(typeof gsSetSubView==='function')gsSetSubView('wizard')" data-i18n="set.btn_open_gcode_wiz">🧙 End-of-Print Automations (LED 3×, Cooling, AMS) → G-code Wizard</button></div>
                   <label class="checkbox-row"><input type="checkbox" id="chk-cloud-sync" /><span><span data-i18n="set.chk_cloud_sync">☁️ Auto-sync Cloud (s):</span> <input type="number" min="15" id="inp-sync-interval" style="width:62px;padding:2px 5px" class="input" value="60" /></span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-rfid" /><span data-i18n="set.chk_auto_rfid">🏷️ Auto-add Bambu RFID spools</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-start-with-windows" /><span data-i18n="set.chk_start_win">🪟 Start SpoolPilot automatically with Windows (minimized to tray)</span></label>
@@ -1307,7 +1307,7 @@
                       </select>
                     </label>
                     <label><span data-i18n="set.thingiverse_lbl">Thingiverse API Token (optional)</span>
-                      <input type="password" id="inp-thingiverse-token" class="input" placeholder="Optional bearer token" />
+                      <input type="password" id="inp-thingiverse-token" class="input" data-i18n-placeholder="set.thingiverse_ph" placeholder="Optional bearer token" />
                     </label>
                   </div>
                   <div class="form-stack" style="margin-top:8px;padding-top:10px;border-top:1px solid var(--border)">
@@ -1424,7 +1424,7 @@
             <div class="card-header">
               <div>
                 <h2 data-i18n="set.dl_title">Windows Desktop &amp; Android Companion</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.5.1 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.5.2 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
               </div>
             </div>
             <div class="apps-download-grid">
@@ -1542,7 +1542,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v9.5.1 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v9.5.2 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -1638,7 +1638,7 @@
       <p id="pair-modal-desc" class="muted-line" style="margin:8px 0">
         Open SpoolPilot on your phone and tap <strong>📷 Scan QR</strong> (or scan with your phone camera) to auto-configure Wi-Fi LAN, Tailscale, printers &amp; spools!
       </p>
-      <div id="pair-modal-urls" class="calc-preview" style="text-align:left;font-size:0.8rem;word-break:break-all"></div>
+      <div id="pair-modal-urls" class="calc-preview" style="text-align:left;font-size:0.8rem;overflow-wrap:anywhere;word-break:normal"></div>
       <div class="btn-row" style="justify-content:center;margin-top:12px">
         <button type="button" id="btn-copy-pair-url" class="btn btn-primary btn-sm">📋 Copy Pairing Link</button>
         <button type="button" id="btn-rotate-pair-token" class="btn btn-secondary btn-sm">🔄 Reset QR Token</button>
@@ -1764,10 +1764,10 @@
           <label><span data-i18n="modal.sp_colname">Nazwa koloru</span><input type="text" id="spool-color-name" class="input" required /></label>
         </div>
         <div class="form-row three-col">
-          <div class="form-field"><label for="spool-color-hex-text" data-i18n="modal.sp_color">Kolor</label>
+          <div class="form-field" style="min-width:0"><label for="spool-color-hex-text" data-i18n="modal.sp_color">Kolor</label>
             <div class="spool-color-control-row">
-              <input type="color" id="spool-color-hex" class="input color-input" value="#00ae42" style="width:48px;min-width:48px;padding:2px" />
-              <input type="text" id="spool-color-hex-text" class="input" value="#00AE42" maxlength="9" style="font-family:monospace;text-transform:uppercase" />
+              <input type="color" id="spool-color-hex" class="input color-input" value="#00ae42" style="width:42px;min-width:42px;flex-shrink:0;padding:2px" />
+              <input type="text" id="spool-color-hex-text" class="input" value="#00AE42" maxlength="9" style="font-family:monospace;text-transform:uppercase;min-width:0;flex:1;width:0" />
             </div>
           </div>
           <label><span data-i18n="modal.sp_label_w">Waga pełnej netto (g)</span><input type="number" min="1" id="spool-label-weight" class="input" value="1000" required /></label>
@@ -2055,9 +2055,9 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/static/i18n.js?v=9.5.1"></script>
-  <script src="/static/studio_guides_extra.js?v=9.5.1"></script>
-  <script src="/static/gcode_studio.js?v=9.5.1"></script>
-  <script src="/static/app.js?v=9.5.1"></script>
+  <script src="/static/i18n.js?v=9.5.2"></script>
+  <script src="/static/studio_guides_extra.js?v=9.5.2"></script>
+  <script src="/static/gcode_studio.js?v=9.5.2"></script>
+  <script src="/static/app.js?v=9.5.2"></script>
 </body>
 </html>

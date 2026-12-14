@@ -4,6 +4,22 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [9.5.2] - 2026-12-14
+
+### Naprawiono (Testy na żywo obu aplikacji — PC + Android)
+- **Aplikacja PC (Web / Desktop):**
+  - Naprawiono ciche blokowanie zapisu formularza `Zapisz stawki i automatyzacje` (`#form-settings`), gdy samokalibracja zapisała wartość z 2 miejscami po przecinku (np. `3.82`) niezgodną z HTML5 `step="0.1"` w zwiniętej sekcji Zaawansowane (`novalidate` + `step="any"` na wszystkich polach dziesiętnych).
+  - Naprawiono kontrast trybu jasnego (Light Theme) na pasku górnym (selektor drukarki, pigułka `Cloud`, `Narzędzia ▾`), pasku sub-zakładek, kafelkach temperatur, kartach, menu i przyciskach.
+  - Naprawiono filtr Historii `Nieudane / Anulowane` (uwzględnia zarówno `failed`, jak i `cancelled`), dodano otwieranie szczegółów/korekty po kliknięciu tytułu wydruku oraz poprawiono ciemny/jasny styl pól w oknie korekty zużycia (`.input`).
+  - Naprawiono przełączanie języka `PL → EN` w Analityce (przyciski `7d/30d/90d/365d/All time` i karta Miesięcznego Bilansu Kosztów) oraz dodano odstępy i układ pionowy w kafelkach `.waste-kpi`.
+  - Naprawiono ostatnie wycieki i18n i detale UI: tłumaczenie domyślnych nazw profili, ostrzeżeń bezpieczeństwa i logów zmian w Kreatorze G-code (EN), tłumaczenie `Thangs (all portals)` i usunięcie starej nazwy `BambuSpool` w `model_hub.py`, `data-i18n` dla motywu / przycisku Kreatora / tokenu Thingiverse, usunięcie powtórzonego `Slots` w nagłówku AMS, szerokość filtrów PRO, odstęp pola HEX szpuli, miejsce na menu `…` dolnego wiersza szpul, opis GitHub Releases + łamanie URL w oknie Paruj Telefon QR oraz przewijanie na górę w Poradach 3D (`420+`).
+- **Aplikacja Android Companion:**
+  - Naprawiono otwieranie G-code Studio jako `📴 Offline` mimo aktywnego `🏠 PC Sync` — dodano bezpośrednie odpytywanie skonfigurowanego serwera PC (`force: true`) przy starcie zakładki.
+  - Zabezpieczono automatyczny dzienny backup (`SpoolPilot_AutoBackup_YYYY-MM-DD.json`), aby uruchamiał się wyłącznie przez natywny `NativeBridge` na Androidzie (zero niechcianych pobrań w przeglądarce przy starcie).
+  - Dodano przycisk **↩️ Cofnij / Undo** bezpośrednio w komunikacie toast po zakończeniu szpuli (`🏁`).
+  - Naprawiono aktualizację przycisku aktualizacji w menu `☰ Więcej` po przełączeniu `PL → EN`, usunięto stare napisy `v8.4` z tytułu i Wież Kalibracyjnych, usunięto martwe pola WebDAV/Dropbox z ustawień Kopii, przetłumaczono etykiety Narzędzi G-code / Floty / Kopii / Serwisu oraz dodano proxy przez PC w podglądzie MakerWorld (brak błędu CORS w przeglądarce).
+  - Dopracowano układ mobilny `390px`: `white-space: nowrap` dla temperatury komory (`— °C`), brak ucinania nagłówka `AMS Lite + Zewnętrzna`, wyrównanie kolumn w Ustawienia → Alerty oraz spójne liczby kategorii (`49`).
+
 ## [9.5.1] - 2026-12-14
 
 ### Naprawiono i wzmocniono

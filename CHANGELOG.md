@@ -4,6 +4,22 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [9.5.2] - 2026-12-14
+
+### Fixed (Live Dual-App QA Polish — PC + Android)
+- **PC Web / Desktop App:**
+  - Fixed `Save Rates & Automation` (`#form-settings`) silently aborting submit when self-calibrated 2-decimal waste values (e.g. `3.82`) clashed with HTML5 `step="0.1"` inside the collapsed Advanced `<details>` accordion (`novalidate` + `step="any"` on all decimal inputs).
+  - Fixed Light Theme contrast across topbar pills (`#sel-active-printer`, `Cloud`, `Tools ▾`), sidebar language selector, sub-tab strips, live temperature chips, cards, menus, and secondary buttons.
+  - Fixed History `Failed / Cancelled` filter to include both `failed` and `cancelled` prints, enabled clicking any print title to expand slicer details / open Usage Correction, and styled Usage Correction inputs consistently with `.input`.
+  - Fixed `PL → EN` language switch leaving Analytics time-range pills (`7d/30d/90d/365d/All time`) and the Monthly Cost & Print Success Balance card in Polish, plus added clean vertical gap/typography on `.waste-kpi` cards.
+  - Fixed remaining EN/PL i18n leaks & UI polish: localized G-code Wizard default profile names, safety notices, and change logs in EN mode; localized `Thangs (all portals)` & replaced stale `BambuSpool` hints in `model_hub.py`; added `data-i18n` to Theme quick selector, G-code Wizard button, and Thingiverse token placeholder; removed duplicate `"Slots"` in AMS header; fixed PRO filter input width, Spools hex swatch spacing, bottom spool card dropdown room, Pair Phone QR GitHub Releases wording & URL wrapping, and Bambu 3D Tips scroll-to-top + count copy (`420+`).
+- **Android Companion:**
+  - Fixed G-code Studio opening as `📴 Offline` even when `🏠 PC Sync` is active by probing configured PC base URLs with `force: true` on initialization.
+  - Guarded automatic daily backup (`SpoolPilot_AutoBackup_YYYY-MM-DD.json`) to run only inside Android `NativeBridge`, preventing unsolicited browser downloads on startup.
+  - Added 1-tap inline **Undo / Cofnij** action button directly inside the toast after finishing a spool (`🏁`).
+  - Fixed `PL → EN` switch leaving `#more-check-upd-btn` stuck in Polish inside the `☰ More` drawer, updated stale `v8.4` title & Calibration Towers heading, removed dead WebDAV/Dropbox API fields from Backup settings, localized G-code Tools / Fleet / Backup / Maintenance labels, and added PC-proxy fallback for MakerWorld previews to avoid browser CORS errors.
+  - Polished `390px` mobile layout: prevented Chamber temperature (`— °C`) wrapping, stopped `"AMS Lite Slots + External"` clipping, aligned Settings → Alerts two-column inputs, and unified category/ideas count copy (`49` categories, curated ideas).
+
 ## [9.5.1] - 2026-12-14
 
 ### Fixed & Hardened

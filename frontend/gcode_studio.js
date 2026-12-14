@@ -345,6 +345,19 @@
     return "gs-badge-neutral";
   }
 
+  function localizeDefaultProfileName(name) {
+    let s = String(name || "");
+    if (isPl() || !s) return s;
+    return s
+      .replace(/ - Moj Start$/i, " - My Start")
+      .replace(/ - Codzienny Express$/i, " - Daily Express")
+      .replace(/ - Wlasny$/i, " - Custom")
+      .replace(/ - Fabryczny$/i, " - Factory")
+      .replace(/ - Nocny Cichy$/i, " - Night Silent")
+      .replace(/ - Seryjny$/i, " - Batch")
+      .replace(/ - PETG Chlodzenie 39C$/i, " - PETG Cooldown 39C");
+  }
+
   // --- Initialization & Data Load ---
   async function loadCatalog(force) {
     if (gs.loading) return;
@@ -361,6 +374,7 @@
       gs.catalog = await gsFetch("/api/gcode-studio/catalog");
       if (!gs.wizConfig && gs.catalog.wizard_default) {
         gs.wizConfig = Object.assign({}, gs.catalog.wizard_default);
+        gs.wizConfig.profile_name = localizeDefaultProfileName(gs.wizConfig.profile_name);
       }
       if (gs.catalog.melodies && gs.catalog.melodies.length && !gs.melodyGcode) {
         const m = gs.catalog.melodies.find((x) => x.key === gs.melodyKey) || gs.catalog.melodies[0];
@@ -958,7 +972,7 @@
       <div class="gs-safety-strip ${warns.length ? "warn" : "ok"}">
         ${
           warns.length
-            ? `<strong>⚠️ ${esc(tr("Uwagi bezpieczeństwa", "Safety Notices"))} (${warns.length}):</strong><ul>${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`
+            ? `<strong>⚠️ ${esc(tr("Uwagi bezpieczeństwa", "Safety Notices"))} (${warns.length}):</strong><ul>${warns.map((w) => `<li>${esc(gsTranslateWizLog(w))}</li>`).join("")}</ul>`
             : `<strong>🟢 ${esc(tr("Audyt bezpieczeństwa G-code: OK", "G-code Safety Audit: OK"))}</strong>`
         }
         <div class="btn-row wrap" style="gap:6px;margin-top:6px">
@@ -1584,6 +1598,7 @@
     const keepPrinter = gs.wizConfig?.base_printer || null;
     gs.wizConfig = Object.assign({}, tpl);
     if (keepName) gs.wizConfig.profile_name = keepName;
+    else gs.wizConfig.profile_name = localizeDefaultProfileName(gs.wizConfig.profile_name);
     if (keepPrinter) gs.wizConfig.base_printer = keepPrinter;
     gs.wizOverrides = {};
     gs.wizPreview = null;
@@ -1598,6 +1613,7 @@
     gs.wizOverrides = {};
     gs.wizPreview = null;
     gs.wizConfig = Object.assign({}, gs.catalog?.wizard_default || {});
+    gs.wizConfig.profile_name = localizeDefaultProfileName(gs.wizConfig.profile_name);
     renderGcodeStudio();
     refreshWizardPreview();
   };
@@ -2887,6 +2903,10 @@
     const s = String(rawTxt || "");
     if (isPl()) return s;
     const reps = [
+      [/Ustawiono melodię startową:/gi, "Set start melody:"],
+      [/Ustawiono melodię końcową:/gi, "Set end melody:"],
+      [/Kalibracja przepływu M983 WYMUSZONA/gi, "Flow Calibration M983 FORCED"],
+      [/ABL G29 WYMUSZONY/gi, "ABL G29 FORCED"],
       [/Melodia startowa/gi, "Start melody"],
       [/Melodia końcowa/gi, "End melody"],
       [/Grzanie równoległe/gi, "Parallel preheat"],
@@ -2922,11 +2942,40 @@
       [/Utrzymanie ciepłego stołu/gi, "Keep bed warm"],
       [/Korekta Z-offset/gi, "Z-offset tweak"],
       [/Czas wygrzewania/gi, "Heat soak time"],
-      [/sek\b/gi, "s"],
+      [/Tryb Ultra Start \(BEZ ładowania AMS\)/gi, "Ultra Start Mode (NO AMS loading)"],
+      [/\(Teksturowana\)/gi, ""],
+      [/\(Gładka\)/gi, ""],
+      [/Zamiennik PEO \/ PEY \/ Holo \(Bez QR\)/gi, "3rd-Party PEO / PEY / Holo (No QR)"],
+      [/Płyta:/gi, "Build plate:"],
+      [/Głośność melodii startowej:/gi, "Start melody volume:"],
+      [/Głośność melodii końcowej:/gi, "End melody volume:"],
+      [/Wygrzewanie stołu Heat Soak/gi, "Bed Heat Soak"],
+      [/ABL G29 OFF \(pewne G28 T145 \+ siatka G29\.2 S1\)/gi, "ABL G29 OFF (safe G28 T145 + mesh G29.2 S1)"],
+      [/ABL G29 WYMUSZONY/gi, "ABL G29 FORCED"],
+      [/Kalibracja przepływu M983 WYMUSZONA/gi, "Flow Calibration M983 FORCED"],
+      [/Wykrywanie płyty QR OFF/gi, "Build plate QR detection OFF"],
+      [/Lampka głowicy OFF/gi, "Toolhead LED OFF"],
+      [/Timelapse całkowicie wyłączony/gi, "Timelapse completely disabled"],
+      [/Prędkość od 2\. warstwy:/gi, "Speed from layer 2:"],
+      [/\(Nocny\)/gi, "(Silent)"],
+      [/Bez cofania filamentu do AMS/gi, "Skip AMS filament unload"],
+      [/Stół po druku:/gi, "Bed after print:"],
+      [/Stopniowe wygrzewanie Anti-Warp/gi, "Gradual Anti-Warp cooldown"],
+      [/Sygnał wizualny: 3× mrugnięcie LED/gi, "Visual signal: 3× LED blink"],
+      [/Poza Foto \/ Podgląd/gi, "Photo / Showcase pose"],
+      [/Niezbalansowane/gi, "Unbalanced"],
+      [/w Start/gi, "in Start"],
+      [/w Timelapse/gi, "in Timelapse"],
+      [/Brak G29\.2 S1 \(siatka stołu\)!/gi, "Missing G29.2 S1 (bed mesh)!"],
+      [/Brak jawnego czekania na grzanie dyszy M109 \(≥175°C\) w Start G-code!/gi, "Missing explicit M109 nozzle heat wait (≥175°C) in Start G-code!"],
+      [/Wykryto M190 R \(wywołuje błąd HMS limitu stołu na A1 mini!\)/gi, "Detected M190 R (triggers bed-limit HMS error on A1 mini!)"],
+      [/\bWYMUSZONA\b/gi, "FORCED"],
+      [/\bWYMUSZONY\b/gi, "FORCED"],
+      [/\bsek\b/gi, "s"],
     ];
     let out = s;
     for (const [rx, en] of reps) out = out.replace(rx, en);
-    return out;
+    return out.replace(/\s{2,}/g, " ").trim();
   }
 
   function gsBuildLineDiffHtml(origTxt, newTxt) {
