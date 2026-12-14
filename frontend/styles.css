@@ -7269,6 +7269,9 @@ html[data-theme="light"] {
   --text-muted: #475569;
   --accent: #009438;
 }
+html[data-theme="light"] body {
+  background-color: var(--bg);
+}
 html[data-theme="light"] .workspace-col > .topbar {
   background: #ffffff !important;
   border-bottom: 1px solid rgba(15, 23, 42, 0.10) !important;

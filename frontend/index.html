@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v9.4.0 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v9.4.1 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v9.4.0</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v9.4.1</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -28,19 +28,10 @@
         <div class="nav-group-label" data-i18n="nav.grp_workshop">Workshop</div>
         <button class="nav-tab active" data-tab="dashboard" data-i18n="nav.dashboard">Dashboard</button>
         <button class="nav-tab" data-tab="spools"><span data-i18n="nav.spools">Spools</span> <span id="nav-spools-count" class="tab-count">0</span></button>
-        <div class="nav-sub-group" data-parent-tab="spools">
-          <button type="button" class="nav-sub-btn active" data-sub-target="spools:inventory" onclick="switchTab('spools');setPcSpoolsSub('inventory')">🧵 <span data-i18n="spools.sub_inventory">Inventory</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="spools:shopping" onclick="switchTab('spools');setPcSpoolsSub('shopping')">🛒 <span data-i18n="spools.sub_shopping">Shopping List</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="spools:drying" onclick="switchTab('spools');setPcSpoolsSub('drying')">🔥 <span data-i18n="spools.sub_drying">Dryer &amp; History</span></button>
-        </div>
         <button class="nav-tab" data-tab="prints"><span data-i18n="nav.prints">History</span> <span id="nav-prints-count" class="tab-count">0</span></button>
 
         <div class="nav-group-label" data-i18n="nav.grp_workflow">3D Workflow</div>
         <button class="nav-tab" id="nav-btn-gcode" data-tab="studio" data-i18n="nav.gcode_studio">G-code Studio</button>
-        <div class="nav-sub-group" data-parent-tab="studio">
-          <button type="button" class="nav-sub-btn active" data-sub-target="studio:gcode" onclick="switchTab('studio');setPcStudioSub('gcode')">⚙️ <span data-i18n="studio.sub_gcode">G-code &amp; Profiles</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="studio:cheatsheets" onclick="switchTab('studio');setPcStudioSub('cheatsheets')">📘 <span data-i18n="studio.sub_cheatsheets">Cheat Sheets</span></button>
-        </div>
 
         <div class="nav-group-label ui-expert-only" data-i18n="nav.grp_explore">Explore &amp; Community</div>
         <button class="nav-tab ui-expert-only" data-tab="models" data-i18n="nav.models">Models &amp; Picks</button>
@@ -48,25 +39,15 @@
 
         <div class="nav-group-label" data-i18n="nav.grp_system">Service &amp; System</div>
         <button class="nav-tab" data-tab="maintenance"><span data-i18n="nav.maintenance">Service &amp; Stats</span> <span id="nav-maint-badge" class="tab-count hidden">!</span></button>
-        <div class="nav-sub-group" data-parent-tab="maintenance">
-          <button type="button" class="nav-sub-btn active" data-sub-target="maintenance:service" onclick="switchTab('maintenance');setPcMaintSub('service')">🛠️ <span data-i18n="maint.sub_service">Service &amp; Maintenance</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="maintenance:analytics" onclick="switchTab('maintenance');setPcMaintSub('analytics')">📊 <span data-i18n="maint.sub_analytics">Analytics &amp; Costs</span></button>
-        </div>
         <button class="nav-tab" data-tab="settings" data-i18n="nav.settings">Settings</button>
-        <div class="nav-sub-group" data-parent-tab="settings">
-          <button type="button" class="nav-sub-btn" data-sub-target="settings:printers" onclick="switchTab('settings');setPcSettingsCat('printers')"><span data-i18n="set.cat_printers">🖨️ Printers &amp; Cloud</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="settings:workshop" onclick="switchTab('settings');setPcSettingsCat('workshop')"><span data-i18n="set.cat_workshop">🔔 Alerts, Rates &amp; Calib</span></button>
-          <button type="button" class="nav-sub-btn" data-sub-target="settings:backups" onclick="switchTab('settings');setPcSettingsCat('backups')"><span data-i18n="set.cat_backups">💾 Backups &amp; Updates</span></button>
-        </div>
       </nav>
 
       <div class="sidebar-footer">
-        <button type="button" id="btn-pc-ui-mode-toggle" class="btn btn-secondary btn-sm sidebar-map-btn" onclick="togglePcUiExperienceMode()" title="Switch between Clean (Everyday) and Expert UI mode">✨ Clean Mode</button>
         <button type="button" id="btn-open-feature-map" class="btn btn-ghost btn-sm sidebar-map-btn ui-expert-only" onclick="openPcFeatureMapModal()" data-i18n="nav.all_features">🗺️ All Features</button>
         <select id="sel-lang" class="status-pill cloud-btn sidebar-lang-select" data-i18n-title="topbar.lang_title" title="Interface Language">
           <option value="en">🇬🇧 EN</option>
           <option value="pl">🇵🇱 PL</option>
-                                                </select>
+        </select>
       </div>
     </aside>
 
@@ -1129,7 +1110,7 @@
                 <div class="muted-line" id="lbl-pc-basics-sub" data-i18n="set.basics_sub">Clean vs Expert interface mode, language, theme &amp; quick access to daily settings</div>
               </div>
             </div>
-            <div class="form-row three-col">
+            <div class="form-row two-col">
               <label>
                 <span data-i18n="set.ui_exp_mode_lbl">Interface Mode</span>
                 <select id="sel-ui-experience-mode" class="input" onchange="setPcUiExperienceMode(this.value)">
@@ -1144,13 +1125,6 @@
                   <option value="oled">🖤 OLED Black</option>
                   <option value="light">☀️ Light</option>
                 </select>
-              </label>
-              <label>
-                <span data-i18n="set.lang_quick_lbl">Language</span>
-                <select id="sel-settings-lang-quick" class="input" onchange="quickSetPcLang(this.value)">
-                  <option value="en">🇬🇧 English</option>
-                  <option value="pl">🇵🇱 Polski</option>
-                                                                                        </select>
               </label>
             </div>
           </div>
@@ -1389,14 +1363,12 @@
                   </div>
                   <div class="form-stack" style="margin-top:8px;padding-top:10px;border-top:1px solid var(--border)">
                     <div style="font-weight:600;font-size:0.86rem;color:var(--text)" data-i18n="set.v84_appearance_hdr">🎨 Workshop Appearance, Units &amp; Spool/Quote Defaults</div>
-                    <div class="form-row three-col">
-                      <label><span data-i18n="set.ui_theme_lbl">Workshop Theme</span>
-                        <select id="sel-ui-theme" class="input">
-                          <option value="dark" data-i18n="set.theme_dark">🌙 Dark Slate (Default)</option>
-                          <option value="oled" data-i18n="set.theme_oled">⬛ OLED Pure Black</option>
-                          <option value="light" data-i18n="set.theme_light">☀️ Workshop Light</option>
-                        </select>
-                      </label>
+                    <select id="sel-ui-theme" class="hidden" aria-hidden="true">
+                      <option value="dark" data-i18n="set.theme_dark">🌙 Dark Slate (Default)</option>
+                      <option value="oled" data-i18n="set.theme_oled">⬛ OLED Pure Black</option>
+                      <option value="light" data-i18n="set.theme_light">☀️ Workshop Light</option>
+                    </select>
+                    <div class="form-row two-col">
                       <label><span data-i18n="set.ui_density_lbl">UI Density</span>
                         <select id="sel-ui-density" class="input">
                           <option value="comfortable" data-i18n="set.density_comfortable">Comfortable</option>
@@ -1503,7 +1475,7 @@
             <div class="card-header">
               <div>
                 <h2 data-i18n="set.dl_title">Windows Desktop &amp; Android Companion</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.4.0 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.4.1 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
               </div>
             </div>
             <div class="apps-download-grid">
@@ -1621,7 +1593,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v9.4.0 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v9.4.1 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">

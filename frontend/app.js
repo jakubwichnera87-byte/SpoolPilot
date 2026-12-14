@@ -1172,7 +1172,7 @@ function renderPrinterLive(pr) {
     ? (isBambu ? (pr.lan_connected ? "Online • LAN" : "Online • Cloud") : `Online • ${drvMeta.proto}`)
     : _t("topbar.disconnected", "Offline");
   if ($("#pill-printer-text")) {
-    $("#pill-printer-text").textContent = `${spec.model || pr.model || "Printer"} • ${modeLabel}`;
+    $("#pill-printer-text").textContent = modeLabel;
   }
 
   const stripEl = $("#live-status-strip");
@@ -10428,8 +10428,8 @@ function _renderPairModalView() {
   if (isApk) {
     $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
     $("#pair-modal-desc").innerHTML = pl
-      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.4.0.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-      : "Scan with your phone camera to download <strong>SpoolPilot-v9.4.0.apk</strong> directly from this PC over Wi-Fi:";
+      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.4.1.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+      : "Scan with your phone camera to download <strong>SpoolPilot-v9.4.1.apk</strong> directly from this PC over Wi-Fi:";
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
@@ -13349,6 +13349,7 @@ window.togglePcUiExperienceMode = () => {
 window.quickSetPcTheme = async (theme) => {
   const clean = ["dark", "oled", "light"].includes(String(theme || "").toLowerCase()) ? String(theme).toLowerCase() : "dark";
   if ($("#sel-ui-theme")) $("#sel-ui-theme").value = clean;
+  if (state.dashboard?.settings) state.dashboard.settings.ui_theme = clean;
   applyWorkshopAppearance({ ...(state.dashboard?.settings || {}), ui_theme: clean });
   try {
     await api("/api/settings", { method: "PATCH", body: JSON.stringify({ ui_theme: clean }) });

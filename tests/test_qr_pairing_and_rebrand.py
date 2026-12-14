@@ -28,8 +28,8 @@ def test_android_v81_qr_and_multivendor_static_parity() -> None:
     main_java = (REPO_ROOT / "android" / "src" / "app" / "bambuspool" / "MainActivity.java").read_text(encoding="utf-8")
 
     # 1. Android version 8.4.8 + CAMERA permission + shortcuts on spoolpilot://
-    assert 'android:versionCode="198"' in manifest
-    assert 'android:versionName="9.4.0"' in manifest
+    assert 'android:versionCode="199"' in manifest
+    assert 'android:versionName="9.4.1"' in manifest
     assert "android.permission.CAMERA" in manifest
     assert "spoolpilot://tab/live" in shortcuts
     assert "bambuspool://" not in shortcuts

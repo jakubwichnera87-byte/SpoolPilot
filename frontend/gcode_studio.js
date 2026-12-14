@@ -593,9 +593,6 @@
               <button type="button" class="btn btn-primary" onclick="gsApplySelected()" ${hasSel ? "" : "disabled"}>
                 ⚡ ${esc(tr("Zastosuj presety do pliku", "Apply Presets to File"))}
               </button>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="gsSaveAsPrinterProfile()" ${hasSel ? "" : "disabled"}>
-                💾 ${esc(tr("Zapisz jako stały profil drukarki", "Save as Permanent Printer Profile"))}
-              </button>
               <button type="button" class="btn btn-ghost btn-sm" onclick="gsSaveCurrentCombo()" ${hasSel ? "" : "disabled"}>
                 ⭐ ${esc(tr("Zapisz jako Mój Zestaw", "Save as Custom Combo"))}
               </button>
