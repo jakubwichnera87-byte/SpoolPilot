@@ -725,6 +725,7 @@ class PrinterHub:
             "chamber_fan_pct": 0,
             "hms_alerts": [],
             "tray_now": None,
+            "use_ams": None,
             "active_slot": None,
             "ams_trays": {},
             "ams_units_info": {},
@@ -1112,6 +1113,7 @@ class PrinterHub:
                     "chamber_fan_pct": 0,
                     "hms_alerts": [],
                     "tray_now": None,
+                    "use_ams": None,
                     "active_slot": None,
                     "ams_trays": {},
                     "ams_units_info": {},
@@ -4275,13 +4277,19 @@ class PrinterHub:
                     for u_id, s_id, t_info in present_syncs:
                         await self._sync_bambu_slot(u_id, s_id, t_info)
 
+        if "use_ams" in pr and pr.get("use_ams") is not None:
+            self.state["use_ams"] = bool(pr.get("use_ams"))
         # Two sources, two encodings, one normalised form (global tray index list, -1 = unused):
         #  * the echoed print command (command == project_file) "ams_mapping": plain global indices
         #    (ams_id*4 + slot, 254/255 external, -1 unused) — the user's exact choice; preferred (as Bambuddy does);
         #  * the status field "mapping": "snow" encoded, (ams_id << 8) | slot, 0xFFFF = unused.
         raw_mapping = None
         is_cmd_mapping = str(pr.get("command") or "") == "project_file" and isinstance(pr.get("ams_mapping"), list)
-        if is_cmd_mapping:
+        cmd_map_fresh = (
+            (self._active_session is not None and self._active_session.mapping_from_command)
+            or (self._ams_mapping_from_command and (time.monotonic() - self._ams_mapping_mono) < 180.0)
+        )
+        if is_cmd_mapping or (isinstance(pr.get("ams_mapping"), list) and not cmd_map_fresh):
             raw_mapping = []
             for mv in pr["ams_mapping"]:
                 mi = _int_or_none(mv)
@@ -4291,10 +4299,7 @@ class PrinterHub:
                     raw_mapping.append(254)
                 else:
                     raw_mapping.append(mi)
-        elif isinstance(pr.get("mapping"), list) and not (
-            (self._active_session is not None and self._active_session.mapping_from_command)
-            or (self._ams_mapping_from_command and (time.monotonic() - self._ams_mapping_mono) < 180.0)
-        ):
+        elif isinstance(pr.get("mapping"), list) and not cmd_map_fresh:
             raw_mapping = [snow_to_global_tray(mv) for mv in pr["mapping"]]
         if isinstance(raw_mapping, list) and raw_mapping and len(raw_mapping) <= 64 and any(v >= 0 for v in raw_mapping):
             parsed_map = raw_mapping
@@ -4377,18 +4382,38 @@ class PrinterHub:
     def _merge_raw_tray(self, ams_id: int, slot_id: int, raw: dict[str, Any]) -> dict[str, Any]:
         key = f"{ams_id}:{slot_id}"
         merged = dict(self._raw_trays.get(key) or {})
-        # If incoming tray explicitly reports a zeroed tray_uuid (non-RFID spool) or a DIFFERENT real tray_uuid,
-        # clear stale RFID tag_uid from the previous roll so an old RFID tag never bleeds into the new spool!
-        if "tray_uuid" in raw and raw.get("tray_uuid") is not None:
-            new_tu = str(raw.get("tray_uuid") or "").strip().upper()
-            old_tu = str(merged.get("tray_uuid") or "").strip().upper()
-            if not _is_real_rfid(new_tu) or (old_tu and new_tu != old_tu):
-                if "tag_uid" not in raw:
-                    merged.pop("tag_uid", None)
-                if new_tu != old_tu:
-                    for stale_k in ("tray_sub_brands", "tray_info_idx", "remain"):
-                        if stale_k not in raw:
-                            merged.pop(stale_k, None)
+        raw_tu = str(raw.get("tray_uuid") or "").strip().upper() if ("tray_uuid" in raw and raw.get("tray_uuid") is not None) else None
+        raw_tag = str(raw.get("tag_uid") or "").strip().upper() if ("tag_uid" in raw and raw.get("tag_uid") is not None) else None
+        old_tu = str(merged.get("tray_uuid") or "").strip().upper()
+        has_new_real_rfid = bool((raw_tu and _is_real_rfid(raw_tu)) or (raw_tag and _is_real_rfid(raw_tag)))
+
+        # Detect material / product-line change even on incremental Bambu Studio/Handy packets that omit tray_uuid
+        # (e.g. user takes an RFID PLA spool off AMS Lite spindle and feeds PETG Basic straight into the PTFE inlet).
+        old_type = str(merged.get("tray_type") or "").strip().upper().split(" ")[0]
+        new_type = str(raw.get("tray_type") or "").strip().upper().split(" ")[0] if raw.get("tray_type") else ""
+        old_idx = str(merged.get("tray_info_idx") or "").strip().upper()
+        new_idx = str(raw.get("tray_info_idx") or "").strip().upper() if raw.get("tray_info_idx") else ""
+        old_sub = str(merged.get("tray_sub_brands") or "").strip().lower()
+        new_sub = str(raw.get("tray_sub_brands") or "").strip().lower() if raw.get("tray_sub_brands") else ""
+        material_or_preset_changed = bool(
+            (new_type and old_type and new_type != old_type)
+            or (new_idx and old_idx and new_idx != old_idx)
+            or (new_sub and old_sub and new_sub != old_sub)
+        )
+
+        # If incoming tray explicitly reports a zeroed/different tray_uuid OR swaps material/preset without a new RFID,
+        # purge stale RFID identifiers & sub-brand metadata so the old spool never bleeds into the new roll!
+        if (raw_tu is not None and (not _is_real_rfid(raw_tu) or (old_tu and raw_tu != old_tu))) or (
+            material_or_preset_changed and not has_new_real_rfid
+        ):
+            if raw_tag is None or not _is_real_rfid(raw_tag):
+                merged.pop("tag_uid", None)
+            if raw_tu is None or not _is_real_rfid(raw_tu):
+                merged.pop("tray_uuid", None)
+            if material_or_preset_changed or (raw_tu is not None and raw_tu != old_tu):
+                for stale_k in ("tray_sub_brands", "tray_info_idx", "remain"):
+                    if stale_k not in raw:
+                        merged.pop(stale_k, None)
         merged.update({k: v for k, v in raw.items() if v is not None})
         self._raw_trays[key] = merged
         return merged
@@ -4762,8 +4787,6 @@ class PrinterHub:
                     or c_sub_norm in eff_sub_norm
                     or eff_sub_norm in c_sub_norm
                 )
-                if not sub_compat:
-                    continue
                 c_rgba = normalize_rgba(cand["rgba"])
                 cdist = color_distance(c_rgba, tray_rgba)
                 c_cname = str(cand["color_name"] or "").strip().lower()
@@ -4773,7 +4796,14 @@ class PrinterHub:
 
                 brand_hit = bool(c_brand_low and (c_brand_low in sub_low or (c_brand_low.startswith("bambu") and (idx_up.startswith(("GFA", "GFB", "GFC", "GFG", "GFN", "GFS", "GFU")) or "bambu" in sub_low))))
                 brand_rank = 0 if brand_hit else (1 if ("generic" in sub_low or not sub_low) else 2)
-                sub_rank = 0 if (c_sub_norm and eff_sub_norm and (c_sub_norm == eff_sub_norm or c_sub_norm in eff_sub_norm)) else 1
+                if c_sub_norm and eff_sub_norm and (c_sub_norm == eff_sub_norm or c_sub_norm in eff_sub_norm):
+                    sub_rank = 0
+                elif sub_compat:
+                    sub_rank = 1
+                else:
+                    # Same base material + matching color (e.g. PETG HF vs PETG Basic): prefer exact subtype,
+                    # but still match the user's PETG spool rather than failing and keeping a stale PLA spool!
+                    sub_rank = 2
                 rfid_rank = 0 if (is_ext_slot or not (_is_real_rfid(cand["tray_uuid"]) or _is_real_rfid(cand["tag_uid"]))) else 1
                 rank = (brand_rank, sub_rank, rfid_rank, round(cdist if not cname_match else min(cdist, 5.0), 2), cid)
                 if best_match is None or rank < best_match[0]:
@@ -4808,26 +4838,37 @@ class PrinterHub:
                         sess is not None
                         and not getattr(sess, "finalized", True)
                         and int(getattr(sess, "printer_id", 0) or 0) == int(printer_id)
-                        and gstate_now in ("RUNNING", "PAUSE")
-                        and prev_spool_id is not None
-                        and prev_spool_id != matched_id
+                        and gstate_now in ("RUNNING", "PAUSE", "PREPARE")
                     ):
                         cur_layer_now = int(self.state.get("current_layer") or 0)
-                        if not sess.assign_log or sess.assign_log[-1][1:] != ((ams_id, slot_id), matched_id):
-                            sess.assign_log.append((cur_layer_now, (ams_id, slot_id), matched_id))
+                        if cur_layer_now <= 1 and isinstance(getattr(sess, "slot_snapshot", None), dict):
+                            sess.slot_snapshot[(int(ams_id), int(slot_id))] = int(matched_id)
+                        if prev_spool_id is not None and prev_spool_id != matched_id and gstate_now in ("RUNNING", "PAUSE"):
+                            if not sess.assign_log or sess.assign_log[-1][1:] != ((ams_id, slot_id), matched_id):
+                                sess.assign_log.append((cur_layer_now, (ams_id, slot_id), matched_id))
                 await conn.commit()
                 self._last_bambu_slot_sig[(ams_id, slot_id)] = sig
                 if self._ws_clients:
                     await self.broadcast("slots_updated")
             else:
-                # No matching spool in inventory: clear stale mismatched auto-assignment when idle
+                # No matching spool in inventory: clear stale auto-assignment when idle OR whenever the assigned
+                # spool's base material contradicts Bambu's live tray (e.g. stale PLA on a PETG tray!).
                 gstate_now = str(self.state.get("gcode_state") or "").upper()
-                if prev_spool_id is not None and gstate_now not in ("RUNNING", "PAUSE", "PREPARE"):
+                prev_material_mismatch = False
+                if prev_spool_id is not None:
+                    cur_pm = await conn.execute("SELECT material, subtype FROM spools WHERE id = ?", (prev_spool_id,))
+                    pm_row = await cur_pm.fetchone()
+                    if pm_row is not None:
+                        pm_mat, _, _ = resolve_bambu_rfid_line(str(pm_row["material"] or ""), str(pm_row["subtype"] or ""))
+                        prev_material_mismatch = bool(pm_mat.strip().upper() and pm_mat.strip().upper() != mat_up)
+                if prev_spool_id is not None and (prev_material_mismatch or gstate_now not in ("RUNNING", "PAUSE", "PREPARE")):
                     await conn.execute(
                         "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ? AND manual_lock = 0",
                         (printer_id, ams_id, slot_id),
                     )
                     await conn.commit()
+                    if self._ws_clients:
+                        await self.broadcast("slots_updated")
                 self._last_bambu_slot_sig[(ams_id, slot_id)] = sig
         except Exception as exc:  # noqa: BLE001
             logger.debug("Bambu non-RFID slot sync failed: %s", exc)
@@ -6334,6 +6375,7 @@ class PrinterHub:
         # Clear Print #1's mapping immediately so a quick Print #2 started within 180s from the printer screen
         # is never blocked from receiving its own print.mapping.
         self.state.pop("ams_mapping", None)
+        self.state["use_ams"] = None
         self._ams_mapping_from_command = False
         self._ams_mapping_mono = 0.0
         await self._flush_runtime_seconds()

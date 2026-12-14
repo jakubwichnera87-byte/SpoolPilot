@@ -8222,17 +8222,6 @@ window.addModelToQueue = async (title, platform, url) => {
   if (url) window.open(String(url), "_blank", "noopener");
   return;
 };
-window._unusedAddModelToQueue = async (title, platform, url, thumb, grams = 0, sec = 0, libId = null, filePath = "") => {
-  const pl = isPlLang();
-  const clientRaw = prompt(pl ? "Opcjonalnie: dla kogo wydruk (np. znajomy / klient)? Zostaw puste jeśli dla siebie:" : "Optional: client or recipient name (leave empty for personal print):", "");
-  if (clientRaw === null) return;
-  const client = clientRaw.trim();
-  const night = confirm(pl ? "Czy to będzie druk nocny (automatycznie wyłączyć smart-gniazdko po spadku stołu ≤35°C)?" : "Arm Night Auto-Off (turn off smart plug once bed cools ≤35°C)?");
-  null;
-  toast(pl ? "Dodano do Kolejki z wirtualną rezerwacją na szpuli." : "Added to Print Queue with virtual spool reservation.");
-  loadDashboard();
-  if (state.activeTab === "studio") loadBambuStudioTab();
-};
 
 /* TAB 3: Bambu Studio, Queue & SD Card */
 function renderProjectCard(proj) {
@@ -10439,8 +10428,8 @@ function _renderPairModalView() {
   if (isApk) {
     $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
     $("#pair-modal-desc").innerHTML = pl
-      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.3.1.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-      : "Scan with your phone camera to download <strong>SpoolPilot-v9.3.1.apk</strong> directly from this PC over Wi-Fi:";
+      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.3.2.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+      : "Scan with your phone camera to download <strong>SpoolPilot-v9.3.2.apk</strong> directly from this PC over Wi-Fi:";
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;

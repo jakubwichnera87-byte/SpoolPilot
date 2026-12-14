@@ -43,7 +43,7 @@ def test_v8321_static_parity() -> None:
     assert "function mobSlicerRows(st, slotBreakdown)" in mob
     assert "function mobObjectsChips(objs, totalGrams)" in mob
     assert 'else if (m === "vpn")' in mob
-    assert "🛡️ VPN Standalone ▾" in mob
+    assert "🛡️ VPN ▾" in mob
     assert "Supports / brim / waste" in mob
     assert "function slicerSettingsRows(st, slotBreakdown)" in pc
     assert "Supports / brim / waste" in pc

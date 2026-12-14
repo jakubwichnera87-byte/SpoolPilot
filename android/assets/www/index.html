@@ -617,7 +617,7 @@
       outline: 1px solid rgba(0, 174, 66, 0.42);
       padding: 3px 5px;
     }
-    /* v9.3.1 Pro Dashboard Polish — Calm Contrast, Tabular Nums & 5-Tab Bottom Nav */
+    /* v9.3.2 Pro Dashboard Polish — Calm Contrast, Tabular Nums & 5-Tab Bottom Nav */
     #pr-pct, #pr-noz, #pr-bed, #pr-chamber, #pr-layer, #pr-fan, #pr-eta, .tnum {
       font-variant-numeric: tabular-nums;
     }
@@ -2513,7 +2513,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.3.1",
+      getAppVersion: () => "9.3.2",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -7423,31 +7423,31 @@
       const pill = document.getElementById("net-pill");
       if (!pill) return;
       if (pref === "standalone") {
-        pill.textContent = (m === "cellular" ? "🌍 LTE Standalone ▾" : (m === "vpn" ? "🛡️ VPN Standalone ▾" : "🌍 Standalone ▾"));
+        pill.textContent = (m === "cellular" ? "☁️ 4G/5G ▾" : (m === "vpn" ? "🛡️ VPN ▾" : "☁️ Cloud ▾"));
         pill.className = m === "vpn" ? "badge purp" : "badge info";
       } else if (lastActiveConnMode === "tailscale" || (pref === "tailscale" && m === "vpn")) {
-        pill.textContent = "🛡️ Tailscale VPN ▾";
+        pill.textContent = "🛡️ VPN ▾";
         pill.className = "badge purp";
       } else if (lastActiveConnMode === "wifi_lan") {
-        pill.textContent = "🏠 Wi-Fi LAN + PC ▾";
+        pill.textContent = "🏠 PC Sync ▾";
         pill.className = "badge";
       } else if (pref === "wifi_lan") {
-        pill.textContent = "🏠 LAN (PC offline) ▾";
-        pill.className = "badge warn";
+        pill.textContent = "☁️ Cloud ▾";
+        pill.className = "badge info";
       } else if (pref === "tailscale") {
-        pill.textContent = "🛡️ Tailscale (offline) ▾";
+        pill.textContent = "🛡️ VPN ▾";
         pill.className = "badge warn";
       } else if (m === "cellular" || lastActiveConnMode === "lte") {
-        pill.textContent = "🌍 4G/5G LTE ▾";
+        pill.textContent = "☁️ 4G/5G ▾";
         pill.className = "badge info";
       } else if (m === "vpn") {
-        pill.textContent = "🛡️ VPN Standalone ▾";
+        pill.textContent = "🛡️ VPN ▾";
         pill.className = "badge purp";
       } else if (m === "offline") {
         pill.textContent = "📴 Offline ▾";
         pill.className = "badge warn";
       } else {
-        pill.textContent = "🏠 Wi-Fi ▾";
+        pill.textContent = "☁️ Cloud ▾";
         pill.className = "badge info";
       }
     }
@@ -15007,13 +15007,115 @@
     }
 
     function computeMobileActiveSpoolInfo(isPrinting) {
+      function _mobDecodeTrayIndex(raw) {
+        const tn = Number(raw);
+        if (!Number.isFinite(tn) || tn < 0 || tn === 255) return null;
+        if (tn === 254) return { ams_id: 255, slot_id: 0 };
+        if (tn === 253) return { ams_id: 254, slot_id: 0 };
+        if (tn >= 128 && tn <= 252) return { ams_id: tn, slot_id: 0 };
+        if (tn >= 0 && tn <= 63) return { ams_id: Math.floor(tn / 4), slot_id: tn % 4 };
+        return null;
+      }
+      function _mobFindSpoolForLiveTray(liveTray) {
+        if (!liveTray || !liveTray.present || !liveTray.type || !Array.isArray(store.spools)) return null;
+        const baseMat = (s) => String(s || "").trim().toUpperCase().split(/[\s\-_/]+/)[0] || "";
+        const wantMat = baseMat(liveTray.type);
+        if (!wantMat) return null;
+        const hexRgb = (hx) => {
+          const c = String(hx || "").replace("#", "").slice(0, 6);
+          if (!/^[0-9a-fA-F]{6}$/.test(c)) return null;
+          return [parseInt(c.slice(0, 2), 16), parseInt(c.slice(2, 4), 16), parseInt(c.slice(4, 6), 16)];
+        };
+        const rgbDist = (a, b) => {
+          const ra = hexRgb(a), rb = hexRgb(b);
+          if (!ra || !rb) return 999;
+          return Math.hypot(ra[0] - rb[0], ra[1] - rb[1], ra[2] - rb[2]);
+        };
+        const subLow = String(liveTray.sub || "").trim().toLowerCase();
+        let best = null, bestScore = 1e9;
+        store.spools.filter(s => !s.archived).forEach(s => {
+          if (baseMat(s.material) !== wantMat) return;
+          const d = rgbDist(s.color_hex || s.hex || s.rgba, liveTray.hex || liveTray.rgba);
+          if (d > 55) return;
+          const sSub = String(s.subtype || "").trim().toLowerCase();
+          const subPen = (sSub && subLow && subLow.includes(sSub)) ? 0 : (!sSub ? 50 : 120);
+          const sc = subPen + d;
+          if (sc < bestScore) { bestScore = sc; best = s; }
+        });
+        return best;
+      }
       const pcFil = store.active_print_filament;
       if (!isPrinting) {
         live._mobUsedMono = null;
       }
+      // Check Android's own fresh live MQTT tray for material contradiction (e.g. dryer-fed PETG Basic on former PLA slot)
+      const _resolveLivePairMob = () => {
+        const stUp = String(live.state || "").toUpperCase();
+        const layNow = Number(live.layer || 0);
+        if (live.useAms === false) {
+          return { ams_id: 255, slot_id: 0 };
+        }
+        let pair = null;
+        if (Array.isArray(live.amsMapping) && live.amsMapping.length && (stUp === "PREPARE" || layNow <= 0)) {
+          const dec = [];
+          live.amsMapping.forEach(v => {
+            const p = _mobDecodeTrayIndex(v);
+            if (p && !dec.some(d => d.ams_id === p.ams_id && d.slot_id === p.slot_id)) dec.push(p);
+          });
+          if (dec.length === 1) pair = dec[0];
+        }
+        if (!pair && live.activeSlot && live.activeSlot.ams_id !== undefined) {
+          pair = { ams_id: Number(live.activeSlot.ams_id), slot_id: Number(live.activeSlot.slot_id || 0) };
+        }
+        if (!pair) {
+          const tn = (live.activeTrayNow !== null && live.activeTrayNow !== undefined) ? Number(live.activeTrayNow) : null;
+          pair = _mobDecodeTrayIndex(tn);
+        }
+        if (pair && pair.ams_id !== 254 && pair.ams_id !== 255 && (stUp === "PREPARE" || layNow <= 0)) {
+          const ltCur = live.amsUnits?.[String(pair.ams_id)]?.trays?.[String(pair.slot_id)];
+          const ltExt = live.amsUnits?.["255"]?.trays?.["0"];
+          if (ltCur && ltCur.present === false && ltExt && ltExt.present === true && ltExt.type) {
+            pair = { ams_id: 255, slot_id: 0 };
+          }
+        }
+        return pair;
+      };
+      const _baseMatMob = (s) => String(s || "").trim().toUpperCase().split(/[\s\-_/]+/)[0] || "";
+
       if (pcFil && (isPrinting || pcFil.active)) {
         // Server value is the freshest source for grams; interpolate smoothly from its anchor without refunding skipped grams.
         const out = Object.assign({}, pcFil);
+        // Guard against stale PC snapshot when Android live MQTT already sees a different material (e.g. PETG vs PLA)
+        const livePair = isPrinting ? _resolveLivePairMob() : null;
+        if (livePair) {
+          const lt = live.amsUnits?.[String(livePair.ams_id)]?.trays?.[String(livePair.slot_id)];
+          if (lt && lt.present && lt.type) {
+            const ltMat = _baseMatMob(lt.type);
+            const pcMat = _baseMatMob(out.spool_label || out.spool_name || out.material || "");
+            if (ltMat && pcMat && pcMat !== ltMat) {
+              const betterSp = _mobFindSpoolForLiveTray(lt);
+              if (livePair.ams_id === 255 || livePair.ams_id === 254) {
+                out.slot_label = isMobPl() ? "Zewnętrzna szpula" : "External Spool";
+              }
+              if (betterSp) {
+                const bRem = Math.max(0, Number(betterSp.label_weight || 1000) - Number(betterSp.weight_used || 0));
+                out.spool_id = betterSp.id;
+                out.spool_label = formatMobSpoolFilamentLabel(betterSp) || `${betterSp.material || ""} ${betterSp.subtype || ""} ${betterSp.color_name || ""}`.trim();
+                out.spool_name = out.spool_label;
+                out.hex = betterSp.color_hex || betterSp.hex || lt.hex || "#00ae42";
+                out.color_hex = out.hex;
+                out.spool_before_g = bRem;
+                out.remaining_now_g = bRem;
+              } else {
+                out.spool_id = null;
+                out.spool_label = String(lt.sub || lt.type || "").trim();
+                out.spool_name = out.spool_label;
+                out.hex = lt.hex || "#64748b";
+                out.color_hex = out.hex;
+              }
+            }
+          }
+        }
         const est = Number(out.estimated_total_g || 0);
         if (isPrinting && est > 0 && out.spool_before_g !== undefined) {
           const pct = Math.max(0, Math.min(100, Number(live.pct || 0)));
@@ -15075,27 +15177,54 @@
         // Keep the last physically printing tray during End G-code cooling / filament unload (tray_now == 255)!
         effTrayNow = Number(live._lastPrintingTrayNow);
       }
-      if (live.activeSlot && live.activeSlot.ams_id !== undefined) {
-        matchedSlot = slots.find(s => Number(s.ams_id) === Number(live.activeSlot.ams_id) && Number(s.slot_id) === Number(live.activeSlot.slot_id || 0));
+      const mappedPair0 = _resolveLivePairMob();
+      if (mappedPair0) {
+        matchedSlot = slots.find(s => Number(s.ams_id) === mappedPair0.ams_id && Number(s.slot_id) === mappedPair0.slot_id)
+          || { ams_id: mappedPair0.ams_id, slot_id: mappedPair0.slot_id, spool_id: null };
       } else if (effTrayNow !== null && Number.isFinite(effTrayNow) && effTrayNow !== 255) {
-        const tn = effTrayNow;
-        if (tn === 254) matchedSlot = slots.find(s => Number(s.ams_id) === 255) || slots.find(s => Number(s.ams_id) === 254);
-        else if (tn === 253) matchedSlot = slots.find(s => Number(s.ams_id) === 254) || slots.find(s => Number(s.ams_id) === 255);
-        else if (tn >= 128 && tn <= 252) matchedSlot = slots.find(s => Number(s.ams_id) === tn && Number(s.slot_id) === 0);
-        else if (tn >= 0 && tn <= 63) matchedSlot = slots.find(s => Number(s.ams_id) === Math.floor(tn / 4) && Number(s.slot_id) === (tn % 4));
+        const dp = _mobDecodeTrayIndex(effTrayNow);
+        if (dp) {
+          matchedSlot = slots.find(s => Number(s.ams_id) === dp.ams_id && Number(s.slot_id) === dp.slot_id)
+            || { ams_id: dp.ams_id, slot_id: dp.slot_id, spool_id: null };
+        }
       }
       if (!matchedSlot && effTrayNow !== 255) {
         const occSlots = slots.filter(s => s.spool_id);
         if (occSlots.length === 1) matchedSlot = occSlots[0];
       }
       if (!matchedSlot) return null;
-      const sp = (store.spools || []).find(x => Number(x.id) === Number(matchedSlot.spool_id));
+      let sp = (store.spools || []).find(x => Number(x.id) === Number(matchedSlot.spool_id)) || null;
+      const liveTray = live.amsUnits?.[String(matchedSlot.ams_id)]?.trays?.[String(matchedSlot.slot_id || 0)] || null;
+      let liveTrayFallback = null;
+      if (liveTray && liveTray.present && liveTray.type) {
+        const ltMat = _baseMatMob(liveTray.type);
+        const spMat = sp ? _baseMatMob(sp.material) : "";
+        if (!sp || (ltMat && spMat && spMat !== ltMat)) {
+          const betterSp = _mobFindSpoolForLiveTray(liveTray);
+          if (betterSp) {
+            sp = betterSp;
+          } else if (spMat && spMat !== ltMat) {
+            sp = null;
+            liveTrayFallback = liveTray;
+          } else if (!sp) {
+            liveTrayFallback = liveTray;
+          }
+        }
+      }
       const estG = Number(live.jobGrams || 0);
       const remG = sp ? Math.max(0, Number(sp.label_weight || 1000) - Number(sp.weight_used || 0)) : null;
+      const spName = sp
+        ? (formatMobSpoolFilamentLabel(sp) || `${sp.brand || ""} ${sp.material || ""} ${sp.color_name || ""}`.trim())
+        : (liveTrayFallback ? String(liveTrayFallback.sub || liveTrayFallback.type || "").trim() : (isMobPl() ? "Nieprzypisana szpula" : "Unassigned spool"));
+      const spHex = sp
+        ? (sp.color_hex || sp.hex || "#00ae42")
+        : (liveTrayFallback?.hex || "#38bdf8");
       return {
         slot_label: formatSlotDisplayTitle(matchedSlot),
-        spool_name: sp ? (formatMobSpoolFilamentLabel(sp) || `${sp.brand || ""} ${sp.material || ""} ${sp.color_name || ""}`.trim()) : (isMobPl() ? "Nieprzypisana szpula" : "Unassigned spool"),
-        color_hex: sp ? (sp.color_hex || sp.hex || "#00ae42") : "#38bdf8",
+        spool_name: spName,
+        spool_label: spName,
+        color_hex: spHex,
+        hex: spHex,
         estimated_total_g: estG > 0 ? estG : null,
         after_print_g: (remG !== null && estG > 0) ? Math.max(0, remG - estG) : remG,
         spool_before_g: remG,
@@ -18837,15 +18966,27 @@
                 const keys = Object.keys(tr);
                 const maskPres = _slotMaskPresent(sNum);
                 const isEmptyReport = maskPres === false || (maskPres === null && keys.length <= 1 && keys[0] === "id");
-                // Clear stale tag_uid when incoming tray switches to non-RFID or a different RFID roll
+                // Clear stale RFID tag_uid/tray_uuid whenever incoming tray switches to non-RFID, different RFID,
+                // OR changes material/sub-brand without sending a new real RFID tag (e.g. dryer-fed PETG Basic on former PLA slot)
                 const rawInUuid = tr.tray_uuid !== undefined ? String(tr.tray_uuid || "").trim().toUpperCase() : null;
+                const rawInTag = tr.tag_uid !== undefined ? String(tr.tag_uid || "").trim().toUpperCase() : null;
                 const prevUuid = String(prevT.tray_uuid || "").trim().toUpperCase();
-                const rfidSwapped = rawInUuid !== null && (!rawInUuid || /^0+$/.test(rawInUuid) || (prevUuid && rawInUuid !== prevUuid));
+                const inHasRealRfid = Boolean((rawInUuid && !/^0+$/.test(rawInUuid)) || (rawInTag && !/^0+$/.test(rawInTag)));
+                const prevBaseMat = String(prevT.type || "").trim().toUpperCase().split(/[\s\-_/]+/)[0] || "";
+                const inBaseMat = tr.tray_type !== undefined ? (String(tr.tray_type || "").trim().toUpperCase().split(/[\s\-_/]+/)[0] || "") : "";
+                const prevSubLow = String(prevT.sub || "").trim().toLowerCase();
+                const inSubLow = tr.tray_sub_brands !== undefined ? String(tr.tray_sub_brands || "").trim().toLowerCase() : "";
+                const matOrSubChanged = Boolean(
+                  (inBaseMat && prevBaseMat && inBaseMat !== prevBaseMat) ||
+                  (inSubLow && prevSubLow && inSubLow !== prevSubLow)
+                );
+                const rfidSwapped = (rawInUuid !== null && (!rawInUuid || /^0+$/.test(rawInUuid) || (prevUuid && rawInUuid !== prevUuid)))
+                  || (matOrSubChanged && !inHasRealRfid);
                 const colRaw = isEmptyReport ? "" : (tr.tray_color !== undefined ? String(tr.tray_color) : String(prevT.rgba || ""));
                 const col6 = colRaw.replace("#", "").slice(0, 6);
                 const tType = isEmptyReport ? "" : String(tr.tray_type !== undefined ? tr.tray_type : (prevT.type || "")).trim();
-                const tUuid = isEmptyReport ? "" : String(rawInUuid !== null ? rawInUuid : prevUuid).trim().toUpperCase();
-                const tTag = isEmptyReport ? "" : String(tr.tag_uid !== undefined ? tr.tag_uid : (rfidSwapped ? "" : (prevT.tag_uid || ""))).trim().toUpperCase();
+                const tUuid = isEmptyReport ? "" : String(rawInUuid !== null ? rawInUuid : (rfidSwapped ? "" : prevUuid)).trim().toUpperCase();
+                const tTag = isEmptyReport ? "" : String(rawInTag !== null ? rawInTag : (rfidSwapped ? "" : (prevT.tag_uid || ""))).trim().toUpperCase();
                 const tSub = isEmptyReport ? "" : String(tr.tray_sub_brands !== undefined ? tr.tray_sub_brands : (rfidSwapped ? "" : (prevT.sub || ""))).trim();
                 const hasRealRfid = Boolean((tUuid && !/^0+$/.test(tUuid)) || (tTag && !/^0+$/.test(tTag)));
                 const present = !isEmptyReport && (maskPres === true || Boolean(tType || hasRealRfid));
@@ -18854,7 +18995,7 @@
                   sub: tSub,
                   hex: /^[0-9a-fA-F]{6}$/.test(col6) ? ("#" + col6.toUpperCase()) : (isEmptyReport ? "" : (prevT.hex || "")),
                   rgba: /^[0-9a-fA-F]{6,8}$/.test(colRaw) ? colRaw.toUpperCase() : "",
-                  remain: tr.remain !== undefined ? Number(tr.remain) : (isEmptyReport ? -1 : (prevT.remain ?? -1)),
+                  remain: tr.remain !== undefined ? Number(tr.remain) : (isEmptyReport ? -1 : (rfidSwapped ? -1 : (prevT.remain ?? -1))),
                   tray_uuid: hasRealRfid ? tUuid : "",
                   tag_uid: hasRealRfid ? tTag : "",
                   present,
@@ -18878,14 +19019,18 @@
         }
         const _vtRaw = Array.isArray(pr.vt_tray) ? pr.vt_tray[0] : (pr.vt_tray && typeof pr.vt_tray === "object" ? pr.vt_tray : null);
         if (_vtRaw) {
-          const col6 = String(_vtRaw.tray_color || "").replace("#", "").slice(0, 6);
-          const tType = String(_vtRaw.tray_type || "").trim();
-          const tSub = String(_vtRaw.tray_sub_brands || "").trim();
+          const prevExt = (live.amsUnits && live.amsUnits["255"] && live.amsUnits["255"].trays && live.amsUnits["255"].trays["0"]) || {};
+          const colRawExt = _vtRaw.tray_color !== undefined ? String(_vtRaw.tray_color || "") : String(prevExt.rgba || prevExt.hex || "");
+          const col6 = colRawExt.replace("#", "").slice(0, 6);
+          const tType = _vtRaw.tray_type !== undefined ? String(_vtRaw.tray_type || "").trim() : String(prevExt.type || "").trim();
+          const extMatChanged = Boolean(_vtRaw.tray_type !== undefined && prevExt.type && String(_vtRaw.tray_type).trim().toUpperCase() !== String(prevExt.type).trim().toUpperCase());
+          const tSub = _vtRaw.tray_sub_brands !== undefined ? String(_vtRaw.tray_sub_brands || "").trim() : (extMatChanged ? "" : String(prevExt.sub || "").trim());
           const extTray = {
             type: tType,
             sub: tSub,
             hex: /^[0-9a-fA-F]{6}$/.test(col6) ? ("#" + col6.toUpperCase()) : "",
-            remain: _vtRaw.remain !== undefined ? Number(_vtRaw.remain) : -1,
+            rgba: /^[0-9a-fA-F]{6,8}$/.test(colRawExt.replace("#", "")) ? colRawExt.replace("#", "").toUpperCase() : "",
+            remain: _vtRaw.remain !== undefined ? Number(_vtRaw.remain) : (extMatChanged ? -1 : (prevExt.remain ?? -1)),
             tray_uuid: "",
             tag_uid: "",
             present: Boolean(tType),
@@ -18895,7 +19040,34 @@
           _liveTrayList.push({ ams_id: 255, slot_id: 0, tray: extTray });
           amsChanged = true;
         }
-        // Auto-sync unlocked Android store.slots straight from Bambu ecosystem telemetry (Cloud MQTT or LAN)
+        // Capture job use_ams & ams_mapping / mapping so Layer-0 PREPARE immediately resolves External Spool / new target tray
+        if (typeof pr.use_ams === "boolean") {
+          live.useAms = pr.use_ams;
+        }
+        if (Array.isArray(pr.ams_mapping) && pr.ams_mapping.length) {
+          live.amsMapping = pr.ams_mapping.map(v => {
+            const n = Number(v);
+            if (!Number.isFinite(n)) return -1;
+            return n === 255 ? 254 : n;
+          });
+        } else if (Array.isArray(pr.mapping) && pr.mapping.length) {
+          live.amsMapping = pr.mapping.map(v => {
+            const n = Number(v);
+            if (!Number.isFinite(n) || n < 0 || n === 0xFFFF) return -1;
+            if (n < 256) return n;
+            const aid = n >> 8, sid = n & 0xFF;
+            if (aid === 255) return sid === 0 ? 254 : 253;
+            if (aid === 254) return 253;
+            if (aid >= 128) return aid;
+            return (aid < 16 && sid < 4) ? (aid * 4 + sid) : -1;
+          });
+        }
+        const _gsCleanMob = String(pr.gcode_state || live.state || "").toUpperCase();
+        if (_gsCleanMob === "IDLE" || _gsCleanMob === "FINISH" || _gsCleanMob === "FAILED") {
+          live.amsMapping = null;
+          live.useAms = null;
+        }
+        // Auto-sync unlocked Android store.slots straight from Bambu ecosystem telemetry (Cloud MQTT)
         if (_liveTrayList.length && Array.isArray(store.spools) && store.spools.length) {
           if (!Array.isArray(store.slots)) store.slots = [];
           const _hexRgb = (hx) => {
@@ -18946,7 +19118,9 @@
                 const d = _rgbDist(s.color_hex || s.hex || s.rgba, tray.hex);
                 if (d > 52) return;
                 const bHit = s.brand && tSub.includes(String(s.brand).toLowerCase()) ? 0 : 100;
-                const score = bHit + d;
+                const sSub = String(s.subtype || "").trim().toLowerCase();
+                const subPen = (sSub && tSub && tSub.includes(sSub)) ? 0 : (!sSub ? 30 : 80);
+                const score = bHit + subPen + d;
                 if (score < bestScore) { bestScore = score; matched = s; }
               });
             }
@@ -18962,6 +19136,13 @@
                   }
                 });
                 sl.spool_id = Number(matched.id);
+                slotsMutated = true;
+              }
+            } else if (sl && sl.spool_id != null && tray.type) {
+              // Never leave a stale mismatched-material spool (e.g. PLA) on a tray Bambu explicitly reports as PETG!
+              const curSp = activeSpools.find(s => Number(s.id) === Number(sl.spool_id));
+              if (curSp && _baseMat(curSp.material) && _baseMat(tray.type) && _baseMat(curSp.material) !== _baseMat(tray.type)) {
+                sl.spool_id = null;
                 slotsMutated = true;
               }
             }
@@ -20568,12 +20749,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.3.1";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.3.2";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.3.1";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.3.2";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21193,11 +21374,8 @@
       ["quote", "wycena", "kalkulator kosztow", "koszt", "cena", "marza", "zlecenia", "roi"],
       ["stats", "analytics", "statystyki", "wykresy", "prognoza", "heatmapa", "rekordy"],
       ["maintenance", "serwis", "konserwacja", "smarowanie", "przeglad", "ptfe"],
-      ["camera", "kamera", "spaghetti", "blob", "ai", "straznik"],
-      ["smart plug", "gniazdko", "shelly", "tasmota", "auto-off", "prad"],
-      ["sdcard", "microsd", "karta pamieci", "timelapse", "ftps"],
       ["gcode", "g-code", "presety", "melodie", "m1006", "mario", "wieza temperatur", "duplikaty"],
-      ["qr", "nfc", "ean", "skaner", "parowanie", "tailscale", "lan", "wifi", "lte"],
+      ["qr", "ean", "skaner", "parowanie", "tailscale", "lan", "wifi", "lte", "cloud", "chmura"],
       ["backup", "restore", "kopia", "apk", "aktualizacja", "jezyk", "language"],
       ["bolt", "insert", "sruby", "inserty", "m3", "m4"],
     ];
@@ -21422,8 +21600,8 @@
       setT("mob-pswap-fin-lbl", pl ? "Zakończ starą szpulę (0 g → Archiwum + Kalibracja)" : "Finish depleted spool (0 g → Archive + Calibration)");
       setT("mob-pswap-btn-go", pl ? "🔄 Podmień szpulę i podziel gramy" : "🔄 Swap Spool & Split Grams");
       setT("mob-sf-hdr", pl ? "🥇 Spool-Finisher .gcode.3mf (Auto-Import)" : "🥇 Spool-Finisher .gcode.3mf (Auto-Import)");
-      setT("mob-sf-tip-txt", pl ? "Działa w 100% z Bambu RFID, AMS Lite i trybem Cloud-Safe! Auto-importuje najnowszy pocięty .gcode.3mf z Biblioteki 3D, Pobranych, Slicera lub FTPS drukarki i wstrzykuje czystą zmianę slotu AMS przed końcem szpuli." : "Works 100% with Bambu RFID, AMS Lite & Cloud-Safe! Auto-imports your latest sliced .gcode.3mf from PC Library, Downloads, Slicer or Printer FTPS and injects a clean AMS toolchange before runout.");
-      setT("mob-sf-src-file-lbl", pl ? "Wykryty plik .gcode.3mf (PC / FTPS)" : "Auto-detected .gcode.3mf (PC / FTPS)");
+      setT("mob-sf-tip-txt", pl ? "Działa w 100% z Bambu Cloud, Bambu RFID i AMS Lite! Auto-importuje najnowszy pocięty .gcode.3mf z Biblioteki 3D, Pobranych lub Slicera i wstrzykuje czystą zmianę slotu AMS przed końcem szpuli." : "Works 100% with Bambu Cloud, Bambu RFID & AMS Lite! Auto-imports your latest sliced .gcode.3mf from PC Library, Downloads or Slicer and injects a clean AMS toolchange before runout.");
+      setT("mob-sf-src-file-lbl", pl ? "Wykryty plik .gcode.3mf (PC)" : "Auto-detected .gcode.3mf (PC)");
       setT("mob-sf-btn-auto", pl ? "⚡ Auto-Import i Analizuj" : "⚡ Auto-Import & Analyze");
       setT("mob-sf-btn-ftps", pl ? "📡 Z drukarki" : "📡 FTPS");
       setT("mob-sf-src-slot-lbl", pl ? "Kończący się slot" : "Depleting slot");

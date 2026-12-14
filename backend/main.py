@@ -325,7 +325,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="9.3.1", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.3.2", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -1745,13 +1745,29 @@ def _compute_active_print_filament(
     parsed_3mf = getattr(sess, "parsed_3mf", None) if sess is not None else None
 
     # Resolve effective physical (ams_id, slot_id) for the active print:
+    # 0) During PREPARE / Layer 0 (e.g. 140°C bed leveling BEFORE filament load), Bambu often still broadcasts the
+    #    PREVIOUS print's `tray_now` (e.g. Slot A3 PLA) while `ams_mapping` already targets the new print's tray
+    #    (e.g. External Spool 254 / PETG). When `ams_mapping` unambiguously points to one tray at Layer 0, prefer it!
     # 1) Live `active_slot` (tray_now != 255)
     # 2) Session's last physically feeding tray (`sess.active_trays_seen[-1]`) — keeps the true spool
     #    during End G-code cooling / post-print unload (`tray_now == 255`) or mid-swap!
-    # 3) Printer's `ams_mapping` (via `plan_slots_to_trays` or single valid decoded tray) — works even
-    #    if SpoolPilot was started/restarted during PREPARE or End G-code cooling!
+    # 3) Printer's `ams_mapping` fallback
     eff_pair: tuple[int, int] | None = None
-    if isinstance(act_slot, dict) and act_slot.get("ams_id") is not None:
+    cur_layer_live = int(pr_state.get("current_layer") or 0)
+    raw_map_live = (getattr(sess, "ams_mapping", None) if sess is not None else None) or pr_state.get("ams_mapping") or []
+    mapped_single_pair: tuple[int, int] | None = None
+    if is_printing and raw_map_live:
+        from .printer_hub import decode_tray_index
+
+        uniq_dec_pre = list(dict.fromkeys(p for p in (decode_tray_index(v) for v in raw_map_live) if p is not None))
+        if len(uniq_dec_pre) == 1:
+            mapped_single_pair = uniq_dec_pre[0]
+    if is_printing and pr_state.get("use_ams") is False:
+        act_ams_id = int(act_slot.get("ams_id", -1)) if isinstance(act_slot, dict) and act_slot.get("ams_id") is not None else -1
+        eff_pair = (254, 0) if act_ams_id == 254 else (255, 0)
+    if eff_pair is None and is_printing and (gstate == "PREPARE" or cur_layer_live <= 0) and mapped_single_pair is not None:
+        eff_pair = mapped_single_pair
+    if eff_pair is None and isinstance(act_slot, dict) and act_slot.get("ams_id") is not None:
         try:
             eff_pair = (int(act_slot.get("ams_id", -1)), int(act_slot.get("slot_id", 0)))
         except (TypeError, ValueError):
@@ -1760,34 +1776,44 @@ def _compute_active_print_filament(
         seen_tr = getattr(sess, "active_trays_seen", None) or []
         if seen_tr:
             eff_pair = (int(seen_tr[-1][0]), int(seen_tr[-1][1]))
-    if eff_pair is None and is_printing:
-        raw_map = (getattr(sess, "ams_mapping", None) if sess is not None else None) or pr_state.get("ams_mapping") or []
-        if raw_map:
-            if parsed_3mf is not None and getattr(parsed_3mf, "slots", None):
-                try:
-                    m_plan = plan_slots_to_trays(
-                        parsed_3mf.slots,
-                        list(getattr(sess, "active_trays_seen", None) or []) if sess is not None else [],
-                        raw_map,
-                        pr_state.get("ams_trays") or {},
-                        getattr(getattr(sess, "gcode", None), "filament_ids", None) if sess is not None else None,
+    if eff_pair is None and is_printing and raw_map_live:
+        if parsed_3mf is not None and getattr(parsed_3mf, "slots", None):
+            try:
+                m_plan = plan_slots_to_trays(
+                    parsed_3mf.slots,
+                    list(getattr(sess, "active_trays_seen", None) or []) if sess is not None else [],
+                    raw_map_live,
+                    pr_state.get("ams_trays") or {},
+                    getattr(getattr(sess, "gcode", None), "filament_ids", None) if sess is not None else None,
+                )
+                if m_plan:
+                    ga_s = getattr(sess, "gcode", None) if sess is not None else None
+                    start_sid = (
+                        (int(ga_s.start_tool) + 1)
+                        if (ga_s is not None and getattr(ga_s, "start_tool", None) is not None)
+                        else None
                     )
-                    if m_plan:
-                        ga_s = getattr(sess, "gcode", None) if sess is not None else None
-                        start_sid = (
-                            (int(ga_s.start_tool) + 1)
-                            if (ga_s is not None and getattr(ga_s, "start_tool", None) is not None)
-                            else None
-                        )
-                        eff_pair = m_plan[start_sid] if start_sid in m_plan else next(iter(m_plan.values()))
-                except (TypeError, ValueError, AttributeError):
-                    pass
-            if eff_pair is None:
-                from .printer_hub import decode_tray_index
+                    eff_pair = m_plan[start_sid] if start_sid in m_plan else next(iter(m_plan.values()))
+            except (TypeError, ValueError, AttributeError):
+                pass
+        if eff_pair is None and mapped_single_pair is not None:
+            eff_pair = mapped_single_pair
 
-                uniq_dec = list(dict.fromkeys(p for p in (decode_tray_index(v) for v in raw_map) if p is not None))
-                if len(uniq_dec) == 1:
-                    eff_pair = uniq_dec[0]
+    # If stale tray_now still points to an AMS slot that Bambu explicitly reports as EMPTY (spool removed from AMS
+    # Lite spindle while a dryer PTFE tube is fed straight into External Spool vt_tray), switch to External Spool!
+    if is_printing and eff_pair is not None and eff_pair[0] not in (-1, 254, 255):
+        ams_trays_map = pr_state.get("ams_trays") or {}
+        eff_live_t = ams_trays_map.get(f"{eff_pair[0]}:{eff_pair[1]}")
+        ext_live_t = ams_trays_map.get("255:0")
+        if (
+            isinstance(eff_live_t, dict)
+            and eff_live_t.get("present") is False
+            and isinstance(ext_live_t, dict)
+            and ext_live_t.get("present") is True
+            and str(ext_live_t.get("tray_type") or "").strip()
+            and (gstate == "PREPARE" or cur_layer_live <= 0)
+        ):
+            eff_pair = (255, 0)
 
     matched_slot: dict[str, Any] | None = None
     eff_is_ams = eff_pair is not None and eff_pair[0] not in (-1, 254, 255)
@@ -1853,6 +1879,44 @@ def _compute_active_print_filament(
         else:
             sp = mounted_sp or (matched_slot.get("spool") if matched_slot else None)
             using_mounted_sp = bool(mounted_sp and sp is mounted_sp)
+
+    # Live Bambu tray material sanity guard: if Bambu explicitly reports e.g. PETG Basic in this physical tray
+    # (such as a dryer-fed PTFE tube straight into AMS Lite / External without RFID), NEVER display a stale PLA spool!
+    live_tray_fallback: dict[str, Any] | None = None
+    if is_printing and eff_pair is not None:
+        live_tray = (pr_state.get("ams_trays") or {}).get(f"{eff_pair[0]}:{eff_pair[1]}")
+        if isinstance(live_tray, dict) and live_tray.get("present") and str(live_tray.get("tray_type") or "").strip():
+            lt_mat_raw = str(live_tray.get("tray_type") or "").strip()
+            lt_sub_raw = str(live_tray.get("tray_sub_brands") or "").strip()
+            lt_base = lt_mat_raw.upper().split(" ")[0].split("-")[0]
+            sp_base = str((sp or {}).get("material") or "").strip().upper().split(" ")[0].split("-")[0] if sp else ""
+            if not sp or (lt_base and sp_base and sp_base != lt_base):
+                lt_rgba = normalize_rgba(live_tray.get("rgba") or live_tray.get("hex") or "")
+                lt_sub_low = lt_sub_raw.lower()
+                best_live_sp: tuple[tuple[int, float, int], dict[str, Any]] | None = None
+                for cand_sp in spools:
+                    if cand_sp.get("archived"):
+                        continue
+                    c_base = str(cand_sp.get("material") or "").strip().upper().split(" ")[0].split("-")[0]
+                    if c_base != lt_base:
+                        continue
+                    cd = color_distance(normalize_rgba(cand_sp.get("rgba") or cand_sp.get("hex") or ""), lt_rgba)
+                    if cd > 55.0:
+                        continue
+                    c_sub_low = str(cand_sp.get("subtype") or "").strip().lower()
+                    sub_rank = 0 if (c_sub_low and c_sub_low in lt_sub_low) else (1 if not c_sub_low else 2)
+                    rk = (sub_rank, round(cd, 2), int(cand_sp.get("id") or 0))
+                    if best_live_sp is None or rk < best_live_sp[0]:
+                        best_live_sp = (rk, cand_sp)
+                if best_live_sp is not None:
+                    sp = best_live_sp[1]
+                    using_mounted_sp = False
+                elif sp_base and sp_base != lt_base:
+                    sp = None
+                    using_mounted_sp = False
+                    live_tray_fallback = live_tray
+                elif not sp:
+                    live_tray_fallback = live_tray
     if not sp and not is_printing:
         return None
 
@@ -2122,11 +2186,17 @@ def _compute_active_print_filament(
             or (act_slot.get("label") if isinstance(act_slot, dict) else None)
             or ("Magazyn" if is_pl else "Inventory")
         )
-    spool_lbl = (
-        f"{sp.get('material', 'PLA')} {sp.get('subtype', '')} {sp.get('color_name', '')}".replace("  ", " ").strip()
-        if sp
-        else ("Brak przypisanej szpuli" if is_pl else "No spool mounted")
-    )
+    if sp:
+        spool_lbl = f"{sp.get('material', 'PLA')} {sp.get('subtype', '')} {sp.get('color_name', '')}".replace("  ", " ").strip()
+        spool_hex = sp.get("hex", "#00ae42")
+    elif live_tray_fallback is not None:
+        lt_sub = str(live_tray_fallback.get("tray_sub_brands") or "").strip()
+        lt_mat = str(live_tray_fallback.get("tray_type") or "").strip()
+        spool_lbl = lt_sub or lt_mat or ("Brak przypisanej szpuli" if is_pl else "No spool mounted")
+        spool_hex = str(live_tray_fallback.get("hex") or "#64748b")
+    else:
+        spool_lbl = "Brak przypisanej szpuli" if is_pl else "No spool mounted"
+        spool_hex = "#64748b"
     skipped_cnt = len(skipped_map) if skipped_map else int(pr_state.get("skipped_objects_count") or 0)
     skipped_names = list(pr_state.get("skipped_object_names") or [])
     if skipped_map and ga_live is not None and not skipped_names:
@@ -2137,7 +2207,7 @@ def _compute_active_print_filament(
         "slot_label": slot_lbl,
         "spool_id": sp.get("id") if sp else None,
         "spool_label": spool_lbl,
-        "hex": sp.get("hex", "#00ae42") if sp else "#64748b",
+        "hex": spool_hex,
         "remaining_now_g": rem_now,
         "live_used_g": round(live_g, 2),
         "live_used_mm": round(float(pr_state.get("filament_used_mm") or 0.0), 1),
