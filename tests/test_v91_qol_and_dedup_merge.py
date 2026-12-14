@@ -267,15 +267,15 @@ def test_v91_zero_dead_v8_urls_and_java_handoff_and_version_parity():
     assert 'store.optJSONObject("ai_guard")' not in widget_java
     assert "LAN" in widget_java and "Cloud" in widget_java
 
-    # Version parity 9.2.0 / versionCode 194
+    # Version parity 9.3.0 / versionCode 195
     from backend.main import app
 
-    assert app.version == "9.2.0"
-    assert 'APP_VERSION = "9.2.0"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert '#define AppVersion "9.2.0"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert app.version == "9.3.0"
+    assert 'APP_VERSION = "9.3.0"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.3.0"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     manifest = (ROOT / "android/AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionCode="194"' in manifest
-    assert 'android:versionName="9.2.0"' in manifest
+    assert 'android:versionCode="195"' in manifest
+    assert 'android:versionName="9.3.0"' in manifest
 
     # Virtual RFID & dead /api/ams/virtual-rfid / lite-unlock / dryer-feed completely removed from UI & API callers
     for rel in ("frontend/app.js", "android/assets/www/index.html", "android/assets/www/gcode_studio_mobile.js"):
@@ -343,17 +343,23 @@ def test_v91_android_gcode_studio_renders_all_views_without_errors():
     )
     try:
         ws_url = None
-        for _ in range(40):
+        target_prefix = f"http://127.0.0.1:{port}/"
+        for _ in range(60):
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{dbg_port}/json", timeout=1) as r:
                     for pg in json.loads(r.read().decode()):
-                        if pg.get("type") == "page" and pg.get("webSocketDebuggerUrl"):
+                        if (
+                            pg.get("type") == "page"
+                            and pg.get("webSocketDebuggerUrl")
+                            and str(pg.get("url") or "").startswith(target_prefix)
+                        ):
                             ws_url = pg["webSocketDebuggerUrl"]
                             break
                 if ws_url:
                     break
             except Exception:
-                time.sleep(0.25)
+                pass
+            time.sleep(0.2)
         assert ws_url, "Chromium CDP websocket failed to start"
 
         async def _verify():
@@ -372,7 +378,7 @@ def test_v91_android_gcode_studio_renders_all_views_without_errors():
                             det = msg["params"]["exceptionDetails"]
                             errs.append(det.get("exception", {}).get("description") or det.get("text"))
                         if msg.get("id") == cid:
-                            return msg.get("result", {})
+                            return msg
 
                 await call("Runtime.enable")
                 await call("Page.enable")
@@ -405,7 +411,13 @@ def test_v91_android_gcode_studio_renders_all_views_without_errors():
                   return out;
                 })()
                 """
-                res = await call("Runtime.evaluate", {"expression": js, "awaitPromise": True, "returnByValue": True})
+                res = {}
+                for _attempt in range(5):
+                    raw = await call("Runtime.evaluate", {"expression": js, "awaitPromise": True, "returnByValue": True})
+                    if "error" not in raw:
+                        res = raw.get("result", {})
+                        break
+                    await asyncio.sleep(0.3)
                 assert not res.get("exceptionDetails"), f"Runtime.evaluate exception: {res.get('exceptionDetails')}"
                 assert not errs, f"JS exceptions while rendering Android G-code Studio: {errs}"
                 val = res.get("result", {}).get("value") or {}

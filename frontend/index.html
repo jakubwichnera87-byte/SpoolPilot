@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v9.2.0 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v9.3.0 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v9.2.0</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v9.3.0</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -144,30 +144,7 @@
         <!-- FIRST-RUN ONBOARDING GUIDE FOR NEW USERS (EMPTY DB / UNCONFIGURED) -->
         <div id="onboarding-wizard-card" class="card onboarding-card hidden"></div>
 
-        <div class="kpi-grid">
-          <div class="kpi-card">
-            <div class="kpi-label" data-i18n="kpi.remaining">Dostępny filament</div>
-            <div class="kpi-value" id="kpi-remaining">0 g</div>
-            <div class="kpi-meta" id="kpi-spools-sub">0 active spools</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label" data-i18n="kpi.used">Total Filament Used</div>
-            <div class="kpi-value" id="kpi-used">0.00 kg</div>
-            <div class="kpi-meta" id="kpi-prints-sub">0 prints in history</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label" data-i18n="kpi.cost">Total Cost (Filament + Power)</div>
-            <div class="kpi-value accent-text" id="kpi-cost">0.00 PLN</div>
-            <div class="kpi-meta" id="kpi-rate-sub">Filament + electricity kWh</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label" id="kpi-hours-label" data-i18n="kpi.hours_default">Printer Runtime (Hours)</div>
-            <div class="kpi-value" id="kpi-hours">0.0 hrs</div>
-            <div class="kpi-meta" id="kpi-cloud-sub">Active print hours</div>
-          </div>
-        </div>
-
-        <!-- BAMBU CLOUD SESSION EXPIRED BANNER (v9.2) -->
+        <!-- BAMBU CLOUD SESSION EXPIRED BANNER -->
         <div id="cloud-session-expired-banner" class="card hidden" style="margin-bottom:14px;border:1px solid rgba(248,113,113,0.55);background:linear-gradient(135deg,rgba(127,29,29,0.28),rgba(15,23,42,0.85));padding:12px 16px">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
             <div style="display:flex;align-items:center;gap:10px;min-width:240px;flex:1">
@@ -196,23 +173,21 @@
           </div>
         </div>
 
-        <!-- LIVE TELEMETRY BAR (100% Bambu Cloud MQTT) -->
+        <!-- LIVE TELEMETRY BAR (100% Bambu Cloud MQTT — Front & Center) -->
         <div class="card live-status-strip" id="live-status-strip">
           <div class="live-strip-top">
             <div class="live-strip-identity">
               <div class="live-identity-primary">
-                <h2 id="live-printer-name" style="font-size:1.06rem;margin:0">Bambu Lab Printer</h2>
+                <h2 id="live-printer-name" style="font-size:1.08rem;margin:0">Bambu Lab Printer</h2>
                 <span id="live-state-badge" class="state-badge offline">Offline</span>
                 <button type="button" id="live-mqtt-mode-pill" class="badge live-mqtt-pill" onclick="switchTab('settings');setPcSettingsCat('printers')" title="Bambu Cloud MQTT">☁️ Bambu Cloud</button>
               </div>
               <div class="live-strip-subtitle muted-line">
                 <span id="live-printer-model-badge" class="live-sub-item">A1 Mini (180×180×180 mm)</span>
+                <span id="live-driver-badge" class="hidden">Bambu Cloud</span>
+                <span id="live-online-pill" class="hidden">Offline</span>
                 <span class="live-sub-sep">•</span>
-                <span id="live-driver-badge" class="live-sub-item">Bambu Cloud</span>
-                <span class="live-sub-sep">•</span>
-                <span id="live-online-pill" class="live-sub-item is-offline">Offline</span>
-                <span class="live-sub-sep">•</span>
-                <span id="live-printer-ip">☁️ Cloud</span>
+                <span id="live-printer-ip">SN —</span>
                 <span class="live-sub-sep">•</span>
                 <span id="live-printer-fw">FW: —</span>
                 <span id="live-wifi-wrap" class="hidden"> • Wi-Fi <span id="live-printer-wifi"></span></span>
@@ -260,11 +235,11 @@
                     <span class="job-stage" id="live-job-stage">Waiting for print job</span>
                   </div>
                   <div class="live-quick-actions-row">
-                    <button id="btn-cool-bed-now" type="button" class="btn btn-primary btn-sm" data-i18n="live.cool_bed_btn">❄️ Cool Bed</button>
                     <details class="ui-menu-pop live-more-actions-pop" id="live-more-actions-menu">
                       <summary class="btn btn-ghost btn-sm" data-i18n="live.more_actions">⋯ More</summary>
                       <div class="ui-menu-panel live-more-actions-panel">
                         <button type="button" id="btn-live-led" class="ui-menu-item" onclick="togglePcChamberLed()" data-i18n="live.led_btn">💡 LED</button>
+                        <button id="btn-cool-bed-now" type="button" class="ui-menu-item" data-i18n="live.cool_bed_btn">❄️ Cool Bed</button>
                         <button type="button" id="btn-toggle-cooldown" class="ui-menu-item">❄️ Watch Bed Cooldown</button>
                         <div class="live-more-status-note">
                           <div id="bed-cooldown-bar" class="cooldown-bar compact">
@@ -313,7 +288,7 @@
           <div id="live-finished-banner" class="finished-plate-banner hidden"></div>
         </div>
 
-        <!-- CORE WORKSHOP GRID: AMS SPOOL INVENTORY + DEDICATED AI SPAGHETTI GUARD -->
+        <!-- CORE WORKSHOP GRID: AMS SPOOL INVENTORY -->
         <div class="workshop-core-grid">
           <!-- AMS Systems (Lite / Standard / 2 Pro / HT / Cascade) + External Spool -->
           <div class="card slots-card">
@@ -332,16 +307,38 @@
             </div>
             <div id="slots-container" class="slots-grid"></div>
           </div>
+        </div>
 
-          <!-- COMPACT 1-ROW AI SPAGHETTI & BLOB GUARD (Expands on click or alert!) -->
-                  </div>
+        <!-- COMPACT WORKSHOP KPI STRIP (below Live Printer + AMS) -->
+        <div class="kpi-grid kpi-compact">
+          <div class="kpi-card">
+            <div class="kpi-label" data-i18n="kpi.remaining">Available Filament</div>
+            <div class="kpi-value" id="kpi-remaining">0 g</div>
+            <div class="kpi-meta" id="kpi-spools-sub">0 active spools</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label" data-i18n="kpi.used">Total Filament Used</div>
+            <div class="kpi-value" id="kpi-used">0.00 kg</div>
+            <div class="kpi-meta" id="kpi-prints-sub">0 prints in history</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label" data-i18n="kpi.cost">Total Cost (Filament + Power)</div>
+            <div class="kpi-value accent-text" id="kpi-cost">0.00 PLN</div>
+            <div class="kpi-meta" id="kpi-rate-sub">Filament + electricity kWh</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label" id="kpi-hours-label" data-i18n="kpi.hours_default">Printer Runtime (Hours)</div>
+            <div class="kpi-value" id="kpi-hours">0.0 hrs</div>
+            <div class="kpi-meta" id="kpi-cloud-sub">Active print hours</div>
+          </div>
+        </div>
 
         <!-- Recent Prints (Pure Workshop Operations on Main Dashboard) -->
         <div class="card">
           <div class="card-header">
             <div>
               <h2 data-i18n="recent.title">Recent Prints</h2>
-              <div class="muted-line" data-i18n="recent.sub">Click 💰 on any print to calculate pricing for a friend or client</div>
+              <div class="muted-line" data-i18n="recent.sub">Latest Bambu Cloud &amp; manual print jobs with filament &amp; cost summary</div>
             </div>
             <button class="btn btn-secondary btn-sm" data-goto-tab="prints" data-i18n="recent.all_history">Full history →</button>
           </div>
@@ -927,17 +924,17 @@
         </div>
       </section>
 
-      <!-- TAB 5: PRINT HISTORY & QUOTES -->
+      <!-- TAB 5: PRINT HISTORY -->
       <section id="tab-prints" class="tab-pane">
         <div class="section-toolbar">
           <div>
-            <h2 data-i18n="prints.title">Complete Print History (LAN + Bambu Cloud)</h2>
+            <h2 data-i18n="prints.title">Print History (Bambu Cloud &amp; Manual)</h2>
             <p class="muted-line" data-i18n="prints.sub">Print history synced from Bambu Cloud with MakerWorld links, filament usage &amp; cost breakdown.</p>
           </div>
           <div class="btn-row wrap">
             <button type="button" id="btn-toggle-manual-print" class="btn btn-secondary btn-sm" onclick="togglePcManualPrintForm()" data-i18n="prints.add_manual_btn">➕ Log Manual Print</button>
             <button id="btn-import-full-cloud" class="btn btn-primary btn-sm" data-i18n="prints.import_cloud">☁️ Import Full Cloud History</button>
-                      </div>
+          </div>
         </div>
         <div id="pc-manual-print-card" class="card hidden" style="margin-bottom:12px;padding:12px 14px">
           <form id="form-pc-manual-print" class="queue-quick-add-bar" onsubmit="event.preventDefault(); submitPcManualPrint();">
@@ -975,8 +972,12 @@
             <input type="checkbox" id="prints-fav-only" />
             <span data-i18n="prints.fav_only">⭐ Favorites</span>
           </label>
+          <div class="view-mode-switch" id="prints-view-toggle" role="group" aria-label="View mode">
+            <button type="button" id="btn-prints-view-cards" class="view-mode-btn active" onclick="setPcPrintsViewMode('cards')" title="Cards view">▦</button>
+            <button type="button" id="btn-prints-view-table" class="view-mode-btn" onclick="setPcPrintsViewMode('table')" title="Table view">☰</button>
+          </div>
         </div>
-                <div id="prints-waste-strip" class="waste-kpi-strip"></div>
+        <div id="prints-waste-strip" class="waste-kpi-strip"></div>
         <div id="prints-list" class="prints-list"></div>
       </section>
 
@@ -1501,26 +1502,26 @@
           <div class="card" data-settings-cat="backups" style="grid-column: 1 / -1">
             <div class="card-header">
               <div>
-                <h2 data-i18n="set.dl_title">Windows Installer &amp; Android Companion</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.2.0 Focused Bambu Lab Edition — native Windows app + Android Companion for Bambu Lab printers.</div>
+                <h2 data-i18n="set.dl_title">Windows Desktop &amp; Android Companion</h2>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.3.0 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
               </div>
             </div>
             <div class="apps-download-grid">
               <div class="app-dl-box">
-                <h3 data-i18n="set.win_title">Windows Desktop &amp; Tray (v9.0)</h3>
-                <p class="muted-line" data-i18n="set.win_sub">Zero-Docker native Windows app with live tray progress ring, Windows 11 taskbar progress &amp; GitHub Releases installer.</p>
+                <h3 data-i18n="set.win_title">Windows Desktop &amp; System Tray</h3>
+                <p class="muted-line" data-i18n="set.win_sub">Native Windows desktop app with live tray progress ring, taskbar progress &amp; automatic GitHub Releases updates.</p>
                 <div class="btn-row wrap" style="margin-top:10px">
-                                    <a href="/api/backup/download" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.db_backup">Backup DB (.db)</a>
+                  <a href="/api/backup/download" class="btn btn-secondary" style="text-decoration:none" data-i18n="set.db_backup">Backup DB (.db)</a>
                 </div>
               </div>
               <div class="app-dl-box" style="display:flex;gap:14px;align-items:center">
                 <img id="apk-qr-img" style="width:96px;height:96px;background:#fff;padding:5px;border-radius:10px;flex-shrink:0;cursor:pointer" onclick="openPairPhoneModal()" alt="QR Pair" title="Click to enlarge QR Pairing &amp; APK modal" />
                 <div>
-                  <h3 data-i18n="set.apk_title">Android Companion v8.3</h3>
-                  <p class="muted-line">LAN / QR: <strong id="apk-lan-url">http://localhost:8090</strong></p>
+                  <h3 data-i18n="set.apk_title">Android Companion App</h3>
+                  <p class="muted-line">Wi-Fi QR Sync: <strong id="apk-lan-url">http://localhost:8090</strong></p>
                   <div class="btn-row wrap" style="margin-top:10px">
                     <button type="button" class="btn btn-primary" onclick="openPairPhoneModal()" data-i18n="set.pair_qr_btn">Pair Phone via QR</button>
-                                      </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1529,8 +1530,8 @@
           <div class="card backup-hero-card" data-settings-cat="backups" style="grid-column: 1 / -1">
             <div class="card-header" style="margin-bottom:12px">
               <div>
-                <h2 data-i18n="backup.card_title">Backups, Cloud &amp; CSV Export</h2>
-                <div class="muted-line" data-i18n="backup.card_sub">Protect spools, print history, ROI orders &amp; settings in .zip archives with Excel-ready CSVs.</div>
+                <h2 data-i18n="backup.card_title">Backups, Cloud Folders &amp; Restore</h2>
+                <div class="muted-line" data-i18n="backup.card_sub">Protect spools, print history &amp; settings in portable .zip archives or JSON bundles.</div>
               </div>
               <button type="button" id="btn-refresh-backups" class="btn btn-secondary btn-sm" data-i18n="backup.refresh_btn">Refresh</button>
             </div>
@@ -1564,16 +1565,16 @@
             <!-- Detected Cloud & Local Folders + Schedule Form -->
             <form id="form-backups" class="form-stack" style="margin-top:14px">
               <div>
-                <h4 style="font-size:0.86rem;margin-bottom:8px;color:var(--text)" data-i18n="backup.detected_hdr">☁️ Automatycznie wykryte foldery chmurowe i lokalne na tym komputerze (zaznacz, gdzie zapisywać kopie .zip):</h4>
+                <h4 style="font-size:0.86rem;margin-bottom:8px;color:var(--text)" data-i18n="backup.detected_hdr">☁️ Detected cloud &amp; local folders on this PC (select where to save .zip backups):</h4>
                 <div id="backup-cloud-targets-grid" class="notif-checks-grid">
-                  <div class="muted-line" data-i18n="backup.detecting_msg">Wykrywanie folderów Google Drive, OneDrive, Dropbox, MEGA i Dokumenty…</div>
+                  <div class="muted-line" data-i18n="backup.detecting_msg">Detecting Google Drive, OneDrive, Dropbox, MEGA &amp; Documents folders…</div>
                 </div>
               </div>
 
               <div class="btn-row wrap">
                 <label class="checkbox-row box-check" style="flex:1;min-width:230px">
                   <input type="checkbox" id="chk-backup-auto" checked />
-                  <span><strong data-i18n="backup.auto_chk">⏰ Automatyczna kopia w tle</strong></span>
+                  <span><strong data-i18n="backup.auto_chk">⏰ Automatic background backup</strong></span>
                 </label>
                 <label class="checkbox-row box-check" style="flex:1;min-width:260px">
                   <input type="checkbox" id="chk-backup-after-print" checked />
@@ -1603,7 +1604,7 @@
               </details>
 
               <div class="btn-row wrap">
-                <button type="submit" id="btn-save-backup-settings" class="btn btn-primary btn-sm" data-i18n="backup.save_schedule_btn">💾 Zapisz harmonogram kopii i foldery chmurowe</button>
+                <button type="submit" id="btn-save-backup-settings" class="btn btn-primary btn-sm" data-i18n="backup.save_schedule_btn">💾 Save Backup Schedule &amp; Cloud Folders</button>
               </div>
             </form>
 
@@ -1620,7 +1621,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v9.2.0 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v9.3.0 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -1649,7 +1650,7 @@
             </div>
           </div>
 
-          <div class="card" id="gamification-reorder-card" data-settings-cat="workshop" style="grid-column: 1 / -1">
+          <div class="card ui-expert-only" id="gamification-reorder-card" data-settings-cat="workshop" style="grid-column: 1 / -1">
             <div class="card-header" style="margin-bottom:10px">
               <div>
                 <h2 data-i18n="set.gamif_card_title">🏆 RPG Gamification MAX &amp; Filament Reorder Forecast</h2>
@@ -1676,13 +1677,11 @@
     </div><!-- /.workspace-col -->
   </div>
 
-  <!-- MODAL: Print Pricing / Quote Calculator -->
-  
   <!-- MODAL: Similar Models / Same Creator -->
   <div id="modal-similar-models" class="modal-backdrop hidden">
     <div class="modal" style="max-width:980px">
       <div class="modal-header">
-        <h3 id="similar-modal-title">🔥 Podobne modele i projekty tego autora</h3>
+        <h3 id="similar-modal-title">🔥 Similar Models &amp; Creator Projects</h3>
         <button class="modal-close" data-close-modal="modal-similar-models">✕</button>
       </div>
       <div id="similar-modal-sub" class="muted-line" style="margin-bottom:10px"></div>

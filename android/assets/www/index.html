@@ -617,6 +617,36 @@
       outline: 1px solid rgba(0, 174, 66, 0.42);
       padding: 3px 5px;
     }
+    /* v9.3.0 Pro Dashboard Polish — Calm Contrast, Tabular Nums & 5-Tab Bottom Nav */
+    #pr-pct, #pr-noz, #pr-bed, #pr-chamber, #pr-layer, #pr-fan, #pr-eta, .tnum {
+      font-variant-numeric: tabular-nums;
+    }
+    .bnav button {
+      min-width: 0;
+      padding: 6px 2px 7px;
+      font-size: 0.67rem;
+      letter-spacing: 0.01em;
+    }
+    .bnav button .ico {
+      font-size: 1.08rem;
+      margin-bottom: 1px;
+    }
+    .card {
+      border-color: rgba(148, 163, 184, 0.16);
+    }
+    .temp-pill-ro {
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      padding: 8px 10px;
+      border-radius: 10px;
+    }
+    .temp-pill-ro strong {
+      font-size: 0.96rem;
+    }
+    .mob-live-sub-row {
+      margin-top: 3px;
+      font-size: 0.72rem;
+      opacity: 0.88;
+    }
   </style>
 </head>
 <body>
@@ -711,19 +741,20 @@
         <div style="min-width:0;flex:1">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <strong id="pr-name">Bambu Lab Printer</strong>
-            <span class="badge off" id="pr-online-badge">Offline</span>
             <span class="badge" id="pr-mqtt-mode-badge" onclick="openSettingsModal('fleet')" style="cursor:pointer" title="Bambu Cloud MQTT">☁️ Bambu Cloud</span>
           </div>
           <div class="mob-live-sub-row">
             <span class="badge" id="pr-spec-badge">A1 Mini • 180³</span>
-            <span>•</span>
-            <span class="badge" id="pr-driver-badge">Bambu Cloud</span>
+            <span class="hidden" id="pr-driver-badge">Bambu Cloud</span>
             <span class="badge hidden" id="pr-wifi-badge">Wi-Fi —</span>
             <span>•</span>
             <span class="muted" id="pr-mode-lbl">Live telemetry</span>
           </div>
         </div>
-        <span id="pr-state" class="badge off">OFFLINE</span>
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">
+          <span class="badge off" id="pr-online-badge">Offline</span>
+          <span id="pr-state" class="badge off hidden">OFFLINE</span>
+        </div>
       </div>
 
       <!-- ACTIVE / IDLE JOB READ-ONLY PROGRESS STRIP -->
@@ -809,17 +840,15 @@
         </div>
       </div>
 
-      <!-- MAX 3 PRIMARY EVERYDAY ACTIONS + COLLAPSIBLE MORE ACTIONS -->
+      <!-- CLEAN PRIMARY ACTION + COLLAPSIBLE MORE ACTIONS -->
       <div style="margin-top:10px;display:grid;gap:7px">
-        <div class="grid2" style="gap:7px">
-          <button type="button" id="btn-bambu-handy-hero" class="handy-hero-btn" style="padding:9px 10px;font-size:0.78rem" onclick="openBambuHandyMobile()">
-            <span id="lbl-bambu-handy-btn">↗ Bambu Handy</span>
-          </button>
-          <button type="button" class="btn btn-sm btn-c" onclick="mobCoolBedNow()" id="btn-mob-cool-now">❄️ Cool Bed</button>
-        </div>
+        <button type="button" id="btn-bambu-handy-hero" class="handy-hero-btn" style="width:100%;padding:9px 10px;font-size:0.78rem" onclick="openBambuHandyMobile()">
+          <span id="lbl-bambu-handy-btn">↗ Open in Bambu Handy</span>
+        </button>
         <details id="mob-live-more-actions" class="mob-more-actions-fold">
-          <summary id="lbl-mob-live-more-sum">⋯ More actions (AMS Swap, Bed Alert, Lock Bar)</summary>
+          <summary id="lbl-mob-live-more-sum">⋯ More actions (Cool Bed, Bed Alert, Lock Bar)</summary>
           <div style="display:grid;gap:6px;margin-top:8px">
+            <button type="button" class="btn btn-sm btn-c" style="width:100%" onclick="mobCoolBedNow()" id="btn-mob-cool-now">❄️ Cool Bed</button>
             <div class="grid2">
               <button type="button" class="btn btn-sm" onclick="armBedCooldown()" id="btn-bed-watch">❄️ Bed Alert ≤35°C</button>
               <button type="button" class="btn btn-sm" onclick="Bridge.previewLockScreenBar()" data-i18n="btn_lockbar">Lock-Screen Bar</button>
@@ -2357,6 +2386,7 @@
         <button class="btn btn-lg more-tile" data-more-kw="stats statystyki wykresy analytics heatmapa koszty" onclick="closeMoreDrawer();mobTab('cfg');setMobHistSub('stats')">📊 <span id="more-stats-lbl">Analytics</span></button>
         <button class="btn btn-lg more-tile" style="grid-column:1/-1" data-more-kw="guides sciagawki poradniki print doctor" onclick="closeMoreDrawer();mobTab('guides')">📘 <span id="more-guides-lbl">Studio Guides</span></button>
         <button class="btn btn-lg more-tile" style="grid-column:1/-1" data-more-kw="gcode studio presety profile dysz melodie wizard z-hop" onclick="closeMoreDrawer();mobTab('gcode')">⚙️ <span id="more-gcode-lbl">G-code &amp; Profile Studio</span></button>
+        <button class="btn btn-lg more-tile ui-expert-only" style="grid-column:1/-1" data-more-kw="3d picks models modele makerworld printables rpg" onclick="closeMoreDrawer();mobTab('search')">🎯 <span id="more-picks-lbl">3D Picks &amp; RPG</span></button>
       </div>
       <div class="more-sec-lbl" id="more-sec-quick">Quick Tools &amp; System</div>
       <div class="grid2" style="gap:8px">
@@ -2478,14 +2508,15 @@
   <nav class="bnav">
     <button class="act" id="nav-live" onclick="mobTab('live', this)"><span class="ico">📡</span><span id="bnav-lbl-live">Dashboard</span></button>
     <button id="nav-spools" onclick="mobTab('spools', this)"><span class="ico">🧵</span><span id="bnav-lbl-spools">Spools</span></button>
-    <button id="nav-search" class="ui-expert-only" onclick="mobTab('search', this)"><span class="ico">🎯</span><span id="bnav-lbl-search">3D Picks</span></button>
+    <button id="nav-cfg" onclick="mobTab('cfg', this);setMobHistSub('prints')"><span class="ico">📜</span><span id="bnav-lbl-cfg">History</span></button>
+    <button id="nav-gcode" onclick="mobTab('gcode', this)"><span class="ico">⚙️</span><span id="bnav-lbl-gcode">G-code</span></button>
     <button id="nav-more" onclick="openMoreDrawer()"><span class="ico">☰</span><span id="bnav-lbl-more">More</span></button>
   </nav>
 
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.2.0",
+      getAppVersion: () => "9.3.0",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -7436,7 +7467,7 @@
       try { window.scrollTo(0, 0); } catch (_) {}
       document.querySelectorAll(".bnav button").forEach(b => b.classList.remove("act"));
       if (btn && btn.classList) btn.classList.add("act");
-      else if (["live", "spools", "search", "ai"].includes(cleanName)) document.getElementById("nav-" + cleanName)?.classList.add("act");
+      else if (["live", "spools", "cfg", "gcode"].includes(cleanName)) document.getElementById("nav-" + cleanName)?.classList.add("act");
       else document.getElementById("nav-more")?.classList.add("act");
 
       const fab = document.getElementById("mob-scan-fab");
@@ -14829,9 +14860,10 @@
       const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
       setT("bnav-lbl-live", pl ? "Pulpit" : "Dashboard");
       setT("bnav-lbl-spools", pl ? "Szpule" : "Spools");
-      setT("bnav-lbl-search", pl ? "Modele 3D" : "3D Picks");
-      setT("bnav-lbl-ai", pl ? "AI / Kam." : "AI / Cam");
+      setT("bnav-lbl-cfg", pl ? "Historia" : "History");
+      setT("bnav-lbl-gcode", "G-code");
       setT("bnav-lbl-more", pl ? "Więcej" : "More");
+      setT("more-picks-lbl", pl ? "Modele 3D i RPG" : "3D Picks & RPG");
       if (typeof updateMobAiControlButtons === "function") updateMobAiControlButtons();
       const camAutoB = document.getElementById("btn-mob-cam-auto");
       if (camAutoB) camAutoB.textContent = _mobCamAutoOn ? (pl ? "🔁 Live 5s: WŁ." : "🔁 Live 5s: ON") : (pl ? "🔁 Live 5s: WYŁ." : "🔁 Live 5s: OFF");
@@ -15486,7 +15518,7 @@
       const drvBadgeEl = document.getElementById("pr-driver-badge");
       if (drvBadgeEl) {
         drvBadgeEl.textContent = "☁️ Bambu Cloud";
-        drvBadgeEl.className = "badge";
+        drvBadgeEl.className = "hidden";
       }
       document.getElementById("btn-bambu-handy-hero")?.classList.remove("hidden");
       const lblHandy = document.getElementById("lbl-bambu-handy-btn");
@@ -15500,9 +15532,11 @@
 
       const stEl = document.getElementById("pr-state");
       stEl.textContent = tM("st_" + stUpper) !== ("st_" + stUpper) ? tM("st_" + stUpper) : stUpper;
-      stEl.className = (stUpper === "OFFLINE" || stUpper === "FAILED")
-        ? "badge off"
-        : (stUpper === "PAUSE" ? "badge warn" : (stUpper === "FINISH" && live.bed > coolLim ? "badge info" : "badge"));
+      stEl.className = stUpper === "OFFLINE"
+        ? "badge off hidden"
+        : (stUpper === "FAILED"
+          ? "badge off"
+          : (stUpper === "PAUSE" ? "badge warn" : (stUpper === "FINISH" && live.bed > coolLim ? "badge info" : "badge")));
 
       document.getElementById("pr-name").textContent = hasConfiguredMobileWorkshop() ? getActivePrinterShortName() : (pl ? "Nie podłączono drukarki" : "No printer connected");
       document.getElementById("pr-spec-badge").textContent = `${spec.model} • ${spec.dimShort}`;
@@ -20611,12 +20645,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.2.0";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.3.0";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.2.0";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.3.0";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21340,7 +21374,7 @@
       { id: "m_gs_melodies", ico: "🎵", en: "G-code Studio: M1006 Printer Melodies", pl: "G-code Studio: Melodie drukarki M1006", catEn: "G-code", catPl: "G-code", kw: "melodies melodie dzwieki m1006 mario star wars nokia tetris glosnik", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("melodies"); } },
       { id: "m_gs_wizard", ico: "🧙", en: "G-code Studio: Printer Profile Wizard & Z-Hop", pl: "G-code Studio: Kreator profilu drukarki i Z-Hop", catEn: "G-code", catPl: "G-code", kw: "wizard kreator profilu drukarki staly gcode zhop z-hop chlodzenie mqtt", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("wizard"); } },
       { id: "m_gs_dups", ico: "🧹", en: "Profile Manager, Duplicate Cleaner & Temp Tower", pl: "Menedżer profili, Usuwanie duplikatów i Wieża Temp.", catEn: "G-code", catPl: "G-code", kw: "duplikaty duplicates menedzer profili wieza temperatur temp tower", run: () => { _closeAllMobOverlaysForJump(); mobTab("gcode"); window.mobGsSetView && window.mobGsSetView("tools"); } },
-      { id: "m_hist", ico: "📜", en: "Print History (LAN + Bambu Cloud)", pl: "Historia wydruków (LAN + Bambu Cloud)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki zuzycie korekta ulubione", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); } },
+      { id: "m_hist", ico: "📜", en: "Print History (Bambu Cloud & Manual)", pl: "Historia wydruków (Bambu Cloud i ręczne)", catEn: "History", catPl: "Historia", kw: "history historia wydrukow wydruki zuzycie korekta ulubione", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); } },
       { id: "m_manual_print", ico: "✍️", en: "Log Manual / External Print", pl: "Dodaj ręczny wydruk i odejmij gramy ze szpuli", catEn: "History", catPl: "Historia", kw: "manual print reczny wydruk dodaj wpis odejmij gramy", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("prints"); setTimeout(() => { const mc = document.getElementById("mob-manual-print-card"); if (mc && mc.classList.contains("hidden") && typeof toggleMobManualPrintForm === "function") toggleMobManualPrintForm(); mc?.scrollIntoView({ behavior: "smooth" }); }, 80); } },
       { id: "m_maint", ico: "🛠️", en: "Printer Maintenance & Service", pl: "Konserwacja i serwis drukarki", catEn: "Service", catPl: "Serwis", kw: "maintenance serwis konserwacja smarowanie przeglad paski ptfe", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("maint"); } },
       { id: "m_stats", ico: "📊", en: "Deep Printing Statistics, Heatmap & Valuation", pl: "Statystyki druku, heatmapa, marki i wycena magazynu", catEn: "Stats", catPl: "Statystyki", kw: "stats statystyki wykresy koszty kolory materialy heatmapa rekordy marki", run: () => { _closeAllMobOverlaysForJump(); mobTab("cfg"); setMobHistSub("stats"); } },
@@ -21478,7 +21512,7 @@
       setT("mob-sf-autolib-lbl", pl ? "📚 Auto-zapisz wynik w Bibliotece 3D" : "📚 Auto-save output to 3D Library");
       setT("mob-sf-btn-analyze", pl ? "🔎 Analizuj warstwę" : "🔎 Analyze Layer");
       setT("mob-sf-btn-build", pl ? "✨ Zbuduj .gcode.3mf" : "✨ Build .gcode.3mf");
-      setT("lbl-mob-live-more-sum", pl ? "⋯ Więcej akcji (AMS Swap, Alert stołu, Pasek blokady)" : "⋯ More actions (AMS Swap, Bed Alert, Lock Bar)");
+      setT("lbl-mob-live-more-sum", pl ? "⋯ Więcej akcji (Schłódź stół, Alert stołu, Pasek blokady)" : "⋯ More actions (Cool Bed, Bed Alert, Lock Bar)");
       setT("lbl-mob-ui-exp-mode", pl ? "✨ Tryb interfejsu" : "✨ Interface Mode");
       setT("opt-mob-ui-clean", pl ? "✨ Czysty (Codzienny)" : "✨ Clean (Everyday)");
       setT("opt-mob-ui-expert", pl ? "🛠️ Ekspert (Wszystko)" : "🛠️ Expert (All tools)");

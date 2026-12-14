@@ -1182,15 +1182,8 @@ function renderPrinterLive(pr) {
   }
   const onlinePill = $("#live-online-pill");
   if (onlinePill) {
-    onlinePill.className = `printer-online-pill ${connected ? "is-online" : "is-offline"}`;
-    if (connected) {
-      const via = isBambu ? (pr.lan_connected ? "LAN" : "Cloud") : drvMeta.proto;
-      onlinePill.textContent = `🟢 Online • ${via}`;
-    } else {
-      onlinePill.textContent = lastSeenTxt
-        ? `🔴 Offline • ${pl ? "ostatnio" : "last seen"} ${lastSeenTxt}`
-        : "🔴 Offline";
-    }
+    onlinePill.className = "hidden";
+    onlinePill.textContent = connected ? "Online" : (lastSeenTxt ? `Offline • ${lastSeenTxt}` : "Offline");
   }
 
   // Dynamic Brand Adaptation: hide Bambu-only Cloud/SD widgets when non-Bambu printer is active
@@ -1210,12 +1203,12 @@ function renderPrinterLive(pr) {
   }
   const drvBadge = $("#live-driver-badge");
   if (drvBadge) {
-    drvBadge.className = `driver-badge-pill ${drvMeta.cls}`;
+    drvBadge.className = "hidden";
     drvBadge.textContent = drvMeta.text;
   }
-  const snShort = pr.serial_number ? `SN …${String(pr.serial_number).slice(-4)}` : "";
-  $("#live-printer-ip").textContent = snShort ? `☁️ Bambu Cloud • ${snShort}` : "☁️ Bambu Cloud";
-  $("#live-printer-fw").textContent = pr.firmware_version ? `FW ${pr.firmware_version}` : "Cloud MQTT";
+  const snShort = pr.serial_number ? `SN …${String(pr.serial_number).slice(-4)}` : "SN —";
+  $("#live-printer-ip").textContent = snShort;
+  $("#live-printer-fw").textContent = pr.firmware_version ? `FW ${pr.firmware_version}` : (lastSeenTxt && !connected ? `${pl ? "Ostatnio" : "Last seen"} ${lastSeenTxt}` : "Cloud MQTT");
   if (typeof renderMqttAuthLockBanner === "function") renderMqttAuthLockBanner(pr);
   if (connected && pr.wifi_signal) {
     $("#live-wifi-wrap").classList.remove("hidden");
@@ -4755,11 +4748,28 @@ function sortSpools(list, sort) {
   return out;
 }
 
+const SPOOLS_VIEW_MODE_KEY = "spoolpilot_spools_view_mode";
+function getPcSpoolsViewMode() {
+  try {
+    return localStorage.getItem(SPOOLS_VIEW_MODE_KEY) === "table" ? "table" : "cards";
+  } catch (_) {
+    return "cards";
+  }
+}
+window.setPcSpoolsViewMode = function (mode) {
+  const next = mode === "table" ? "table" : "cards";
+  try { localStorage.setItem(SPOOLS_VIEW_MODE_KEY, next); } catch (_) {}
+  $("#btn-spools-view-cards")?.classList.toggle("active", next === "cards");
+  $("#btn-spools-view-table")?.classList.toggle("active", next === "table");
+  rerenderSpoolsFromCache();
+};
+
 function ensureSpoolsToolbar(spools, lowThr) {
   const bar = $("#spools-toolbar");
   if (!bar) return;
   const pl = isPlLang();
   const v = getSpoolView();
+  const vMode = getPcSpoolsViewMode();
   const lang = typeof window.getCurrentLang === "function" ? window.getCurrentLang() : pl ? "pl" : "en";
   // Build once per language so typing in the search box is never interrupted by live dashboard refreshes.
   if (bar.dataset.lang !== lang) {
@@ -4781,6 +4791,10 @@ function ensureSpoolsToolbar(spools, lowThr) {
         ${opt("brand", pl ? "Marka A–Z" : "Brand A–Z")}
         ${opt("material", pl ? "Materiał A–Z" : "Material A–Z")}
       </select>
+      <div class="view-mode-switch" id="spools-view-toggle" role="group" aria-label="${pl ? "Widok szpul" : "Spools view"}">
+        <button type="button" id="btn-spools-view-cards" class="view-mode-btn${vMode === "cards" ? " active" : ""}" onclick="setPcSpoolsViewMode('cards')" title="${pl ? "Widok kafelków" : "Cards view"}">▦</button>
+        <button type="button" id="btn-spools-view-table" class="view-mode-btn${vMode === "table" ? " active" : ""}" onclick="setPcSpoolsViewMode('table')" title="${pl ? "Kompaktowa tabela" : "Compact table view"}">☰</button>
+      </div>
       <span id="spools-count" class="muted-line" style="margin-left:auto"></span>`;
     $("#spools-search")?.addEventListener("input", (e) => {
       getSpoolView().q = e.target.value || "";
@@ -4801,6 +4815,8 @@ function ensureSpoolsToolbar(spools, lowThr) {
       })
     );
   }
+  $("#btn-spools-view-cards")?.classList.toggle("active", vMode === "cards");
+  $("#btn-spools-view-table")?.classList.toggle("active", vMode === "table");
   const preds = spoolFilterPredicates(lowThr);
   const labels = pl
     ? { all: "Wszystkie", low: "⚠️ Końcówki", ams: "🗄️ W AMS", with_spool: "🧵 Ze szpulą", refill: "♻️ Refill", wet: "💧 Do suszenia", archived: "📦 Archiwum" }
@@ -4915,8 +4931,10 @@ function renderSpoolsInventory(allSpools) {
   const lowThr = Math.max(0, Number.isFinite(rawLowThr) ? rawLowThr : 100);
   ensureSpoolsToolbar(state._lastSpools, lowThr);
   const view = getSpoolView();
+  const vMode = getPcSpoolsViewMode();
   const countEl = $("#spools-count");
   if (view.filter === "archived") {
+    box.classList.remove("is-table-mode");
     renderArchivedSpools(box, countEl);
     return;
   }
@@ -4934,6 +4952,7 @@ function renderSpoolsInventory(allSpools) {
       : "";
   }
   if (state._lastSpools.length && !spools.length) {
+    box.classList.remove("is-table-mode");
     box.innerHTML = `
       <div class="empty-state-box">
         <div class="empty-state-icon">🔎</div>
@@ -4945,11 +4964,12 @@ function renderSpoolsInventory(allSpools) {
     return;
   }
   if (!spools || !spools.length) {
+    box.classList.remove("is-table-mode");
     box.innerHTML = `
       <div class="empty-state-box">
         <div class="empty-state-icon">🧵</div>
         <strong style="font-size:1.05rem">${pl ? "Twój magazyn szpul jest jeszcze pusty" : "Your spool inventory is empty"}</strong>
-        <div class="muted-line" style="max-width:580px">${pl ? "Dodaj pierwszą szpulę filamentu (z wbudowanym katalogiem kolorów Bambu Lab i tarą pustych rolek), wydrukuj etykiety QR lub zapisz tagi NFC NTAG213/215 do błyskawicznego ważenia telefonem!" : "Add your first filament spool (with built-in Bambu Lab colors & spool tare weights), print QR labels, or write NFC NTAG213/215 tags for instant kitchen-scale weighing!"}</div>
+        <div class="muted-line" style="max-width:560px">${pl ? "Dodaj pierwszą szpulę filamentu z wbudowanym katalogiem kolorów Bambu Lab i bazą tary pustych rolek — lub połącz Bambu Cloud, aby automatycznie wczytać szpule z AMS." : "Add your first filament spool using the built-in Bambu Lab color catalog and empty-spool tare weights — or sign in to Bambu Cloud to auto-sync your AMS slots."}</div>
         <div class="btn-row wrap" style="margin-top:6px">
           <button type="button" class="btn btn-primary" onclick="document.getElementById('btn-add-spool').click()">${pl ? "+ Dodaj pierwszą szpulę do magazynu" : "+ Add First Spool"}</button>
           <button type="button" class="btn btn-secondary" onclick="switchTab('dashboard')">${pl ? "🗄️ Zobacz sloty AMS na Pulpicie" : "🗄️ View AMS Slots on Dashboard"}</button>
@@ -4957,6 +4977,87 @@ function renderSpoolsInventory(allSpools) {
       </div>`;
     return;
   }
+  if (vMode === "table") {
+    box.classList.add("is-table-mode");
+    box.innerHTML = `
+      <div class="pro-table-wrap">
+        <table class="pro-data-table spools-data-table">
+          <thead>
+            <tr>
+              <th>${pl ? "Filament i kolor" : "Filament & Color"}</th>
+              <th>${pl ? "Typ / AMS" : "Type / AMS"}</th>
+              <th>${pl ? "Pozostało" : "Remaining"}</th>
+              <th>${pl ? "Wartość" : "Value"}</th>
+              <th>${pl ? "Suszenie" : "Drying"}</th>
+              <th style="text-align:right">${pl ? "Akcje" : "Actions"}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${spools
+              .map((sp) => {
+                const isLowGram = sp.remaining_g <= lowThr;
+                const barCls = sp.pct_left < 10 ? "crit" : sp.pct_left < 22 || isLowGram ? "low" : "";
+                const swatchDarkCls = isDarkHexColor(sp.hex) ? " dark-spool-ring" : "";
+                const slotPills = (sp.assigned_slots || []).map((a) => `<span class="slot-tag rfid">${esc(a.label)}</span>`).join(" ");
+                const dr = sp.drying || {};
+                const mState = getMoistureState(dr);
+                const isDrying = mState === "drying";
+                const isRef = Boolean(sp.is_refill);
+                return `
+                  <tr class="${mState === "wet" ? "row-warn" : ""}">
+                    <td>
+                      <div class="tbl-spool-cell">
+                        <span class="tbl-swatch${swatchDarkCls}" style="background:${esc(sp.hex)}"></span>
+                        <div style="min-width:0">
+                          <div class="tbl-primary">${esc(sp.brand)} • ${esc(sp.material)} ${esc(sp.subtype || "")}</div>
+                          <div class="tbl-sub">${esc(sp.color_name || sp.hex)}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <div class="tbl-tags">
+                        ${sp.is_rfid ? `<span class="slot-tag rfid">RFID</span>` : ""}
+                        <button type="button" class="slot-tag" style="cursor:pointer" onclick="toggleSpoolRefill(${sp.id}, ${!isRef})" title="${pl ? "Przełącz Refill ↔ Ze szpulą" : "Toggle Refill ↔ With spool"}">${isRef ? "♻️ Refill" : pl ? "🧵 Rolka" : "🧵 Spool"}</button>
+                        ${slotPills}
+                      </div>
+                    </td>
+                    <td style="min-width:155px">
+                      <div class="tbl-rem-click" onclick="openWeighModal(${sp.id}, true)" title="${pl ? "Kliknij, aby zważyć lub poprawić gramaturę" : "Click to weigh or adjust grams"}">
+                        <strong class="tnum">${sp.remaining_g.toFixed(0)} g</strong>
+                        <span class="tbl-sub tnum">/ ${sp.label_weight.toFixed(0)} g (${sp.pct_left.toFixed(0)}%)</span>
+                      </div>
+                      <div class="mini-bar" style="margin-top:4px;height:5px"><div class="mini-bar-fill ${barCls}" style="width:${sp.pct_left}%"></div></div>
+                    </td>
+                    <td class="tnum">${fmtPln(sp.remaining_value_pln)}</td>
+                    <td>
+                      <span class="dry-pill ${esc(mState)}" ${isDrying && dr.drying_until ? `data-dryer-until="${esc(dr.drying_until)}"` : ""}>${esc(trDryingLabel(dr))}</span>
+                    </td>
+                    <td style="text-align:right;white-space:nowrap">
+                      <div class="btn-row" style="justify-content:flex-end;gap:4px">
+                        <button class="btn btn-secondary btn-sm" onclick="openWeighModal(${sp.id})" title="${esc(_t("spools.weigh_btn"))}">⚖️</button>
+                        <button class="btn btn-secondary btn-sm" onclick="openEditSpoolModal(${sp.id})" title="${esc(_t("spools.edit_btn"))}">✏️</button>
+                        <button class="btn btn-secondary btn-sm" onclick="${isDrying ? `stopSpoolDryer(${sp.id}, true)` : `openDryModal(${sp.id})`}" title="${esc(_t("spools.dry_btn"))}">🔥</button>
+                        <button class="btn btn-ghost btn-sm" onclick="openSpoolLogsModal(${sp.id})" title="${pl ? "Historia użycia" : "Usage history"}">📊</button>
+                        <details class="ui-menu-pop card-more-menu">
+                          <summary class="btn btn-ghost btn-sm" title="${pl ? "Więcej" : "More"}">⋯</summary>
+                          <div class="ui-menu-panel">
+                            <button class="ui-menu-item" onclick="finishSpool(${sp.id})">🏁 ${pl ? "Skończył się (0 g → Archiwum)" : "Finished (0 g → Archive)"}</button>
+                            <button class="ui-menu-item" onclick="addSpoolToShopping(${sp.id})">🛒 ${pl ? "Do listy zakupów" : "To shopping list"}</button>
+                            <button class="ui-menu-item" onclick="duplicateSpool(${sp.id})">➕ ${pl ? "Kup taką samą" : "Same again"}</button>
+                            <button class="ui-menu-item danger" onclick="archiveSpool(${sp.id})">${esc(_t("spools.archive_btn"))}</button>
+                          </div>
+                        </details>
+                      </div>
+                    </td>
+                  </tr>`;
+              })
+              .join("")}
+          </tbody>
+        </table>
+      </div>`;
+    return;
+  }
+  box.classList.remove("is-table-mode");
   box.innerHTML = spools
     .map((sp) => {
       const isLowGram = sp.remaining_g <= lowThr;
@@ -10412,8 +10513,8 @@ function _renderPairModalView() {
   if (isApk) {
     $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
     $("#pair-modal-desc").innerHTML = pl
-      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.2.0.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-      : "Scan with your phone camera to download <strong>SpoolPilot-v9.2.0.apk</strong> directly from this PC over Wi-Fi:";
+      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.3.0.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+      : "Scan with your phone camera to download <strong>SpoolPilot-v9.3.0.apk</strong> directly from this PC over Wi-Fi:";
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
@@ -10501,21 +10602,31 @@ function formatPrintFilamentsSummaryPc(p) {
 }
 
 /* Prints History */
-async function loadPrints() {
-  const gen = state._langGen;
-  const reqSeq = (state._printsReqSeq = (state._printsReqSeq || 0) + 1);
-  const search = $("#prints-search").value.trim();
-  const status = $("#prints-status-filter").value;
-  const source = $("#prints-source-filter").value;
-  const favOnly = $("#prints-fav-only").checked;
-  const qs = new URLSearchParams({ search, status, source, favorites_only: String(favOnly), limit: "250" });
-  const [res, an] = await Promise.all([api(`/api/prints?${qs}`), api("/api/analytics").catch(() => null)]);
-  if (gen !== state._langGen || reqSeq !== state._printsReqSeq) return;
-  state.prints = res.items || [];
-  if (an && an.waste) renderWasteStrip(an.waste, "prints-waste-strip");
-  else renderWasteStrip(null, "prints-waste-strip");
+const PRINTS_VIEW_MODE_KEY = "spoolpilot_prints_view_mode";
+function getPcPrintsViewMode() {
+  try {
+    return localStorage.getItem(PRINTS_VIEW_MODE_KEY) === "table" ? "table" : "cards";
+  } catch (_) {
+    return "cards";
+  }
+}
+window.setPcPrintsViewMode = function (mode) {
+  const next = mode === "table" ? "table" : "cards";
+  try { localStorage.setItem(PRINTS_VIEW_MODE_KEY, next); } catch (_) {}
+  $("#btn-prints-view-cards")?.classList.toggle("active", next === "cards");
+  $("#btn-prints-view-table")?.classList.toggle("active", next === "table");
+  renderPrintsList(state.prints || []);
+};
+
+function renderPrintsList(items) {
   const listBox = $("#prints-list");
-  if (!res.items.length) {
+  if (!listBox) return;
+  const pl = isPlLang();
+  const vMode = getPcPrintsViewMode();
+  $("#btn-prints-view-cards")?.classList.toggle("active", vMode === "cards");
+  $("#btn-prints-view-table")?.classList.toggle("active", vMode === "table");
+  if (!items || !items.length) {
+    listBox.classList.remove("is-table-mode");
     listBox.innerHTML = `
       <div class="empty-state-box">
         <div class="empty-state-icon">📜</div>
@@ -10523,7 +10634,64 @@ async function loadPrints() {
       </div>`;
     return;
   }
-  listBox.innerHTML = res.items
+  if (vMode === "table") {
+    listBox.classList.add("is-table-mode");
+    listBox.innerHTML = `
+      <div class="pro-table-wrap">
+        <table class="pro-data-table prints-data-table">
+          <thead>
+            <tr>
+              <th>${pl ? "Wydruk" : "Print"}</th>
+              <th>${pl ? "Status" : "Status"}</th>
+              <th>${pl ? "Filament" : "Filament"}</th>
+              <th style="text-align:right">${pl ? "Zużycie" : "Grams"}</th>
+              <th style="text-align:right">${pl ? "Koszt" : "Cost"}</th>
+              <th>${pl ? "Czas / Data" : "Time / Date"}</th>
+              <th style="text-align:right">${pl ? "Akcje" : "Actions"}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${items
+              .map((p) => {
+                const statusLbl = p.status === "completed" ? _t("prints.completed") : p.status === "printing" ? _t("prints.printing") : _t("prints.failed");
+                const statusCls = p.status === "completed" ? "running" : p.status === "printing" ? "idle" : "failed";
+                const filSummary = formatPrintFilamentsSummaryPc(p) || "—";
+                return `
+                  <tr>
+                    <td>
+                      <div class="tbl-spool-cell">
+                        <button class="fav-btn ${p.is_favorite ? "active" : ""}" onclick="toggleFavoritePrint(${p.id}, ${!p.is_favorite})" title="${pl ? "Ulubiony" : "Favorite"}">⭐</button>
+                        <div style="min-width:0">
+                          <div class="tbl-primary">${esc(p.title)}</div>
+                          <div class="tbl-sub">
+                            <span class="source-pill ${esc(p.source)}">${esc(p.source)}</span>
+                            ${safeUrl(p.makerworld_url) ? ` <a href="${safeUrl(p.makerworld_url)}" target="_blank" rel="noopener noreferrer" class="mw-link">MakerWorld ↗</a>` : ""}
+                            ${p.has_3mf ? ` <a href="/api/prints/${Number(p.id)}/download-3mf" class="mw-link">.3mf</a>` : ""}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td><span class="state-badge ${statusCls}" style="font-size:0.65rem;padding:2px 7px">${esc(statusLbl)}</span></td>
+                    <td><span class="tbl-sub" style="color:var(--text)">${esc(filSummary)}</span></td>
+                    <td class="tnum" style="text-align:right;font-weight:700">${Number(p.filament_grams || 0).toFixed(1)} g</td>
+                    <td class="tnum" style="text-align:right">${fmtPln(p.total_cost_pln)}</td>
+                    <td class="tbl-sub tnum">${fmtDuration(p.duration_seconds)}<br/>${fmtDate(p.completed_at)}</td>
+                    <td style="text-align:right;white-space:nowrap">
+                      <div class="btn-row" style="justify-content:flex-end;gap:4px">
+                        ${p.grams_deducted && p.status !== "printing" ? `<button type="button" class="btn btn-ghost btn-sm" onclick="openUsageCorrection(${Number(p.id)})" title="${pl ? "Popraw zużycie" : "Correct usage"}">✏️</button>` : ""}
+                        <button class="btn btn-ghost btn-sm" onclick="removePrint(${p.id})" title="${pl ? "Usuń" : "Delete"}">🗑️</button>
+                      </div>
+                    </td>
+                  </tr>`;
+              })
+              .join("")}
+          </tbody>
+        </table>
+      </div>`;
+    return;
+  }
+  listBox.classList.remove("is-table-mode");
+  listBox.innerHTML = items
     .map((p) => {
       const thumb = p.thumbnail_url ? `<img class="print-thumb" src="${esc(p.thumbnail_url)}" alt="" loading="lazy" />` : `<div class="print-thumb-placeholder">🧊</div>`;
       const statusLbl = p.status === "completed" ? _t("prints.completed") : p.status === "printing" ? _t("prints.printing") : _t("prints.failed");
@@ -10588,6 +10756,22 @@ async function loadPrints() {
         </div>`;
     })
     .join("");
+}
+
+async function loadPrints() {
+  const gen = state._langGen;
+  const reqSeq = (state._printsReqSeq = (state._printsReqSeq || 0) + 1);
+  const search = $("#prints-search").value.trim();
+  const status = $("#prints-status-filter").value;
+  const source = $("#prints-source-filter").value;
+  const favOnly = $("#prints-fav-only").checked;
+  const qs = new URLSearchParams({ search, status, source, favorites_only: String(favOnly), limit: "250" });
+  const [res, an] = await Promise.all([api(`/api/prints?${qs}`), api("/api/analytics").catch(() => null)]);
+  if (gen !== state._langGen || reqSeq !== state._printsReqSeq) return;
+  state.prints = res.items || [];
+  if (an && an.waste) renderWasteStrip(an.waste, "prints-waste-strip");
+  else renderWasteStrip(null, "prints-waste-strip");
+  renderPrintsList(state.prints);
 }
 
 // Slicer settings + objects of a print (from its G-code), collapsed under "⚙️".
