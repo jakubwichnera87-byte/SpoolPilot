@@ -1041,7 +1041,7 @@
       "set.db_backup": "💾 Database Backup (.db)",
       "set.apk_title": "🤖 SpoolPilot Android (QR Pairing • Bambu Cloud • Wi-Fi / Tailscale / 4G LTE)",
       "set.pair_qr_btn": "📱 Pair Phone via QR",
-      "set.apk_btn": "📲 Download SpoolPilot-v9.5.3.apk",
+      "set.apk_btn": "📲 Download SpoolPilot-v9.5.4.apk",
       "topbar.pair_phone": "📱 Pair Phone QR",
       "topbar.pair_phone_title": "Pair SpoolPilot Android Companion with a single QR scan",
 
@@ -1591,9 +1591,9 @@
 
   const V820_I18N = {
     en: {
-      "page.title": "SpoolPilot v9.5.3 — Bambu Lab 3D Printer & Filament Command Center",
-      "set.win_btn": "💿 Download SpoolPilot_Setup_v9.5.3.exe",
-      "set.apk_btn": "📲 Download SpoolPilot-v9.5.3.apk",
+      "page.title": "SpoolPilot v9.5.4 — Bambu Lab 3D Printer & Filament Command Center",
+      "set.win_btn": "💿 Download SpoolPilot_Setup_v9.5.4.exe",
+      "set.apk_btn": "📲 Download SpoolPilot-v9.5.4.apk",
       "spools.scan_label_btn": "📷 Scan Spool Label (AI)",
       "preflight.open_btn": "✈️ Pre-Flight .3mf",
       "preflight.modal_title": "✈️ Multi-Color .3mf Pre-Flight Spool Check",
@@ -1620,9 +1620,9 @@
       "prints.quick_deduct_custom": "Custom g",
     },
     pl: {
-      "page.title": "SpoolPilot v9.5.3 — Centrum Druku 3D Bambu Lab i Filamentów",
-      "set.win_btn": "💿 Pobierz SpoolPilot_Setup_v9.5.3.exe",
-      "set.apk_btn": "📲 Pobierz SpoolPilot-v9.5.3.apk",
+      "page.title": "SpoolPilot v9.5.4 — Centrum Druku 3D Bambu Lab i Filamentów",
+      "set.win_btn": "💿 Pobierz SpoolPilot_Setup_v9.5.4.exe",
+      "set.apk_btn": "📲 Pobierz SpoolPilot-v9.5.4.apk",
       "spools.scan_label_btn": "📷 Skanuj etykietę (AI)",
       "preflight.open_btn": "✈️ Pre-Flight .3mf",
       "preflight.modal_title": "✈️ Kontrola przed drukiem .3mf (Pre-Flight)",
@@ -2344,6 +2344,38 @@
     "set.ams_hum_pct_lbl": "Próg alertu wilgotności AMS (% RH)",
     "set.cloud_region_lbl": "🌐 Region serwera Bambu Cloud",
     "set.plug_chk_auto_off": "🌙 Auto-Off na noc: wyłącz drukarkę po wydruku, gdy dysza i stół ostygną",
+    "debug.card_title": "🐛 Logi diagnostyczne i tryb debugowania",
+    "debug.card_sub": "Podgląd logów backendu i UI na żywo (tokeny, kody dostępu i hasła są automatycznie maskowane). Włącz tryb debugowania dla szczegółowych logów MQTT i Bambu Cloud.",
+    "debug.refresh_btn": "🔄 Odśwież",
+    "debug.copy_btn": "📋 Kopiuj logi",
+    "debug.download_btn": "⬇️ Pobierz .txt",
+    "debug.clear_btn": "🗑️ Wyczyść",
+    "debug.toggle_lbl": "🐛 Włącz szczegółowe logowanie debugowania (zapis do pliku rotującego + logi MQTT/Cloud)",
+    "debug.search_ph": "Filtruj logi (mqtt, cloud, szpula…)",
+  });
+  Object.assign(DICT.en, {
+    "debug.card_title": "🐛 Diagnostic & Debug Logs",
+    "debug.card_sub": "Inspect live backend & UI logs (tokens, access codes & passwords are automatically redacted). Enable Debug Mode for verbose MQTT & Bambu Cloud diagnostics.",
+    "debug.refresh_btn": "🔄 Refresh",
+    "debug.copy_btn": "📋 Copy Logs",
+    "debug.download_btn": "⬇️ Download .txt",
+    "debug.clear_btn": "🗑️ Clear",
+    "debug.toggle_lbl": "🐛 Enable Verbose Debug Logging (saves rotating file & verbose MQTT/Cloud logs)",
+    "debug.search_ph": "Filter logs (mqtt, cloud, spool…)",
+  });
+  ["de", "es", "fr", "cs"].forEach((lc) => {
+    if (DICT[lc]) {
+      Object.assign(DICT[lc], {
+        "debug.card_title": DICT.en["debug.card_title"],
+        "debug.card_sub": DICT.en["debug.card_sub"],
+        "debug.refresh_btn": DICT.en["debug.refresh_btn"],
+        "debug.copy_btn": DICT.en["debug.copy_btn"],
+        "debug.download_btn": DICT.en["debug.download_btn"],
+        "debug.clear_btn": DICT.en["debug.clear_btn"],
+        "debug.toggle_lbl": DICT.en["debug.toggle_lbl"],
+        "debug.search_ph": DICT.en["debug.search_ph"],
+      });
+    }
   });
 
   window.I18N_LANGS = LANG_META;

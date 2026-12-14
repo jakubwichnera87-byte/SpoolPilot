@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>SpoolPilot v9.5.3 — Universal Mobile Companion</title>
+  <title>SpoolPilot v9.5.4 — Universal Mobile Companion</title>
   <style>
     :root {
       --bg: #0a0e13; --card: #121821; --elev: #18202c; --border: #222d3d; --border-hover: #324258;
@@ -2333,6 +2333,36 @@
           <button type="button" class="btn btn-w hidden" id="btn-mob-switch-stable" onclick="switchMobileToStableChannel()" data-i18n="btn_switch_stable">Switch back to Stable</button>
         </div>
       </div>
+
+      <!-- SECTION 6: DIAGNOSTIC & DEBUG LOGS (v9.5.4) -->
+      <div class="sec-hdr" id="sec-mob-debug">🐛 Diagnostic &amp; Debug Logs</div>
+      <div class="card" id="mob-debug-logs-card" style="background:var(--elev)">
+        <div class="muted" id="mob-debug-sub" style="font-size:0.72rem;margin-bottom:8px">
+          Live Android MQTT, Bambu Cloud &amp; sync logs (tokens &amp; passwords are automatically redacted).
+        </div>
+        <label class="chk-row" style="background:var(--card);margin-bottom:8px">
+          <span id="lbl-st-debug-logging">🐛 Enable Verbose Debug Logging</span>
+          <input type="checkbox" id="st-debug-logging" onchange="toggleMobDebugLogging(this.checked)" />
+        </label>
+        <div class="row" style="gap:6px;margin-bottom:8px">
+          <select id="sel-mob-debug-level" class="inp" style="margin:0;width:auto;min-width:96px" onchange="renderMobDebugLogs()">
+            <option value="ALL">ALL</option>
+            <option value="DEBUG">DEBUG</option>
+            <option value="INFO">INFO</option>
+            <option value="WARNING">WARN+</option>
+            <option value="ERROR">ERROR</option>
+          </select>
+          <input type="search" id="inp-mob-debug-search" class="inp" style="margin:0;flex:1;min-width:0" placeholder="Filter (mqtt, cloud, spool…)" oninput="renderMobDebugLogs()" />
+        </div>
+        <div class="grid2" style="gap:6px;margin-bottom:8px">
+          <button type="button" class="btn btn-sm" id="btn-mob-debug-refresh" onclick="renderMobDebugLogs()">🔄 Refresh</button>
+          <button type="button" class="btn btn-sm" id="btn-mob-debug-copy" onclick="copyMobDebugLogs()">📋 Copy</button>
+          <button type="button" class="btn btn-p btn-sm" id="btn-mob-debug-export" onclick="exportMobDebugLogs()">⬇️ Export .txt</button>
+          <button type="button" class="btn btn-sm" id="btn-mob-debug-clear" onclick="clearMobDebugLogs()">🗑️ Clear</button>
+        </div>
+        <div class="muted" id="mob-debug-log-meta" style="font-size:0.7rem;margin-bottom:5px"></div>
+        <pre id="mob-debug-log-box" style="max-height:220px;overflow:auto;font-family:monospace;font-size:0.66rem;line-height:1.38;background:rgba(0,0,0,0.35);border:1px solid var(--border);border-radius:8px;padding:8px;margin:0;white-space:pre-wrap;word-break:break-word">No logs yet.</pre>
+      </div>
       </div>
 
       <div class="modal-ftr-sticky">
@@ -2587,7 +2617,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.5.3",
+      getAppVersion: () => "9.5.4",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3849,6 +3879,134 @@
     };
     let _directLanFailStreak = 0;
 
+    // --- v9.5.4: Android Sanitized Debug Logger (Ring Buffer + Export .txt) ---
+    window._mobDebugLogs = window._mobDebugLogs || [];
+    function mobRedactSecrets(raw) {
+      return String(raw || "")
+        .replace(/\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{6,}\b/g, "[REDACTED_JWT]")
+        .replace(/(Bearer\s+)[A-Za-z0-9._\-~+/=]{8,}/gi, "$1[REDACTED_TOKEN]")
+        .replace(/((?:access_code|bambu_cloud_token|pc_pair_token|api_key|password|token)\s*["']?\s*[:=]\s*["']?)([^"'\s,&;}\]]{3,})/gi, "$1[REDACTED]");
+    }
+    function isMobDebugEnabled() {
+      const v = store?.settings?.debug_logging;
+      return v === true || v === 1 || String(v || "").toLowerCase() === "true" || String(v || "") === "1";
+    }
+    window.mobLog = function (level, tag, msg) {
+      try {
+        const lvl = String(level || "INFO").toUpperCase();
+        if (lvl === "DEBUG" && !isMobDebugEnabled()) return;
+        const ts = new Date().toISOString().replace("T", " ").slice(0, 19);
+        window._mobDebugLogs.push({
+          ts,
+          level: lvl,
+          tag: String(tag || "app"),
+          message: mobRedactSecrets(msg).slice(0, 1000)
+        });
+        if (window._mobDebugLogs.length > 500) {
+          window._mobDebugLogs.splice(0, window._mobDebugLogs.length - 500);
+        }
+      } catch (_) {}
+    };
+    if (!window._mobErrLogsHooked) {
+      window._mobErrLogsHooked = true;
+      window.addEventListener("error", (ev) => {
+        window.mobLog("ERROR", "window", `${ev?.message || "JS Error"} (${ev?.lineno || 0})`);
+      });
+      window.addEventListener("unhandledrejection", (ev) => {
+        const r = ev?.reason;
+        window.mobLog("ERROR", "promise", r?.message || String(r || "Unhandled rejection"));
+      });
+    }
+    window.toggleMobDebugLogging = function (enabled) {
+      const on = Boolean(enabled);
+      if (!store.settings) store.settings = {};
+      store.settings.debug_logging = on ? "true" : "false";
+      persist();
+      window.mobLog("INFO", "debug", `Android Debug Logging ${on ? "ENABLED" : "DISABLED"}`);
+      try {
+        if (typeof queueMobSettingsPatch === "function") queueMobSettingsPatch({ debug_logging: on });
+      } catch (_) {}
+      renderMobDebugLogs();
+    };
+    window.renderMobDebugLogs = function () {
+      const box = document.getElementById("mob-debug-log-box");
+      const meta = document.getElementById("mob-debug-log-meta");
+      const chk = document.getElementById("st-debug-logging");
+      const lvl = document.getElementById("sel-mob-debug-level")?.value || "ALL";
+      const q = (document.getElementById("inp-mob-debug-search")?.value || "").trim().toLowerCase();
+      if (chk) chk.checked = isMobDebugEnabled();
+      if (!box) return;
+      const items = (window._mobDebugLogs || []).filter((e) => {
+        if (lvl !== "ALL") {
+          if (lvl === "WARNING" && !["WARNING", "WARN", "ERROR", "CRITICAL"].includes(e.level)) return false;
+          else if (lvl === "ERROR" && !["ERROR", "CRITICAL"].includes(e.level)) return false;
+          else if (!["WARNING", "ERROR"].includes(lvl) && e.level !== lvl) return false;
+        }
+        if (q && !(e.message.toLowerCase().includes(q) || e.tag.toLowerCase().includes(q) || e.level.toLowerCase().includes(q))) return false;
+        return true;
+      });
+      if (meta) {
+        const pl = typeof isMobPl === "function" && isMobPl();
+        const pend = Array.isArray(store.pending_ops) ? store.pending_ops.length : 0;
+        meta.textContent = pl
+          ? `Tryb debug: ${isMobDebugEnabled() ? "WŁ." : "WYŁ."} • Wpisów: ${items.length} • Kolejka PC: ${pend} • Stan: ${live.state}`
+          : `Debug mode: ${isMobDebugEnabled() ? "ON" : "OFF"} • Entries: ${items.length} • PC queue: ${pend} • State: ${live.state}`;
+      }
+      box.textContent = items.length
+        ? items.map((e) => `${e.ts}Z [${e.level.padEnd(5, " ")}] ${e.tag}: ${e.message}`).join("\n")
+        : (typeof isMobPl === "function" && isMobPl() ? "(Brak logów dla tego filtra)" : "(No logs matching filter)");
+      box.scrollTop = box.scrollHeight;
+    };
+    function _buildMobDebugExportText() {
+      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.4";
+      const hdr = [
+        "============================================================",
+        `SpoolPilot Android Diagnostic Debug Log (v${ver} — Sanitized)`,
+        `Generated UTC: ${new Date().toISOString()}`,
+        `Debug Mode:    ${isMobDebugEnabled() ? "ON" : "OFF"}`,
+        `Printer:       ${store?.printer?.name || "—"} (${store?.printer?.model || "—"})`,
+        `Live State:    online=${live.online} state=${live.state} pct=${live.pct}% layer=${live.layer}/${live.totLayers} jobGrams=${live.jobGrams}`,
+        `Pending Ops:   ${Array.isArray(store?.pending_ops) ? store.pending_ops.length : 0}`,
+        "============================================================",
+        ""
+      ];
+      const body = (window._mobDebugLogs || []).map((e) => `${e.ts}Z [${e.level.padEnd(5, " ")}] ${e.tag}: ${e.message}`);
+      return hdr.concat(body).join("\n") + "\n";
+    }
+    window.copyMobDebugLogs = async function () {
+      const txt = _buildMobDebugExportText();
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(txt);
+        }
+        const pl = typeof isMobPl === "function" && isMobPl();
+        if (typeof Bridge !== "undefined" && Bridge.notifyUser) Bridge.notifyUser("SpoolPilot", pl ? "📋 Skopiowano logi diagnostyczne!" : "📋 Diagnostic logs copied!");
+      } catch (_) {}
+    };
+    window.exportMobDebugLogs = function () {
+      const txt = _buildMobDebugExportText();
+      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.4";
+      const fname = `SpoolPilot_Android_Debug_v${ver}_${new Date().toISOString().slice(0, 10)}.txt`;
+      if (typeof Bridge !== "undefined" && typeof Bridge.saveTextToDownloads === "function") {
+        Bridge.saveTextToDownloads(fname, txt, "text/plain");
+        return;
+      }
+      const blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1000);
+    };
+    window.clearMobDebugLogs = function () {
+      window._mobDebugLogs = [];
+      window.mobLog("INFO", "debug", "Log buffer cleared by user");
+      renderMobDebugLogs();
+    };
+    window.mobLog("INFO", "boot", "SpoolPilot Android initialized");
+
     let currentMobTab = "live";
     let lastActiveConnMode = "auto";
     let plateClearedByUser = false;
@@ -4637,7 +4795,7 @@
           "maint_done", "maint_add", "maint_patch", "maint_del", "spool_delete", "spool_finish",
           "spool_refill", "spool_restore",
           "bookmark_add", "bookmark_del", "mount_spool", "clear_plate",
-          "print_quick_deduct", "print_fav", "print_manual", "print_del",
+          "print_quick_deduct", "print_fav", "print_manual", "print_del", "cloud_task_spool_map",
           "queue_add", "queue_patch", "queue_move", "queue_complete", "queue_clear", "queue_del"
         ]);
         const batchOps = [];
@@ -4666,6 +4824,12 @@
           if (Object.keys(idMap).length) {
             if (opObj.spool_id != null && idMap[String(opObj.spool_id)]) {
               opObj.spool_id = Number(idMap[String(opObj.spool_id)]);
+            }
+            if (opObj.slot_spool_map && typeof opObj.slot_spool_map === "object") {
+              Object.keys(opObj.slot_spool_map).forEach(sk => {
+                const sv = opObj.slot_spool_map[sk];
+                if (sv != null && idMap[String(sv)]) opObj.slot_spool_map[sk] = Number(idMap[String(sv)]);
+              });
             }
             if (typeof opObj._path === "string" && opObj._path.includes("/api/spools/")) {
               opObj._path = opObj._path.replace(/(\/api\/spools\/)(-?\d+)(?=\/|\?|$)/g, (full, pfx, oldId) => {
@@ -14175,6 +14339,7 @@
       const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
       const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
       setChk("st-auto-backup", asMobBool(st.auto_daily_backup, true));
+      setChk("st-debug-logging", isMobDebugEnabled());
       setVal("st-csv-delim", st.csv_delimiter === "," ? "," : ";");
       setChk("st-auto-check-upd", asMobBool(st.auto_check_updates, true));
       setVal("st-cost-kg", st.default_cost_per_kg ?? 60);
@@ -14371,6 +14536,7 @@
       });
       const sheet = document.querySelector("#settings-modal .modal-sheet");
       if (sheet) sheet.scrollTop = 0;
+      if (target === "backup" && typeof renderMobDebugLogs === "function") renderMobDebugLogs();
     }
 
     function openSettingsModal(scrollSec) {
@@ -19368,9 +19534,14 @@
             if (!Array.isArray(pr.s_obj) || !pr.s_obj.length) live.skippedCount = 0;
           }
 
+          if (nextState !== prevStateForTransition) {
+            window.mobLog?.("INFO", "mqtt", `State ${prevStateForTransition} -> ${nextState} (pct=${live.pct}% layer=${live.layer}/${live.totLayers} job=${live.job || "-"})`);
+          }
           if (nextState === "RUNNING" || nextState === "PREPARE" || nextState === "PAUSE") {
             plateClearedByUser = false;
-            if (!["RUNNING", "PREPARE", "PAUSE"].includes(prevStateForTransition)) {
+            const isRealNewPrintStart = ["IDLE", "FINISH", "FAILED"].includes(prevStateForTransition);
+            const isInitialAttach = !["RUNNING", "PREPARE", "PAUSE"].includes(prevStateForTransition) && !isRealNewPrintStart;
+            if (isRealNewPrintStart) {
               // Brand-new print started while PC may be off: clear stale progress/layer/ETA/cover & filament estimate
               store.active_print_filament = null;
               live.jobGrams = 0;
@@ -19401,16 +19572,16 @@
                   }
                 }, 22000);
               }
-            } else if (store.cloud?.token && !store.active_print_filament && !(Number(live.jobGrams || 0) > 0)) {
-              // Mid-print app open while PC is off: fetch planned grams from Bambu Cloud (throttled every 45s)
+            } else if ((isInitialAttach || !store.active_print_filament) && store.cloud?.token && !store.active_print_filament && !(Number(live.jobGrams || 0) > 0)) {
+              // Initial mid-print attach or missing Cloud weight: fetch immediately (zero 6s blank flash!)
               const nowMs = Date.now();
-              if (!window._lastActiveCloudWeightFetchMs || (nowMs - window._lastActiveCloudWeightFetchMs) > 45000) {
+              if (isInitialAttach || !window._lastActiveCloudWeightFetchMs || (nowMs - window._lastActiveCloudWeightFetchMs) > 45000) {
                 window._lastActiveCloudWeightFetchMs = nowMs;
                 setTimeout(() => {
                   if (store.cloud?.token && !store.active_print_filament && !(Number(live.jobGrams || 0) > 0)) {
                     syncBambuCloudNow(false, false);
                   }
-                }, 1200);
+                }, isInitialAttach ? 400 : 1200);
               }
             }
           }
@@ -20123,6 +20294,30 @@
           durSec = elapsedSec;
         }
         const primaryBd = breakdown[0] || null;
+        // Record historical slot->spool map for this exact cloud_task_id so PC attributes it to the right spool
+        // even if the user swaps spools in the same AMS slot between prints while PC stays OFF!
+        if (!isCancelled && breakdown.length > 0) {
+          const slotSpoolMap = {};
+          breakdown.forEach(bd => {
+            if (bd && bd.spool_id != null && Number(bd.spool_id) !== 0 && bd.ams_id != null) {
+              slotSpoolMap[`${Number(bd.ams_id)}:${Number(bd.slot_id || 0)}`] = Number(bd.spool_id);
+            }
+          });
+          if (Object.keys(slotSpoolMap).length > 0) {
+            if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+            const hintOpId = `csm_${tid}`;
+            if (!store.pending_ops.some(o => o && (o.op_id === hintOpId || (o.kind === "cloud_task_spool_map" && String(o.cloud_task_id) === String(tid))))) {
+              store.pending_ops.push({
+                op_id: hintOpId,
+                kind: "cloud_task_spool_map",
+                cloud_task_id: String(tid),
+                slot_spool_map: slotSpoolMap,
+                ts: new Date().toISOString()
+              });
+              window.mobLog?.("INFO", "cloud", `Queued historical spool map for task #${tid}: ${JSON.stringify(slotSpoolMap)} (${grams.toFixed(1)}g)`);
+            }
+          }
+        }
         if (openMatch) {
           openMatch.cloud_task_id = String(tid);
           openMatch.title = h.designTitle || h.title || openMatch.title || ("#" + tid);
@@ -21028,12 +21223,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.3";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.4";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.3";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.4";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21775,6 +21970,7 @@
       { id: "m_self_cal", ico: "🧠", en: "Self-Learning Filament Waste Calibration (EMA)", pl: "Samokalibracja zużycia filamentu i narzut (EMA)", catEn: "Calibration", catPl: "Kalibracja", kw: "samokalibracja kalibracja zuzycie odpad straty waste multiplier ema waga narzut", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal("alerts"); setTimeout(() => document.getElementById("st-waste-cal-card")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120); } },
       { id: "m_cool_bed", ico: "❄️", en: "1-Click Cool Bed Now (Active Fan Cooldown)", pl: "Schłodź stół teraz 1-klikiem (Aktywny nawiew)", catEn: "Live", catPl: "Start", kw: "cool bed chlodzenie stolu wentylator pei szybkie studzenie", run: () => { _closeAllMobOverlaysForJump(); mobTab("live"); mobCoolBedNow(); } },
       { id: "m_set_backup", ico: "💾", en: "Settings: Backups, Restore & App Updates", pl: "Ustawienia: Kopie zapasowe i aktualizacje APK", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc aktualizacja apk json", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("backup"); } },
+      { id: "m_debug_logs", ico: "🐛", en: "Diagnostic & Debug Logs (Live + .txt Export)", pl: "Logi diagnostyczne i debugowanie (Podgląd + Eksport .txt)", catEn: "Settings", catPl: "Ustawienia", kw: "debug log logi diagnostyka bledy mqtt cloud console export", run: () => { _closeAllMobOverlaysForJump(); openSettingsModal(); setMobSettingsTab("backup"); setTimeout(() => document.getElementById("mob-debug-logs-card")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120); } },
     ];
 
     function filterMobSettingsCards(rawQ) {
@@ -21846,7 +22042,7 @@
       const pl = isMobPl();
       const setT = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
       const setPh = (id, txt) => { const el = document.getElementById(id); if (el) el.placeholder = txt; };
-      setPh("st-settings-filter", pl ? "🔍 Filtruj ustawienia (kalibracja, chmura, backup, stół…)" : "🔍 Filter settings (calibration, cloud, backup, bed…)");
+      setPh("st-settings-filter", pl ? "🔍 Filtruj ustawienia (kalibracja, chmura, backup, logi…)" : "🔍 Filter settings (calibration, cloud, backup, logs…)");
       setPh("mob-more-filter", pl ? "🔍 Znajdź narzędzie (samokalibracja, AMS, suszarka, g-code…)" : "🔍 Find tool (calibration, AMS, dryer, stats, g-code…)");
       setT("more-drawer-title", pl ? "☰ Więcej narzędzi i modułów" : "☰ More Tools & Modules");
       setT("more-guides-lbl", pl ? "Ściągawki Studio" : "Studio Guides");
@@ -21928,6 +22124,14 @@
       setT("mset-tab-alerts", pl ? "🔔 Alerty" : "🔔 Alerts");
       setT("mset-tab-rates", pl ? "💰 Stawki" : "💰 Rates");
       setT("mset-tab-backup", pl ? "💾 Kopie" : "💾 Backup");
+      setT("sec-mob-debug", pl ? "🐛 Logi diagnostyczne i debugowanie" : "🐛 Diagnostic & Debug Logs");
+      setT("mob-debug-sub", pl ? "Logi na żywo Android MQTT, Bambu Cloud i synchronizacji (tokeny i hasła są automatycznie maskowane)." : "Live Android MQTT, Bambu Cloud & sync logs (tokens & passwords are automatically redacted).");
+      setT("lbl-st-debug-logging", pl ? "🐛 Włącz szczegółowe logowanie debugowania" : "🐛 Enable Verbose Debug Logging");
+      setT("btn-mob-debug-refresh", pl ? "🔄 Odśwież" : "🔄 Refresh");
+      setT("btn-mob-debug-copy", pl ? "📋 Kopiuj" : "📋 Copy");
+      setT("btn-mob-debug-export", pl ? "⬇️ Eksportuj .txt" : "⬇️ Export .txt");
+      setT("btn-mob-debug-clear", pl ? "🗑️ Wyczyść" : "🗑️ Clear");
+      setPh("inp-mob-debug-search", pl ? "Filtruj (mqtt, cloud, szpula…)" : "Filter (mqtt, cloud, spool…)");
       setT("lbl-mob-night-en", pl ? "🌙 Aktywuj dwustrefową taryfę nocną prądu" : "🌙 Enable Night Tariff electricity rate");
       setT("lbl-mob-night-start", pl ? "Początek taryfy nocnej" : "Night tariff start");
       setT("lbl-mob-night-end", pl ? "Koniec taryfy nocnej" : "Night tariff end");

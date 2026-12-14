@@ -880,6 +880,19 @@ async def sync_cloud_tasks(
             }
 
             baseline_raw = settings.get("cloud_baseline_task_id")
+            cloud_task_spool_hints: dict[str, dict[str, int]] = {}
+            try:
+                _raw_hints = json.loads(settings.get("cloud_task_spool_hints_json") or "{}")
+                if isinstance(_raw_hints, dict):
+                    for _tk, _tv in _raw_hints.items():
+                        if isinstance(_tv, dict):
+                            cloud_task_spool_hints[str(_tk).strip()] = {
+                                str(sk): int(sv)
+                                for sk, sv in _tv.items()
+                                if sv is not None and str(sv).lstrip("-").isdigit() and int(sv) > 0
+                            }
+            except Exception:
+                cloud_task_spool_hints = {}
             baseline_id = 0
             if baseline_raw is not None:
                 try:
@@ -1362,7 +1375,23 @@ async def sync_cloud_tasks(
 
                         spool = None
                         if effective_deduct or is_cancelled_cloud:
-                            spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, None, None)
+                            _task_h = cloud_task_spool_hints.get(tid_str) or {}
+                            _hint_sid = _task_h.get(f"{ams_id}:{slot_id}")
+                            if not _hint_sid and ams_id in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2):
+                                _hint_sid = _task_h.get(f"{EXTERNAL_AMS_ID}:0") or _task_h.get(f"{EXTERNAL_AMS_ID_2}:0")
+                            if _hint_sid:
+                                _cur_hs = await conn.execute("SELECT * FROM spools WHERE id = ?", (int(_hint_sid),))
+                                spool = await _cur_hs.fetchone()
+                                if spool is not None:
+                                    logger.info(
+                                        "[CloudSync] Task %s slot %s:%s resolved via mobile historical hint -> spool #%s",
+                                        tid_str,
+                                        ams_id,
+                                        slot_id,
+                                        spool["id"],
+                                    )
+                            if spool is None:
+                                spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, None, None)
                             if spool is None and ams_id == EXTERNAL_AMS_ID_2:
                                 spool = await resolve_spool_for_slot(
                                     conn, task_printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, None, None
@@ -1409,7 +1438,7 @@ async def sync_cloud_tasks(
                             }
                         )
                 elif est_total > 0:
-                    # External / Non-AMS fallback: check printer.mounted_spool_id FIRST, then External Slot 255/0, then Slot 0/0!
+                    # External / Non-AMS fallback: check historical mobile hint FIRST, then printer.mounted_spool_id, External Slot 255/0, Slot 0/0!
                     raw_ext_g = round(est_total * scale, 2)
                     if effective_deduct and raw_ext_g > 0.0 and (waste_mult_pct > 0.0 or per_print_overhead_g > 0.0):
                         grams = apply_filament_loss_factor(
@@ -1422,10 +1451,25 @@ async def sync_cloud_tasks(
                         grams = raw_ext_g
                     spool = None
                     if effective_deduct or is_cancelled_cloud:
+                        _task_h_ext = cloud_task_spool_hints.get(tid_str) or {}
+                        _hint_ext_sid = (
+                            _task_h_ext.get(f"{EXTERNAL_AMS_ID}:0")
+                            or _task_h_ext.get(f"{EXTERNAL_AMS_ID_2}:0")
+                            or (next(iter(_task_h_ext.values())) if len(_task_h_ext) == 1 else None)
+                        )
+                        if _hint_ext_sid:
+                            _cur_hse = await conn.execute("SELECT * FROM spools WHERE id = ?", (int(_hint_ext_sid),))
+                            spool = await _cur_hse.fetchone()
+                            if spool is not None:
+                                logger.info(
+                                    "[CloudSync] Task %s (external) resolved via mobile historical hint -> spool #%s",
+                                    tid_str,
+                                    spool["id"],
+                                )
                         msid = None
-                        if task_printer is not None and "mounted_spool_id" in task_printer.keys() and task_printer["mounted_spool_id"]:
+                        if spool is None and task_printer is not None and "mounted_spool_id" in task_printer.keys() and task_printer["mounted_spool_id"]:
                             msid = int(task_printer["mounted_spool_id"])
-                        if msid:
+                        if spool is None and msid:
                             cur_ms = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (msid,))
                             spool = await cur_ms.fetchone()
                         if spool is None:

@@ -4,6 +4,22 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [9.5.4] - 2026-12-14
+
+### Dodano (Logi diagnostyczne i tryb debugowania — PC + Android)
+- **Aplikacja PC (Backend + UI w `Ustawienia → Kopie i dane`):**
+  - Dodano `backend/debug_logger.py` z bezpiecznym wielowątkowym buforem (600 ostatnich wpisów), automatycznym maskowaniem sekretów (tokeny JWT, `Bearer`, `access_code`, `bambu_cloud_token`, `pc_pair_token`, hasła, klucze API, webhooki) oraz opcjonalnym rotującym plikiem logów (`data/logs/spoolpilot_debug.log`, 2 MB × 3 kopie) przełączanym na żywo (`debug_logging`).
+  - Dodano zabezpieczone endpointy `/api/debug/logs`, `/api/debug/logs/clear` i `/api/debug/logs/download` oraz podgląd na żywo w aplikacji (filtr poziomu, wyszukiwarka, Odśwież, Kopiuj, Pobierz `.txt`, Wyczyść) łączący logi serwera i błędy JS interfejsu.
+- **Aplikacja Android Companion (`⚙️ Ustawienia → Kopie`):**
+  - Dodano panel `🐛 Logi diagnostyczne i debugowanie` z przełącznikiem szczegółowych logów, buforem 400 wpisów z automatycznym maskowaniem sekretów, filtrowaniem, kopiowaniem, eksportem do `.txt` i czyszczeniem (dostępny również w Katalogu Funkcji).
+
+### Naprawiono (Podmiany szpul przy wyłączonym PC i mignięcie przy starcie Androida)
+- **Historyczne mapowanie szpul `cloud_task_spool_map`:**
+  - Android zapisuje teraz mapowanie `cloud_task_id → { "ams:slot": spool_id }` przy każdym zakończonym wydruku z Bambu Cloud, dzięki czemu nawet podmiana szpuli w tym samym slocie AMS między wieloma wydrukami przy wyłączonym PC rozliczy każdy wydruk na właściwej szpuli po włączeniu komputera.
+  - Dodano wsteczną korektę przypisania w `_apply_mobile_pending_ops_locked()`, jeśli PC zdążył wcześniej pobrać wydruk z chmury na nowszą szpulę (zwraca gramy nowszej szpuli, odlicza właściwej historycznej szpuli i aktualizuje wpis w tabeli `prints`).
+- **Brak 6-sekundowego mignięcia przy otwarciu Androida w trakcie druku:**
+  - Naprawiono czyszczenie pobranej miniatury (`live.cover`) i szacunku gramów (`live.jobGrams`) przy pierwszym połączeniu MQTT `OFFLINE → RUNNING`, jednocześnie zachowując czyszczenie stanu przy starcie faktycznie nowego wydruku (`IDLE/FINISH/FAILED → RUNNING`).
+
 ## [9.5.3] - 2026-12-14
 
 ### Naprawiono (Szacowanie gramów na żywo w Androidzie bez PC)

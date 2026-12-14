@@ -4,6 +4,22 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [9.5.4] - 2026-12-14
+
+### Added (Diagnostic & Debug Logging — PC + Android)
+- **PC Backend & Desktop UI (`Settings → Backups & Data`):**
+  - Added `backend/debug_logger.py` with a thread-safe 600-entry sanitized ring buffer, automatic secret redaction (JWTs, `Bearer` tokens, `access_code`, `bambu_cloud_token`, `pc_pair_token`, passwords, API keys, webhooks), and optional rotating file log (`data/logs/spoolpilot_debug.log`, 2 MB × 3 backups) toggled live via `debug_logging`.
+  - Added auth-guarded `/api/debug/logs`, `/api/debug/logs/clear`, and `/api/debug/logs/download` endpoints plus an in-app live viewer (level filter, search, Refresh, Copy, Download `.txt`, Clear) capturing both backend and frontend JS logs/errors.
+- **Android Companion (`Settings → Backup`):**
+  - Added `🐛 Diagnostic & Debug Logs` panel with live verbose logging toggle, 400-entry sanitized ring buffer (same automatic secret redaction), level/search filters, Copy, `.txt` export, and Clear, plus a shortcut in the Feature Directory.
+
+### Fixed (PC-Off Multi-Print Spool Swaps & Android Startup Flash)
+- **Historical `cloud_task_spool_map` Sync:**
+  - Android now records `cloud_task_spool_map` (`cloud_task_id → { "ams:slot": spool_id }`) on each completed Cloud print so swapping spools in the same AMS slot across multiple prints while the PC is off attributes every task to its exact historical spool when the PC reconnects.
+  - Added retroactive re-attribution in `_apply_mobile_pending_ops_locked()` when the PC imports a Cloud task before receiving the phone's hint (refunds the newer spool, deducts the exact historical spool, and updates `prints.spool_id` + `slot_breakdown_json`).
+- **Android Mid-Print Startup Flash:**
+  - Fixed `onNativeMqttMessage()` clearing pre-fetched `live.cover` and `live.jobGrams` on initial `OFFLINE → RUNNING` MQTT attach (eliminating the 6-second `"no usage estimate"` flash when opening the app mid-print), while preserving clean resets on genuine `IDLE/FINISH/FAILED → RUNNING` new print starts.
+
 ## [9.5.3] - 2026-12-14
 
 ### Fixed (Android Standalone Bambu Cloud Live Gram Estimation)

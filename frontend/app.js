@@ -5411,6 +5411,9 @@ window.setPcSettingsCat = (cat) => {
   });
   syncBambuCloudCardVisibility();
   window.syncPcSidebarSubGroups();
+  if ((target === "backups" || target === "all") && typeof window.refreshPcDebugLogs === "function") {
+    window.refreshPcDebugLogs();
+  }
 };
 
 window.filterPcSettingsCards = (rawQ) => {
@@ -10433,11 +10436,11 @@ function _renderPairModalView() {
     const isGitHubApk = /^https:\/\/github\.com\//i.test(String(_lastPairInfo.apk_url || ""));
     $("#pair-modal-desc").innerHTML = isGitHubApk
       ? (pl
-        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.3.apk</strong> bezpośrednio z GitHub Releases:"
-        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.3.apk</strong> directly from GitHub Releases:")
+        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.4.apk</strong> bezpośrednio z GitHub Releases:"
+        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.4.apk</strong> directly from GitHub Releases:")
       : (pl
-        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.3.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.3.apk</strong> directly from this PC over Wi-Fi:");
+        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.4.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.4.apk</strong> directly from this PC over Wi-Fi:");
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
@@ -14002,6 +14005,7 @@ document.addEventListener("DOMContentLoaded", () => {
     { id: "set_self_cal", ico: "🧠", en: "Self-Learning Filament Waste Calibration (EMA)", pl: "Samokalibracja zużycia filamentu i narzut (EMA)", catEn: "Calibration", catPl: "Kalibracja", kw: "samokalibracja kalibracja zuzycie odpad straty waste multiplier ema waga narzut", run: () => { window.switchTab("settings"); window.setPcSettingsCat("workshop"); _pulseTargetCard("#lbl-waste-cal-status"); } },
     { id: "cool_bed_now", ico: "❄️", en: "1-Click Cool Bed Now (Active Fan Cooldown)", pl: "Schłodź stół teraz 1-klikiem (Aktywny nawiew)", catEn: "Workshop", catPl: "Warsztat", kw: "cool bed chlodzenie stolu wentylator pei szybkie studzenie", run: () => { window.switchTab("dashboard"); _pulseTargetCard("#bed-cooldown-bar"); } },
     { id: "set_backups", ico: "💾", en: "Backups, Restore, JSON Export & App Updates", pl: "Kopie zapasowe (Backup / Restore), JSON i Aktualizacje", catEn: "Settings", catPl: "Ustawienia", kw: "backup kopia zapasowa przywroc eksport json zip aktualizacja update", run: () => { window.switchTab("settings"); window.setPcSettingsCat("backups"); } },
+    { id: "set_debug_logs", ico: "🐛", en: "Diagnostic & Debug Logs (Live Viewer + .txt Export)", pl: "Logi diagnostyczne i tryb debugowania (Podgląd + Eksport .txt)", catEn: "Settings", catPl: "Ustawienia", kw: "debug log logi diagnostyka bledy mqtt cloud console export", run: () => { window.switchTab("settings"); window.setPcSettingsCat("backups"); _pulseTargetCard("#pc-debug-logs-card"); } },
     { id: "set_lang", ico: "🌐", en: "Interface Language (PL / EN)", pl: "Zmiana języka interfejsu (PL / EN)", catEn: "Settings", catPl: "Ustawienia", kw: "language jezyk polski english tlumaczenie", run: () => { $("#sel-lang")?.focus(); } },
   ];
 
@@ -16476,6 +16480,98 @@ window.reopenPrintInStudio = async (printId) => {
     try {
       await api("/api/settings", { method: "PATCH", body: JSON.stringify({ auto_check_updates: Boolean(e.target.checked) }) });
       toast(isPlLang() ? "Zapisano ustawienie aktualizacji" : "Update preference saved");
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  });
+
+  // --- v9.5.4: PC Diagnostic & Debug Logs (Backend + Frontend Client Ring Buffer) ---
+  window._spClientLogs = window._spClientLogs || [];
+  window.spClientLog = function (level, tag, msg) {
+    try {
+      const ts = new Date().toISOString().replace("T", " ").slice(0, 19);
+      const safe = String(msg || "")
+        .replace(/\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{6,}\b/g, "[REDACTED_JWT]")
+        .replace(/(Bearer\s+)[A-Za-z0-9._\-~+/=]{8,}/gi, "$1[REDACTED_TOKEN]");
+      window._spClientLogs.push({ ts, level: String(level || "INFO").toUpperCase(), logger: `ui.${tag || "pc"}`, message: safe.slice(0, 1000) });
+      if (window._spClientLogs.length > 200) window._spClientLogs.splice(0, window._spClientLogs.length - 200);
+    } catch (_) {}
+  };
+  if (!window._spDebugErrorsHooked) {
+    window._spDebugErrorsHooked = true;
+    window.addEventListener("error", (ev) => {
+      window.spClientLog("ERROR", "window", `${ev?.message || "JS Error"} (${ev?.filename || ""}:${ev?.lineno || 0})`);
+    });
+    window.addEventListener("unhandledrejection", (ev) => {
+      const r = ev?.reason;
+      window.spClientLog("ERROR", "promise", r?.stack || r?.message || String(r || "Unhandled rejection"));
+    });
+  }
+  window.refreshPcDebugLogs = async function () {
+    const box = $("#pc-debug-log-box");
+    const meta = $("#pc-debug-log-meta");
+    const chk = $("#chk-debug-logging");
+    const lvl = $("#sel-pc-debug-level")?.value || "ALL";
+    const q = ($("#inp-pc-debug-search")?.value || "").trim();
+    if (!box) return;
+    try {
+      const qs = new URLSearchParams({ limit: "300", level: lvl, q });
+      const data = await api(`/api/debug/logs?${qs.toString()}`);
+      if (chk) chk.checked = Boolean(data.debug_logging);
+      const clientMatching = (window._spClientLogs || []).filter((x) => {
+        if (lvl !== "ALL") {
+          if (lvl === "WARNING" && !["WARNING", "WARN", "ERROR", "CRITICAL"].includes(x.level)) return false;
+          else if (lvl === "ERROR" && !["ERROR", "CRITICAL"].includes(x.level)) return false;
+          else if (!["WARNING", "ERROR"].includes(lvl) && x.level !== lvl) return false;
+        }
+        if (q && !(x.message.toLowerCase().includes(q.toLowerCase()) || x.logger.toLowerCase().includes(q.toLowerCase()))) return false;
+        return true;
+      });
+      const merged = [...(data.entries || []), ...clientMatching].sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || ""))).slice(-350);
+      if (meta) {
+        const pl = isPlLang();
+        meta.textContent = pl
+          ? `Tryb debugowania: ${data.debug_logging ? "WŁĄCZONY (DEBUG + plik)" : "Wyłączony (INFO)"} • Wpisów: ${merged.length}${data.log_file ? " • Plik: " + data.log_file : ""}`
+          : `Debug Mode: ${data.debug_logging ? "ENABLED (DEBUG + file)" : "Off (INFO)"} • Entries: ${merged.length}${data.log_file ? " • File: " + data.log_file : ""}`;
+      }
+      box.textContent = merged.length
+        ? merged.map((e) => `${e.ts}Z [${String(e.level || "INFO").padEnd(7, " ")}] ${e.logger}: ${e.message}`).join("\n")
+        : (isPlLang() ? "(Brak wpisów dla wybranego filtra)" : "(No log entries matching filter)");
+      box.scrollTop = box.scrollHeight;
+    } catch (err) {
+      box.textContent = `⚠️ ${err.message || err}`;
+    }
+  };
+  window.copyPcDebugLogs = async function () {
+    const txt = $("#pc-debug-log-box")?.textContent || "";
+    if (!txt) return;
+    try {
+      await navigator.clipboard.writeText(txt);
+      toast(isPlLang() ? "📋 Skopiowano logi diagnostyczne!" : "📋 Diagnostic logs copied!");
+    } catch (_) {
+      toast(isPlLang() ? "⚠️ Nie udało się skopiować do schowka." : "⚠️ Clipboard copy failed.", "error");
+    }
+  };
+  window.clearPcDebugLogs = async function () {
+    try {
+      await api("/api/debug/logs/clear", { method: "POST" });
+      window._spClientLogs = [];
+      toast(isPlLang() ? "🗑️ Wyczyszczono logi." : "🗑️ Logs cleared.");
+      await window.refreshPcDebugLogs();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  };
+  $("#chk-debug-logging")?.addEventListener("change", async (e) => {
+    const enabled = Boolean(e.target.checked);
+    try {
+      await api("/api/settings", { method: "PATCH", body: JSON.stringify({ debug_logging: enabled }) });
+      if (state.dashboard?.settings) state.dashboard.settings.debug_logging = enabled ? "true" : "false";
+      window.spClientLog("INFO", "settings", `PC Debug logging toggled -> ${enabled ? "ON" : "OFF"}`);
+      toast(isPlLang()
+        ? (enabled ? "🐛 Włączono szczegółowe logowanie debugowania" : "Wyłączono tryb debugowania")
+        : (enabled ? "🐛 Verbose debug logging enabled" : "Debug logging disabled"));
+      await window.refreshPcDebugLogs();
     } catch (err) {
       toast(err.message, "error");
     }

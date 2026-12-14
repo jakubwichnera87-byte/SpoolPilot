@@ -16,16 +16,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_v953_version_parity() -> None:
-    assert main_mod.app.version == "9.5.3"
-    assert 'APP_VERSION = "9.5.3"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert '#define AppVersion "9.5.3"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert main_mod.app.version == "9.5.4"
+    assert 'APP_VERSION = "9.5.4"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.5.4"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     man = (ROOT / "android/AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionName="9.5.3"' in man
-    assert 'android:versionCode="204"' in man
-    assert 'return "9.5.3";' in (ROOT / "android/src/app/bambuspool/MainActivity.java").read_text(encoding="utf-8")
-    assert "SpoolPilot-Android/9.5.3" in (ROOT / "android/src/app/bambuspool/MqttHelper.java").read_text(encoding="utf-8")
+    assert 'android:versionName="9.5.4"' in man
+    assert 'android:versionCode="205"' in man
+    assert 'return "9.5.4";' in (ROOT / "android/src/app/bambuspool/MainActivity.java").read_text(encoding="utf-8")
+    assert "SpoolPilot-Android/9.5.4" in (ROOT / "android/src/app/bambuspool/MqttHelper.java").read_text(encoding="utf-8")
     mob_html = (ROOT / "android/assets/www/index.html").read_text(encoding="utf-8")
-    assert "<title>SpoolPilot v9.5.3" in mob_html
+    assert "<title>SpoolPilot v9.5.4" in mob_html
 
 
 def test_v953_android_standalone_pc_off_cloud_grams_and_runout_warning() -> None:

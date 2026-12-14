@@ -299,12 +299,19 @@ async def lifespan(_app: FastAPI):
     ensure_dirs()
     await init_db()
 
+    from . import debug_logger as _dbg_log
     conn = await get_db()
     try:
         cur = await conn.execute("SELECT COUNT(*) AS cnt FROM color_catalog")
         cc_cnt = int((await cur.fetchone())["cnt"] or 0)
+        dbg_raw = await get_setting(conn, "debug_logging", "false")
     finally:
         await conn.close()
+
+    _dbg_log.install_debug_logging(
+        enabled=str(dbg_raw or "").strip().lower() in ("1", "true", "yes", "on")
+    )
+    logger.info("SpoolPilot v%s started (debug_logging=%s)", _app.version, _dbg_log.is_debug_logging_enabled())
 
     if cc_cnt == 0 and (DEFAULT_BAMBUDDY_DATA_DIR / "bambuddy.db").is_file():
         logger.info("Importing / enriching catalogs, maintenance, and metadata from Bambuddy...")
@@ -325,7 +332,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="9.5.3", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.5.4", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -8093,6 +8100,7 @@ class MobilePendingOp(BaseModel):
     shop_data: dict[str, Any] | None = None
     platform: str | None = None
     external_id: str | None = None
+    slot_spool_map: dict[str, int] | None = None
 
     @field_validator("deduct_percent")
     @classmethod
@@ -8225,6 +8233,139 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
             s_tok, s_en = "", False
     finally:
         await c_init.close()
+
+    async def _save_and_reconcile_cloud_task_spool_hint(
+        tid_raw: str,
+        raw_map: dict[str, Any],
+        reconcile_existing: bool = True,
+    ) -> int:
+        tid_s = str(tid_raw or "").strip()
+        if not tid_s or not isinstance(raw_map, dict):
+            return 0
+        clean_map: dict[str, int] = {}
+        for sk, sv in raw_map.items():
+            try:
+                iv = int(sv)
+            except (TypeError, ValueError):
+                continue
+            if iv < 0 and iv in temp_id_map:
+                iv = int(temp_id_map[iv])
+            if iv > 0:
+                clean_map[str(sk).strip()] = iv
+        if not clean_map:
+            return 0
+
+        reattributed = 0
+        c_h = await get_db()
+        try:
+            raw_existing = await get_setting(c_h, "cloud_task_spool_hints_json", "{}")
+            try:
+                hints_obj = json.loads(raw_existing or "{}")
+                if not isinstance(hints_obj, dict):
+                    hints_obj = {}
+            except Exception:
+                hints_obj = {}
+            merged_entry = dict(hints_obj.get(tid_s) or {}) if isinstance(hints_obj.get(tid_s), dict) else {}
+            merged_entry.update(clean_map)
+            hints_obj[tid_s] = merged_entry
+            if len(hints_obj) > 200:
+                for old_k in list(hints_obj.keys())[:-200]:
+                    hints_obj.pop(old_k, None)
+            await set_setting(c_h, "cloud_task_spool_hints_json", json.dumps(hints_obj, separators=(",", ":")))
+
+            if reconcile_existing:
+                cur_pr = await c_h.execute(
+                    "SELECT id, grams_deducted, slot_breakdown_json FROM prints WHERE cloud_task_id = ? LIMIT 1",
+                    (tid_s,),
+                )
+                pr_row = await cur_pr.fetchone()
+                if pr_row and int(pr_row["grams_deducted"] or 0) == 1 and pr_row["slot_breakdown_json"]:
+                    try:
+                        bds = json.loads(pr_row["slot_breakdown_json"])
+                    except Exception:
+                        bds = []
+                    if isinstance(bds, list) and bds:
+                        changed_bd = False
+                        for bd in bds:
+                            if not isinstance(bd, dict):
+                                continue
+                            g_val = float(bd.get("grams") or 0.0)
+                            if g_val <= 0.0:
+                                continue
+                            a_id = int(bd.get("ams_id") if bd.get("ams_id") is not None else -1)
+                            s_id = int(bd.get("slot_id") if bd.get("slot_id") is not None else 0)
+                            want_sid = clean_map.get(f"{a_id}:{s_id}")
+                            if not want_sid and a_id in (254, 255):
+                                want_sid = clean_map.get("255:0") or clean_map.get("254:0")
+                            cur_sid = int(bd.get("spool_id") or 0)
+                            if not want_sid or want_sid == cur_sid:
+                                continue
+                            cur_new_sp = await c_h.execute("SELECT * FROM spools WHERE id = ?", (want_sid,))
+                            new_sp = await cur_new_sp.fetchone()
+                            if not new_sp:
+                                continue
+                            if cur_sid > 0:
+                                await c_h.execute(
+                                    """
+                                    UPDATE spools
+                                    SET weight_used = ROUND(MAX(0.0, COALESCE(weight_used, 0.0) - ?), 2),
+                                        grams_used_since_last_weigh = ROUND(MAX(0.0, COALESCE(grams_used_since_last_weigh, 0.0) - ?), 2),
+                                        updated_at = datetime('now')
+                                    WHERE id = ?
+                                    """,
+                                    (g_val, g_val, cur_sid),
+                                )
+                            await c_h.execute(
+                                """
+                                UPDATE spools
+                                SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
+                                    grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
+                                    updated_at = datetime('now')
+                                WHERE id = ?
+                                """,
+                                (g_val, g_val, want_sid),
+                            )
+                            if cur_sid > 0:
+                                await c_h.execute(
+                                    "UPDATE spool_usage_logs SET spool_id = ? WHERE print_id = ? AND spool_id = ?",
+                                    (want_sid, int(pr_row["id"]), cur_sid),
+                                )
+                            bd["spool_id"] = int(new_sp["id"])
+                            bd["spool_name"] = " ".join(
+                                x for x in [new_sp["brand"], new_sp["material"], new_sp["subtype"], new_sp["color_name"]] if x
+                            ).strip()
+                            changed_bd = True
+                            reattributed += 1
+                            logger.info(
+                                "[SyncOps] Re-attributed Cloud task %s slot %s:%s (%.2fg): spool #%s -> #%s",
+                                tid_s,
+                                a_id,
+                                s_id,
+                                g_val,
+                                cur_sid,
+                                want_sid,
+                            )
+                        if changed_bd:
+                            await c_h.execute(
+                                "UPDATE prints SET slot_breakdown_json = ? WHERE id = ?",
+                                (json.dumps(bds), int(pr_row["id"])),
+                            )
+            await c_h.commit()
+        finally:
+            await c_h.close()
+        return reattributed
+
+    # Pre-persist positive-ID cloud_task_spool_map hints BEFORE pre-sync runs sync_cloud_tasks()
+    for _pre_op in payload.ops:
+        if _pre_op.kind == "cloud_task_spool_map" and _pre_op.cloud_task_id and isinstance(_pre_op.slot_spool_map, dict):
+            try:
+                await _save_and_reconcile_cloud_task_spool_hint(
+                    _pre_op.cloud_task_id,
+                    _pre_op.slot_spool_map,
+                    reconcile_existing=False,
+                )
+            except Exception as exc:
+                logger.debug("Pre-save cloud_task_spool_map hint skipped: %s", exc)
 
     if needs_cloud_pre_sync and s_en and s_tok:
         try:
@@ -8795,6 +8936,13 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 if op.shop_count is not None and "count" not in req_dict:
                     req_dict["count"] = int(op.shop_count)
                 await shopping_item_to_stock(int(op.shop_item_id), ShoppingToStockRequest(**req_dict) if req_dict else None)
+                applied += 1
+            elif op.kind == "cloud_task_spool_map" and op.cloud_task_id and isinstance(op.slot_spool_map, dict):
+                await _save_and_reconcile_cloud_task_spool_hint(
+                    op.cloud_task_id,
+                    op.slot_spool_map,
+                    reconcile_existing=True,
+                )
                 applied += 1
             elif str(op.kind or "").startswith(("queue_", "order_", "smart_plug_", "ai_", "ams_swap_")):
                 # Retired v8.x feature op from an upgraded Android offline queue: discard cleanly so it never retries forever.
@@ -10629,6 +10777,7 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "ui_theme",
         "ui_density",
         "ui_experience_mode",
+        "debug_logging",
     }
     secret_non_empty_keys = {
         "thingiverse_api_token",
@@ -10678,6 +10827,7 @@ async def patch_settings(payload: dict[str, Any], request: Request):
     }
     bool_setting_keys = {
         "auto_check_updates",
+        "debug_logging",
         "auto_finish_photo",
         "auto_clear_finished_after_cooldown",
         "blink_led_on_finish",
@@ -10833,10 +10983,80 @@ async def patch_settings(payload: dict[str, Any], request: Request):
     finally:
         await conn.close()
     await hub.refresh_prefs()
+    if "debug_logging" in payload:
+        from . import debug_logger as _dbg_log
+        dbg_on = str(payload.get("debug_logging")).strip().lower() in ("true", "1", "yes", "on")
+        _dbg_log.set_debug_logging_enabled(dbg_on)
+        logger.info("Debug logging %s by user", "ENABLED" if dbg_on else "DISABLED")
     if "start_with_windows" in payload:
         _apply_windows_autostart_pref(str(payload.get("start_with_windows")).strip().lower() in ("true", "1", "yes", "on"))
     await hub.broadcast("refresh")
     return {"ok": True}
+
+
+@app.get("/api/debug/logs")
+async def api_get_debug_logs(
+    request: Request,
+    limit: int = 250,
+    level: str = "ALL",
+    q: str = "",
+):
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Localhost or paired mobile token required.")
+    from . import debug_logger as _dbg_log
+    entries = _dbg_log.get_recent_logs(limit=limit, level=level, query=q)
+    return {
+        "ok": True,
+        "version": app.version,
+        "debug_logging": _dbg_log.is_debug_logging_enabled(),
+        "log_file": _dbg_log.get_log_file_path(),
+        "count": len(entries),
+        "entries": entries,
+    }
+
+
+@app.post("/api/debug/logs/clear")
+async def api_clear_debug_logs(request: Request):
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Localhost or paired mobile token required.")
+    from . import debug_logger as _dbg_log
+    _dbg_log.clear_logs()
+    logger.info("Debug log buffer cleared by user.")
+    return {"ok": True, "debug_logging": _dbg_log.is_debug_logging_enabled()}
+
+
+@app.get("/api/debug/logs/download")
+async def api_download_debug_logs(request: Request):
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Localhost or paired mobile token required.")
+    import platform
+    from fastapi.responses import PlainTextResponse
+    from . import debug_logger as _dbg_log
+
+    conn = await get_db()
+    try:
+        cur_p = await conn.execute("SELECT name, model, ams_type, ams_count, is_active FROM printers ORDER BY is_active DESC, id ASC")
+        printers_meta = [f"{r['name']} ({r['model']}, {r['ams_type']}×{r['ams_count']})" for r in await cur_p.fetchall()]
+        cloud_en = await get_setting(conn, "cloud_sync_enabled", "true")
+        cloud_reg = await get_setting(conn, "bambu_cloud_region", "global")
+        has_tok = bool(await get_setting(conn, "bambu_cloud_token", ""))
+    finally:
+        await conn.close()
+
+    snap = dict(hub.state or {})
+    meta = {
+        "App Version": f"SpoolPilot v{app.version}",
+        "Platform": f"{platform.system()} {platform.release()} (Python {platform.python_version()})",
+        "Printers": ", ".join(printers_meta) if printers_meta else "none",
+        "Live State": f"online={snap.get('online')} state={snap.get('gcode_state')} layer={snap.get('current_layer', 0)}/{snap.get('total_layers', 0)} pct={snap.get('progress_pct', 0)}%",
+        "Bambu Cloud": f"enabled={cloud_en} region={cloud_reg} logged_in={has_tok}",
+    }
+    txt = _dbg_log.export_debug_bundle(meta=meta, limit=600)
+    fname = f"SpoolPilot_Debug_v{app.version}_{datetime.now().strftime('%Y%m%d_%H%M')}.txt"
+    return PlainTextResponse(
+        content=txt,
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
 
 @app.post("/api/import/bambuddy")
 async def trigger_bambuddy_import():
