@@ -935,8 +935,10 @@ def run_headless_smoke_test() -> int:
             win_webview_ok = webview is not None
             if win_webview_ok:
                 try:
-                    import webview.platforms.winforms  # noqa: F401
-                    import webview.platforms.edgechromium  # noqa: F401
+                    import importlib
+
+                    importlib.import_module("webview.platforms.winforms")
+                    importlib.import_module("webview.platforms.edgechromium")
                 except Exception as wv_exc:
                     win_webview_ok = False
                     result["webview_import_error"] = str(wv_exc)
