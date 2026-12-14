@@ -19,7 +19,7 @@ from typing import Any
 
 _LOCK = threading.RLock()
 _RING: deque[dict[str, Any]] = deque(maxlen=600)
-_INSTALLED = False
+_RING_HANDLER: "_RingBufferHandler | None" = None
 _DEBUG_ENABLED = False
 _FILE_HANDLER: RotatingFileHandler | None = None
 _LOG_FILE_PATH: Path | None = None
@@ -87,20 +87,27 @@ def _resolve_log_path(data_dir: Path | str | None = None) -> Path:
     return log_dir / "spoolpilot_debug.log"
 
 
+def _ensure_ring_handler_attached() -> None:
+    """Guarantee the ring-buffer handler is attached to root (survives uvicorn / basicConfig(force=True))."""
+    global _RING_HANDLER
+    root = logging.getLogger()
+    if _RING_HANDLER is None:
+        _RING_HANDLER = _RingBufferHandler()
+        _RING_HANDLER.setLevel(logging.DEBUG)
+        _RING_HANDLER.setFormatter(logging.Formatter("%(message)s"))
+    if _RING_HANDLER not in root.handlers:
+        root.addHandler(_RING_HANDLER)
+
+
 def install_debug_logging(data_dir: Path | str | None = None, enabled: bool = False) -> Path:
-    """Attach the ring-buffer handler once and configure debug logging level/file."""
-    global _INSTALLED, _LOG_FILE_PATH
+    """Attach the ring-buffer handler and configure debug logging level/file."""
+    global _LOG_FILE_PATH
     with _LOCK:
         _LOG_FILE_PATH = _resolve_log_path(data_dir)
         root = logging.getLogger()
-        if not _INSTALLED:
-            ring_h = _RingBufferHandler()
-            ring_h.setLevel(logging.DEBUG)
-            ring_h.setFormatter(logging.Formatter("%(message)s"))
-            root.addHandler(ring_h)
-            if root.level == logging.NOTSET or root.level > logging.INFO:
-                root.setLevel(logging.INFO)
-            _INSTALLED = True
+        _ensure_ring_handler_attached()
+        if root.level == logging.NOTSET or root.level > logging.INFO:
+            root.setLevel(logging.INFO)
         set_debug_logging_enabled(enabled, data_dir=data_dir)
         return _LOG_FILE_PATH
 
@@ -123,6 +130,7 @@ def set_debug_logging_enabled(enabled: bool, data_dir: Path | str | None = None)
             _LOG_FILE_PATH = _resolve_log_path(data_dir)
 
         root = logging.getLogger()
+        _ensure_ring_handler_attached()
         sp_logger = logging.getLogger("spoolpilot")
         backend_logger = logging.getLogger("backend")
 
