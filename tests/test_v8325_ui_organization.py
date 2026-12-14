@@ -87,8 +87,9 @@ def test_pc_dashboard_settings_and_modals_organization():
     assert "set.rates_card_title" in html
     assert "card.dataset.settingsCat" in js
 
-    # Modals: #modal-spool refill checkbox outside 2-col row, #modal-quote results above folded params, #wiz-setup-guide folded
-    assert 'id="wiz-setup-guide-fold"' in html
+    # Modals: 1-Click Bambu Cloud import bar replaces removed LAN IP/Access Code guide fold in #modal-add-printer
+    assert 'id="btn-wiz-cloud-import"' in html
+    assert 'id="add-pr-ip"' not in html
 
 
 def test_bambu_3d_tips_expanded_to_15_categories_pc_and_android():

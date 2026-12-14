@@ -78,7 +78,19 @@ _last_sync_info: dict[str, Any] = {
     "linked_count": 0,
     "total_cloud_tasks": 0,
     "error": None,
+    "session_expired": False,
+    "session_error": "",
 }
+
+
+def mark_cloud_session_expired(reason: str = "Bambu Cloud session expired — please sign in again.") -> None:
+    _last_sync_info["session_expired"] = True
+    _last_sync_info["session_error"] = str(reason or "Bambu Cloud session expired — please sign in again.")
+
+
+def clear_cloud_session_expired() -> None:
+    _last_sync_info["session_expired"] = False
+    _last_sync_info["session_error"] = ""
 
 
 def get_last_sync_info() -> dict[str, Any]:
@@ -295,9 +307,13 @@ def record_cloud_http_status(
             int(round(delay)),
         )
         return delay
+    if status_code in (401, 403):
+        mark_cloud_session_expired(f"Bambu Cloud session expired or unauthorized (HTTP {status_code}) — please sign in again.")
+        return 0.0
     if 200 <= status_code < 400:
         _CLOUD_429_BACKOFF["streak"] = 0
         _CLOUD_429_BACKOFF["until"] = 0.0
+        clear_cloud_session_expired()
     return 0.0
 
 

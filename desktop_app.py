@@ -41,7 +41,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "9.1.3"
+APP_VERSION = "9.2.0"
 WINDOW_TITLE = "SpoolPilot — Universal 3D Printer & Filament Command Center"
 
 
@@ -661,6 +661,9 @@ class DesktopController:
                     bed = float(pr.get("bed_temp") or 0.0)
                     noz = float(pr.get("nozzle_temp") or 0.0)
                     eta = int(pr.get("remaining_minutes") or 0)
+                    job = str(pr.get("subtask_name") or "").strip()
+                    cloud_info = dash.get("cloud") or {}
+                    cloud_expired = bool(cloud_info.get("session_expired"))
                     taskbar.update(st, pct)
                     if self.tray is not None and self.base_icon is not None:
                         if getattr(self, "_last_tray_lang", None) != is_pl:
@@ -674,11 +677,19 @@ class DesktopController:
                         if getattr(self, "_last_tray_icon_sig", None) != icon_sig:
                             self.tray.icon = render_dynamic_tray_icon(self.base_icon, st, pct, bed, cool_thr)
                             self._last_tray_icon_sig = icon_sig
-                        if st in ("RUNNING", "PREPARE", "PAUSE"):
+                        if cloud_expired:
                             self.tray.title = (
-                                f"SpoolPilot: {pct}% (~{eta}m) | Stół {bed:.0f}°C"
+                                "SpoolPilot: ⚠️ Sesja Bambu Cloud wygasła — zaloguj się ponownie"
                                 if is_pl
-                                else f"SpoolPilot: {pct}% (~{eta}m) | Bed {bed:.0f}°C"
+                                else "SpoolPilot: ⚠️ Bambu Cloud session expired — sign in again"
+                            )[:120]
+                        elif st in ("RUNNING", "PREPARE", "PAUSE"):
+                            eta_txt = f"{eta // 60}h {eta % 60}m" if eta >= 60 else f"{eta}m"
+                            job_part = f" • {job[:28]}" if job else ""
+                            self.tray.title = (
+                                f"SpoolPilot: {pct}% (~{eta_txt}){job_part} | Stół {bed:.0f}°C"
+                                if is_pl
+                                else f"SpoolPilot: {pct}% (~{eta_txt}){job_part} | Bed {bed:.0f}°C"
                             )[:120]
                         elif st == "FINISH" and bed > cool_thr:
                             self.tray.title = (
@@ -688,9 +699,9 @@ class DesktopController:
                             )[:120]
                         else:
                             self.tray.title = (
-                                f"SpoolPilot: Gotowa | Stół {bed:.0f}°C Dysza {noz:.0f}°C"
+                                f"SpoolPilot: ☁️ Gotowa | Stół {bed:.0f}°C Dysza {noz:.0f}°C"
                                 if is_pl
-                                else f"SpoolPilot: Ready | Bed {bed:.0f}°C Nozzle {noz:.0f}°C"
+                                else f"SpoolPilot: ☁️ Ready | Bed {bed:.0f}°C Nozzle {noz:.0f}°C"
                             )[:120]
             except Exception as exc:
                 logging.debug("Tray live update poll error: %s", exc)
@@ -713,14 +724,130 @@ class DesktopController:
             pass
         return "en"
 
+    @staticmethod
+    def _window_state_path() -> Path:
+        return get_data_dir() / "window_state.json"
+
+    @classmethod
+    def load_window_state(cls) -> dict[str, int | None]:
+        defaults: dict[str, int | None] = {"width": 1460, "height": 920, "x": None, "y": None}
+        try:
+            import json
+
+            p = cls._window_state_path()
+            if not p.is_file():
+                return defaults
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return defaults
+            w = max(960, min(3840, int(raw.get("width") or 1460)))
+            h = max(620, min(2160, int(raw.get("height") or 920)))
+            x_raw = raw.get("x")
+            y_raw = raw.get("y")
+            x = max(0, min(3400, int(x_raw))) if x_raw is not None else None
+            y = max(0, min(1800, int(y_raw))) if y_raw is not None else None
+            return {"width": w, "height": h, "x": x, "y": y}
+        except Exception:
+            return defaults
+
+    @classmethod
+    def save_window_state(cls, width: int | None, height: int | None, x: int | None = None, y: int | None = None) -> None:
+        try:
+            import json
+
+            cur = cls.load_window_state()
+            if width is not None and int(width) >= 960:
+                cur["width"] = max(960, min(3840, int(width)))
+            if height is not None and int(height) >= 620:
+                cur["height"] = max(620, min(2160, int(height)))
+            if x is not None and -50 <= int(x) <= 3400:
+                cur["x"] = max(0, int(x))
+            if y is not None and -50 <= int(y) <= 1800:
+                cur["y"] = max(0, int(y))
+            p = cls._window_state_path()
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(cur, indent=2), encoding="utf-8")
+        except Exception as exc:
+            logging.debug("Failed saving window_state.json: %s", exc)
+
+    def _capture_current_window_state(self) -> None:
+        if self.window is None:
+            return
+        try:
+            self.save_window_state(
+                getattr(self.window, "width", None),
+                getattr(self.window, "height", None),
+                getattr(self.window, "x", None),
+                getattr(self.window, "y", None),
+            )
+        except Exception:
+            pass
+
+    def _on_window_resized(self, width: int, height: int) -> None:
+        self.save_window_state(width, height)
+
+    def _on_window_moved(self, x: int, y: int) -> None:
+        self.save_window_state(None, None, x, y)
+
+    @staticmethod
+    def is_windows_autostart_enabled() -> bool:
+        if sys.platform != "win32":
+            return False
+        try:
+            import winreg  # type: ignore[import-not-found]
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as k:
+                val, _ = winreg.QueryValueEx(k, "SpoolPilot")
+                return bool(str(val or "").strip())
+        except Exception:
+            return False
+
+    def toggle_windows_autostart(self, *_args) -> None:
+        if sys.platform != "win32":
+            return
+        try:
+            import winreg  # type: ignore[import-not-found]
+
+            currently_on = self.is_windows_autostart_enabled()
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as k:
+                if currently_on:
+                    try:
+                        winreg.DeleteValue(k, "SpoolPilot")
+                    except FileNotFoundError:
+                        pass
+                else:
+                    cmd = (
+                        f'"{sys.executable}" --minimized'
+                        if getattr(sys, "frozen", False)
+                        else f'"{sys.executable}" "{Path(__file__).resolve()}" --minimized'
+                    )
+                    winreg.SetValueEx(k, "SpoolPilot", 0, winreg.REG_SZ, cmd)
+            if self.tray is not None:
+                self.tray.update_menu()
+        except Exception as exc:
+            logging.warning("Toggle Windows autostart failed: %s", exc)
+
     def _build_tray_menu(self, is_pl: bool):
-        return pystray.Menu(
+        items = [
             pystray.MenuItem("Otwórz SpoolPilot" if is_pl else "Open SpoolPilot", self.show_window, default=True),
             pystray.MenuItem("☁️ Synchronizuj chmurę" if is_pl else "☁️ Sync Cloud History", self.sync_cloud_now),
-            pystray.MenuItem("🌐 Otwórz w przeglądarce" if is_pl else "🌐 Open in Web Browser", self.open_in_browser),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Zamknij całkowicie" if is_pl else "Quit SpoolPilot", self.quit_app),
+        ]
+        if sys.platform == "win32":
+            items.append(
+                pystray.MenuItem(
+                    "🚀 Autostart z Windows (w zasobniku)" if is_pl else "🚀 Start with Windows (Tray)",
+                    self.toggle_windows_autostart,
+                    checked=lambda _item: self.is_windows_autostart_enabled(),
+                )
+            )
+        items.extend(
+            [
+                pystray.MenuItem("🌐 Otwórz w przeglądarce" if is_pl else "🌐 Open in Web Browser", self.open_in_browser),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Zamknij całkowicie" if is_pl else "Quit SpoolPilot", self.quit_app),
+            ]
         )
+        return pystray.Menu(*items)
 
     def start_tray(self) -> None:
         if pystray is None:
@@ -734,6 +861,7 @@ class DesktopController:
         threading.Thread(target=self._tray_live_updater_loop, name="spoolpilot-tray-live", daemon=True).start()
 
     def on_closing(self) -> bool:
+        self._capture_current_window_state()
         if self.quitting:
             return True
         if self.tray is None or not getattr(self, "_close_to_tray", True):
@@ -744,48 +872,11 @@ class DesktopController:
             self.window.hide()
         return False
 
-    def on_hud_closing(self) -> bool:
-        if self.quitting:
-            return True
-        if self.hud_window is not None:
-            self.hud_window.hide()
-            self.hud_visible = False
-        return False
-
-    def on_hud_loaded(self) -> None:
-        """Ensure Mini-HUD never clips buttons and dynamically resizes on camera toggle."""
-        if self.hud_window is None:
-            return
-        try:
-            self.hud_window.evaluate_js(
-                """
-                (function() {
-                  try {
-                    document.body.style.overflowY = 'auto';
-                    if (typeof window.toggleCam === 'function' && !window.__bsHudWrapped) {
-                      window.__bsHudWrapped = true;
-                      const origToggleCam = window.toggleCam;
-                      window.toggleCam = function() {
-                        const res = origToggleCam.apply(this, arguments);
-                        const im = document.getElementById('cam');
-                        const isOpen = Boolean(im && im.style.display !== 'none');
-                        if (window.pywebview && window.pywebview.api && window.pywebview.api.set_hud_camera_open) {
-                          window.pywebview.api.set_hud_camera_open(isOpen);
-                        }
-                        return res;
-                      };
-                    }
-                  } catch (_) {}
-                })();
-                """
-            )
-        except Exception:
-            pass
-
     def _launch_standalone_app_window(self) -> subprocess.Popen[Any] | None:
         """Fallback native-style frameless app window (msedge/chrome --app=...) with zero URL bar or browser tabs."""
         if sys.platform != "win32":
             return None
+        ws = self.load_window_state()
         candidates = [
             Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
             Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
@@ -803,7 +894,7 @@ class DesktopController:
                             str(exe),
                             f"--app={self.app_url}",
                             f"--user-data-dir={app_profile}",
-                            "--window-size=1460,920",
+                            f"--window-size={ws['width']},{ws['height']}",
                             "--no-first-run",
                             "--no-default-browser-check",
                         ],
@@ -848,18 +939,28 @@ class DesktopController:
             pass
 
         try:
-            self.window = webview.create_window(
-                title=WINDOW_TITLE,
-                url=self.app_url,
-                width=1460,
-                height=920,
-                min_size=(960, 620),
-                hidden=self.start_minimized,
-                background_color="#0a0e13",
-                text_select=True,
-                js_api=self.js_api,
-            )
+            ws = self.load_window_state()
+            win_kwargs: dict[str, Any] = {
+                "title": WINDOW_TITLE,
+                "url": self.app_url,
+                "width": int(ws["width"] or 1460),
+                "height": int(ws["height"] or 920),
+                "min_size": (960, 620),
+                "hidden": self.start_minimized,
+                "background_color": "#0a0e13",
+                "text_select": True,
+                "js_api": self.js_api,
+            }
+            if ws["x"] is not None and ws["y"] is not None:
+                win_kwargs["x"] = int(ws["x"])
+                win_kwargs["y"] = int(ws["y"])
+            self.window = webview.create_window(**win_kwargs)
             self.window.events.closing += self.on_closing
+            try:
+                self.window.events.resized += self._on_window_resized
+                self.window.events.moved += self._on_window_moved
+            except Exception:
+                pass
             if sys.platform == "win32":
                 try:
                     webview.start(gui="edgechromium")
@@ -872,6 +973,7 @@ class DesktopController:
             logging.exception("Embedded WebView failed (%s) — falling back to standalone app window at %s.", exc, self.app_url)
             self._serve_in_browser_fallback()
         finally:
+            self._capture_current_window_state()
             self.quitting = True
             self._shutdown_backend_gracefully()
 

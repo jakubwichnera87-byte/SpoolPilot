@@ -1213,9 +1213,9 @@ function renderPrinterLive(pr) {
     drvBadge.className = `driver-badge-pill ${drvMeta.cls}`;
     drvBadge.textContent = drvMeta.text;
   }
-  const portSuffix = !isBambu && (pr.port || state.dashboard?.printer_config?.port) ? `:${pr.port || state.dashboard?.printer_config?.port}` : "";
-  $("#live-printer-ip").textContent = pr.ip_address ? `${pr.ip_address}${portSuffix}` : _t("live.no_ip", "No IP");
-  $("#live-printer-fw").textContent = pr.firmware_version ? `FW ${pr.firmware_version}` : drvMeta.proto;
+  const snShort = pr.serial_number ? `SN …${String(pr.serial_number).slice(-4)}` : "";
+  $("#live-printer-ip").textContent = snShort ? `☁️ Bambu Cloud • ${snShort}` : "☁️ Bambu Cloud";
+  $("#live-printer-fw").textContent = pr.firmware_version ? `FW ${pr.firmware_version}` : "Cloud MQTT";
   if (typeof renderMqttAuthLockBanner === "function") renderMqttAuthLockBanner(pr);
   if (connected && pr.wifi_signal) {
     $("#live-wifi-wrap").classList.remove("hidden");
@@ -2765,24 +2765,24 @@ function renderDashboard(data) {
     const rawAmsType = String(cfg.ams_type || defAms).toLowerCase();
     const normAmsType = rawAmsType === "ams" || rawAmsType === "standard" ? "ams_std" : rawAmsType === "external" ? "none" : rawAmsType;
 
-    $("#inp-pr-name").value = cfg.name || "";
-    $("#inp-pr-serial").value = cfg.serial_number || "";
-    $("#inp-pr-ip").value = cfg.ip_address || "";
-    $("#inp-pr-code").value = cfg.access_code || "";
-    if ($("#inp-pr-driver")) $("#inp-pr-driver").value = drv;
-    if ($("#inp-pr-port")) $("#inp-pr-port").value = String(cfg.port || (drv === "bambu" ? 8883 : drv === "moonraker" ? 7125 : 80));
+    if ($("#inp-pr-name")) $("#inp-pr-name").value = cfg.name || "";
+    if ($("#inp-pr-serial")) $("#inp-pr-serial").value = cfg.serial_number || "";
+    if ($("#inp-pr-ip")) $("#inp-pr-ip").value = cfg.ip_address || "";
+    if ($("#inp-pr-code")) $("#inp-pr-code").value = cfg.access_code || "";
+    if ($("#inp-pr-driver")) $("#inp-pr-driver").value = "bambu";
+    if ($("#inp-pr-port")) $("#inp-pr-port").value = "8883";
     if ($("#inp-pr-apikey")) $("#inp-pr-apikey").value = cfg.api_key || "";
-    if ($("#inp-pr-camera-url")) $("#inp-pr-camera-url").value = cfg.camera_url || "";
-    if ($("#inp-pr-custom-model")) $("#inp-pr-custom-model").value = drv !== "bambu" ? (cfg.model || "") : "";
+    if ($("#inp-pr-camera-url")) $("#inp-pr-camera-url").value = "";
+    if ($("#inp-pr-custom-model")) $("#inp-pr-custom-model").value = "";
     if ($("#inp-pr-bed-x")) $("#inp-pr-bed-x").value = String(cfg.bed_x || cfg.spec?.bed_x || 220);
     if ($("#inp-pr-bed-y")) $("#inp-pr-bed-y").value = String(cfg.bed_y || cfg.spec?.bed_y || 220);
     if ($("#inp-pr-bed-z")) $("#inp-pr-bed-z").value = String(cfg.bed_z || cfg.spec?.bed_z || 250);
     if ($("#inp-pr-watts")) $("#inp-pr-watts").value = String(cfg.avg_watts || s.printer_avg_watts || 110);
-    toggleEditPrinterDriverFields(drv);
+    toggleEditPrinterDriverFields("bambu");
 
     const modSel = $("#inp-pr-model");
     if (modSel) {
-      if (drv === "bambu" && PRINTER_MODEL_SPECS[normModel]) {
+      if (PRINTER_MODEL_SPECS[normModel]) {
         modSel.value = normModel;
       } else {
         if (![...modSel.options].some((o) => o.value === normModel)) {
@@ -2794,16 +2794,44 @@ function renderDashboard(data) {
         modSel.value = normModel;
       }
     }
-    if ($("#inp-pr-ams-type")) $("#inp-pr-ams-type").value = drv === "bambu" ? normAmsType : "none";
+    if ($("#inp-pr-ams-type")) $("#inp-pr-ams-type").value = normAmsType;
     if ($("#inp-pr-ams-count")) {
-      const cnt = drv !== "bambu" || normAmsType === "none" ? 0 : Number(cfg.ams_count ?? cfg.ams_units ?? 1);
+      const cnt = normAmsType === "none" ? 0 : Number(cfg.ams_count ?? cfg.ams_units ?? 1);
       $("#inp-pr-ams-count").value = String(Math.max(0, Math.min(4, cnt)));
     }
     if ($("#inp-pr-ht-count")) {
-      const htc = drv === "bambu" ? Number(cfg.ams_ht_count ?? cfg.ht_count ?? 0) : 0;
+      const htc = Number(cfg.ams_ht_count ?? cfg.ht_count ?? 0);
       $("#inp-pr-ht-count").value = String(Math.max(0, Math.min(4, htc)));
     }
     updatePrinterSpecHint(normModel);
+  }
+  // v9.2: Bambu Cloud Session Expired & 1-Click Onboarding Banners
+  const plB = isPlLang();
+  const cloudAuthed = Boolean(data.cloud?.authenticated);
+  const cloudExpired = Boolean(data.cloud?.session_expired);
+  const expBan = $("#cloud-session-expired-banner");
+  if (expBan) {
+    expBan.classList.toggle("hidden", !cloudExpired);
+    if (cloudExpired) {
+      if ($("#cloud-expired-title")) $("#cloud-expired-title").textContent = plB ? "Sesja Bambu Cloud wygasła" : "Bambu Cloud session expired";
+      if ($("#cloud-expired-msg")) {
+        $("#cloud-expired-msg").textContent = data.cloud?.session_error || (plB
+          ? "Zaloguj się ponownie, aby przywrócić synchronizację slotów AMS, postęp druku i historię z chmury."
+          : "Sign in again to restore live AMS slot sync, print progress & cloud history.");
+      }
+      if ($("#btn-cloud-relogin-now")) $("#btn-cloud-relogin-now").textContent = plB ? "🔑 Zaloguj ponownie do Bambu Cloud" : "🔑 Sign In to Bambu Cloud";
+    }
+  }
+  const onbBan = $("#cloud-onboarding-banner");
+  if (onbBan) {
+    onbBan.classList.toggle("hidden", cloudAuthed);
+    if (!cloudAuthed) {
+      if ($("#cloud-onb-title")) $("#cloud-onb-title").textContent = plB ? "☁️ Połącz konto Bambu Lab (konfiguracja 1 kliknięciem)" : "☁️ Connect Your Bambu Lab Account (1-Click Setup)";
+      if ($("#cloud-onb-sub")) $("#cloud-onb-sub").textContent = plB
+        ? "Zaloguj się raz — SpoolPilot sam wykryje Twoje drukarki Bambu, szpule w AMS i historię druków bez włączania LAN Only."
+        : "Sign in once — SpoolPilot automatically detects your Bambu printers, AMS spools & print history without LAN Only mode.";
+      if ($("#btn-cloud-onb-connect")) $("#btn-cloud-onb-connect").textContent = plB ? "☁️ Zaloguj przez Bambu Cloud" : "☁️ Sign In with Bambu Cloud";
+    }
   }
   const normPrefSlicer = (raw) => {
     const v = String(raw || "auto").toLowerCase();
@@ -2891,14 +2919,24 @@ function renderDashboard(data) {
     if ($("#chk-active-fan-bed-cool")) $("#chk-active-fan-bed-cool").checked = Boolean(s.active_fan_until_bed_cooled);
     if ($("#chk-disable-ams-auto-unload")) $("#chk-disable-ams-auto-unload").checked = Boolean(s.disable_ams_auto_unload);
     if ($("#inp-workshop-bed-cool-temp")) $("#inp-workshop-bed-cool-temp").value = Math.round(Number(s.bed_cooled_temp_c ?? 35));
-    $("#chk-finish-photo").checked = s.auto_finish_photo;
+    if ($("#chk-finish-photo")) $("#chk-finish-photo").checked = Boolean(s.auto_finish_photo);
     if ($("#chk-watch-downloads")) $("#chk-watch-downloads").checked = Boolean(s.watch_windows_downloads);
     if ($("#chk-auto-open-studio")) $("#chk-auto-open-studio").checked = Boolean(s.auto_open_caught_in_studio);
     if ($("#chk-inject-spools")) $("#chk-inject-spools").checked = Boolean(s.studio_inject_ams_spools);
     $("#inp-sync-interval").value = data.cloud.cloud_sync_interval_sec;
     $("#chk-cloud-sync").checked = data.cloud.cloud_sync_enabled;
     $("#chk-auto-rfid").checked = s.auto_create_rfid_spools;
-    if ($("#chk-start-with-windows")) $("#chk-start-with-windows").checked = s.start_with_windows !== false;
+    if ($("#chk-start-with-windows")) {
+      $("#chk-start-with-windows").checked = s.start_with_windows !== false;
+      if (!state._autostartFetched) {
+        state._autostartFetched = true;
+        api("/api/desktop/autostart").then((as) => {
+          if (as && as.supported && $("#chk-start-with-windows")) {
+            $("#chk-start-with-windows").checked = Boolean(as.enabled);
+          }
+        }).catch(() => {});
+      }
+    }
     if ($("#chk-close-to-tray")) $("#chk-close-to-tray").checked = s.close_to_tray !== false;
     if ($("#chk-search-bilingual")) $("#chk-search-bilingual").checked = s.search_bilingual_enabled !== false;
     if ($("#sel-search-default-sort")) $("#sel-search-default-sort").value = s.search_default_sort || "smart";
@@ -10374,8 +10412,8 @@ function _renderPairModalView() {
   if (isApk) {
     $("#pair-modal-qr-img").src = _lastPairInfo.apk_qr_data_uri || _lastPairInfo.qr_data_uri;
     $("#pair-modal-desc").innerHTML = pl
-      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.1.3.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-      : "Scan with your phone camera to download <strong>SpoolPilot-v9.1.3.apk</strong> directly from this PC over Wi-Fi:";
+      ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.2.0.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+      : "Scan with your phone camera to download <strong>SpoolPilot-v9.2.0.apk</strong> directly from this PC over Wi-Fi:";
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
@@ -11141,8 +11179,72 @@ async function loadMaintenanceAndAnalytics() {
   ).join("");
 
   $("#chart-monthly-list").innerHTML = (an.monthly || []).map(
-    (m) => `<div class="log-item"><div><strong>📅 ${esc(m.month)}</strong> (${m.prints_count}× • ${kgFmt(m.grams || 0)} • ${Number(m.hours || 0).toFixed(1)}h)</div><strong>${fmtPln(Number(m.filament_pln || 0) + Number(m.energy_pln || 0))}</strong></div>`
+    (m) => {
+      const okN = Number(m.ok_cnt || 0);
+      const failN = Number(m.fail_cnt || 0) + Number(m.cancel_cnt || 0);
+      const sr = Number(m.success_rate_pct ?? 100);
+      return `<div class="log-item"><div><strong>📅 ${esc(m.month)}</strong> (${m.prints_count}× • <span style="color:#4ade80">${sr.toFixed(0)}% OK</span>${failN > 0 ? ` • <span style="color:#f87171">${failN}✗</span>` : ""} • ${kgFmt(m.grams || 0)} • ${Number(m.hours || 0).toFixed(1)}h)</div><strong>${fmtPln(Number(m.filament_pln || 0) + Number(m.energy_pln || 0))}</strong></div>`;
+    }
   ).join("");
+
+  // v9.2: Interactive Monthly Cost & Print Success Balance Card
+  state._analyticsMonthly = Array.isArray(an.monthly) ? an.monthly : [];
+  window.renderPcMonthlyBalance = (selectedMonth) => {
+    const plM = isPlLang();
+    const list = state._analyticsMonthly || [];
+    const sel = $("#sel-analytics-month");
+    const kpiBox = $("#analytics-monthly-balance-kpis");
+    const barBox = $("#analytics-monthly-balance-bars");
+    if ($("#pc-monthly-bal-title")) $("#pc-monthly-bal-title").textContent = plM ? "💰 Miesięczny bilans kosztów i skuteczności wydruków" : "💰 Monthly Cost & Print Success Balance";
+    if ($("#pc-monthly-bal-sub")) $("#pc-monthly-bal-sub").textContent = plM ? "Podział na filament + prąd oraz wskaźnik udanych vs nieudanych wydruków dla wybranego miesiąca" : "Filament + electricity cost breakdown & completed vs failed success rate per month";
+    if (!kpiBox || !barBox) return;
+    if (!list.length) {
+      if (sel) sel.innerHTML = `<option value="">${plM ? "Brak miesięcy" : "No months yet"}</option>`;
+      kpiBox.innerHTML = `<div class="muted-line" style="padding:6px 0">${plM ? "Zakończ pierwsze wydruki, aby zobaczyć miesięczny bilans kosztów i skuteczności." : "Complete prints to see your monthly cost and print success balance."}</div>`;
+      barBox.innerHTML = "";
+      return;
+    }
+    const targetMonth = selectedMonth && list.some((x) => x.month === selectedMonth) ? selectedMonth : list[0].month;
+    if (sel) {
+      sel.innerHTML = list.map((m) => `<option value="${esc(m.month)}"${m.month === targetMonth ? " selected" : ""}>📅 ${esc(m.month)} (${Number(m.prints_count || 0)}×)</option>`).join("");
+    }
+    const cur = list.find((x) => x.month === targetMonth) || list[0];
+    const filCost = Number(cur.filament_pln || 0);
+    const enCost = Number(cur.energy_pln || 0);
+    const totCost = Number(cur.total_cost_pln ?? (filCost + enCost));
+    const okCnt = Number(cur.ok_cnt || 0);
+    const failCnt = Number(cur.fail_cnt || 0) + Number(cur.cancel_cnt || 0);
+    const srPct = Number(cur.success_rate_pct ?? (Number(cur.prints_count || 0) > 0 ? (okCnt / Number(cur.prints_count)) * 100 : 100));
+    const srCol = srPct >= 85 ? "#4ade80" : srPct >= 65 ? "#fbbf24" : "#f87171";
+    kpiBox.innerHTML = `
+      <div class="waste-kpi"><span>${plM ? "Koszt filamentu" : "Filament Cost"}</span><strong>${fmtPln(filCost)}</strong><small class="muted-line">${kgFmt(cur.grams || 0)}</small></div>
+      <div class="waste-kpi"><span>${plM ? "Koszt prądu" : "Electricity Cost"}</span><strong>${fmtPln(enCost)}</strong><small class="muted-line">${Number(cur.energy_kwh || 0).toFixed(2)} kWh • ${Number(cur.hours || 0).toFixed(1)}h</small></div>
+      <div class="waste-kpi"><span>${plM ? "Łączny koszt miesiąca" : "Total Monthly Cost"}</span><strong style="color:#38bdf8">${fmtPln(totCost)}</strong><small class="muted-line">${Number(cur.prints_count || 0)} ${plM ? "wydruków" : "prints"}</small></div>
+      <div class="waste-kpi"><span>${plM ? "Skuteczność (OK / Fail)" : "Success Rate (OK / Fail)"}</span><strong style="color:${srCol}">${srPct.toFixed(1)}%</strong><small class="muted-line">✅ ${okCnt} • ❌ ${failCnt}</small></div>
+    `;
+    const recent6 = list.slice(0, 6).reverse();
+    const maxTot = Math.max(1, ...recent6.map((m) => Number(m.total_cost_pln ?? (Number(m.filament_pln || 0) + Number(m.energy_pln || 0)))));
+    barBox.innerHTML = `<div style="display:flex;flex-direction:column;gap:6px">${recent6.map((m) => {
+      const fC = Number(m.filament_pln || 0);
+      const eC = Number(m.energy_pln || 0);
+      const tC = Number(m.total_cost_pln ?? (fC + eC));
+      const fW = Math.max(tC > 0 ? 4 : 0, Math.round((fC / maxTot) * 100));
+      const eW = Math.max(eC > 0 ? 2 : 0, Math.round((eC / maxTot) * 100));
+      const sr = Number(m.success_rate_pct ?? 100);
+      const isSel = m.month === targetMonth;
+      return `<div onclick="renderPcMonthlyBalance('${esc(m.month)}')" style="cursor:pointer;padding:6px 8px;border-radius:8px;border:1px solid ${isSel ? "rgba(0,174,66,0.55)" : "var(--border)"};background:${isSel ? "rgba(0,174,66,0.08)" : "rgba(255,255,255,0.015)"}">
+        <div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:4px">
+          <span><strong>${esc(m.month)}</strong> • <span style="color:#4ade80">${sr.toFixed(0)}% OK</span> (${Number(m.ok_cnt || 0)}/${Number(m.prints_count || 0)})</span>
+          <span><strong>${fmtPln(tC)}</strong> <span class="muted-line">(${plM ? "fil." : "fil."} ${fmtPln(fC)} + ⚡ ${fmtPln(eC)})</span></span>
+        </div>
+        <div style="height:7px;border-radius:4px;background:rgba(255,255,255,0.07);overflow:hidden;display:flex">
+          <div style="height:100%;width:${fW}%;background:#00ae42" title="${plM ? "Filament" : "Filament"}: ${fmtPln(fC)}"></div>
+          <div style="height:100%;width:${eW}%;background:#38bdf8" title="${plM ? "Prąd" : "Electricity"}: ${fmtPln(eC)}"></div>
+        </div>
+      </div>`;
+    }).join("")}</div>`;
+  };
+  window.renderPcMonthlyBalance($("#sel-analytics-month")?.value || null);
 
   // Top Colors & Filaments Leaderboard (with full PLA Matte Ash Gray names)
   const topColsEl = $("#analytics-top-colors-list");
@@ -15370,11 +15472,6 @@ window.reopenPrintInStudio = async (printId) => {
   };
   $("#btn-quick-sync").addEventListener("click", runSync);
   $("#btn-cloud-sync-now").addEventListener("click", runSync);
-  $("#btn-refresh-access-code").addEventListener("click", async () => {
-    const res = await api("/api/cloud/refresh-access-code", { method: "POST" });
-    toast(res.ok ? `Access Code: ${res.access_code}` : res.message);
-    loadDashboard();
-  });
 
   $("#prints-search").addEventListener("input", debounce(loadPrints, 260));
   $("#prints-status-filter").addEventListener("change", loadPrints);
@@ -15642,10 +15739,10 @@ window.reopenPrintInStudio = async (printId) => {
           driver_type: drv,
           name: $("#add-pr-name").value.trim(),
           serial_number: ($("#add-pr-serial")?.value || "").trim(),
-          ip_address: $("#add-pr-ip").value.trim(),
-          port: Number($("#add-pr-port")?.value || (drv === "bambu" ? 8883 : drv === "moonraker" ? 7125 : 80)),
+          ip_address: ($("#add-pr-ip")?.value || "").trim(),
+          port: Number($("#add-pr-port")?.value || 8883),
           api_key: ($("#add-pr-apikey")?.value || "").trim(),
-          camera_url: ($("#add-pr-camera-url")?.value || "").trim(),
+          camera_url: "",
           access_code: ($("#add-pr-code")?.value || "").trim(),
           model: modelStr,
           bed_x: Number($("#add-pr-bed-x")?.value || presetObj?.bed_x || 220),
@@ -15689,24 +15786,21 @@ window.reopenPrintInStudio = async (printId) => {
 
   $("#form-printer").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const drv = ($("#inp-pr-driver")?.value || "bambu").toLowerCase();
-    const amsType = drv === "bambu" ? ($("#inp-pr-ams-type")?.value || "ams_lite") : "none";
-    const amsCnt = drv !== "bambu" || amsType === "none" ? 0 : Number($("#inp-pr-ams-count")?.value || 1);
-    const htCnt = drv === "bambu" ? Number($("#inp-pr-ht-count")?.value || 0) : 0;
+    const drv = "bambu";
+    const amsType = $("#inp-pr-ams-type")?.value || "ams_lite";
+    const amsCnt = amsType === "none" ? 0 : Number($("#inp-pr-ams-count")?.value || 1);
+    const htCnt = Number($("#inp-pr-ht-count")?.value || 0);
     const curCfg = state.dashboard?.printer_config || {};
-    const effModel =
-      drv === "bambu"
-        ? ($("#inp-pr-model")?.value || curCfg.model || "A1 Mini")
-        : (($("#inp-pr-custom-model")?.value || "").trim() || curCfg.model || $("#inp-pr-name")?.value?.trim() || "Custom Printer");
+    const effModel = $("#inp-pr-model")?.value || curCfg.model || "A1 Mini";
     const rawApiKey = ($("#inp-pr-apikey")?.value || "").trim();
     const printerPayload = {
-      brand: curCfg.brand || (drv === "bambu" ? "Bambu Lab" : ""),
+      brand: "Bambu Lab",
       driver_type: drv,
-      name: $("#inp-pr-name").value.trim(),
+      name: ($("#inp-pr-name")?.value || "").trim(),
       serial_number: ($("#inp-pr-serial")?.value || "").trim(),
-      ip_address: $("#inp-pr-ip").value.trim(),
-      port: Number($("#inp-pr-port")?.value || (drv === "bambu" ? 8883 : drv === "moonraker" ? 7125 : 80)),
-      camera_url: ($("#inp-pr-camera-url")?.value || "").trim(),
+      ip_address: ($("#inp-pr-ip")?.value || "").trim(),
+      port: 8883,
+      camera_url: "",
       access_code: ($("#inp-pr-code")?.value || "").trim(),
       model: effModel,
       bed_x: Number($("#inp-pr-bed-x")?.value || curCfg.bed_x || 220),
@@ -15746,6 +15840,7 @@ window.reopenPrintInStudio = async (printId) => {
       };
       const uiThemeVal = ($("#sel-ui-theme")?.value || "dark").toLowerCase();
       const uiDensityVal = ($("#sel-ui-density")?.value || "comfortable").toLowerCase();
+      const startWithWinVal = Boolean($("#chk-start-with-windows")?.checked ?? false);
       await api("/api/settings", {
         method: "PATCH",
         body: JSON.stringify({
@@ -15777,14 +15872,14 @@ window.reopenPrintInStudio = async (printId) => {
           active_fan_until_bed_cooled: Boolean($("#chk-active-fan-bed-cool")?.checked),
           disable_ams_auto_unload: Boolean($("#chk-disable-ams-auto-unload")?.checked),
           bed_cooled_temp_c: Math.max(20, Math.min(80, Number($("#inp-workshop-bed-cool-temp")?.value || 35))),
-          auto_finish_photo: $("#chk-finish-photo").checked,
+          auto_finish_photo: false,
           watch_windows_downloads: $("#chk-watch-downloads")?.checked ?? true,
           auto_open_caught_in_studio: $("#chk-auto-open-studio")?.checked ?? false,
           studio_inject_ams_spools: $("#chk-inject-spools")?.checked ?? true,
           cloud_sync_interval_sec: Math.max(5, Math.min(86400, Math.round(_numOr("#inp-sync-interval", 60)))),
           cloud_sync_enabled: $("#chk-cloud-sync").checked,
           auto_create_rfid_spools: $("#chk-auto-rfid").checked,
-          start_with_windows: Boolean($("#chk-start-with-windows")?.checked ?? true),
+          start_with_windows: startWithWinVal,
           close_to_tray: Boolean($("#chk-close-to-tray")?.checked ?? true),
           search_bilingual_enabled: Boolean($("#chk-search-bilingual")?.checked ?? true),
           search_default_sort: $("#sel-search-default-sort")?.value || "smart",
@@ -15803,18 +15898,23 @@ window.reopenPrintInStudio = async (printId) => {
           ...((($("#inp-thingiverse-token")?.value || "").trim()) ? { thingiverse_api_token: $("#inp-thingiverse-token").value.trim() } : {}),
         }),
       });
+      api("/api/desktop/autostart", {
+        method: "POST",
+        body: JSON.stringify({ enabled: startWithWinVal, minimized: true }),
+      }).catch(() => {});
       applyWorkshopAppearance({ ui_theme: uiThemeVal, ui_density: uiDensityVal, temp_unit: ($("#sel-temp-unit")?.value || "C").toUpperCase() });
-      toast(isPlLang() ? "✅ Zapisano stawki wyceny, walutę, progi szpul i automatyzację!" : "✅ Saved pricing rates, currency, thresholds & automation!");
+      toast(isPlLang() ? "✅ Zapisano stawki, walutę, progi szpul i ustawienia aplikacji!" : "✅ Saved rates, currency, thresholds & app settings!");
       loadDashboard();
     } catch (err) {
       toast(err.message || "Settings save error", "error");
     }
   });
 
-  $("#btn-open-cloud-login").addEventListener("click", () => {
+  window.openCloudLoginModal = () => {
     if ($("#cloud-region")) $("#cloud-region").value = (state.dashboard?.cloud?.region || "global").toLowerCase();
     openModal("modal-cloud");
-  });
+  };
+  $("#btn-open-cloud-login")?.addEventListener("click", () => window.openCloudLoginModal());
   $("#form-cloud-login").addEventListener("submit", async (e) => {
     e.preventDefault();
     const region = $("#cloud-region")?.value || "global";

@@ -24,7 +24,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import bambu_cloud, db as db_mod, main as main_mod, model_hub
-from backend.bambu_ftp import SDCardUnreachableError
 
 PL_CHARS = set("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ")
 

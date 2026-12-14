@@ -40,6 +40,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
         final int remainingGrams;
         final int fillPct;
         final boolean low;
+        boolean isActive = false;
 
         SpoolSlotSnap(String label, String material, String subtype, String colorName, String colorHex, int colorInt, int remainingGrams, int fillPct, boolean low) {
             this.label = label;
@@ -296,6 +297,7 @@ public class PrinterAppWidget extends AppWidgetProvider {
         }
 
         boolean hasAnySlotSpool = false;
+        long activeMountedSpoolId = prObj != null ? prObj.optLong("mounted_spool_id", 0L) : 0L;
         if (slotsArr != null && slotsArr.length() > 0) {
             int limit = Math.min(slotsArr.length(), 4);
             for (int i = 0; i < limit; i++) {
@@ -310,7 +312,10 @@ public class PrinterAppWidget extends AppWidgetProvider {
                     String lbl = MqttHelper.optStr(sl, "slot_label", "").trim();
                     if (lbl.isEmpty()) lbl = MqttHelper.optStr(sl, "title", "A" + (i + 1)).trim();
                     if (lbl.isEmpty()) lbl = "A" + (i + 1);
-                    d.rackSpools.add(buildSlotSnap(lbl, sp, lowThresh));
+                    SpoolSlotSnap slotSnap = buildSlotSnap(lbl, sp, lowThresh);
+                    boolean isTrayActive = sl != null && (sl.optBoolean("is_active", false) || sl.optBoolean("active", false));
+                    slotSnap.isActive = activeStateNow && (isTrayActive || (activeMountedSpoolId != 0L && spId == activeMountedSpoolId));
+                    d.rackSpools.add(slotSnap);
                     hasAnySlotSpool = true;
                 } else {
                     d.rackSpools.add(null);

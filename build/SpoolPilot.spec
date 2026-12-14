@@ -73,7 +73,7 @@ _dist_dir = os.path.join(ROOT_DIR, 'dist')
 _apk_candidates = [
     os.path.join(_dist_dir, _n)
     for _n in (
-        'SpoolPilot-v9.1.3.apk',
+        'SpoolPilot-v9.2.0.apk',
         'SpoolPilot-alpha.apk',
     )
 ] + sorted(glob.glob(os.path.join(_dist_dir, 'SpoolPilot-*.apk')), reverse=True)

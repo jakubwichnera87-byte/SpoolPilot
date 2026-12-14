@@ -374,7 +374,7 @@ def _build_backup_zip_sync(
 
         manifest = {
             "app": "SpoolPilot",
-            "version": "9.1.3",
+            "version": "9.2.0",
             "created_at": now_iso,
             "db_filename": "bambuspool.db",
             "db_size_bytes": db_size,

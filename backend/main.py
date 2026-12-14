@@ -29,7 +29,6 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from .lan_discovery import discover_lan_printers
 from .preflight_and_spoolman import (
     fetch_spoolman_live_spools,
     parse_spoolman_csv_bytes,
@@ -59,6 +58,7 @@ from .backup_sync import (
 from .bambu_cloud import (
     EXTERNAL_AMS_ID,
     EXTERNAL_SLOT_ID,
+    clear_cloud_session_expired,
     color_distance,
     fetch_cloud_breakdown_for_print,
     get_bound_devices,
@@ -67,22 +67,14 @@ from .bambu_cloud import (
     get_last_sync_info,
     hex6,
     login_request,
+    mark_cloud_session_expired,
     normalize_rgba,
     parse_iso,
-    refresh_printer_access_code_from_cloud,
     sync_cloud_filament_manager,
     sync_cloud_tasks,
     validate_and_get_uid,
     verify_email_code,
     verify_totp_code,
-)
-from .bambu_ftp import (
-    ALLOWED_LIST_FOLDERS,
-    SDCardUnreachableError,
-    download_print_3mf,
-    download_sdcard_file,
-    list_sdcard_files,
-    sanitize_sdcard_remote_path,
 )
 from .bambu_hardware import (
     AMS_TYPES,
@@ -96,7 +88,6 @@ from .bambu_hardware import (
     get_printer_spec,
 )
 from .burn_rate import enrich_spools_with_burn_rate
-from .camera_stream import camera_broadcaster
 from .gcode_analysis import (
     apply_filament_loss_factor,
     classify_runout_risk,
@@ -334,7 +325,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="9.1.3", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.2.0", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -2640,6 +2631,15 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "last_sync_at": sync_info.get("last_sync_at") or settings.get("last_cloud_sync_at"),
                 "last_ok": sync_info.get("last_ok"),
                 "last_error": sync_info.get("error"),
+                "session_expired": bool(
+                    settings.get("bambu_cloud_token")
+                    and (hub.state.get("cloud_session_expired") or sync_info.get("session_expired"))
+                ),
+                "session_error": (
+                    hub.state.get("cloud_session_error")
+                    or sync_info.get("session_error")
+                    or ""
+                ),
             },
             "settings": {
                 "language": settings.get("language") or "en",
@@ -2810,56 +2810,8 @@ async def _stream_hub_mjpeg(request: Request):
             await asyncio.sleep(0.5)
 
 
-@app.get("/api/camera/stream")
-async def camera_mjpeg_stream(request: Request):
-    ip, code, cam_proto, pid, drv, cam_url = await _get_active_printer_camera_info()
-    if pid is None:
-        raise HTTPException(status_code=400, detail="No active printer configured")
-    if drv != "bambu" or (cam_url and not code):
-        if not ip and not cam_url:
-            raise HTTPException(status_code=400, detail="Printer IP or camera URL is not configured")
-        return StreamingResponse(
-            _stream_hub_mjpeg(request),
-            media_type="multipart/x-mixed-replace; boundary=frame",
-            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
-        )
-    if not ip or not code:
-        raise HTTPException(status_code=400, detail="Printer IP address or Access Code is missing")
-    return StreamingResponse(
-        camera_broadcaster.stream_mjpeg(ip, code, protocol=cam_proto),
-        media_type="multipart/x-mixed-replace; boundary=frame",
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
-    )
+# Camera streaming was removed in v9.0 (100% Bambu Cloud edition)
 
-
-@app.get("/api/camera/snapshot")
-async def camera_snapshot():
-    ip, code, cam_proto, pid, drv, cam_url = await _get_active_printer_camera_info()
-    if pid is None:
-        raise HTTPException(status_code=400, detail="No active printer configured")
-    if drv != "bambu" or cam_url:
-        if not ip and not cam_url:
-            raise HTTPException(status_code=400, detail="Printer IP or camera URL is not configured")
-        jpeg = await hub.get_camera_snapshot()
-        if not jpeg and drv == "bambu" and ip and code:
-            jpeg = await camera_broadcaster.get_snapshot(ip, code, timeout=10.0, protocol=cam_proto)
-        if not jpeg:
-            raise HTTPException(status_code=503, detail="Printer camera did not respond")
-        return Response(
-            content=jpeg,
-            media_type="image/jpeg",
-            headers={"Cache-Control": "no-store"},
-        )
-    if not ip or not code:
-        raise HTTPException(status_code=400, detail="Printer IP address or Access Code is missing")
-    jpeg = await camera_broadcaster.get_snapshot(ip, code, timeout=10.0, protocol=cam_proto)
-    if not jpeg:
-        raise HTTPException(status_code=503, detail="Printer camera did not respond")
-    return Response(
-        content=jpeg,
-        media_type="image/jpeg",
-        headers={"Cache-Control": "no-store"},
-    )
 
 
 # --- Printer Live Controls ---
@@ -3208,11 +3160,14 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
         )
         daily_14d = [dict(r) for r in await cur_daily.fetchall()]
 
-        # Monthly summary
+        # Monthly summary (with completed/failed/cancelled counts, combined cost & success rate %)
         cur_mon = await conn.execute(
             """
             SELECT substr(COALESCE(datetime(COALESCE(completed_at, started_at, created_at), 'localtime'), COALESCE(completed_at, started_at, created_at)), 1, 7) AS month,
                    COUNT(*) AS prints_count,
+                   SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS ok_cnt,
+                   SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS fail_cnt,
+                   SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancel_cnt,
                    ROUND(COALESCE(SUM(COALESCE(filament_grams, 0)), 0), 1) AS grams,
                    ROUND(COALESCE(SUM(COALESCE(cost_pln, 0)), 0), 2) AS filament_pln,
                    ROUND(COALESCE(SUM(COALESCE(energy_cost_pln, 0)), 0), 2) AS energy_pln,
@@ -3225,7 +3180,17 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
             LIMIT 12
             """
         )
-        monthly = [dict(r) for r in await cur_mon.fetchall()]
+        monthly = []
+        for r in await cur_mon.fetchall():
+            d = dict(r)
+            cnt = int(d.get("prints_count") or 0)
+            ok_m = int(d.get("ok_cnt") or 0)
+            d["ok_cnt"] = ok_m
+            d["fail_cnt"] = int(d.get("fail_cnt") or 0)
+            d["cancel_cnt"] = int(d.get("cancel_cnt") or 0)
+            d["total_cost_pln"] = round(float(d.get("filament_pln") or 0.0) + float(d.get("energy_pln") or 0.0), 2)
+            d["success_rate_pct"] = round((ok_m / cnt) * 100.0, 1) if cnt > 0 else 100.0
+            monthly.append(d)
 
         cur_tot = await conn.execute(
             f"""
@@ -9309,15 +9274,26 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
 
 
-@app.post("/api/cloud/refresh-access-code")
-async def trigger_refresh_access_code(request: Request):
-    is_authed = await _request_has_pair_auth(request)
-    if not is_authed:
-        raise HTTPException(status_code=403, detail="Refreshing printer access code requires local PC access or a paired mobile token.")
-    res = await refresh_printer_access_code_from_cloud()
-    if res.get("updated"):
-        await hub.force_reconnect()
-    return res
+@app.get("/api/mobile/cloud-session")
+async def get_mobile_cloud_session(request: Request):
+    """Securely hand off the PC's Bambu Cloud session to a QR-paired Android app over Wi-Fi."""
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Paired mobile token or local PC access is required.")
+    conn = await get_db()
+    try:
+        token = await get_setting(conn, "bambu_cloud_token") or ""
+        uid = await get_setting(conn, "bambu_cloud_uid") or ""
+        email = await get_setting(conn, "bambu_cloud_email") or ""
+        region = await get_setting(conn, "bambu_cloud_region", "global") or "global"
+    finally:
+        await conn.close()
+    return {
+        "authenticated": bool(token and uid),
+        "token": token,
+        "uid": uid,
+        "email": email,
+        "region": region,
+    }
 
 
 @app.get("/api/cloud/devices")
@@ -9352,7 +9328,8 @@ async def cloud_login(payload: CloudLoginPayload, request: Request):
         raise HTTPException(status_code=403, detail="Bambu Cloud account changes require local PC access or a paired mobile token.")
     res = await login_request(payload.email, payload.password, payload.region)
     if res.get("status") == "ok" and res.get("access_token"):
-        await _save_cloud_token(res["access_token"], payload.email, payload.region)
+        imported = await _save_cloud_token(res["access_token"], payload.email, payload.region)
+        res["imported_printers"] = imported
     return res
 
 
@@ -9365,7 +9342,8 @@ async def cloud_verify(payload: CloudVerifyPayload, request: Request):
     else:
         res = await verify_email_code(payload.email, payload.code, payload.region)
     if res.get("status") == "ok" and res.get("access_token"):
-        await _save_cloud_token(res["access_token"], payload.email, payload.region)
+        imported = await _save_cloud_token(res["access_token"], payload.email, payload.region)
+        res["imported_printers"] = imported
     return res
 
 
@@ -9376,11 +9354,59 @@ async def cloud_save_manual_token(payload: CloudTokenPayload, request: Request):
     v = await validate_and_get_uid(payload.token.strip(), payload.region)
     if not v.get("valid"):
         raise HTTPException(status_code=400, detail=v.get("error") or "Invalid Cloud token")
-    await _save_cloud_token(payload.token.strip(), payload.email, payload.region, uid=v.get("uid"))
-    return {"status": "ok", "uid": v.get("uid")}
+    imported = await _save_cloud_token(payload.token.strip(), payload.email, payload.region, uid=v.get("uid"))
+    return {"status": "ok", "uid": v.get("uid"), "imported_printers": imported}
 
 
-async def _save_cloud_token(token: str, email: str, region: str, uid: str | None = None) -> None:
+async def _auto_import_bound_cloud_printers(token: str, region: str) -> int:
+    """1-click Bambu Cloud Onboarding: auto-import any bound Bambu printers missing from local DB."""
+    if not token:
+        return 0
+    try:
+        devs = await get_bound_devices(token, region)
+    except Exception as exc:
+        logger.debug("Auto-import bound Cloud devices skipped: %s", exc)
+        return 0
+    if not devs:
+        return 0
+    imported = 0
+    conn = await get_db()
+    try:
+        existing_rows = await (await conn.execute("SELECT id, serial_number, is_active FROM printers")).fetchall()
+        existing_sns = {str(r["serial_number"] or "").strip().upper() for r in existing_rows if r["serial_number"]}
+        has_active = any(int(r["is_active"] or 0) == 1 for r in existing_rows)
+        for d in devs:
+            if not isinstance(d, dict):
+                continue
+            sn = str(d.get("dev_id") or d.get("serial_number") or "").strip()
+            if not sn or sn.upper() in existing_sns:
+                continue
+            name = str(d.get("name") or f"Bambu {sn[-4:]}").strip() or f"Bambu {sn[-4:]}"
+            model = detect_model_from_cloud_device(d) or "A1"
+            spec = get_printer_spec(model)
+            ams_type = str(spec.get("default_ams_type") or "ams")
+            ams_count = 1 if ams_type != "none" else 0
+            make_active = 1 if (not has_active and imported == 0) else 0
+            cur = await conn.execute(
+                """INSERT INTO printers (name, brand, driver_type, model, serial_number, ip_address, access_code, ams_type, ams_count, is_active)
+                   VALUES (?, 'Bambu Lab', 'bambu', ?, ?, '', '', ?, ?, ?)""",
+                (name, model, sn, ams_type, ams_count, make_active),
+            )
+            pid = cur.lastrowid
+            if pid:
+                await _seed_default_maintenance(conn, int(pid))
+                if make_active:
+                    has_active = True
+            existing_sns.add(sn.upper())
+            imported += 1
+        if imported:
+            await conn.commit()
+    finally:
+        await conn.close()
+    return imported
+
+
+async def _save_cloud_token(token: str, email: str, region: str, uid: str | None = None) -> int:
     if not uid:
         v = await validate_and_get_uid(token, region)
         uid = v.get("uid") or ""
@@ -9395,8 +9421,12 @@ async def _save_cloud_token(token: str, email: str, region: str, uid: str | None
         await conn.commit()
     finally:
         await conn.close()
-    await refresh_printer_access_code_from_cloud()
+    hub.state["cloud_session_expired"] = False
+    hub.state["cloud_session_error"] = ""
+    clear_cloud_session_expired()
+    imported = await _auto_import_bound_cloud_printers(token, region)
     await hub.force_reconnect()
+    return imported
 
 
 @app.post("/api/cloud/logout")
@@ -9410,6 +9440,9 @@ async def cloud_logout(request: Request):
         await conn.commit()
     finally:
         await conn.close()
+    hub.state["cloud_session_expired"] = False
+    hub.state["cloud_session_error"] = ""
+    clear_cloud_session_expired()
     await hub.force_reconnect()
     return {"ok": True}
 
@@ -9424,32 +9457,12 @@ async def get_hardware_presets():
     return {"items": PRINTER_PRESETS, "presets": PRINTER_PRESETS, "drivers": _hardware_catalog_dict()["drivers"]}
 
 
-class PrinterDiscoverPayload(BaseModel):
-    timeout_sec: float = 2.6
-    custom_targets: list[dict[str, Any]] | None = None
-
-    @field_validator("timeout_sec")
-    @classmethod
-    def _val_discover_timeout(cls, v: float) -> float:
-        return float(_check_finite_float(v, 0.2, 15.0, "timeout_sec"))
-
-
-@app.post("/api/printers/discover")
-async def discover_local_printers(payload: PrinterDiscoverPayload | None = None):
-    """Read-only LAN auto-discovery for Bambu Lab, Klipper/Moonraker, PrusaLink & OctoPrint."""
-    t_sec = max(0.5, min(6.0, float(payload.timeout_sec))) if payload else 2.6
-    c_targets = payload.custom_targets if payload else None
-    return await discover_lan_printers(timeout_sec=t_sec, custom_targets=c_targets)
-
-
 def _build_actionable_conn_hint(drv_type: str, err_msg: str, ip: str, port: int) -> str:
     low = (err_msg or "").lower()
     if drv_type == "bambu":
-        if "access code" in low or "auth" in low or "rc=4" in low or "rc=5" in low or "bad" in low or "not authorized" in low:
-            return "Check the 8-character LAN Access Code on your Bambu printer screen (Settings → WLAN / LAN Only Mode) — it is case-sensitive."
-        if not ip:
-            return "Enter your printer's local Wi-Fi IP from Settings → WLAN, or click 'Auto-Scan Local Wi-Fi' / 'Bambu Cloud'."
-        return "Ensure your PC and Bambu printer are on the same Wi-Fi subnet, LAN access is enabled, and firewall allows TCP port 8883."
+        if "auth" in low or "rc=4" in low or "rc=5" in low or "expired" in low or "401" in low or "403" in low:
+            return "Your Bambu Cloud session expired or was rejected — sign in again in Settings → Bambu Cloud."
+        return "Sign in to your Bambu Cloud account in Settings to receive live AMS & print telemetry."
     if drv_type == "moonraker":
         if "401" in low or "403" in low or "auth" in low or "key" in low:
             return "Moonraker rejected authentication — paste your Moonraker API Key or add your PC's IP to [authorization] trusted_clients in moonraker.conf."
@@ -11645,6 +11658,70 @@ async def api_updater_status():
         "build_info": build_info,
         **get_updater_status(),
     }
+
+
+def _windows_autostart_command(minimized: bool = True) -> str:
+    import sys
+
+    flag = " --minimized" if minimized else ""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"{flag}'
+    entry = Path(__file__).resolve().parent.parent / "desktop_app.py"
+    return f'"{sys.executable}" "{entry}"{flag}'
+
+
+def _read_windows_autostart() -> dict[str, Any]:
+    import sys
+
+    if sys.platform != "win32":
+        return {"supported": False, "enabled": False, "minimized": True, "command": ""}
+    try:
+        import winreg  # type: ignore[import-not-found]
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_READ) as k:
+            try:
+                val, _ = winreg.QueryValueEx(k, "SpoolPilot")
+                s = str(val or "").strip()
+                return {"supported": True, "enabled": bool(s), "minimized": "--minimized" in s, "command": s}
+            except FileNotFoundError:
+                return {"supported": True, "enabled": False, "minimized": True, "command": ""}
+    except Exception as exc:
+        return {"supported": True, "enabled": False, "minimized": True, "command": "", "error": str(exc)}
+
+
+class DesktopAutostartPayload(BaseModel):
+    enabled: bool = True
+    minimized: bool = True
+
+
+@app.get("/api/desktop/autostart")
+async def api_get_desktop_autostart():
+    return {"ok": True, **_read_windows_autostart()}
+
+
+@app.post("/api/desktop/autostart")
+async def api_set_desktop_autostart(payload: DesktopAutostartPayload, request: Request):
+    import sys
+
+    if not _pairing_allowed(request):
+        raise HTTPException(status_code=403, detail="Windows autostart can only be changed from the local PC.")
+    if sys.platform != "win32":
+        return {"ok": True, "supported": False, "enabled": False, "minimized": bool(payload.minimized)}
+    try:
+        import winreg  # type: ignore[import-not-found]
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as k:
+            if payload.enabled:
+                cmd = _windows_autostart_command(minimized=bool(payload.minimized))
+                winreg.SetValueEx(k, "SpoolPilot", 0, winreg.REG_SZ, cmd)
+            else:
+                try:
+                    winreg.DeleteValue(k, "SpoolPilot")
+                except FileNotFoundError:
+                    pass
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed updating Windows autostart: {exc}")
+    return {"ok": True, **_read_windows_autostart()}
 
 
 @app.post("/api/updater/install-windows")

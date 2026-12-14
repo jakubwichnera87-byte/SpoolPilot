@@ -1405,6 +1405,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     @Override
     public void onStatus(String status, String modeLabel) {
         sendToJs("window.onNativeMqttStatus && window.onNativeMqttStatus(" + jsQuote(status) + ", " + jsQuote(modeLabel) + ")");
+        if ("auth_failed".equals(status)) {
+            sendToJs("window.onNativeCloudAuthFailed && window.onNativeCloudAuthFailed(" + jsQuote(modeLabel) + ")");
+        }
     }
 
     @Override
@@ -1415,6 +1418,11 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     @Override
     public void onAccessCodeRefreshed(String serial, String newAccessCode) {
         sendToJs("window.onNativeAccessCodeRefreshed && window.onNativeAccessCodeRefreshed(" + jsQuote(serial) + ", " + jsQuote(newAccessCode) + ")");
+    }
+
+    @Override
+    public void onWifiReconnected() {
+        sendToJs("window.onNativeWifiAutoSync && window.onNativeWifiAutoSync()");
     }
 
     private void createNotificationChannel() {
@@ -1537,7 +1545,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "9.1.3";
+            return "9.2.0";
         }
 
         @JavascriptInterface

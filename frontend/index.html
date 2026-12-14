@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v9.1.3 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v9.2.0 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v9.1.3</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v9.2.0</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -167,23 +167,52 @@
           </div>
         </div>
 
-        <!-- LIVE TELEMETRY & DRIVER BAR (Clean Bambu Handy / Apple Home 1-Glance Hierarchy) -->
+        <!-- BAMBU CLOUD SESSION EXPIRED BANNER (v9.2) -->
+        <div id="cloud-session-expired-banner" class="card hidden" style="margin-bottom:14px;border:1px solid rgba(248,113,113,0.55);background:linear-gradient(135deg,rgba(127,29,29,0.28),rgba(15,23,42,0.85));padding:12px 16px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:10px;min-width:240px;flex:1">
+              <span style="font-size:1.3rem">⚠️</span>
+              <div>
+                <strong id="cloud-expired-title" style="color:#fecaca;font-size:0.92rem">Bambu Cloud session expired</strong>
+                <div id="cloud-expired-msg" class="muted-line" style="font-size:0.8rem;color:#fca5a5">Sign in again to restore live AMS slot sync, print progress &amp; cloud history.</div>
+              </div>
+            </div>
+            <div class="btn-row wrap">
+              <button type="button" id="btn-cloud-relogin-now" class="btn btn-primary btn-sm" onclick="openCloudLoginModal()">🔑 Sign In to Bambu Cloud</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 1-CLICK BAMBU CLOUD ONBOARDING CARD (shown when not yet connected) -->
+        <div id="cloud-onboarding-banner" class="card hidden" style="margin-bottom:14px;border:1px solid rgba(0,174,66,0.45);background:linear-gradient(135deg,rgba(0,174,66,0.14),rgba(15,23,42,0.85));padding:14px 16px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div style="min-width:240px;flex:1">
+              <strong id="cloud-onb-title" style="font-size:0.95rem">☁️ Connect Your Bambu Lab Account (1-Click Setup)</strong>
+              <div id="cloud-onb-sub" class="muted-line" style="font-size:0.81rem;margin-top:3px">Sign in once — SpoolPilot automatically detects your Bambu printers, AMS spools &amp; print history without LAN Only mode.</div>
+            </div>
+            <div class="btn-row wrap">
+              <button type="button" id="btn-cloud-onb-connect" class="btn btn-primary btn-sm" onclick="openCloudLoginModal()">☁️ Sign In with Bambu Cloud</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- LIVE TELEMETRY BAR (100% Bambu Cloud MQTT) -->
         <div class="card live-status-strip" id="live-status-strip">
           <div class="live-strip-top">
             <div class="live-strip-identity">
               <div class="live-identity-primary">
-                <h2 id="live-printer-name" style="font-size:1.06rem;margin:0">3D Printer</h2>
+                <h2 id="live-printer-name" style="font-size:1.06rem;margin:0">Bambu Lab Printer</h2>
                 <span id="live-state-badge" class="state-badge offline">Offline</span>
-                <button type="button" id="live-mqtt-mode-pill" class="badge live-mqtt-pill" onclick="switchTab('settings');setPcSettingsCat('printers')" title="MQTT Control Mode">Auto (MQTT)</button>
+                <button type="button" id="live-mqtt-mode-pill" class="badge live-mqtt-pill" onclick="switchTab('settings');setPcSettingsCat('printers')" title="Bambu Cloud MQTT">☁️ Bambu Cloud</button>
               </div>
               <div class="live-strip-subtitle muted-line">
                 <span id="live-printer-model-badge" class="live-sub-item">A1 Mini (180×180×180 mm)</span>
                 <span class="live-sub-sep">•</span>
-                <span id="live-driver-badge" class="live-sub-item">Bambu Lab</span>
+                <span id="live-driver-badge" class="live-sub-item">Bambu Cloud</span>
                 <span class="live-sub-sep">•</span>
                 <span id="live-online-pill" class="live-sub-item is-offline">Offline</span>
                 <span class="live-sub-sep">•</span>
-                <span id="live-printer-ip">—</span>
+                <span id="live-printer-ip">☁️ Cloud</span>
                 <span class="live-sub-sep">•</span>
                 <span id="live-printer-fw">FW: —</span>
                 <span id="live-wifi-wrap" class="hidden"> • Wi-Fi <span id="live-printer-wifi"></span></span>
@@ -191,31 +220,31 @@
             </div>
 
             <div class="live-strip-temps">
-              <div id="box-nozzle-1" class="temp-chip" data-i18n-title="live.nozzle_tip" title="Temperatura dyszy (tylko do odczytu)">
+              <div id="box-nozzle-1" class="temp-chip" data-i18n-title="live.nozzle_tip" title="Nozzle temperature (read-only)">
                 <span>🔥</span>
                 <div>
-                  <span class="temp-chip-lbl" id="lbl-nozzle-1" data-i18n="live.nozzle">Dysza</span>
+                  <span class="temp-chip-lbl" id="lbl-nozzle-1" data-i18n="live.nozzle">Nozzle</span>
                   <strong><span id="live-nozzle-temp">0.0</span><span class="temp-unit-lbl">°C</span> <span class="temp-target">/ <span id="live-nozzle-target">0</span><span class="temp-unit-lbl">°C</span></span></strong>
                 </div>
               </div>
-              <div id="box-nozzle-2" class="temp-chip hidden" data-i18n-title="live.nozzle2_tip" title="Druga dysza (H2D)">
+              <div id="box-nozzle-2" class="temp-chip hidden" data-i18n-title="live.nozzle2_tip" title="Right nozzle (H2D)">
                 <span>🔥</span>
                 <div>
-                  <span class="temp-chip-lbl" id="lbl-nozzle-2" data-i18n="live.nozzle_right">Dysza P</span>
+                  <span class="temp-chip-lbl" id="lbl-nozzle-2" data-i18n="live.nozzle_right">Nozzle R</span>
                   <strong><span id="live-nozzle2-temp">0.0</span><span class="temp-unit-lbl">°C</span> <span class="temp-target">/ <span id="live-nozzle2-target">0</span><span class="temp-unit-lbl">°C</span></span></strong>
                 </div>
               </div>
-              <div class="temp-chip" data-i18n-title="live.bed_tip" title="Temperatura stołu PEI (tylko do odczytu)">
+              <div class="temp-chip" data-i18n-title="live.bed_tip" title="PEI bed temperature (read-only)">
                 <span>🛏️</span>
                 <div>
-                  <span class="temp-chip-lbl" data-i18n="live.bed">Stół PEI</span>
+                  <span class="temp-chip-lbl" data-i18n="live.bed">PEI Bed</span>
                   <strong><span id="live-bed-temp">0.0</span><span class="temp-unit-lbl">°C</span> <span class="temp-target">/ <span id="live-bed-target">0</span><span class="temp-unit-lbl">°C</span></span></strong>
                 </div>
               </div>
-              <div id="box-chamber-temp" class="temp-chip hidden" data-i18n-title="live.chamber_tip" title="Temperatura komory">
+              <div id="box-chamber-temp" class="temp-chip hidden" data-i18n-title="live.chamber_tip" title="Chamber temperature">
                 <span>🌡️</span>
                 <div>
-                  <span class="temp-chip-lbl" data-i18n="live.chamber">Komora</span>
+                  <span class="temp-chip-lbl" data-i18n="live.chamber">Chamber</span>
                   <strong><span id="live-chamber-temp">0.0</span><span class="temp-unit-lbl">°C</span> <span id="live-chamber-target-wrap" class="temp-target hidden">/ <span id="live-chamber-target">0</span><span class="temp-unit-lbl">°C</span></span></strong>
                 </div>
               </div>
@@ -232,17 +261,16 @@
                   </div>
                   <div class="live-quick-actions-row">
                     <button id="btn-cool-bed-now" type="button" class="btn btn-primary btn-sm" data-i18n="live.cool_bed_btn">❄️ Cool Bed</button>
-                    <button type="button" id="btn-live-cam-toggle" class="btn btn-secondary btn-sm" onclick="togglePcLiveCamera()" data-i18n="live.cam_btn">📷 Camera</button>
                     <details class="ui-menu-pop live-more-actions-pop" id="live-more-actions-menu">
                       <summary class="btn btn-ghost btn-sm" data-i18n="live.more_actions">⋯ More</summary>
                       <div class="ui-menu-panel live-more-actions-panel">
                         <button type="button" id="btn-live-led" class="ui-menu-item" onclick="togglePcChamberLed()" data-i18n="live.led_btn">💡 LED</button>
-                                                <button type="button" id="btn-toggle-cooldown" class="ui-menu-item">❄️ Watch Bed Cooldown</button>
-                                                <div class="live-more-status-note">
+                        <button type="button" id="btn-toggle-cooldown" class="ui-menu-item">❄️ Watch Bed Cooldown</button>
+                        <div class="live-more-status-note">
                           <div id="bed-cooldown-bar" class="cooldown-bar compact">
                             <span id="bed-cooldown-text">Alert after print when build plate cools ≤ 35°C.</span>
                           </div>
-                                                  </div>
+                        </div>
                       </div>
                     </details>
                     <div id="live-action-pills" class="live-driver-controls hidden">
@@ -280,19 +308,6 @@
               </div>
               <div class="job-pct is-idle-collapsed" id="live-progress-pct">0%</div>
             </div>
-          </div>
-
-          <div id="live-camera-panel" class="hidden" style="margin-top:10px;border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--bg-elev)">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
-              <strong style="font-size:0.84rem" data-i18n="live.cam_title">📷 Live Printer Camera</strong>
-              <div class="btn-row wrap">
-                <button type="button" class="btn btn-ghost btn-sm" onclick="refreshPcLiveCameraSnapshot()" data-i18n="live.cam_snap_btn">🔄 Snapshot</button>
-                <button type="button" id="btn-live-cam-stream" class="btn btn-secondary btn-sm" onclick="togglePcLiveCameraStream()" data-i18n="live.cam_stream_btn">▶️ MJPEG Stream</button>
-                <button type="button" class="btn btn-ghost btn-sm" onclick="togglePcChamberLed()" data-i18n="live.led_btn">💡 LED</button>
-                <button type="button" class="btn btn-ghost btn-sm" onclick="togglePcLiveCamera(false)">✕</button>
-              </div>
-            </div>
-            <img id="live-camera-img" alt="Printer Camera" style="width:100%;max-height:360px;object-fit:contain;border-radius:8px;background:#020617;display:block" />
           </div>
 
           <div id="live-finished-banner" class="finished-plate-banner hidden"></div>
@@ -917,7 +932,7 @@
         <div class="section-toolbar">
           <div>
             <h2 data-i18n="prints.title">Complete Print History (LAN + Bambu Cloud)</h2>
-            <p class="muted-line" data-i18n="prints.sub">Print archives with MakerWorld links, camera snapshots, .3mf downloads &amp; quote calculator 💰.</p>
+            <p class="muted-line" data-i18n="prints.sub">Print history synced from Bambu Cloud with MakerWorld links, filament usage &amp; cost breakdown.</p>
           </div>
           <div class="btn-row wrap">
             <button type="button" id="btn-toggle-manual-print" class="btn btn-secondary btn-sm" onclick="togglePcManualPrintForm()" data-i18n="prints.add_manual_btn">➕ Log Manual Print</button>
@@ -953,8 +968,8 @@
           </select>
           <select id="prints-source-filter" class="input select-sm">
             <option value="all" data-i18n="prints.source_all">All sources</option>
-            <option value="lan">LAN / FTPS</option>
             <option value="cloud">Bambu Cloud</option>
+            <option value="manual">Manual</option>
           </select>
           <label class="checkbox-row" style="padding:0 8px">
             <input type="checkbox" id="prints-fav-only" />
@@ -1021,6 +1036,18 @@
             <div id="analytics-kpi-grid" class="waste-kpi-strip" style="margin-top:12px"></div>
             <div id="analytics-outcomes-bar" style="margin-top:12px"></div>
             <div id="analytics-mom-strip" style="margin-top:12px"></div>
+          </div>
+
+          <div id="analytics-monthly-balance-card" class="card" style="margin-bottom:14px">
+            <div class="card-header">
+              <div>
+                <h2 id="pc-monthly-bal-title" style="margin:0;font-size:0.98rem">💰 Monthly Cost &amp; Print Success Balance</h2>
+                <div class="muted-line" id="pc-monthly-bal-sub">Filament + electricity cost breakdown &amp; completed vs failed success rate per month</div>
+              </div>
+              <select id="sel-analytics-month" class="input" style="width:auto;min-width:140px;font-size:0.84rem" onchange="renderPcMonthlyBalance(this.value)"></select>
+            </div>
+            <div id="analytics-monthly-balance-kpis" class="waste-kpi-strip" style="margin-top:10px"></div>
+            <div id="analytics-monthly-balance-bars" style="margin-top:12px"></div>
           </div>
 
           <div id="analytics-shopping-list-card" class="card shopping-list-card hidden"></div>
@@ -1148,36 +1175,23 @@
             <form id="form-printer" class="form-stack">
               <div class="form-row three-col">
                 <label><span data-i18n="set.pr_name">Printer Name</span><input type="text" id="inp-pr-name" class="input" required /></label>
-                <label><span data-i18n="wiz.driver_lbl">Connection Protocol / Driver</span>
-                  <select id="inp-pr-driver" class="input">
-                    <option value="bambu">Bambu Lab LAN MQTT (✓ Verified)</option>
-                    <option value="moonraker">Klipper / Moonraker REST (⚡ Beta)</option>
-                    <option value="prusalink">PrusaLink REST v1 (⚡ Beta)</option>
-                    <option value="octoprint">OctoPrint / Marlin REST (⚡ Beta)</option>
+                <label><span data-i18n="set.pr_serial">Serial Number (SN)</span><input type="text" id="inp-pr-serial" class="input" placeholder="01P00A..." /></label>
+                <label><span data-i18n="set.pr_model">Bambu Lab Model</span>
+                  <select id="inp-pr-model" class="input">
+                    <option value="A1 Mini">A1 Mini (180×180×180 mm)</option>
+                    <option value="A1">A1 (256×256×256 mm)</option>
+                    <option value="P1P">P1P (256×256×256 mm • CoreXY)</option>
+                    <option value="P1S">P1S (256×256×256 mm • CoreXY Enclosed)</option>
+                    <option value="X1">X1 (256×256×256 mm • Lidar)</option>
+                    <option value="X1C">X1C — X1 Carbon (256×256×256 mm • Lidar)</option>
+                    <option value="X1E">X1E (256×256×256 mm • 60°C)</option>
+                    <option value="H2D">H2D (350×320×325 mm • Dual Nozzle)</option>
+                    <option value="H2D Laser">H2D Laser (350×320×325 mm • Dual Nozzle + Laser)</option>
                   </select>
                 </label>
-                <label><span data-i18n="set.pr_ip">Printer IP Address / Host</span><input type="text" id="inp-pr-ip" class="input" required /></label>
               </div>
-
-              <!-- Bambu-specific credentials & AMS -->
+              <input type="hidden" id="inp-pr-driver" value="bambu" />
               <div id="bambu-pr-fields" class="form-stack">
-                <div class="form-row three-col">
-                  <label><span data-i18n="set.pr_serial">Serial Number (SN)</span><input type="text" id="inp-pr-serial" class="input" /></label>
-                  <label><span data-i18n="set.pr_code">Access Code (8 chars)</span><input type="text" id="inp-pr-code" class="input" /></label>
-                  <label><span data-i18n="set.pr_model">Bambu Lab Model</span>
-                    <select id="inp-pr-model" class="input">
-                      <option value="A1 Mini">A1 Mini (180×180×180 mm)</option>
-                      <option value="A1">A1 (256×256×256 mm)</option>
-                      <option value="P1P">P1P (256×256×256 mm • CoreXY)</option>
-                      <option value="P1S">P1S (256×256×256 mm • CoreXY Enclosed)</option>
-                      <option value="X1">X1 (256×256×256 mm • Lidar)</option>
-                      <option value="X1C">X1C — X1 Carbon (256×256×256 mm • Lidar)</option>
-                      <option value="X1E">X1E (256×256×256 mm • 60°C)</option>
-                      <option value="H2D">H2D (350×320×325 mm • Dual Nozzle)</option>
-                      <option value="H2D Laser">H2D Laser (350×320×325 mm • Dual Nozzle + Laser)</option>
-                    </select>
-                  </label>
-                </div>
                 <div id="pr-model-spec-hint" class="model-hint-box">📐 A1 Mini: 180×180×180 mm</div>
                 <div class="form-row three-col" id="bambu-ams-fields">
                   <label><span data-i18n="set.pr_ams_type">AMS System Type</span>
@@ -1210,30 +1224,9 @@
                 </div>
               </div>
 
-              <!-- Multi-Vendor REST Driver Fields (Moonraker / PrusaLink / OctoPrint) -->
-              <div id="rest-pr-fields" class="form-stack hidden">
-                <div class="form-row three-col">
-                  <label><span data-i18n="wiz.port_lbl">API Port</span><input type="number" id="inp-pr-port" class="input" value="7125" /></label>
-                  <label><span data-i18n="wiz.apikey_lbl">API Key / Password (if enabled)</span><input type="password" id="inp-pr-apikey" class="input" placeholder="Leave blank if unchanged / open LAN" /></label>
-                  <label><span data-i18n="wiz.cam_lbl">Webcam Snapshot URL (for AI Spaghetti Guard)</span><input type="text" id="inp-pr-camera-url" class="input" placeholder="/webcam/?action=snapshot" /></label>
-                </div>
-                <div class="form-row three-col">
-                  <label><span data-i18n="wiz.bed_lbl">Build Volume X × Y × Z (mm)</span>
-                    <div style="display:flex;gap:6px">
-                      <input type="number" id="inp-pr-bed-x" class="input" min="50" max="1200" value="220" title="Bed X (mm)" />
-                      <input type="number" id="inp-pr-bed-y" class="input" min="50" max="1200" value="220" title="Bed Y (mm)" />
-                      <input type="number" id="inp-pr-bed-z" class="input" min="50" max="1200" value="250" title="Bed Z (mm)" />
-                    </div>
-                  </label>
-                  <label><span data-i18n="wiz.watts_lbl">Avg Power Draw (W)</span><input type="number" id="inp-pr-watts" class="input" min="20" max="1500" value="150" /></label>
-                  <label><span>Model / Hardware Name</span><input type="text" id="inp-pr-custom-model" class="input" placeholder="Creality K1C / Prusa MK4S" /></label>
-                </div>
-              </div>
-
               <div id="active-pr-test-result" class="conn-test-box hidden"></div>
               <div class="btn-row wrap">
-                <button type="button" id="btn-test-active-printer" class="btn btn-secondary btn-sm" data-i18n="wiz.test_btn">🔌 Test Connection</button>
-                <button type="button" id="btn-reconnect-active-printer" class="btn btn-ghost btn-sm" onclick="reconnectPcActivePrinter()" data-i18n="set.reconnect_btn">🔄 Reconnect</button>
+                <button type="button" id="btn-reconnect-active-printer" class="btn btn-secondary btn-sm" onclick="reconnectPcActivePrinter()" data-i18n="set.reconnect_btn">🔄 Reconnect Bambu Cloud</button>
                 <button type="submit" class="btn btn-primary btn-sm" data-i18n="set.save_printer_btn">💾 Save Active Printer Configuration</button>
               </div>
             </form>
@@ -1253,7 +1246,6 @@
             <div class="btn-row wrap">
               <button id="btn-cloud-sync-now" class="btn btn-primary btn-sm" data-i18n="set.cloud_sync">🔄 Sync Now</button>
               <button id="btn-cloud-full-settings" class="btn btn-secondary btn-sm" data-i18n="set.cloud_full">📚 Full History</button>
-              <button id="btn-refresh-access-code" class="btn btn-secondary btn-sm" data-i18n="set.cloud_code">🔑 Fetch Access Code</button>
               <button id="btn-open-cloud-login" class="btn btn-ghost btn-sm" data-i18n="set.cloud_change">Change Account</button>
               <button type="button" id="btn-cloud-logout" class="btn btn-danger-ghost btn-sm hidden" onclick="logoutPcBambuCloud()" data-i18n="set.cloud_logout">🚪 Log Out</button>
             </div>
@@ -1271,16 +1263,15 @@
             <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
               <div style="min-width:220px;flex:1">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                  <strong style="font-size:0.86rem" id="lbl-mqtt-cloud-safe-title">🛡️ Bambu MQTT Control Mode</strong>
+                  <strong style="font-size:0.86rem" id="lbl-mqtt-cloud-safe-title">🛡️ Bambu Cloud MQTT Mode</strong>
                   <span id="mqtt-cloud-safe-status-badge" class="badge">Auto</span>
                 </div>
-                <div class="muted-line" id="lbl-mqtt-cloud-safe-sub" style="font-size:0.78rem;margin-top:3px">Chamber LED (ledctrl), Live Telemetry, AMS Sync &amp; Bambu Cloud always work even on locked Cloud firmware.</div>
+                <div class="muted-line" id="lbl-mqtt-cloud-safe-sub" style="font-size:0.78rem;margin-top:3px">Live telemetry, AMS slot &amp; RFID sync, Chamber LED and print history work 100% via Bambu Cloud without LAN Only mode.</div>
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <select id="sel-mqtt-cloud-safe-mode" class="input" style="width:auto;min-width:230px;font-size:0.82rem" onchange="setPcMqttCloudSafeMode(this.value, this.value !== 'on')">
                   <option value="auto" data-i18n="set.mqtt_opt_auto">Auto (detect HMS 0500_0500_0001_0007)</option>
                   <option value="on" data-i18n="set.mqtt_opt_on">Cloud-Safe Read-Only + LED (zero popups)</option>
-                  <option value="off" data-i18n="set.mqtt_opt_off">Full LAN Writes (Developer Mode / pre-lock)</option>
                 </select>
                 <button type="button" class="btn btn-ghost btn-sm" id="btn-mqtt-retry-writes" onclick="setPcMqttCloudSafeMode('auto', true)">🔄 Retry Writes</button>
               </div>
@@ -1376,12 +1367,11 @@
                     <div id="archived-cal-preview-box" class="hidden" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--border);font-size:0.8rem"></div>
                   </div>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span data-i18n="set.chk_clear_plate">🧹 Auto-clear finished print banner once bed cools</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-blink-led-finish" /><span data-i18n="set.chk_blink_led_finish">💡 Flash printer LED 3× via LAN MQTT when print finishes (A1 / A1 mini / P1S / X1C)</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-active-fan-bed-cool" /><span><span data-i18n="set.chk_active_fan_bed_cool">❄️ Keep cooling fan ON (100%) via LAN MQTT until bed cools to target °C (auto-OFF + 25 min safety cap; smartly yields if G-code Studio already ran timed cooling)</span>: ≤ <input type="number" min="20" max="80" step="1" id="inp-workshop-bed-cool-temp" style="width:58px;padding:2px 5px" class="input" value="35" /> °C</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-finish-photo" /><span data-i18n="set.chk_finish_photo">📸 Capture camera snapshot after print finishes</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-blink-led-finish" /><span data-i18n="set.chk_blink_led_finish">💡 Flash printer LED 3× via Bambu Cloud MQTT when print finishes (A1 / A1 mini / P1S / X1C)</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-active-fan-bed-cool" /><span><span data-i18n="set.chk_active_fan_bed_cool">❄️ Keep cooling fan ON (100%) until bed cools to target °C (auto-OFF + 25 min safety cap; smartly yields if G-code Studio already ran timed cooling)</span>: ≤ <input type="number" min="20" max="80" step="1" id="inp-workshop-bed-cool-temp" style="width:58px;padding:2px 5px" class="input" value="35" /> °C</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-cloud-sync" /><span><span data-i18n="set.chk_cloud_sync">☁️ Auto-sync Cloud (s):</span> <input type="number" min="15" id="inp-sync-interval" style="width:62px;padding:2px 5px" class="input" value="60" /></span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-rfid" /><span data-i18n="set.chk_auto_rfid">🏷️ Auto-add Bambu RFID spools</span></label>
-                  <label class="checkbox-row"><input type="checkbox" id="chk-start-with-windows" checked /><span data-i18n="set.chk_start_win">🪟 Start SpoolPilot automatically with Windows (minimized to tray)</span></label>
+                  <label class="checkbox-row"><input type="checkbox" id="chk-start-with-windows" /><span data-i18n="set.chk_start_win">🪟 Start SpoolPilot automatically with Windows (minimized to tray)</span></label>
                   <label class="checkbox-row"><input type="checkbox" id="chk-close-to-tray" checked /><span data-i18n="set.chk_close_tray">📥 Minimize to system tray when closing main window (uncheck to quit)</span></label>
                   <div class="form-row three-col" style="margin-top:6px;padding-top:8px;border-top:1px solid var(--border)">
                     <label class="checkbox-row box-check"><input type="checkbox" id="chk-search-bilingual" checked /><span data-i18n="set.chk_search_bi">🌍 Bilingual 3D model search (PL+EN)</span></label>
@@ -1512,7 +1502,7 @@
             <div class="card-header">
               <div>
                 <h2 data-i18n="set.dl_title">Windows Installer &amp; Android Companion</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.1.3 Focused Bambu Lab Edition — native Windows app + Android Companion for Bambu Lab printers.</div>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.2.0 Focused Bambu Lab Edition — native Windows app + Android Companion for Bambu Lab printers.</div>
               </div>
             </div>
             <div class="apps-download-grid">
@@ -1630,7 +1620,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v9.1.3 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v9.2.0 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -1988,56 +1978,30 @@
     </div>
   </div>
 
-  <!-- MODAL: 60-Second Multi-Vendor Add-Printer Wizard (42+ Presets) -->
+  <!-- MODAL: Add Bambu Lab Printer (100% Bambu Cloud) -->
   <div id="modal-add-printer" class="modal-backdrop hidden">
-    <div class="modal" style="max-width:720px">
+    <div class="modal" style="max-width:640px">
       <div class="modal-header">
-        <h3 data-i18n="modal.add_printer_title">🖨️ Add 3D Printer — 60-Second Multi-Vendor Wizard</h3>
+        <h3 data-i18n="modal.add_printer_title">🖨️ Add Bambu Lab Printer (Bambu Cloud)</h3>
         <button class="modal-close" data-close-modal="modal-add-printer">✕</button>
       </div>
       <form id="form-add-printer" class="form-stack">
-        <!-- 1-Click Local Wi-Fi Auto-Discovery Bar -->
+        <!-- 1-Click Bambu Cloud Auto-Import Bar -->
         <div class="calc-preview" style="display:flex;flex-direction:column;gap:8px;text-align:left">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
             <div>
-              <strong id="wiz-discover-title" data-i18n="wiz.discover_title">⚡ 30-Second Auto-Discovery (Local Wi-Fi)</strong>
-              <div class="muted-line" id="wiz-discover-sub" style="font-size:0.76rem">Finds Bambu Lab, Klipper/Moonraker (Creality/Voron/QIDI/Elegoo), PrusaLink &amp; OctoPrint automatically (read-only scan).</div>
+              <strong id="wiz-discover-title" data-i18n="wiz.discover_title">☁️ 1-Click Bambu Cloud Import (Recommended)</strong>
+              <div class="muted-line" id="wiz-discover-sub" style="font-size:0.76rem">Automatically imports your bound Bambu Lab printers &amp; AMS slots from Bambu Cloud — no IP address or Access Code needed.</div>
             </div>
-            <button type="button" id="btn-auto-scan-lan" class="btn btn-primary btn-sm">🔍 Auto-Scan Local Wi-Fi</button>
+            <button type="button" id="btn-wiz-cloud-import" class="btn btn-primary btn-sm" onclick="closeModal('modal-add-printer');openCloudLoginModal()">☁️ Sign In / Detect</button>
           </div>
-          <div id="wiz-discovery-results" class="hidden" style="display:flex;flex-direction:column;gap:6px"></div>
         </div>
 
-        <!-- Dynamic 3-Step Brand Setup Micro-Guide (6 Languages) -->
-        <details class="adv-settings-box" id="wiz-setup-guide-fold">
-          <summary data-i18n="wiz.setup_guide_summary">3-Step Brand Setup Guide</summary>
-          <div id="wiz-setup-guide" class="calc-preview" style="text-align:left;font-size:0.79rem;margin-top:8px"></div>
-        </details>
-
-        <div>
-          <div style="font-size:0.78rem;color:var(--text-muted);font-weight:700;margin-bottom:6px" data-i18n="wiz.preset_lbl">1-Click Hardware Preset (42+ Printers — Auto-fills Driver, Build Volume &amp; Wattage)</div>
-          <div id="wiz-brand-pills" class="wiz-brand-strip"></div>
-          <select id="add-pr-preset" class="input" style="margin-top:8px"></select>
-        </div>
-
-        <div class="form-row three-col">
-          <label><span data-i18n="set.pr_name">Printer Name</span><input type="text" id="add-pr-name" class="input" placeholder="Creality K1C / Bambu P1S" required /></label>
-          <label><span data-i18n="wiz.driver_lbl">Connection Protocol / Driver</span>
-            <select id="add-pr-driver" class="input">
-              <option value="bambu">Bambu Lab LAN MQTT (✓ Verified)</option>
-              <option value="moonraker">Klipper / Moonraker REST (⚡ Beta)</option>
-              <option value="prusalink">PrusaLink REST v1 (⚡ Beta)</option>
-              <option value="octoprint">OctoPrint / Marlin REST (⚡ Beta)</option>
-            </select>
-          </label>
-          <label><span data-i18n="set.pr_ip">Printer IP Address (LAN)</span><input type="text" id="add-pr-ip" class="input" placeholder="192.168.1.50" required /></label>
-        </div>
-
-        <!-- Bambu Lab Wizard Fields -->
+        <input type="hidden" id="add-pr-driver" value="bambu" />
         <div id="wiz-bambu-fields" class="form-stack">
           <div class="form-row three-col">
-            <label><span data-i18n="set.pr_serial">Serial Number (SN)</span><input type="text" id="add-pr-serial" class="input" placeholder="01P00A..." /></label>
-            <label><span data-i18n="set.pr_code">Access Code (8 chars)</span><input type="text" id="add-pr-code" class="input" placeholder="LAN Access Code" /></label>
+            <label><span data-i18n="set.pr_name">Printer Name</span><input type="text" id="add-pr-name" class="input" placeholder="Bambu P1S / A1 Mini" required /></label>
+            <label><span data-i18n="set.pr_serial">Serial Number (SN)</span><input type="text" id="add-pr-serial" class="input" placeholder="01P00A..." required /></label>
             <label><span data-i18n="set.pr_model">Bambu Model</span>
               <select id="add-pr-model" class="input">
                 <option value="A1 Mini">A1 Mini (180×180×180 mm)</option>
@@ -2083,28 +2047,9 @@
           </div>
         </div>
 
-        <!-- Moonraker / PrusaLink / OctoPrint Wizard Fields -->
-        <div id="wiz-rest-fields" class="form-stack hidden">
-          <div class="form-row three-col">
-            <label><span data-i18n="wiz.port_lbl">Port</span><input type="number" id="add-pr-port" class="input" value="7125" /></label>
-            <label><span data-i18n="wiz.apikey_lbl">API Key / Password (Optional)</span><input type="password" id="add-pr-apikey" class="input" placeholder="X-Api-Key or PrusaLink password" /></label>
-            <label><span data-i18n="wiz.cam_lbl">Webcam Snapshot URL (AI Guard)</span><input type="text" id="add-pr-camera-url" class="input" placeholder="/webcam/?action=snapshot" /></label>
-          </div>
-          <div class="form-row two-col">
-            <label><span data-i18n="wiz.bed_lbl">Build Volume X × Y × Z (mm)</span>
-              <div style="display:flex;gap:6px">
-                <input type="number" id="add-pr-bed-x" class="input" value="220" min="50" max="1200" />
-                <input type="number" id="add-pr-bed-y" class="input" value="220" min="50" max="1200" />
-                <input type="number" id="add-pr-bed-z" class="input" value="250" min="50" max="1200" />
-              </div>
-            </label>
-            <label><span data-i18n="wiz.watts_lbl">Average Power Draw (W)</span><input type="number" id="add-pr-watts" class="input" value="150" min="20" max="1500" /></label>
-          </div>
-        </div>
-
         <div id="wiz-test-result" class="conn-test-box hidden"></div>
         <div class="modal-footer spread">
-          <button type="button" id="btn-test-add-printer" class="btn btn-secondary" data-i18n="wiz.test_btn">🔌 Test Connection</button>
+          <div class="muted-line" style="font-size:0.76rem">☁️ Connects automatically via Bambu Cloud MQTT</div>
           <div class="btn-row">
             <button type="button" class="btn btn-ghost" data-close-modal="modal-add-printer" data-i18n="modal.cancel">Cancel</button>
             <button type="submit" class="btn btn-primary" data-i18n="modal.add_printer_submit">+ Add &amp; Activate Printer</button>

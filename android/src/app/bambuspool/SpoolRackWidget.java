@@ -37,7 +37,7 @@ public class SpoolRackWidget extends AppWidgetProvider {
         if (ids == null || ids.length == 0) return;
 
         PendingIntent spoolsPi = PrinterAppWidget.makeOpenAppPendingIntent(context, 40, "spoolpilot://tab/spools");
-        PendingIntent scanPi = PrinterAppWidget.makeOpenAppPendingIntent(context, 41, "spoolpilot://scan");
+        PendingIntent livePi = PrinterAppWidget.makeOpenAppPendingIntent(context, 41, "spoolpilot://tab/live");
         PendingIntent refreshPi = PrinterAppWidget.makeRefreshPendingIntent(context, 42);
 
         int[] slotIds = new int[]{R.id.wr_slot1, R.id.wr_slot2, R.id.wr_slot3, R.id.wr_slot4};
@@ -54,12 +54,12 @@ public class SpoolRackWidget extends AppWidgetProvider {
         int totalLow = Math.max(lowInRack, d.lowSpoolCount);
         String lowBadgeTxt = totalLow > 0
             ? ("⚠️ " + totalLow + (d.pl ? " nisk." : " low"))
-            : "✓ OK";
+            : "☁️ AMS";
         int lowBadgeCol = totalLow > 0 ? Color.parseColor("#FBBF24") : Color.parseColor("#4ADE80");
 
         for (int id : ids) {
             RemoteViews rv = new RemoteViews(context.getPackageName(), R.layout.widget_spool_rack);
-            rv.setTextViewText(R.id.wr_title, d.pl ? "🧵 Regał Szpul / AMS" : "🧵 AMS / Filament Rack");
+            rv.setTextViewText(R.id.wr_title, d.pl ? "🧵 AMS Live (4 sloty)" : "🧵 AMS Live (4 Slots)");
             rv.setTextViewText(R.id.wr_low_badge, lowBadgeTxt);
             rv.setTextColor(R.id.wr_low_badge, lowBadgeCol);
             rv.setTextViewText(R.id.wr_time, d.timeHHMM);
@@ -68,15 +68,20 @@ public class SpoolRackWidget extends AppWidgetProvider {
                 PrinterAppWidget.SpoolSlotSnap sp = (k < d.rackSpools.size()) ? d.rackSpools.get(k) : null;
                 if (sp != null) {
                     String sLbl = (sp.label != null && !sp.label.trim().isEmpty()) ? sp.label.trim() : ("A" + (k + 1));
-                    rv.setTextViewText(slotIds[k], sLbl);
-                    rv.setTextColor(slotIds[k], sp.low ? Color.parseColor("#FBBF24") : Color.parseColor("#94A3B8"));
+                    rv.setTextViewText(slotIds[k], sp.isActive ? ("▶ " + sLbl) : sLbl);
+                    rv.setTextColor(
+                        slotIds[k],
+                        sp.isActive
+                            ? Color.parseColor("#00D97E")
+                            : (sp.low ? Color.parseColor("#FBBF24") : Color.parseColor("#94A3B8"))
+                    );
                     rv.setInt(
                         barIds[k],
                         "setColorFilter",
                         PrinterAppWidget.safeReadableTextColor(sp.colorInt, Color.parseColor("#475569"))
                     );
                     rv.setTextViewText(matIds[k], sp.shortMaterialLabel());
-                    String gTxt = (sp.low ? "⚠️" : "") + sp.remainingGrams + "g";
+                    String gTxt = (sp.low ? "⚠️" : "") + sp.fillPct + "% · " + sp.remainingGrams + "g";
                     rv.setTextViewText(gIds[k], gTxt);
                     rv.setTextColor(gIds[k], sp.low ? Color.parseColor("#F87171") : Color.parseColor("#F1F5F9"));
                     rv.setProgressBar(fillIds[k], 100, sp.fillPct, false);
@@ -92,7 +97,7 @@ public class SpoolRackWidget extends AppWidgetProvider {
             }
 
             rv.setOnClickPendingIntent(R.id.widget_rack_root, spoolsPi);
-            rv.setOnClickPendingIntent(R.id.wr_scan_btn, scanPi);
+            rv.setOnClickPendingIntent(R.id.wr_scan_btn, livePi);
             rv.setOnClickPendingIntent(R.id.wr_refresh, refreshPi);
             mgr.updateAppWidget(id, rv);
         }

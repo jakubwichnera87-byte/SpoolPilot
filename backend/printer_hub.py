@@ -33,24 +33,23 @@ from .bambu_cloud import (
     EXTERNAL_AMS_ID,
     EXTERNAL_SLOT_ID,
     _norm_title,
+    clear_cloud_session_expired,
     color_distance,
     get_bound_devices,
     get_cloud_mqtt_host,
     hex6,
+    mark_cloud_session_expired,
     normalize_rgba,
     parse_iso,
-    refresh_printer_access_code_from_cloud,
     resolve_spool_for_slot,
     sync_cloud_tasks,
 )
-from .bambu_ftp import download_print_3mf
 from .bambu_hardware import (
     AMS_HT_BASE_ID,
     EXTERNAL_AMS_ID_2,
     format_slot_label,
     get_printer_spec,
 )
-from .camera_stream import camera_broadcaster
 from .db import (
     ensure_dirs,
     format_spool_display_name,
@@ -83,6 +82,20 @@ from .gcode_analysis import (
 from .threemf import Parsed3MF, compute_partial_slot_grams, parse_3mf_file
 
 logger = logging.getLogger(__name__)
+
+
+async def download_print_3mf(
+    *,
+    ip_address: str = "",
+    access_code: str = "",
+    subtask_name: str = "",
+    gcode_file: str = "",
+    dest_dir: Path | None = None,
+    **_kwargs: Any,
+) -> Path | None:
+    """No-op in 100% Bambu Cloud edition (FTPS LAN download removed in v9.2).
+    Kept as a hook for unit tests and local/Cloud 3MF providers."""
+    return None
 
 
 def _safe_float_pref(prefs: dict[str, Any] | None, key: str, default: float) -> float:
@@ -672,6 +685,8 @@ class PrinterHub:
             "lan_connected": False,
             "cloud_mqtt_connected": False,
             "cloud_device_online": None,
+            "cloud_session_expired": False,
+            "cloud_session_error": "",
             "connection_mode": "disconnected",
             "last_message_at": None,
             "last_seen": None,
@@ -1225,8 +1240,6 @@ class PrinterHub:
             material_hint=material_hint,
             hub=self,
         )
-        if drv_type == "bambu":
-            camera_broadcaster.configure(ip, access_code, protocol=spec.get("camera_protocol", "tls_6000"))
         return spec
 
     async def reload_active_printer_meta(self) -> None:
@@ -2588,7 +2601,8 @@ class PrinterHub:
 
     async def start(self) -> None:
         self._loop = asyncio.get_running_loop()
-        self._stop_event.clear()
+        self._stop_event = asyncio.Event()
+        self._reconnect_event = asyncio.Event()
         await self.refresh_prefs()
         self._task = asyncio.create_task(self._connection_supervisor(), name="printer-hub-supervisor")
 
@@ -2758,18 +2772,19 @@ class PrinterHub:
                 await asyncio.sleep(5.0)
                 continue
 
-            ip = (printer["ip_address"] or "").strip()
-            access_code = (printer["access_code"] or "").strip()
             serial = printer["serial_number"].strip()
-
-            if ip and access_code:
+            cloud_token = settings.get("bambu_cloud_token") or ""
+            cloud_uid = settings.get("bambu_cloud_uid") or ""
+            region = settings.get("bambu_cloud_region") or "global"
+            if cloud_token and cloud_uid and not self._stop_event.is_set() and not self._reconnect_event.is_set():
                 rc_reason = await self._run_single_mqtt_session(
-                    host=ip,
-                    port=int(self.state.get("port") or 8883),
-                    username="bblp",
-                    password=access_code,
+                    host=get_cloud_mqtt_host(region),
+                    port=8883,
+                    username=f"u_{cloud_uid}",
+                    password=cloud_token,
                     serial=serial,
-                    mode="lan",
+                    mode="cloud_mqtt",
+                    max_duration_sec=None,
                 )
                 if self._stop_event.is_set():
                     break
@@ -2777,33 +2792,25 @@ class PrinterHub:
                     continue
                 if rc_reason == "auth_failed":
                     auth_fail_streak += 1
-                    logger.warning("LAN MQTT auth rejected on %s — attempting Cloud Access Code refresh...", ip)
-                    refreshed = await refresh_printer_access_code_from_cloud()
-                    if refreshed.get("updated"):
-                        auth_fail_streak = 0
-                        continue
+                    err_msg = "Bambu Cloud session expired or rejected (MQTT auth) — please sign in again."
+                    self.state["cloud_session_expired"] = True
+                    self.state["cloud_session_error"] = err_msg
+                    mark_cloud_session_expired(err_msg)
+                    logger.warning("Bambu Cloud MQTT auth rejected — marked session expired.")
                 else:
                     auth_fail_streak = 0
-
-            cloud_token = settings.get("bambu_cloud_token") or ""
-            cloud_uid = settings.get("bambu_cloud_uid") or ""
-            region = settings.get("bambu_cloud_region") or "global"
-            if cloud_token and cloud_uid and not self._stop_event.is_set() and not self._reconnect_event.is_set():
-                await self._run_single_mqtt_session(
-                    host=get_cloud_mqtt_host(region),
-                    port=8883,
-                    username=f"u_{cloud_uid}",
-                    password=cloud_token,
-                    serial=serial,
-                    mode="cloud_mqtt",
-                    max_duration_sec=180.0 if ip else None,
-                )
+            else:
+                auth_fail_streak = 0
 
             if self._mqtt_client is None and self.state.get("printer_online"):
                 self._mark_disconnected()
 
             if not self._stop_event.is_set() and not self._reconnect_event.is_set():
-                await asyncio.sleep(5.0 if auth_fail_streak < 3 else 15.0)
+                wait_sec = 60.0 if self.state.get("cloud_session_expired") else (5.0 if auth_fail_streak < 3 else 15.0)
+                try:
+                    await asyncio.wait_for(self._reconnect_event.wait(), timeout=wait_sec)
+                except asyncio.TimeoutError:
+                    pass
 
     async def _run_rest_driver_polling_loop(self) -> None:
         while not self._stop_event.is_set() and not self._reconnect_event.is_set():
@@ -3249,7 +3256,10 @@ class PrinterHub:
         self.state["cloud_mqtt_connected"] = mode == "cloud_mqtt"
         if mode == "cloud_mqtt":
             self.state["cloud_device_online"] = True
-        self.state["connection_mode"] = mode or "lan"
+            self.state["cloud_session_expired"] = False
+            self.state["cloud_session_error"] = ""
+            clear_cloud_session_expired()
+        self.state["connection_mode"] = mode or "cloud_mqtt"
         self.state["last_seen"] = ts
         self.state["lan_error"] = None
         if not was_online:
@@ -6209,15 +6219,15 @@ class PrinterHub:
             temp_dir.mkdir(parents=True, exist_ok=True)
             thumbs_dir.mkdir(parents=True, exist_ok=True)
 
+            # FTPS SD-card download removed in v9.2 (100% Bambu Cloud edition — hook returns None in production).
             dl_path = await download_print_3mf(
-                ip_address=prow["ip_address"],
-                access_code=prow["access_code"],
+                ip_address=prow["ip_address"] if "ip_address" in prow.keys() else "",
+                access_code=prow["access_code"] if "access_code" in prow.keys() else "",
                 subtask_name=sess.subtask_name,
                 gcode_file=sess.gcode_file,
                 dest_dir=temp_dir,
             )
-            if dl_path is None or not dl_path.is_file():
-                logger.info("FTPS .3mf not available on SD card for '%s' — Cloud API sync will handle fallback.", sess.subtask_name)
+            if not dl_path:
                 return
 
             m_plate = re.search(r"plate_(\d+)\.gcode", sess.gcode_file or "", re.IGNORECASE)
@@ -6424,32 +6434,7 @@ class PrinterHub:
         finish_photo: str | None = None
         prefs = await self._get_prefs()
         is_pl = self._is_pl()
-        if (prefs.get("auto_finish_photo") or "true").lower() == "true" and sess.print_db_id:
-            try:
-                if drv_type == "bambu":
-                    conn_p = await get_db()
-                    try:
-                        cur_p = await conn_p.execute("SELECT ip_address, access_code FROM printers WHERE id = ?", (printer_id,))
-                        prow = await cur_p.fetchone()
-                    finally:
-                        await conn_p.close()
-                    if prow and prow["ip_address"] and prow["access_code"]:
-                        cam_proto = getattr(sess, "_detached_camera_protocol", None) or (self.state.get("printer_spec") or {}).get("camera_protocol", "tls_6000")
-                        finish_photo = await camera_broadcaster.save_finish_photo(
-                            prow["ip_address"], prow["access_code"], int(sess.print_db_id), protocol=cam_proto
-                        )
-                elif self.state.get("printer_id") == printer_id:
-                    snap_bytes = await self.get_camera_snapshot()
-                    if snap_bytes:
-                        ensure_dirs()
-                        photos_dir = data_dir / "photos"
-                        photos_dir.mkdir(parents=True, exist_ok=True)
-                        fname = f"finish_{int(sess.print_db_id)}.jpg"
-                        (photos_dir / fname).write_bytes(snap_bytes)
-                        finish_photo = fname
-            except Exception as exc:
-                logger.warning("Finish photo capture failed for print #%s: %s", sess.print_db_id, exc)
-                finish_photo = None
+        finish_photo = None
 
         total_g = 0.0
         total_cost = 0.0

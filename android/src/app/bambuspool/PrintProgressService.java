@@ -58,6 +58,7 @@ public class PrintProgressService extends Service {
         void onStatus(String status, String modeLabel);
         void onMqttPayload(String rawJson);
         void onAccessCodeRefreshed(String serial, String newAccessCode);
+        default void onWifiReconnected() {}
     }
 
     private static volatile UiTelemetryListener uiListener;
@@ -483,10 +484,18 @@ public class PrintProgressService extends Service {
 
     private void handleTransportChange(boolean forceCloseSocket) {
         String cur = MqttHelper.getNetworkTransportName(PrintProgressService.this);
+        String prev = lastTransport;
         if (!running) return;
-        boolean changed = forceCloseSocket || !cur.equals(lastTransport);
+        boolean changed = forceCloseSocket || !cur.equals(prev);
         lastTransport = cur;
         mqttFailStreak = 0;
+        if ("Wi-Fi".equals(cur) && !"Wi-Fi".equals(prev)) {
+            UiTelemetryListener l = uiListener;
+            if (l != null) {
+                try { l.onWifiReconnected(); } catch (Exception ignored) {}
+            }
+            try { PrinterAppWidget.updateAllWidgets(this); } catch (Exception ignored) {}
+        }
         SSLSocket s = mqttSocket;
         if (changed && s != null) {
             try { s.close(); } catch (Exception ignored) {}
@@ -979,61 +988,28 @@ public class PrintProgressService extends Service {
                     continue;
                 }
 
-                // Auto-fetch missing LAN Access Code from Bambu Cloud when on Wi-Fi with IP + Cloud token
-                if (!ip.isEmpty() && code.isEmpty() && !token.isEmpty()) {
-                    String fetchedCode = refreshAccessCodeFromCloudIfNeeded(token, region, serial, false);
-                    if (!fetchedCode.isEmpty()) {
-                        code = fetchedCode;
-                        activeCode = fetchedCode;
-                        overrideCode = fetchedCode;
-                        lastLanAuthFailed = false;
-                    }
-                }
-
-                boolean hasCloudFallback = !token.isEmpty() && !uid.isEmpty();
+                boolean hasCloudCreds = !token.isEmpty() && !uid.isEmpty();
                 boolean connectedOk = false;
-                String lanDiag = "";
 
-                if (!ip.isEmpty() && !code.isEmpty() && MqttHelper.canAttemptHost(this, ip)) {
-                    connectedOk = connectAndReadOnce(ip, 8883, "bblp", code, serial, "Home Wi-Fi (LAN)", 4500, hasCloudFallback, false);
-                    if (!connectedOk && lastSessionWasAuthFailed && !token.isEmpty() && isCurrentWorker()) {
-                        String refreshed = refreshAccessCodeFromCloudIfNeeded(token, region, serial, true);
-                        if (!refreshed.isEmpty() && !refreshed.equals(code)) {
-                            code = refreshed;
-                            activeCode = refreshed;
-                            overrideCode = refreshed;
-                            lastLanAuthFailed = false;
-                            connectedOk = connectAndReadOnce(ip, 8883, "bblp", code, serial, "Home Wi-Fi (LAN)", 4500, hasCloudFallback, false);
-                        }
-                    }
-                    if (!connectedOk) {
-                        lastLanAuthFailed = lastSessionWasAuthFailed;
-                        lanDiag = "LAN " + ip + ":8883 -> " + (lastSessionWasAuthFailed ? "auth_failed (check Access Code)" : (lastSessionError.isEmpty() ? "unreachable" : lastSessionError));
-                    } else {
-                        lastLanAuthFailed = false;
-                    }
-                } else if (ip.isEmpty()) {
-                    lanDiag = "LAN skipped (no printer IP)";
-                } else if (code.isEmpty()) {
-                    lanDiag = "LAN skipped (no Access Code)";
-                } else {
-                    lanDiag = "LAN skipped (not on Wi-Fi/VPN)";
-                }
-
-                if (!connectedOk && isCurrentWorker() && hasCloudFallback) {
+                if (isCurrentWorker() && hasCloudCreds) {
                     String cloudHost = ("china".equalsIgnoreCase(region) || "cn".equalsIgnoreCase(region))
                             ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
-                    String label = MqttHelper.isOnWifiOrVpn(this) ? "Bambu Cloud MQTT" : "LTE/5G Cloud (Away)";
-                    boolean canRetryLan = !ip.isEmpty() && !code.isEmpty() && !lastLanAuthFailed && MqttHelper.canAttemptHost(this, ip);
-                    connectedOk = connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 8000, false, canRetryLan);
+                    String label = MqttHelper.isOnWifiOrVpn(this) ? "Bambu Cloud MQTT" : "LTE/5G Cloud";
+                    connectedOk = connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 8000, false, false);
                     if (!connectedOk) {
-                        String clDiag = "Cloud " + cloudHost + " -> " + (lastSessionWasAuthFailed ? "auth_failed (re-login Bambu Cloud)" : (lastSessionError.isEmpty() ? "unreachable" : lastSessionError));
-                        lastConnDiag = lanDiag.isEmpty() ? clDiag : (lanDiag + " | " + clDiag);
+                        if (lastSessionWasAuthFailed) {
+                            lastConnDiag = "Bambu Cloud session expired — please sign in again.";
+                            if (isCurrentWorker()) {
+                                notifyUiStatus("auth_failed", lastConnDiag);
+                            }
+                        } else {
+                            lastConnDiag = "Cloud " + cloudHost + " -> " + (lastSessionError.isEmpty() ? "unreachable" : lastSessionError);
+                        }
                     }
-                } else if (!connectedOk) {
-                    lastConnDiag = lanDiag.isEmpty() ? "No LAN/Cloud credentials" : (lanDiag + " | Cloud not logged in");
+                } else if (!hasCloudCreds) {
+                    lastConnDiag = "Not signed in to Bambu Cloud";
                     if (isCurrentWorker()) {
-                        notifyUiStatus(lastLanAuthFailed ? "auth_failed" : "disconnected", lastConnDiag);
+                        notifyUiStatus("disconnected", lastConnDiag);
                     }
                 }
                 if (connectedOk) {

@@ -18,7 +18,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import bambu_ftp, camera_stream, db, importer, inspiration_hub, lan_discovery, main, notifier, preflight_and_spoolman, updater
+from backend import db, importer, inspiration_hub, main, notifier, preflight_and_spoolman, updater
 
 
 def _setup_isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -29,93 +29,7 @@ def _setup_isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
     return data_dir
 
 
-# 1. FTPS PROT P -> PROT C fallback & cache poisoning guard
-def test_ftps_download_and_list_fallback_from_prot_p_to_prot_c(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    ip = "192.168.1.222"
-    bambu_ftp._working_skip_ssl_cache.pop(ip, None)
-    modes_tried: list[bool] = []
-
-    class FakeFTPS:
-        def __init__(self, skip_data_ssl: bool = False):
-            self.skip_data_ssl = skip_data_ssl
-            modes_tried.append(skip_data_ssl)
-
-        def connect(self, host, port, timeout=15.0):
-            return "220 ready"
-
-        def login(self, user, passwd):
-            return "230 ok"
-
-        def prot_p(self):
-            return "200 prot p"
-
-        def prot_c(self):
-            return "200 prot c"
-
-        def set_pasv(self, val):
-            return None
-
-        def size(self, path):
-            return 2048
-
-        def retrbinary(self, cmd, cb, blocksize=65536):
-            if not self.skip_data_ssl:
-                raise ssl.SSLError("TLS session reuse required")
-            cb(b"PK\x03\x04" + b"X" * 300)
-
-        def retrlines(self, cmd, cb):
-            if not self.skip_data_ssl:
-                raise ssl.SSLError("TLS session reuse required")
-            cb("-rw-r--r-- 1 root root 4096 Dec 01 12:00 benchy.gcode.3mf")
-
-        def quit(self):
-            return "221 bye"
-
-        def close(self):
-            return None
-
-    monkeypatch.setattr(bambu_ftp, "ImplicitBambuFTPS", FakeFTPS)
-
-    items = bambu_ftp._list_sdcard_sync(ip, "12345678", folder="/")
-    assert len(items) == 1
-    assert items[0]["name"] == "benchy.gcode.3mf"
-    assert bambu_ftp._working_skip_ssl_cache[ip] is True
-    assert modes_tried == [False, True]
-
-    bambu_ftp._working_skip_ssl_cache.pop(ip, None)
-    modes_tried.clear()
-    dl = bambu_ftp._download_3mf_sync(ip, "12345678", ["benchy.gcode.3mf"], tmp_path)
-    assert dl is not None and dl.is_file()
-    assert bambu_ftp._working_skip_ssl_cache[ip] is True
-    assert modes_tried == [False, True]
-
-
-# 2. Camera broadcaster force_refresh & cross-printer isolation
-def test_camera_broadcaster_force_refresh_and_ip_isolation(monkeypatch: pytest.MonkeyPatch):
-    bc = camera_stream.CameraBroadcaster()
-    calls: list[str] = []
-
-    async def fake_capture(ip: str, code: str, timeout: float = 10.0):
-        calls.append(ip)
-        return f"FRAME-{ip}-{len(calls)}".encode("ascii")
-
-    monkeypatch.setattr(bc, "_capture_single_frame", fake_capture)
-
-    async def _run():
-        f1 = await bc.get_snapshot("10.0.0.1", "11111111")
-        f2 = await bc.get_snapshot("10.0.0.1", "11111111")
-        f3 = await bc.get_snapshot("10.0.0.1", "11111111", force_refresh=True)
-        f4 = await bc.get_snapshot("10.0.0.2", "22222222")
-        return f1, f2, f3, f4
-
-    f1, f2, f3, f4 = asyncio.run(_run())
-    assert f1 == b"FRAME-10.0.0.1-1"
-    assert f2 == f1  # cached
-    assert f3 == b"FRAME-10.0.0.1-2"  # bypassed cache for Auto-LED!
-    assert f4 == b"FRAME-10.0.0.2-3"  # never served printer A's frame to printer B
-
-
-# 3. AI Guard sensitivity > 75% respected & Gemini thought parts filtered
+# FTPS & Camera Broadcaster modules were removed in v9.2.0 (100% Bambu Cloud edition)
 
 
 # 4. Multi-filament G-code 0g slot alignment & Spoolman JSON primitive guard

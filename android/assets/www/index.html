@@ -665,32 +665,41 @@
     </div>
   </div>
 
-  <!-- TAB 1: LIVE STATUS (READ-ONLY LIVE STATUS BAR + BAMBU HANDY 1-TAP + AI GUARD + NEXT PRINT + MULTI-AMS) -->
+  <!-- TAB 1: LIVE STATUS (100% BAMBU CLOUD TELEMETRY + MULTI-AMS) -->
   <div id="p-live" class="pane act">
     <div id="mob-fleet-bar" class="fleet-scroll hidden"></div>
+    <div id="mob-cloud-expired-banner" class="card hidden" style="border-color:rgba(248,113,113,0.65);background:linear-gradient(135deg,rgba(127,29,29,0.32),rgba(15,23,42,0.92))">
+      <div class="row" style="gap:8px;align-items:center">
+        <div style="min-width:0;flex:1">
+          <strong id="mob-cloud-exp-title" style="color:#fecaca;font-size:0.86rem">⚠️ Bambu Cloud session expired</strong>
+          <div id="mob-cloud-exp-msg" class="muted" style="color:#fca5a5;font-size:0.74rem;margin-top:2px">Sign in again to restore live AMS sync &amp; print progress.</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-p" onclick="openSettingsModal('fleet')" id="mob-cloud-exp-btn">🔑 Sign In</button>
+      </div>
+    </div>
     <div id="mob-dry-alert" class="card hidden" style="border-color:rgba(245,158,11,0.6)"></div>
 
-    <!-- CLEAN-START FIRST-RUN ONBOARDING GUIDE FOR NEW GITHUB USERS -->
+    <!-- CLEAN-START FIRST-RUN ONBOARDING GUIDE (100% BAMBU CLOUD + PC QR) -->
     <div id="mob-onboarding-card" class="onboard-mob-card hidden">
       <div class="row">
-        <strong style="font-size:0.88rem;color:#bbf7d0" id="mob-onb-title">Welcome to SpoolPilot v8.3 — 2-Step Quick Start</strong>
-        <span class="badge info" id="mob-onb-badge">New Workshop</span>
+        <strong style="font-size:0.88rem;color:#bbf7d0" id="mob-onb-title">Welcome to SpoolPilot — 1-Tap Setup</strong>
+        <span class="badge info" id="mob-onb-badge">Bambu Cloud</span>
       </div>
       <div class="muted" style="margin-top:4px;color:#cbd5e1" id="mob-onb-sub">
-        Connect Bambu Lab, Klipper/Moonraker, PrusaLink, or OctoPrint via 1-Scan PC QR Pairing, Wi-Fi LAN, Tailscale VPN, or 4G/5G LTE.
+        Scan the QR code on your PC (auto-transfers your Bambu Cloud session for 4G/5G!) or sign in directly to Bambu Cloud.
       </div>
       <button class="btn btn-p btn-lg" style="width:100%;margin-top:8px" onclick="openQrScannerModal()" id="mob-onb-qr-btn">📷 Pair with PC via QR Code (1 Second!)</button>
       <div class="onboard-step-row">
         <div style="min-width:0;flex:1">
-          <strong style="font-size:0.79rem" id="mob-onb-s1">1️⃣ Connect Printer or PC Server</strong>
-          <div class="muted" style="font-size:0.71rem" id="mob-onb-s1-sub">Home Wi-Fi LAN, optional Tailscale VPN, or Bambu Cloud</div>
+          <strong style="font-size:0.79rem" id="mob-onb-s1">1️⃣ Sign In to Bambu Cloud</strong>
+          <div class="muted" style="font-size:0.71rem" id="mob-onb-s1-sub">Automatic Bambu printers, live AMS &amp; print history without LAN Only</div>
         </div>
-        <button class="btn btn-sm btn-p" onclick="openSettingsModal('fleet')" id="mob-onb-btn1">⚙️ Connect</button>
+        <button class="btn btn-sm btn-p" onclick="openSettingsModal('fleet')" id="mob-onb-btn1">☁️ Connect</button>
       </div>
       <div class="onboard-step-row">
         <div style="min-width:0;flex:1">
           <strong style="font-size:0.79rem" id="mob-onb-s2">2️⃣ Add Your First Filament Spool</strong>
-          <div class="muted" style="font-size:0.71rem" id="mob-onb-s2-sub">Empty spool tare database, colors, NFC &amp; QR labels</div>
+          <div class="muted" style="font-size:0.71rem" id="mob-onb-s2-sub">Empty spool tare database, colors &amp; RFID auto-matching</div>
         </div>
         <button class="btn btn-sm btn-c" onclick="openSpoolEditorModal(null)" id="mob-onb-btn2">➕ Spool</button>
       </div>
@@ -701,14 +710,14 @@
       <div class="row">
         <div style="min-width:0;flex:1">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-            <strong id="pr-name">3D Printer</strong>
+            <strong id="pr-name">Bambu Lab Printer</strong>
             <span class="badge off" id="pr-online-badge">Offline</span>
-            <span class="badge" id="pr-mqtt-mode-badge" onclick="openSettingsModal('fleet')" style="cursor:pointer" title="MQTT Control Mode">Auto LAN</span>
+            <span class="badge" id="pr-mqtt-mode-badge" onclick="openSettingsModal('fleet')" style="cursor:pointer" title="Bambu Cloud MQTT">☁️ Bambu Cloud</span>
           </div>
           <div class="mob-live-sub-row">
             <span class="badge" id="pr-spec-badge">A1 Mini • 180³</span>
             <span>•</span>
-            <span class="badge" id="pr-driver-badge">Bambu Lab</span>
+            <span class="badge" id="pr-driver-badge">Bambu Cloud</span>
             <span class="badge hidden" id="pr-wifi-badge">Wi-Fi —</span>
             <span>•</span>
             <span class="muted" id="pr-mode-lbl">Live telemetry</span>
@@ -2080,12 +2089,12 @@
           <label class="muted"><span data-i18n="lbl_pr_name">Printer Name</span>
             <input id="cfg-name" class="inp" placeholder="Bambu P1S / A1 Mini" />
           </label>
-          <label class="muted"><span data-i18n="lbl_pr_ip">Printer IP (LAN)</span>
-            <input id="cfg-ip" class="inp" placeholder="e.g. 192.168.1.50" />
+          <label class="muted">Serial Number (SN)
+            <input id="cfg-sn" class="inp" placeholder="e.g. 01P00A..." />
           </label>
         </div>
 
-        <!-- BAMBU-SPECIFIC AMS & ACCESS CODE -->
+        <!-- BAMBU-SPECIFIC AMS -->
         <div id="cfg-bambu-fields">
           <div class="grid3">
             <label class="muted"><span data-i18n="lbl_ams_type">AMS Type</span>
@@ -2110,29 +2119,7 @@
               </select>
             </label>
           </div>
-          <div class="grid2">
-            <label class="muted">Serial Number (SN)<input id="cfg-sn" class="inp" placeholder="e.g. 01P00A..." /></label>
-            <label class="muted">Access Code (LAN)<input id="cfg-code" class="inp" placeholder="8 chars on printer" /></label>
-          </div>
         </div>
-
-        <!-- REST DRIVER FIELDS (MOONRAKER / PRUSALINK / OCTOPRINT) -->
-        <div id="cfg-rest-fields" class="hidden">
-          <div class="grid2">
-            <label class="muted">Port<input id="cfg-port" type="number" class="inp" value="7125" /></label>
-            <label class="muted">API Key / Password<input id="cfg-apikey" type="password" class="inp" placeholder="Optional for Moonraker" /></label>
-          </div>
-          <div class="grid3">
-            <label class="muted">Bed X (mm)<input id="cfg-bed-x" type="number" class="inp" value="220" /></label>
-            <label class="muted">Bed Y (mm)<input id="cfg-bed-y" type="number" class="inp" value="220" /></label>
-            <label class="muted">Bed Z (mm)<input id="cfg-bed-z" type="number" class="inp" value="250" /></label>
-          </div>
-          <label class="muted">Snapshot Camera URL (for AI Spaghetti Guard)
-            <input id="cfg-cam-url" class="inp" placeholder="e.g. http://192.168.1.50/webcam/?action=snapshot" />
-          </label>
-        </div>
-
-        <button type="button" class="btn btn-c" style="width:100%;margin-bottom:8px" onclick="testMobilePrinterConnection('cfg')" id="btn-cfg-test-conn">Test Printer Connection</button>
 
         <label class="muted"><span data-i18n="lbl_lan_url">Mode 1 — Home PC Server URL (Wi-Fi LAN)</span>
           <input id="cfg-pc-url" class="inp" value="" placeholder="e.g. http://192.168.1.100:8090" />
@@ -2273,19 +2260,16 @@
     </div>
   </div>
 
-  <!-- 5. ADD NEW MULTI-VENDOR PRINTER MODAL (60-SECOND WIZARD!) -->
+  <!-- 5. ADD NEW BAMBU LAB PRINTER MODAL (100% BAMBU CLOUD) -->
   <div id="printer-add-modal" class="modal-bg hidden" onclick="if(event.target===this)document.getElementById('printer-add-modal').classList.add('hidden')">
     <div class="modal-sheet">
       <div class="row" style="margin-bottom:8px">
-        <strong id="addp-hdr">🖨️ Add 3D Printer (Multi-Vendor Wizard)</strong>
+        <strong id="addp-hdr">🖨️ Add Bambu Lab Printer (Bambu Cloud)</strong>
         <button class="btn btn-sm" onclick="document.getElementById('printer-add-modal').classList.add('hidden')">✖</button>
       </div>
+      <input type="hidden" id="addp-driver" value="bambu" />
       <div class="grid2">
-        <label class="muted"><span id="lbl-addp-drv">Driver / Protocol</span>
-          <select id="addp-driver" class="inp" onchange="onAddPrinterDriverPick(this.value)">
-            <option value="bambu">🟢 Bambu Lab</option>
-          </select>
-        </label>
+        <label class="muted"><span id="lbl-addp-name">Printer Name</span><input id="addp-name" class="inp" value="Bambu Lab P1S" /></label>
         <label class="muted"><span id="lbl-addp-model">Model Preset</span>
           <select id="addp-model" class="inp" onchange="onAddPrinterModelPick(this.value)">
             <option value="P1S">Bambu P1S (256³)</option>
@@ -2300,29 +2284,11 @@
           </select>
         </label>
       </div>
-      <div class="grid2">
-        <label class="muted"><span id="lbl-addp-name">Printer Name</span><input id="addp-name" class="inp" value="Bambu Lab P1S" /></label>
-        <label class="muted"><span id="lbl-addp-ip">IP (LAN)</span><input id="addp-ip" class="inp" placeholder="192.168.1.x" /></label>
-      </div>
-      <div id="addp-bambu-box" class="grid2">
+      <div id="addp-bambu-box" style="margin-bottom:8px">
         <label class="muted"><span id="lbl-addp-sn">Serial Number (SN)</span><input id="addp-sn" class="inp" placeholder="01P00A..." /></label>
-        <label class="muted"><span id="lbl-addp-code">Access Code</span><input id="addp-code" class="inp" placeholder="8 chars" /></label>
       </div>
-      <div id="addp-rest-box" class="hidden">
-        <div class="grid2">
-          <label class="muted"><span id="lbl-addp-port">Port</span><input id="addp-port" type="number" class="inp" value="7125" /></label>
-          <label class="muted"><span id="lbl-addp-key">API Key</span><input id="addp-apikey" type="password" class="inp" placeholder="Optional / X-Api-Key" /></label>
-        </div>
-        <div class="grid3">
-          <label class="muted">Bed X<input id="addp-bed-x" type="number" class="inp" value="220" /></label>
-          <label class="muted">Bed Y<input id="addp-bed-y" type="number" class="inp" value="220" /></label>
-          <label class="muted">Bed Z<input id="addp-bed-z" type="number" class="inp" value="250" /></label>
-        </div>
-      </div>
-      <div class="grid2" style="margin-top:4px">
-        <button type="button" class="btn btn-c" id="btn-addp-test" onclick="testMobilePrinterConnection('addp')">🔌 Test Connection</button>
-        <button type="button" class="btn btn-p" id="btn-addp-submit" onclick="submitAddPrinterModal()">➕ Add &amp; Activate</button>
-      </div>
+      <div class="muted" style="font-size:0.74rem;margin-bottom:8px">☁️ Connects automatically via Bambu Cloud MQTT — no LAN Only mode or Access Code needed.</div>
+      <button type="button" class="btn btn-p" style="width:100%" id="btn-addp-submit" onclick="submitAddPrinterModal()">➕ Add &amp; Activate</button>
     </div>
   </div>
 
@@ -2519,7 +2485,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.1.3",
+      getAppVersion: () => "9.2.0",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -5414,84 +5380,42 @@
       document.getElementById("addp-model").value = "P1S";
       document.getElementById("addp-name").value = "Bambu Lab P1S";
       document.getElementById("addp-sn").value = "";
-      document.getElementById("addp-ip").value = "";
-      document.getElementById("addp-code").value = "";
-      document.getElementById("addp-apikey").value = "";
+      if (document.getElementById("addp-ip")) document.getElementById("addp-ip").value = "";
+      if (document.getElementById("addp-code")) document.getElementById("addp-code").value = "";
+      if (document.getElementById("addp-apikey")) document.getElementById("addp-apikey").value = "";
       document.getElementById("printer-add-modal").classList.remove("hidden");
     }
 
     function onAddPrinterModelPick(val) {
-      const mv = MOB_MULTIVENDOR_PRESETS[val];
-      if (mv) {
-        document.getElementById("addp-driver").value = mv.driver;
-        onAddPrinterDriverPick(mv.driver);
-        document.getElementById("addp-port").value = String(mv.port);
-        document.getElementById("addp-bed-x").value = String(mv.bed[0]);
-        document.getElementById("addp-bed-y").value = String(mv.bed[1]);
-        document.getElementById("addp-bed-z").value = String(mv.bed[2]);
-        document.getElementById("addp-name").value = val;
-        return;
-      }
-      document.getElementById("addp-driver").value = "bambu";
-      onAddPrinterDriverPick("bambu");
+      if (document.getElementById("addp-driver")) document.getElementById("addp-driver").value = "bambu";
       const spec = MOB_PRINTER_SPECS[normalizePrinterModel(val)] || MOB_PRINTER_SPECS["P1S"];
       const nameEl = document.getElementById("addp-name");
-      if (isDefaultPrinterName(nameEl.value) || Object.keys(MOB_MULTIVENDOR_PRESETS).includes(nameEl.value.trim())) {
+      if (nameEl && (isDefaultPrinterName(nameEl.value) || Object.keys(MOB_MULTIVENDOR_PRESETS).includes(nameEl.value.trim()))) {
         nameEl.value = spec.label;
       }
     }
 
     async function testMobilePrinterConnection(prefix) {
       const pl = isMobPl();
-      const drv = String(document.getElementById(prefix === "addp" ? "addp-driver" : "cfg-driver")?.value || "bambu").toLowerCase();
-      const ip = String(document.getElementById(prefix === "addp" ? "addp-ip" : "cfg-ip")?.value || "").trim();
-      const port = Number(document.getElementById(prefix === "addp" ? "addp-port" : "cfg-port")?.value || (drv === "moonraker" ? 7125 : 80));
-      const apiKey = String(document.getElementById(prefix === "addp" ? "addp-apikey" : "cfg-apikey")?.value || "").trim();
-      const code = String(document.getElementById(prefix === "addp" ? "addp-code" : "cfg-code")?.value || "").trim();
-      const sn = String(document.getElementById(prefix === "addp" ? "addp-sn" : "cfg-sn")?.value || "").trim();
-      if (!ip) {
-        alert(pl ? "Podaj najpierw adres IP drukarki w sieci LAN." : "Please enter the printer's LAN IP address first.");
-        return;
-      }
-      const pcTest = await callPcIfReachable("POST", "/api/printers/test-connection", {
-        driver_type: drv, ip_address: ip, port, api_key: apiKey, access_code: code, serial_number: sn
-      }, { force: true });
-      if (pcTest.ok) {
-        try {
-          const d = JSON.parse(pcTest.body || "{}");
-          alert((d.ok ? "✅ " : "⚠️ ") + (d.message || d.detail || "OK"));
-          return;
-        } catch (_) {}
-      }
-      const xApiKey = apiKey ? ("X-Api-Key:" + apiKey) : "";
-      if (drv === "moonraker") {
-        const r = await httpAsync("GET", `http://${ip}:${port}/printer/info`, "", xApiKey);
-        alert(r.ok ? `✅ Moonraker OK (${ip}:${port})` : `⚠️ Moonraker unreachable at ${ip}:${port}`);
-      } else if (drv === "prusalink" || drv === "octoprint") {
-        const path = drv === "prusalink" ? "/api/v1/info" : "/api/version";
-        const r = await httpAsync("GET", `http://${ip}:${port}${path}`, "", xApiKey);
-        alert(r.ok ? `✅ ${drv.toUpperCase()} OK (${ip}:${port})` : `⚠️ ${drv} unreachable (${r.error || r.status || "check IP / API key"})`);
-      } else {
-        alert(pl ? "ℹ️ Test Bambu TLS MQTT uruchomi się po zapisaniu ustawień." : "ℹ️ Bambu TLS MQTT test runs upon saving settings.");
-      }
+      alert(pl ? "☁️ SpoolPilot łączy się automatycznie przez Bambu Cloud MQTT po zapisaniu numeru seryjnego i zalogowaniu na konto Bambu Cloud." : "☁️ SpoolPilot connects automatically via Bambu Cloud MQTT once you sign in to Bambu Cloud.");
     }
 
     async function submitAddPrinterModal() {
-      const drv = String(document.getElementById("addp-driver")?.value || "bambu").toLowerCase();
+      const drv = "bambu";
       const rawModel = document.getElementById("addp-model").value;
-      const isBambu = drv === "bambu";
-      const model = isBambu ? normalizePrinterModel(rawModel) : rawModel;
-      const mv = MOB_MULTIVENDOR_PRESETS[rawModel];
-      const spec = isBambu ? MOB_PRINTER_SPECS[model] : null;
-      const name = document.getElementById("addp-name").value.trim() || (spec ? spec.label : rawModel);
-      const sn = isBambu ? document.getElementById("addp-sn").value.trim() : `${drv.toUpperCase()}-${Date.now() % 100000}`;
-      const ip = document.getElementById("addp-ip").value.trim();
-      const code = isBambu ? document.getElementById("addp-code").value.trim() : "";
-      const port = isBambu ? 8883 : Number(document.getElementById("addp-port")?.value || (drv === "moonraker" ? 7125 : 80));
-      const apiKey = isBambu ? "" : String(document.getElementById("addp-apikey")?.value || "").trim();
-      const bedX = isBambu ? spec.bed[0] : Number(document.getElementById("addp-bed-x")?.value || mv?.bed?.[0] || 220);
-      const bedY = isBambu ? spec.bed[1] : Number(document.getElementById("addp-bed-y")?.value || mv?.bed?.[1] || 220);
-      const bedZ = isBambu ? spec.bed[2] : Number(document.getElementById("addp-bed-z")?.value || mv?.bed?.[2] || 250);
+      const isBambu = true;
+      const model = normalizePrinterModel(rawModel);
+      const mv = null;
+      const spec = MOB_PRINTER_SPECS[model] || MOB_PRINTER_SPECS["P1S"];
+      const name = document.getElementById("addp-name").value.trim() || spec.label;
+      const sn = (document.getElementById("addp-sn")?.value || "").trim();
+      const ip = (document.getElementById("addp-ip")?.value || "").trim();
+      const code = (document.getElementById("addp-code")?.value || "").trim();
+      const port = 8883;
+      const apiKey = "";
+      const bedX = spec.bed[0];
+      const bedY = spec.bed[1];
+      const bedZ = spec.bed[2];
 
       ensurePrintersList();
       const curIdx = store.printers_list.findIndex(x => String(x.id) === String(store.printer.id));
@@ -12931,8 +12855,17 @@
           else if (ts >= ms60) { prev30G += gVal; prev30N++; prev30C += tc; prev30H += durS / 3600; }
           const dtM = new Date(ts);
           const ym = `${dtM.getFullYear()}-${String(dtM.getMonth() + 1).padStart(2, "0")}`;
-          const me = monthMap[ym] || (monthMap[ym] = { month: ym, grams: 0, cost: 0, count: 0 });
-          me.grams += gVal; me.cost += tc; me.count++;
+          const me = monthMap[ym] || (monthMap[ym] = { month: ym, grams: 0, cost: 0, filCost: 0, enCost: 0, count: 0, ok: 0, fail: 0, hours: 0 });
+          const fC = Number(p.cost_pln || 0);
+          const eC = Number(p.energy_cost_pln || 0);
+          me.grams += gVal;
+          me.filCost += fC;
+          me.enCost += eC;
+          me.cost += tc || (fC + eC);
+          me.hours += durS / 3600;
+          me.count++;
+          if (p.status === "completed") me.ok++;
+          else if (p.status === "failed" || p.status === "cancelled") me.fail++;
         }
         if (mobStatsPeriod > 0 && (!Number.isFinite(ts) || ts < sinceMs)) return;
         if (Number.isFinite(ts)) {
@@ -13034,7 +12967,44 @@
       const topCols = st.by_color.slice(0, 8);
       const maxCol = Math.max(1, ...topCols.map(c => c.grams));
       const trend = st.trend_pct === null ? "" : ` <span style="color:${st.trend_pct > 0 ? "#fbbf24" : "#4ade80"}">${st.trend_pct > 0 ? "▲" : "▼"} ${Math.abs(st.trend_pct)}%</span>`;
+      const monAllDesc = Object.values(monthMap).sort((a, b) => b.month.localeCompare(a.month)).slice(0, 12);
+      let monthlyBalanceHtml = "";
+      if (monAllDesc.length) {
+        const pickedMon = (window._mobSelectedMonth && monAllDesc.some(x => x.month === window._mobSelectedMonth))
+          ? window._mobSelectedMonth
+          : monAllDesc[0].month;
+        window._mobSelectedMonth = pickedMon;
+        const curM = monAllDesc.find(x => x.month === pickedMon) || monAllDesc[0];
+        const mSr = curM.count > 0 ? ((curM.ok / curM.count) * 100) : 100;
+        const mSrCol = mSr >= 85 ? "#4ade80" : mSr >= 65 ? "#fbbf24" : "#f87171";
+        const mxMC = Math.max(1, ...mon6.map(x => x.cost || 0));
+        monthlyBalanceHtml = `<div class="card" id="mob-monthly-balance-card" style="border-color:rgba(0,174,66,0.42)">
+          <div class="row" style="gap:6px;margin-bottom:6px">
+            <strong style="font-size:0.83rem">💰 ${pl ? "Bilans miesięczny (koszt i skuteczność)" : "Monthly Cost & Success Balance"}</strong>
+            <select class="inp" style="width:auto;min-width:110px;padding:4px 8px;font-size:0.74rem;margin:0" onchange="window._mobSelectedMonth=this.value;renderMobStats()">
+              ${monAllDesc.map(m => `<option value="${escM(m.month)}"${m.month === pickedMon ? " selected" : ""}>📅 ${escM(m.month)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="grid2" style="gap:6px">
+            ${kpi(pl ? "Filament" : "Filament Cost", `${money2(curM.filCost)}`, "#4ade80")}
+            ${kpi(pl ? "Prąd" : "Electricity", `${money2(curM.enCost)}`, "#38bdf8")}
+            ${kpi(pl ? "Suma miesiąca" : "Month Total", `${money2(curM.cost)}`, "#f8fafc")}
+            ${kpi(pl ? "Skuteczność" : "Success Rate", `${mSr.toFixed(0)}% (✅${curM.ok} ❌${curM.fail})`, mSrCol)}
+          </div>
+          <div class="muted" style="font-size:0.7rem;margin-top:6px">${curM.count} ${pl ? "wydruków" : "prints"} • ${kg(curM.grams)} • ${f1(curM.hours)} h</div>
+          ${mon6.length > 1 ? `<div style="margin-top:8px;display:flex;flex-direction:column;gap:4px">${mon6.map(m => {
+            const fW = Math.max(m.filCost > 0 ? 4 : 0, Math.round((m.filCost / mxMC) * 100));
+            const eW = Math.max(m.enCost > 0 ? 2 : 0, Math.round((m.enCost / mxMC) * 100));
+            const sr = m.count > 0 ? Math.round((m.ok / m.count) * 100) : 100;
+            return `<div onclick="window._mobSelectedMonth='${escM(m.month)}';renderMobStats()" style="cursor:pointer;padding:4px 6px;border-radius:7px;border:1px solid ${m.month === pickedMon ? "rgba(0,174,66,0.55)" : "var(--border)"}">
+              <div class="row" style="font-size:0.69rem;margin-bottom:3px"><span><strong>${escM(m.month)}</strong> • <span style="color:#4ade80">${sr}% OK</span></span><strong>${money2(m.cost)}</strong></div>
+              <div style="height:5px;border-radius:3px;background:rgba(255,255,255,0.08);overflow:hidden;display:flex"><div style="width:${fW}%;background:#00ae42"></div><div style="width:${eW}%;background:#38bdf8"></div></div>
+            </div>`;
+          }).join("")}</div>` : ""}
+        </div>`;
+      }
       box.innerHTML = `
+        ${monthlyBalanceHtml}
         ${restockCardHtml}
         <div class="card">
           <div class="grid2">
@@ -14301,9 +14271,9 @@
       document.getElementById("cfg-ams-type").value = normMobAmsType(store.printer.ams_type, spec.def_ams);
       document.getElementById("cfg-ams-count").value = String(store.printer.ams_count ?? 1);
       document.getElementById("cfg-ht-count").value = String(store.printer.ht_count ?? 0);
-      document.getElementById("cfg-ip").value = store.printer.ip_address || "";
-      document.getElementById("cfg-sn").value = store.printer.serial_number || "";
-      document.getElementById("cfg-code").value = store.printer.access_code || "";
+      if (document.getElementById("cfg-ip")) document.getElementById("cfg-ip").value = store.printer.ip_address || "";
+      if (document.getElementById("cfg-sn")) document.getElementById("cfg-sn").value = store.printer.serial_number || "";
+      if (document.getElementById("cfg-code")) document.getElementById("cfg-code").value = store.printer.access_code || "";
       if (document.getElementById("cfg-port")) document.getElementById("cfg-port").value = String(store.printer.port || (curDrv === "moonraker" ? 7125 : 80));
       if (document.getElementById("cfg-apikey")) document.getElementById("cfg-apikey").value = store.printer.api_key || "";
       if (document.getElementById("cfg-cam-url")) document.getElementById("cfg-cam-url").value = store.printer.camera_url || "";
@@ -15485,39 +15455,46 @@
         }
       }
 
+      const cloudExpEl = document.getElementById("mob-cloud-expired-banner");
+      if (cloudExpEl) {
+        const isExp = Boolean(store.cloud_session_expired || store.cloud?.session_expired);
+        cloudExpEl.classList.toggle("hidden", !isExp);
+        if (isExp) {
+          const setE = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
+          setE("mob-cloud-exp-title", pl ? "⚠️ Sesja Bambu Cloud wygasła" : "⚠️ Bambu Cloud session expired");
+          setE("mob-cloud-exp-msg", store.cloud_session_error || (pl ? "Zaloguj się ponownie, aby przywrócić synchronizację AMS i postęp druku." : "Sign in again to restore live AMS sync & print progress."));
+          setE("mob-cloud-exp-btn", pl ? "🔑 Zaloguj" : "🔑 Sign In");
+        }
+      }
+
       const onboardEl = document.getElementById("mob-onboarding-card");
       if (onboardEl) {
         onboardEl.classList.toggle("hidden", hasConfiguredMobileWorkshop());
         const setTxt = (id, t) => { const el = document.getElementById(id); if (el) el.textContent = t; };
-        setTxt("mob-onb-title", pl ? "🚀 Witaj w SpoolPilot — Szybki start" : "🚀 Welcome to SpoolPilot — Quick Start");
-        setTxt("mob-onb-badge", pl ? "Nowy warsztat" : "New Workshop");
-        setTxt("mob-onb-sub", pl ? "Zeskanuj kod QR z ekranu PC (📱 Telefon QR) lub połącz Bambu Lab, Klipper/Moonraker, PrusaLink albo OctoPrint bezpośrednio." : "Scan the QR code on your PC screen (📱 Pair Phone QR) or connect Bambu Lab, Klipper/Moonraker, PrusaLink, or OctoPrint directly.");
-        setTxt("mob-onb-qr-btn", pl ? "📷 Połącz z PC przez Kod QR (1 sekunda!)" : "📷 Pair with PC via QR Code (1 Second!)");
-        setTxt("mob-onb-s1", pl ? "1️⃣ Połącz drukarkę lub serwer PC ręcznie" : "1️⃣ Connect Printer or PC Manually");
-        setTxt("mob-onb-s1-sub", pl ? "Wi-Fi LAN, Tailscale VPN, Moonraker, PrusaLink, OctoPrint lub Cloud" : "Wi-Fi LAN, Tailscale VPN, Moonraker, PrusaLink, OctoPrint or Cloud");
-        setTxt("mob-onb-btn1", pl ? "⚙️ Połącz" : "⚙️ Connect");
+        setTxt("mob-onb-title", pl ? "🚀 Witaj w SpoolPilot — Konfiguracja 1 kliknięciem" : "🚀 Welcome to SpoolPilot — 1-Tap Setup");
+        setTxt("mob-onb-badge", "☁️ Bambu Cloud");
+        setTxt("mob-onb-sub", pl ? "Zeskanuj kod QR z ekranu PC (automatycznie przenosi sesję Bambu Cloud na 4G/5G!) lub zaloguj się bezpośrednio." : "Scan the QR code on your PC (auto-transfers your Bambu Cloud session for 4G/5G!) or sign in directly.");
+        setTxt("mob-onb-qr-btn", pl ? "📷 Sparuj z PC przez Kod QR (1 sekunda!)" : "📷 Pair with PC via QR Code (1 Second!)");
+        setTxt("mob-onb-s1", pl ? "1️⃣ Zaloguj się do Bambu Cloud" : "1️⃣ Sign In to Bambu Cloud");
+        setTxt("mob-onb-s1-sub", pl ? "Automatyczne drukarki Bambu, live AMS i historia druków bez trybu LAN Only" : "Automatic Bambu printers, live AMS & print history without LAN Only mode");
+        setTxt("mob-onb-btn1", pl ? "☁️ Połącz" : "☁️ Connect");
         setTxt("mob-onb-s2", pl ? "2️⃣ Dodaj pierwszą szpulę filamentu" : "2️⃣ Add Your First Filament Spool");
-        setTxt("mob-onb-s2-sub", pl ? "Baza tary rolek, kolory, NFC i kody QR SpoolPilot" : "Empty spool tare database, colors, NFC & SpoolPilot QR labels");
+        setTxt("mob-onb-s2-sub", pl ? "Baza tary rolek, katalog kolorów i auto-dopasowanie RFID" : "Empty spool tare database, color catalog & RFID auto-matching");
         setTxt("mob-onb-btn2", pl ? "➕ Szpula" : "➕ Spool");
       }
 
       const drvBadgeEl = document.getElementById("pr-driver-badge");
       if (drvBadgeEl) {
-        if (drv === "moonraker") { drvBadgeEl.textContent = "⚡ Moonraker • Beta"; drvBadgeEl.className = "badge info"; }
-        else if (drv === "prusalink") { drvBadgeEl.textContent = "🟠 PrusaLink • Beta"; drvBadgeEl.className = "badge warn"; }
-        else if (drv === "octoprint") { drvBadgeEl.textContent = "🐙 OctoPrint • Beta"; drvBadgeEl.className = "badge info"; }
-        else { drvBadgeEl.textContent = pl ? "✓ Bambu • Zweryf." : "✓ Bambu • Verified"; drvBadgeEl.className = "badge"; }
+        drvBadgeEl.textContent = "☁️ Bambu Cloud";
+        drvBadgeEl.className = "badge";
       }
-      const hasNonBambuIp = !isBambu && Boolean((store.printer?.ip_address || "").trim());
-      document.getElementById("btn-bambu-handy-hero")?.classList.toggle("hidden", !isBambu && !hasNonBambuIp);
+      document.getElementById("btn-bambu-handy-hero")?.classList.remove("hidden");
       const lblHandy = document.getElementById("lbl-bambu-handy-btn");
       if (lblHandy) {
-        lblHandy.textContent = isBambu
-          ? (pl ? "↗ Steruj / Kamera w Bambu Handy" : "↗ Control / Camera in Bambu Handy")
-          : (pl ? `↗ Otwórz panel drukarki (${drv === "moonraker" ? "Mainsail / Fluidd" : (drv === "prusalink" ? "PrusaLink" : "OctoPrint")})` : `↗ Open Printer Web UI (${drv === "moonraker" ? "Mainsail / Fluidd" : (drv === "prusalink" ? "PrusaLink" : "OctoPrint")})`);
+        lblHandy.textContent = pl ? "↗ Otwórz w Bambu Handy" : "↗ Open in Bambu Handy";
       }
       const openFy = document.getElementById("btn-open-foryou-hero");
-      if (openFy) openFy.textContent = pl ? "🌊 Zobacz 250+ propozycji (1-tap do Kolejki PC) →" : "🌊 Browse 250+ Ideas (1-tap to PC Queue) →";
+      if (openFy) openFy.textContent = pl ? "🌊 Zobacz 250+ propozycji wydruków →" : "🌊 Browse 250+ Print Ideas →";
       const shufBtn = document.getElementById("btn-live-hero-refresh");
       if (shufBtn) shufBtn.textContent = pl ? "🔄 Nowe" : "🔄 Shuffle";
 
@@ -19215,14 +19192,17 @@
       } catch (_) {}
     };
 
+    window.onNativeCloudAuthFailed = function(reason) {
+      store.cloud_session_expired = true;
+      store.cloud_session_error = String(reason || (isMobPl() ? "Sesja Bambu Cloud wygasła — zaloguj się ponownie." : "Bambu Cloud session expired — please sign in again."));
+      persist();
+      renderLive();
+    };
+
     function connectMqttAuto() {
-      if (String(store.printer?.driver_type || "bambu").toLowerCase() !== "bambu") {
-        try { if (typeof Bridge !== "undefined" && Bridge.stopMqtt) Bridge.stopMqtt(); } catch (_) {}
-        return;
-      }
       if (__persistDirty) flushPersistNow();
       if (typeof Bridge !== "undefined" && typeof Bridge.startMqtt === "function") {
-        Bridge.startMqtt(store.printer.ip_address || "", 8883, "bblp", store.printer.access_code || "", store.printer.serial_number || "", "Auto");
+        Bridge.startMqtt("", 8883, "", "", store.printer?.serial_number || "", "Cloud");
       }
     }
 
@@ -20544,6 +20524,58 @@
     // 100% Non-Blocking Async Direct Wi-Fi LAN / PC Telemetry Poller for Moonraker, PrusaLink & OctoPrint!
     async function pollDirectMultiVendorLan() { return false; }
 
+    async function syncCloudSessionFromPc() {
+      try {
+        const cr = await callPcIfReachable("GET", "/api/mobile/cloud-session", null, { force: true });
+        if (!cr || !cr.ok) return false;
+        const d = JSON.parse(cr.body || "{}");
+        if (d && d.authenticated && d.token && d.uid) {
+          if (!store.cloud) store.cloud = {};
+          const changed = store.cloud.token !== d.token || store.cloud.uid !== d.uid;
+          store.cloud.token = String(d.token);
+          store.cloud.uid = String(d.uid);
+          if (d.email) store.cloud.email = String(d.email);
+          if (d.region) store.cloud.region = String(d.region);
+          store.cloud_session_expired = false;
+          store.cloud_session_error = "";
+          if (changed) persist(true);
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    let _wifiAutoSyncInFlight = false;
+    let _lastWifiAutoSyncMs = 0;
+    window.onNativeWifiAutoSync = async function() {
+      const now = Date.now();
+      if (_wifiAutoSyncInFlight || (now - _lastWifiAutoSyncMs) < 15000) return false;
+      if (!store.lan_base_url && !store.remote_base_url) return false;
+      _wifiAutoSyncInFlight = true;
+      _lastWifiAutoSyncMs = now;
+      try {
+        resetPcReachableBackoff();
+        await flushPendingOpsToPc(true);
+        const res = await callPcIfReachable("GET", `/api/mobile/bundle?lang=${encodeURIComponent(getMobLang())}`, null, { force: true });
+        if (res && res.ok) {
+          try {
+            mergeBundleIntoStore(JSON.parse(res.body || "{}"), { fromPc: true });
+          } catch (_) {}
+          await syncCloudSessionFromPc();
+          persist(true);
+          renderAll();
+          if (typeof Bridge !== "undefined" && typeof Bridge.updateWidgetsNow === "function") {
+            try { Bridge.updateWidgetsNow(); } catch (_) {}
+          }
+          return true;
+        }
+      } catch (_) {}
+      finally {
+        _wifiAutoSyncInFlight = false;
+      }
+      return false;
+    };
+
     async function pullBundleFromPc() {
       const pcInp = document.getElementById("cfg-pc-url");
       const remInp = document.getElementById("cfg-remote-url");
@@ -20573,18 +20605,18 @@
         alert(isMobPl() ? "Błąd odpowiedzi z PC (nieprawidłowy JSON)." : "Invalid response from PC server (expected JSON).");
         return;
       }
+      await syncCloudSessionFromPc();
       persist(true);
       applyMobLang(getMobLang());
       connectMqttAuto();
-      pollDirectMultiVendorLan();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.1.3";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.2.0";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.1.3";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.2.0";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -21061,22 +21093,19 @@
       store.printer.ams_type = newAmsType;
       store.printer.ams_count = newAmsCnt;
       store.printer.ht_count = newHtCnt;
-      store.printer.ip_address = document.getElementById("cfg-ip").value.trim();
-      store.printer.serial_number = document.getElementById("cfg-sn").value.trim();
-      store.printer.access_code = document.getElementById("cfg-code").value.trim();
-      if (!isBambu) {
-        store.printer.port = Number(document.getElementById("cfg-port")?.value || (newDrv === "moonraker" ? 7125 : 80));
-        store.printer.api_key = String(document.getElementById("cfg-apikey")?.value || "").trim();
-        store.printer.camera_url = String(document.getElementById("cfg-cam-url")?.value || "").trim();
-        store.printer.bed_x = Number(document.getElementById("cfg-bed-x")?.value || mv?.bed?.[0] || 220);
-        store.printer.bed_y = Number(document.getElementById("cfg-bed-y")?.value || mv?.bed?.[1] || 220);
-        store.printer.bed_z = Number(document.getElementById("cfg-bed-z")?.value || mv?.bed?.[2] || 250);
-      } else {
-        store.printer.port = 8883;
-      }
+      store.printer.ip_address = (document.getElementById("cfg-ip")?.value || "").trim();
+      store.printer.serial_number = (document.getElementById("cfg-sn")?.value || "").trim();
+      store.printer.access_code = (document.getElementById("cfg-code")?.value || "").trim();
+      store.printer.port = 8883;
       if (!store.cloud) store.cloud = {};
-      store.cloud.uid = document.getElementById("cfg-uid").value.trim();
-      store.cloud.token = document.getElementById("cfg-token").value.trim();
+      const newUid = (document.getElementById("cfg-uid")?.value || "").trim();
+      const newTok = (document.getElementById("cfg-token")?.value || "").trim();
+      if (newTok && newTok !== store.cloud.token) {
+        store.cloud_session_expired = false;
+        store.cloud_session_error = "";
+      }
+      store.cloud.uid = newUid;
+      store.cloud.token = newTok;
       const cRegEl = document.getElementById("cfg-cloud-region");
       if (cRegEl && cRegEl.value) {
         store.cloud.region = cRegEl.value === "china" ? "china" : "global";

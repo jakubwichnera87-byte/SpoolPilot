@@ -383,10 +383,8 @@ def test_rt8_whitebox_static_mines_timeouts_and_dynamic_data_dir(
                 bare_excepts.append(f"{pyf.relative_to(ROOT)}:{node.lineno}")
     assert not bare_excepts, f"Bare except: handlers found: {bare_excepts}"
 
-    # 2. H4-17: lan_discovery.py httpx.AsyncClient must configure an explicit timeout
-    lan_src = (ROOT / "backend" / "lan_discovery.py").read_text(encoding="utf-8")
-    for m in re.finditer(r"httpx\.AsyncClient\(([^)]*)\)", lan_src):
-        assert "timeout=" in m.group(1), f"H4-17: httpx.AsyncClient missing timeout in lan_discovery.py: {m.group(0)}"
+    # 2. H4-17: lan_discovery.py removed in v9.2.0 (100% Bambu Cloud edition)
+    assert not (ROOT / "backend" / "lan_discovery.py").exists()
 
     # 3. H4-13: Dynamic runtime override of SPOOLPILOT_DATA_DIR must control DB + photos + logs
     import backend.db as db_mod

@@ -116,10 +116,12 @@ def test_tray_exist_bits_clears_ghost_spool_on_empty_tray() -> None:
     asyncio.run(_run())
 
 
-def test_s_obj_ignored_during_prepare_before_layer_1() -> None:
+def test_s_obj_ignored_during_prepare_before_layer_1(tmp_path: Path, monkeypatch) -> None:
+    db_mod, _ = _setup_isolated_env(tmp_path, monkeypatch)
     from backend.printer_hub import ActivePrintSession, PrinterHub
 
     async def _run() -> None:
+        await db_mod.init_db()
         hub = PrinterHub()
         sess = ActivePrintSession()
         hub._active_session = sess

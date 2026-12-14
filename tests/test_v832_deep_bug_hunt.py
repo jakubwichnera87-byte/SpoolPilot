@@ -27,7 +27,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import bambu_cloud, bambu_ftp, db as db_mod, main as main_mod, updater
+from backend import bambu_cloud, db as db_mod, main as main_mod, updater
 from backend.printer_hub import PrinterHub
 
 
@@ -139,13 +139,6 @@ def test_cloud_delete_tombstone_prevents_double_deduction_and_zero_detail_fallba
 
 def test_ftps_windows_filename_sanitization_and_wal_backup(isolated_client):
     client, data_dir = isolated_client
-    # Colon/asterisk/CRLF in subtask_name
-    cands = bambu_ftp.build_candidate_3mf_names("1:10 RC Car: Body\r\nDELE /x", None)
-    assert all("\r" not in c and "\n" not in c for c in cands)
-    safe = bambu_ftp._safe_local_filename("1:10 RC Car *FAST*? <v2>.gcode.3mf")
-    for bad in (":", "*", "?", "<", ">", "|", '"', "/", "\\"):
-        assert bad not in safe
-
     # Create a spool (written into SQLite WAL) and immediately create pre-update zip backup
     sp = client.post("/api/spools", json={"brand": "eSUN", "material": "ABS", "color_name": "Grey"}).json()
     zpath = updater.create_pre_update_zip_backup()

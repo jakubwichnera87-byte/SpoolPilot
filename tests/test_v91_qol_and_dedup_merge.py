@@ -267,15 +267,15 @@ def test_v91_zero_dead_v8_urls_and_java_handoff_and_version_parity():
     assert 'store.optJSONObject("ai_guard")' not in widget_java
     assert "LAN" in widget_java and "Cloud" in widget_java
 
-    # Version parity 9.1.3 / versionCode 193
+    # Version parity 9.2.0 / versionCode 194
     from backend.main import app
 
-    assert app.version == "9.1.3"
-    assert 'APP_VERSION = "9.1.3"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert '#define AppVersion "9.1.3"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert app.version == "9.2.0"
+    assert 'APP_VERSION = "9.2.0"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.2.0"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     manifest = (ROOT / "android/AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionCode="193"' in manifest
-    assert 'android:versionName="9.1.3"' in manifest
+    assert 'android:versionCode="194"' in manifest
+    assert 'android:versionName="9.2.0"' in manifest
 
     # Virtual RFID & dead /api/ams/virtual-rfid / lite-unlock / dryer-feed completely removed from UI & API callers
     for rel in ("frontend/app.js", "android/assets/www/index.html", "android/assets/www/gcode_studio_mobile.js"):
@@ -378,14 +378,20 @@ def test_v91_android_gcode_studio_renders_all_views_without_errors():
                 await call("Page.enable")
                 js = """
                 (async () => {
-                  const deadline = Date.now() + 8000;
+                  const deadline = Date.now() + 12000;
                   while (Date.now() < deadline) {
-                    if (typeof mobTab === "function" && typeof window.initMobGcodeStudio === "function" && typeof window.mobGsSetView === "function") break;
+                    if (
+                      document.readyState === "complete" &&
+                      document.getElementById("p-gcode") &&
+                      typeof mobTab === "function" &&
+                      typeof window.initMobGcodeStudio === "function" &&
+                      typeof window.mobGsSetView === "function"
+                    ) break;
                     await new Promise(r => setTimeout(r, 100));
                   }
                   const out = {};
                   mobTab("gcode");
-                  await new Promise(r => setTimeout(r, 250));
+                  await new Promise(r => setTimeout(r, 300));
                   const root = document.getElementById("mob-gcode-root");
                   out.paneActive = Boolean(document.getElementById("p-gcode")?.classList.contains("act"));
                   out.rootTextLen = (root?.innerText || "").trim().length;
@@ -400,6 +406,7 @@ def test_v91_android_gcode_studio_renders_all_views_without_errors():
                 })()
                 """
                 res = await call("Runtime.evaluate", {"expression": js, "awaitPromise": True, "returnByValue": True})
+                assert not res.get("exceptionDetails"), f"Runtime.evaluate exception: {res.get('exceptionDetails')}"
                 assert not errs, f"JS exceptions while rendering Android G-code Studio: {errs}"
                 val = res.get("result", {}).get("value") or {}
                 assert val.get("paneActive") is True

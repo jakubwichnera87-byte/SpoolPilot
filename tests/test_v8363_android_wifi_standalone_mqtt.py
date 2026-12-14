@@ -23,20 +23,19 @@ def test_mqtt_helper_binds_wifi_network_for_private_lan_and_scans_all_networks()
 
 def test_print_progress_service_standalone_wifi_lan_timeout_extras_cloud_code_refresh_and_guards():
     src = SERVICE_JAVA.read_text(encoding="utf-8")
-    # Longer LAN TCP connect timeout (4500ms instead of 1800ms) for ESP32 Wi-Fi wakeups
-    assert '"Home Wi-Fi (LAN)", 4500' in src
+    # 100% Bambu Cloud MQTT broker connection (works identically on Wi-Fi, 4G, and 5G without LAN-Only)
+    assert '"us.mqtt.bambulab.com"' in src
+    assert '"cn.mqtt.bambulab.com"' in src
+    assert 'connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 8000, false, false)' in src
     # Intent extras forwarded from MainActivity.startMqtt so stale disk JSON never blocks connection
     assert 'EXTRA_HOST = "app.bambuspool.EXTRA_HOST"' in src
     assert 'EXTRA_PASS = "app.bambuspool.EXTRA_PASS"' in src
     assert 'EXTRA_SERIAL = "app.bambuspool.EXTRA_SERIAL"' in src
     # Already-online session is preserved & replayed instead of killed on reconnect call
     assert "replayOnlineStateToUi();" in src
-    # Automatic Bambu Cloud LAN access_code refresh when missing or rotated (auth_failed)
-    assert "refreshAccessCodeFromCloudIfNeeded(" in src
-    assert "/v1/iot-service/api/user/bind" in src
-    # Cloud MQTT 25s Wi-Fi LAN retry is gated by canRetryLan so Cloud doesn't suicide-loop when LAN is unconfigured/auth_failed
-    assert "if (canRetryLan && MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - sessionConnectMs) >= 25_000L)" in src
-    assert "if (canRetryLan && MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - offlineSinceMs) >= 25_000L)" in src
+    # Silent Wi-Fi return auto-sync callback for PC <-> Android sync
+    assert "default void onWifiReconnected()" in src
+    assert "l.onWifiReconnected();" in src
     # Android 14/15 dataSync FGS timeout guard
     assert "public void onTimeout(int startId)" in src
 
@@ -49,15 +48,18 @@ def test_main_activity_fgs_fallback_extras_and_wifi_lan_http():
     assert "svc.putExtra(PrintProgressService.EXTRA_PASS" in src
     assert "svc.putExtra(PrintProgressService.EXTRA_SERIAL" in src
     assert "public String getMqttDiagnostic()" in src
-    assert "public void onAccessCodeRefreshed(String serial, String newAccessCode)" in src
+    assert "onNativeWifiAutoSync" in src
+    assert "onNativeCloudAuthFailed" in src
     assert "MqttHelper.findWifiOrEthernetNetwork(MainActivity.this)" in src
 
 
 def test_mobile_ui_standalone_reconnect_flushes_persist_and_syncs_cloud_access_code():
     src = MOBILE_HTML.read_text(encoding="utf-8")
-    assert "window.onNativeAccessCodeRefreshed = (sn, newCode) =>" in src
+    assert "window.onNativeWifiAutoSync = async function()" in src
+    assert "window.onNativeCloudAuthFailed = function(reason)" in src
+    assert "syncCloudSessionFromPc" in src
     assert "if (__persistDirty) flushPersistNow();" in src
-    assert "/v1/iot-service/api/user/bind" in src
+    assert "/api/mobile/cloud-session" in src
     assert "Bridge.getMqttDiagnostic" in src
     # forceReconnectMobileNow triggers connectMqttAuto() & pollDirectMultiVendorLan() in standalone mode
     idx = src.index("window.forceReconnectMobileNow = async function()")
