@@ -20,6 +20,8 @@ import {
   Smartphone,
   KeyRound,
   ExternalLink,
+  Plus,
+  Edit3,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { apiClient } from "../platform/transport";
@@ -27,7 +29,7 @@ import { getNativeBridge, isAndroidNativeEnv } from "../platform/androidBridge";
 import { Modal } from "../components/Modal";
 import { QrScannerModal } from "../components/QrScannerModal";
 import { buildLocalRepairPreview, type HistoricalPrintUsageInput } from "../standalone/repairLocal";
-import type { Language, RepairPreviewResponse, ThemeMode } from "../types/domain";
+import type { Language, PrinterConfig, RepairPreviewResponse, ThemeMode } from "../types/domain";
 
 interface PairInfoResponse {
   lan_url?: string;
@@ -60,6 +62,7 @@ export const SettingsScreen: React.FC = () => {
   const claimQrPairing = useAppStore((s) => s.claimQrPairing);
   const importFullCloudHistory = useAppStore((s) => s.importFullCloudHistory);
   const applyLocalRepair = useAppStore((s) => s.applyLocalRepair);
+  const applyLocalPrinterSave = useAppStore((s) => s.applyLocalPrinterSave);
   const hydrateFromBundle = useAppStore((s) => s.hydrateFromBundle);
   const disconnectPc = useAppStore((s) => s.disconnectPc);
   const refreshAll = useAppStore((s) => s.refreshAll);
@@ -75,6 +78,25 @@ export const SettingsScreen: React.FC = () => {
   const [verifyCode, setVerifyCode] = useState("");
   const [showManualToken, setShowManualToken] = useState(false);
   const [manualCloudToken, setManualCloudToken] = useState("");
+
+  // Add / Edit Printer Binding Modal
+  const [printerModalOpen, setPrinterModalOpen] = useState(false);
+  const [editingPrinterId, setEditingPrinterId] = useState<number | null>(null);
+  const [printerForm, setPrinterForm] = useState({
+    name: "",
+    model: "A1 Mini",
+    serial_number: "",
+    ip_address: "",
+    access_code: "",
+    ams_type: "ams_lite",
+    ams_count: 1,
+  });
+  const [printerTesting, setPrinterTesting] = useState(false);
+  const [printerTestResult, setPrinterTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [cloudDevices, setCloudDevices] = useState<
+    Array<{ dev_id?: string; name?: string; dev_product_name?: string; dev_model_name?: string; dev_access_code?: string; online?: boolean }>
+  >([]);
+  const [loadingCloudDevices, setLoadingCloudDevices] = useState(false);
 
   // Pairing
   const [pcUrl, setPcUrl] = useState(pairing.pcBaseUrl);
@@ -300,6 +322,154 @@ export const SettingsScreen: React.FC = () => {
     if (!window.confirm(t("set.fleet_remove_confirm"))) return;
     try {
       await apiClient.request(`/api/printers/${printerId}`, { method: "DELETE" });
+      addToast(t("common.saved"), "success");
+      await refreshAll(false);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const openAddPrinterModal = () => {
+    setEditingPrinterId(null);
+    setPrinterForm({
+      name: "",
+      model: "A1 Mini",
+      serial_number: "",
+      ip_address: "",
+      access_code: "",
+      ams_type: "ams_lite",
+      ams_count: 1,
+    });
+    setPrinterTestResult(null);
+    setPrinterModalOpen(true);
+    if (transportMode !== "android_standalone") {
+      void loadCloudDevices();
+    }
+  };
+
+  const openEditPrinterModal = (pr: PrinterConfig) => {
+    setEditingPrinterId(pr.id);
+    setPrinterForm({
+      name: pr.name || "",
+      model: pr.model || "A1 Mini",
+      serial_number: pr.serial_number || "",
+      ip_address: pr.ip_address || "",
+      access_code: pr.access_code || "",
+      ams_type: pr.ams_type || "ams_lite",
+      ams_count: Number(pr.ams_count ?? 1),
+    });
+    setPrinterTestResult(null);
+    setPrinterModalOpen(true);
+  };
+
+  const loadCloudDevices = async () => {
+    setLoadingCloudDevices(true);
+    try {
+      const res = await apiClient.request<{
+        devices?: Array<{
+          dev_id?: string;
+          name?: string;
+          dev_product_name?: string;
+          dev_model_name?: string;
+          dev_access_code?: string;
+          online?: boolean;
+        }>;
+      }>("/api/cloud/devices");
+      setCloudDevices(Array.isArray(res.devices) ? res.devices : []);
+    } catch {
+      setCloudDevices([]);
+    } finally {
+      setLoadingCloudDevices(false);
+    }
+  };
+
+  const handleTestPrinterConnection = async () => {
+    if (transportMode === "android_standalone") return;
+    setPrinterTesting(true);
+    setPrinterTestResult(null);
+    try {
+      const res = await apiClient.request<{ ok?: boolean; message?: string; detail?: string }>(
+        "/api/printers/test-connection",
+        {
+          method: "POST",
+          body: {
+            printer_id: editingPrinterId ?? undefined,
+            driver_type: "bambu",
+            model: printerForm.model,
+            serial_number: printerForm.serial_number.trim(),
+            ip_address: printerForm.ip_address.trim(),
+            access_code: printerForm.access_code.trim(),
+          },
+        },
+      );
+      setPrinterTestResult({
+        ok: Boolean(res.ok),
+        msg: res.message || res.detail || (res.ok ? "OK" : t("common.error")),
+      });
+    } catch (err) {
+      setPrinterTestResult({
+        ok: false,
+        msg: err instanceof Error ? err.message : t("common.error"),
+      });
+    } finally {
+      setPrinterTesting(false);
+    }
+  };
+
+  const handleSavePrinter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const sn = printerForm.serial_number.trim();
+    if (!sn) {
+      addToast(t("set.printer_serial"), "error");
+      return;
+    }
+    try {
+      if (transportMode === "android_standalone") {
+        applyLocalPrinterSave({
+          id: editingPrinterId ?? undefined,
+          name: printerForm.name.trim() || `Bambu Lab ${printerForm.model}`,
+          model: printerForm.model,
+          serial_number: sn,
+          ip_address: printerForm.ip_address.trim(),
+          access_code: printerForm.access_code.trim(),
+          ams_type: printerForm.ams_type,
+          ams_count: Number(printerForm.ams_count || 1),
+        });
+        setPrinterModalOpen(false);
+        addToast(t("common.saved"), "success");
+        return;
+      }
+
+      if (editingPrinterId !== null) {
+        await apiClient.request(`/api/printers/${editingPrinterId}`, {
+          method: "PATCH",
+          body: {
+            name: printerForm.name.trim() || `Bambu Lab ${printerForm.model}`,
+            model: printerForm.model,
+            serial_number: sn,
+            ip_address: printerForm.ip_address.trim(),
+            ...(printerForm.access_code.trim() ? { access_code: printerForm.access_code.trim() } : {}),
+            ams_type: printerForm.ams_type,
+            ams_count: Number(printerForm.ams_count || 1),
+          },
+        });
+      } else {
+        await apiClient.request("/api/printers", {
+          method: "POST",
+          body: {
+            driver_type: "bambu",
+            name: printerForm.name.trim() || `Bambu Lab ${printerForm.model}`,
+            model: printerForm.model,
+            serial_number: sn,
+            ip_address: printerForm.ip_address.trim(),
+            access_code: printerForm.access_code.trim(),
+            ams_type: printerForm.ams_type,
+            ams_count: Number(printerForm.ams_count || 1),
+            set_active: true,
+          },
+        });
+      }
+      setPrinterModalOpen(false);
       addToast(t("common.saved"), "success");
       await refreshAll(false);
     } catch (err) {
@@ -841,11 +1011,20 @@ export const SettingsScreen: React.FC = () => {
           </div>
         )}
 
-        {printers.length > 0 && (
-          <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-cockpit-border">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs font-semibold text-slate-400">{t("set.fleet_title")}</div>
-              {transportMode !== "android_standalone" && (
+        <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-cockpit-border">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-slate-400">{t("set.fleet_title")}</div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="btn-add-printer"
+                onClick={openAddPrinterModal}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400 border border-bambu-500/30"
+              >
+                <Plus className="w-3 h-3" />
+                {t("set.printer_add")}
+              </button>
+              {transportMode !== "android_standalone" && printers.length > 0 && (
                 <button
                   type="button"
                   onClick={() => void handleReconnectPrinter()}
@@ -856,16 +1035,20 @@ export const SettingsScreen: React.FC = () => {
                 </button>
               )}
             </div>
+          </div>
+          {printers.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {printers.map((pr) => (
                 <div
                   key={pr.id}
+                  data-testid="fleet-printer-card"
                   className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0">
                     <div className="font-semibold truncate">{pr.name || pr.model}</div>
                     <div className="font-mono text-slate-400 truncate">
                       {pr.model} • {pr.serial_number}
+                      {pr.ip_address ? ` • ${pr.ip_address}` : ""}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -885,6 +1068,15 @@ export const SettingsScreen: React.FC = () => {
                         {t("set.fleet_activate")}
                       </button>
                     )}
+                    <button
+                      type="button"
+                      data-testid="btn-edit-printer"
+                      onClick={() => openEditPrinterModal(pr)}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-bambu-400 hover:bg-bambu-500/10"
+                      title={t("set.printer_edit")}
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
                     {transportMode !== "android_standalone" && printers.length > 1 && (
                       <button
                         type="button"
@@ -899,8 +1091,8 @@ export const SettingsScreen: React.FC = () => {
                 </div>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </section>
 
       {/* PC Pairing (QR on PC, QR Camera Scanner + Connect form on Android) */}
@@ -1195,7 +1387,7 @@ export const SettingsScreen: React.FC = () => {
           <Bell className="w-4 h-4 text-emerald-400" />
           {t("set.section_alerts")}
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <label className="space-y-1">
             <span className="text-slate-400">{t("set.low_spool_g")}</span>
             <input
@@ -1214,6 +1406,28 @@ export const SettingsScreen: React.FC = () => {
               className="w-full px-3 py-2 rounded-xl font-mono bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             />
           </label>
+          <label className="space-y-1">
+            <span className="text-slate-400">{t("set.pei_wash_interval")}</span>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={0}
+                max={1000}
+                data-testid="input-pei-wash-interval"
+                value={settings.pei_wash_interval_prints}
+                onChange={(e) => void updateSettings({ pei_wash_interval_prints: Number(e.target.value) })}
+                className="w-full px-3 py-2 rounded-xl font-mono bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              />
+              <button
+                type="button"
+                data-testid="btn-pei-wash-reset"
+                onClick={() => void updateSettings({ prints_since_pei_wash: 0 })}
+                className="px-2.5 py-2 rounded-xl text-[11px] font-semibold shrink-0 bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30"
+              >
+                {t("set.pei_wash_reset")}
+              </button>
+            </div>
+          </label>
           <label className="flex items-center gap-2.5 pt-4 cursor-pointer">
             <input
               type="checkbox"
@@ -1222,6 +1436,40 @@ export const SettingsScreen: React.FC = () => {
               className="accent-bambu-500"
             />
             <span>{t("set.tts")}</span>
+          </label>
+        </div>
+
+        {/* Quiet Hours */}
+        <div className="pt-2 border-t border-slate-200 dark:border-cockpit-border flex flex-wrap items-center gap-3 text-xs">
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="chk-quiet-hours"
+              checked={Boolean(settings.quiet_hours_enabled)}
+              onChange={(e) => void updateSettings({ quiet_hours_enabled: e.target.checked })}
+              className="accent-bambu-500"
+            />
+            <span className="font-medium">{t("set.quiet_hours")}</span>
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-slate-400">
+            <span>{t("set.quiet_start")}</span>
+            <input
+              type="time"
+              data-testid="input-quiet-start"
+              value={String(settings.quiet_hours_start || "22:00")}
+              onChange={(e) => void updateSettings({ quiet_hours_start: e.target.value })}
+              className="px-2.5 py-1 rounded-lg font-mono bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border text-slate-900 dark:text-slate-100"
+            />
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-slate-400">
+            <span>{t("set.quiet_end")}</span>
+            <input
+              type="time"
+              data-testid="input-quiet-end"
+              value={String(settings.quiet_hours_end || "07:00")}
+              onChange={(e) => void updateSettings({ quiet_hours_end: e.target.value })}
+              className="px-2.5 py-1 rounded-lg font-mono bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border text-slate-900 dark:text-slate-100"
+            />
           </label>
         </div>
 
@@ -1375,17 +1623,45 @@ export const SettingsScreen: React.FC = () => {
           </label>
         </div>
 
-        {transportMode === "pc_local" && autostart.supported && (
-          <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
-            <input
-              type="checkbox"
-              checked={autostart.enabled}
-              onChange={(e) => void handleToggleAutostart(e.target.checked)}
-              className="accent-bambu-500"
-            />
-            {t("set.autostart_win")}
-          </label>
-        )}
+        <div className="flex flex-wrap items-center gap-4 text-xs">
+          {transportMode !== "android_standalone" && (
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="chk-backup-auto"
+                checked={Boolean(settings.backup_auto_enabled)}
+                onChange={(e) => void updateSettings({ backup_auto_enabled: e.target.checked })}
+                className="accent-bambu-500"
+              />
+              {t("set.backup_auto")}
+            </label>
+          )}
+
+          {transportMode === "pc_local" && (
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                data-testid="chk-close-to-tray"
+                checked={Boolean(settings.close_to_tray)}
+                onChange={(e) => void updateSettings({ close_to_tray: e.target.checked })}
+                className="accent-bambu-500"
+              />
+              {t("set.close_to_tray")}
+            </label>
+          )}
+
+          {transportMode === "pc_local" && autostart.supported && (
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autostart.enabled}
+                onChange={(e) => void handleToggleAutostart(e.target.checked)}
+                className="accent-bambu-500"
+              />
+              {t("set.autostart_win")}
+            </label>
+          )}
+        </div>
 
         {updateMsg && (
           <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-bambu-400">
@@ -1553,6 +1829,202 @@ export const SettingsScreen: React.FC = () => {
               .join("\n") || "No debug log entries yet."}
           </pre>
         </div>
+      </Modal>
+
+      {/* Add / Edit Bambu Lab Printer Binding Modal */}
+      <Modal
+        open={printerModalOpen}
+        title={editingPrinterId !== null ? t("set.printer_modal_edit") : t("set.printer_modal_add")}
+        onClose={() => setPrinterModalOpen(false)}
+        maxWidthClass="max-w-xl"
+      >
+        <form onSubmit={(e) => void handleSavePrinter(e)} className="space-y-3.5 text-xs" data-testid="modal-printer-bind">
+          {transportMode !== "android_standalone" && editingPrinterId === null && (
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-500 dark:text-slate-300">{t("set.printer_cloud_devices")}</span>
+                <button
+                  type="button"
+                  disabled={loadingCloudDevices}
+                  onClick={() => void loadCloudDevices()}
+                  className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400"
+                >
+                  {loadingCloudDevices ? t("common.loading") : t("common.refresh")}
+                </button>
+              </div>
+              {cloudDevices.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {cloudDevices.map((dev, idx) => (
+                    <button
+                      key={dev.dev_id || idx}
+                      type="button"
+                      onClick={() => {
+                        const modelName = dev.dev_product_name || dev.dev_model_name || "A1 Mini";
+                        setPrinterForm((prev) => ({
+                          ...prev,
+                          name: dev.name || prev.name || `Bambu Lab ${modelName}`,
+                          model: modelName,
+                          serial_number: dev.dev_id || prev.serial_number,
+                          access_code: dev.dev_access_code || prev.access_code,
+                        }));
+                      }}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-white dark:bg-cockpit-panel border border-bambu-500/40 hover:bg-bambu-500/15 text-slate-700 dark:text-slate-200"
+                    >
+                      {dev.name || dev.dev_product_name || "Bambu"} ({dev.dev_id})
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-400">{t("set.printer_no_cloud_devices")}</div>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span className="text-slate-400">{t("set.printer_name")}</span>
+              <input
+                type="text"
+                data-testid="input-printer-name"
+                value={printerForm.name}
+                onChange={(e) => setPrinterForm((p) => ({ ...p, name: e.target.value }))}
+                placeholder="Bambu Lab A1 Mini"
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-slate-400">{t("set.printer_model")}</span>
+              <select
+                data-testid="select-printer-model"
+                value={printerForm.model}
+                onChange={(e) => setPrinterForm((p) => ({ ...p, model: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              >
+                {["A1 Mini", "A1", "P1S", "P1P", "X1 Carbon", "X1E", "H2D", "H2S"].map((mdl) => (
+                  <option key={mdl} value={mdl}>
+                    {mdl}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <label className="block space-y-1">
+            <span className="text-slate-400">{t("set.printer_serial")} *</span>
+            <input
+              type="text"
+              required
+              data-testid="input-printer-serial"
+              value={printerForm.serial_number}
+              onChange={(e) => setPrinterForm((p) => ({ ...p, serial_number: e.target.value }))}
+              placeholder="0309CA4C0501234"
+              className="w-full px-3 py-2 rounded-xl font-mono bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+            />
+          </label>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span className="text-slate-400">{t("set.printer_ip")}</span>
+              <input
+                type="text"
+                data-testid="input-printer-ip"
+                value={printerForm.ip_address}
+                onChange={(e) => setPrinterForm((p) => ({ ...p, ip_address: e.target.value }))}
+                placeholder="192.168.1.50"
+                className="w-full px-3 py-2 rounded-xl font-mono bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-slate-400">{t("set.printer_access_code")}</span>
+              <input
+                type="text"
+                data-testid="input-printer-access-code"
+                value={printerForm.access_code}
+                onChange={(e) => setPrinterForm((p) => ({ ...p, access_code: e.target.value }))}
+                placeholder="12345678"
+                className="w-full px-3 py-2 rounded-xl font-mono bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span className="text-slate-400">{t("set.printer_ams_type")}</span>
+              <select
+                data-testid="select-printer-ams-type"
+                value={printerForm.ams_type}
+                onChange={(e) => setPrinterForm((p) => ({ ...p, ams_type: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              >
+                <option value="ams_lite">AMS Lite (4 slots)</option>
+                <option value="ams_std">AMS Standard (4–16 slots)</option>
+                <option value="ams_2_pro">AMS 2 Pro / HT</option>
+                <option value="none">No AMS (External only)</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-slate-400">{t("set.printer_ams_count")}</span>
+              <input
+                type="number"
+                min={0}
+                max={4}
+                data-testid="input-printer-ams-count"
+                value={printerForm.ams_count}
+                onChange={(e) => setPrinterForm((p) => ({ ...p, ams_count: Number(e.target.value) }))}
+                className="w-full px-3 py-2 rounded-xl font-mono bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              />
+            </label>
+          </div>
+
+          {printerTestResult && (
+            <div
+              data-testid="printer-test-result"
+              className={`p-2.5 rounded-xl font-mono text-[11px] border ${
+                printerTestResult.ok
+                  ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                  : "bg-amber-500/10 border-amber-500/30 text-amber-400"
+              }`}
+            >
+              {printerTestResult.msg}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            {transportMode !== "android_standalone" ? (
+              <button
+                type="button"
+                data-testid="btn-test-printer-connection"
+                disabled={printerTesting}
+                onClick={() => void handleTestPrinterConnection()}
+                className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-50 text-sky-400 border border-sky-500/30"
+              >
+                {printerTesting ? t("common.loading") : t("set.printer_test_conn")}
+              </button>
+            ) : (
+              <span />
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPrinterModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs bg-slate-200 dark:bg-cockpit-card"
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                type="submit"
+                data-testid="btn-save-printer"
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 hover:bg-bambu-600 text-white"
+              >
+                {t("common.save")}
+              </button>
+            </div>
+          </div>
+        </form>
       </Modal>
     </div>
   );

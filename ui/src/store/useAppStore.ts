@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type {
+  ActivePrintFilament,
   AppSettings,
   CatalogColorEntry,
   DashboardPayload,
@@ -239,6 +240,7 @@ interface AppState {
   applyLocalDeletePrint: (printId: number) => void;
   applyLocalPerformMaint: (maintId: number) => void;
   applyLocalRepair: (preview: RepairPreviewResponse) => void;
+  applyLocalPrinterSave: (printer: Partial<PrinterConfig> & { serial_number: string }) => void;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   setPairingAndConnect: (cfg: PairingConfig) => Promise<boolean>;
   claimQrPairing: (rawQrOrUrl: string) => Promise<boolean>;
@@ -351,7 +353,98 @@ function computeStatsFromPrints(prints: PrintJob[], activeSpools: Spool[], prCfg
   };
 }
 
-function maybeStartAndroidMqtt(
+export function normalizeActivePrintFilament(
+  raw: ActivePrintFilament | null | undefined,
+): ActivePrintFilament | null {
+  if (!raw || typeof raw !== "object") return null;
+  const spoolName = String(raw.spool_name || raw.spool_label || "").trim();
+  const slotLabel = String(raw.active_slot_label || raw.slot_label || "").trim();
+  const colorHex = String(raw.spool_color_hex || raw.hex || "#00AE42").trim();
+  const beforeG = raw.before_print_g ?? raw.spool_before_g ?? raw.remaining_now_g;
+  const nowG = raw.now_remaining_g ?? raw.spool_live_g ?? raw.remaining_now_g;
+  const afterG = raw.after_print_g ?? raw.spool_after_g;
+  const totalJobG = raw.total_job_g ?? raw.estimated_total_g ?? 0;
+  const hasUsage =
+    raw.has_usage_estimate !== undefined
+      ? Boolean(raw.has_usage_estimate)
+      : Number(totalJobG || 0) > 0 || Number(raw.used_so_far_g || 0) > 0;
+  const risk = raw.risk_level ?? raw.runout_risk ?? "unknown";
+  return {
+    ...raw,
+    spool_name: spoolName,
+    spool_label: spoolName,
+    active_slot_label: slotLabel,
+    slot_label: slotLabel,
+    spool_color_hex: colorHex,
+    hex: colorHex,
+    before_print_g: beforeG,
+    spool_before_g: beforeG,
+    now_remaining_g: nowG,
+    spool_live_g: nowG,
+    after_print_g: afterG,
+    spool_after_g: afterG,
+    total_job_g: totalJobG,
+    estimated_total_g: totalJobG,
+    has_usage_estimate: hasUsage,
+    risk_level: risk,
+    runout_risk: risk,
+  };
+}
+
+export function normalizeLiveState(
+  base: LivePrinterState,
+  incoming: Partial<LivePrinterState> | null | undefined,
+  explicitActiveFilament?: ActivePrintFilament | null,
+): LivePrinterState {
+  const merged = { ...base, ...(incoming || {}) };
+  const isOnline = Boolean(
+    incoming?.online ??
+      incoming?.printer_online ??
+      incoming?.connected ??
+      incoming?.mqtt_connected ??
+      incoming?.broker_connected ??
+      incoming?.cloud_mqtt_connected ??
+      incoming?.lan_connected ??
+      base.online,
+  );
+  const lightState = Boolean(
+    incoming?.chamber_light ?? incoming?.light_on ?? base.chamber_light ?? base.light_on ?? false,
+  );
+  const cooldownArmed = Boolean(
+    incoming?.bed_cooldown_waiting ??
+      incoming?.bed_cooldown_watch ??
+      incoming?.bed_cooldown_armed ??
+      base.bed_cooldown_waiting ??
+      base.bed_cooldown_watch ??
+      false,
+  );
+  const rawFil =
+    explicitActiveFilament !== undefined
+      ? explicitActiveFilament
+      : incoming?.active_print_filament !== undefined
+        ? incoming.active_print_filament
+        : base.active_print_filament;
+  return {
+    ...merged,
+    online: isOnline,
+    printer_online: isOnline,
+    mqtt_connected: Boolean(
+      incoming?.mqtt_connected ??
+        incoming?.broker_connected ??
+        incoming?.cloud_mqtt_connected ??
+        incoming?.lan_connected ??
+        base.mqtt_connected,
+    ),
+    light_on: lightState,
+    chamber_light: lightState,
+    bed_cooldown_watch: cooldownArmed,
+    bed_cooldown_waiting: cooldownArmed,
+    bed_cooldown_armed: cooldownArmed,
+    active_print_filament: normalizeActivePrintFilament(rawFil),
+  };
+}
+
+export function maybeStartAndroidMqtt(
   printerCfg: PrinterConfig | null | undefined,
   cloud: CloudSessionSnapshot | null | undefined,
 ): void {
@@ -366,6 +459,16 @@ function maybeStartAndroidMqtt(
     const host = region === "china" || region === "cn" ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
     try {
       nb.startMqtt(host, 8883, `u_${uid}`, token, serial, "cloud");
+      return;
+    } catch {
+      // ignore bridge errors
+    }
+  }
+  const ip = String(printerCfg?.ip_address || "").trim();
+  const accessCode = String(printerCfg?.access_code || "").trim();
+  if (ip && accessCode) {
+    try {
+      nb.startMqtt(ip, 8883, "bblp", accessCode, serial, "lan");
     } catch {
       // ignore bridge errors
     }
@@ -528,14 +631,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       : cur.cloudSession;
 
-    const nextLive: LivePrinterState = {
-      ...DEFAULT_LIVE,
-      ...cur.live,
-      ...(bundle.dashboard?.printer || {}),
-      ...(bundle.active_print_filament !== undefined
-        ? { active_print_filament: bundle.active_print_filament }
-        : {}),
-    };
+    const nextLive: LivePrinterState = normalizeLiveState(
+      { ...DEFAULT_LIVE, ...cur.live },
+      bundle.dashboard?.printer,
+      bundle.active_print_filament !== undefined
+        ? bundle.active_print_filament
+        : bundle.dashboard?.active_print_filament,
+    );
 
     const computedStats = computeStatsFromPrints(rawPrints, active, nextPrCfg);
     const nextDashboard: DashboardPayload = bundle.dashboard
@@ -1027,10 +1129,17 @@ export const useAppStore = create<AppState>((set, get) => ({
           wsRef = ws;
           ws.onmessage = (msg) => {
             try {
-              const data = JSON.parse(String(msg.data)) as { type?: string; data?: Partial<LivePrinterState> };
-              if (data.type === "printer_state" && data.data) {
-                set((s) => ({ live: { ...s.live, ...data.data } }));
-              } else if (data.type === "refresh") {
+              const data = JSON.parse(String(msg.data)) as {
+                type?: string;
+                printer?: Partial<LivePrinterState>;
+                data?: Partial<LivePrinterState>;
+              };
+              const incomingLive = data.printer ?? data.data;
+              if ((data.type === "state" || data.type === "printer_state") && incomingLive) {
+                set((s) => ({
+                  live: normalizeLiveState(s.live, incomingLive),
+                }));
+              } else if (data.type === "refresh" || data.type === "slots_updated") {
                 void get().refreshAll(true);
               }
             } catch {
@@ -1084,8 +1193,29 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       const dash = await apiClient.request<DashboardPayload>("/api/dashboard");
+      const prevDash = get().dashboard;
       const mergedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...(dash.settings || {}) };
       applyThemeAndLangToDom(mergedSettings.ui_theme, mergedSettings.language);
+
+      // Preserve previously known printer access_code if dashboard masked it for the same serial_number
+      const prevPr = prevDash?.printer_config;
+      const nextPrCfg = dash.printer_config
+        ? {
+            ...dash.printer_config,
+            access_code:
+              dash.printer_config.access_code ||
+              (prevPr && prevPr.serial_number === dash.printer_config.serial_number ? prevPr.access_code : ""),
+          }
+        : dash.printer_config;
+      const normalizedFil = normalizeActivePrintFilament(
+        dash.active_print_filament ?? dash.printer?.active_print_filament ?? null,
+      );
+      const nextLive = normalizeLiveState(DEFAULT_LIVE, dash.printer, normalizedFil);
+      const nextDash: DashboardPayload = {
+        ...dash,
+        printer_config: nextPrCfg,
+        active_print_filament: normalizedFil,
+      };
 
       // NEVER clobber full print history with the 20-item dashboard.recent_prints list!
       const mergedPrints = mergeRecentPrintsIntoFull(get().prints, dash.recent_prints || []);
@@ -1093,11 +1223,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       const nextTotalPrints = Math.max(statsTotal, mergedPrints.length);
 
       set({
-        dashboard: dash,
-        live: {
-          ...(dash.printer || DEFAULT_LIVE),
-          active_print_filament: dash.active_print_filament ?? dash.printer?.active_print_filament ?? null,
-        },
+        dashboard: nextDash,
+        live: nextLive,
         spools: dash.spools || [],
         slots: dash.slots || [],
         prints: mergedPrints,
@@ -1857,6 +1984,63 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().addToast(lastErr instanceof Error ? lastErr.message : get().t("common.error"), "error");
     }
     return ok;
+  },
+
+  applyLocalPrinterSave: (printer) => {
+    const s = get();
+    const cleanSn = String(printer.serial_number || "").trim();
+    if (!cleanSn) return;
+    const prevList = s.dashboard?.printers_list || [];
+    const existingIdx = prevList.findIndex(
+      (p) => (printer.id && p.id === printer.id) || p.serial_number === cleanSn,
+    );
+    const saved: PrinterConfig = {
+      id: existingIdx >= 0 ? prevList[existingIdx]!.id : printer.id || Date.now(),
+      name: String(printer.name || `Bambu Lab ${printer.model || "A1 Mini"}`).trim(),
+      model: String(printer.model || "A1 Mini").trim(),
+      serial_number: cleanSn,
+      ip_address: String(printer.ip_address || "").trim(),
+      access_code: String(printer.access_code || "").trim(),
+      ams_type: String(printer.ams_type || "ams_lite"),
+      ams_count: Number(printer.ams_count ?? 1),
+      is_active: true,
+    };
+    const nextList: PrinterConfig[] = prevList.map((p) => ({ ...p, is_active: false }));
+    if (existingIdx >= 0) {
+      nextList[existingIdx] = saved;
+    } else {
+      nextList.push(saved);
+    }
+    const baseDash: DashboardPayload = s.dashboard || {
+      has_configured_printer: true,
+      archived_spools_count: s.archivedSpools.length,
+      printer: s.live,
+      active_print_filament: s.live.active_print_filament ?? null,
+      printer_config: saved,
+      printers_list: nextList,
+      slots: s.slots,
+      spools: s.spools,
+      lan_base_url: s.pairing.pcBaseUrl,
+      stats: computeStatsFromPrints(s.prints, s.spools, saved),
+      cloud: {
+        authenticated: Boolean(s.cloudSession?.authenticated),
+        email: s.cloudSession?.email || "",
+        uid: s.cloudSession?.uid || "",
+        region: s.cloudSession?.region || "global",
+      },
+      settings: s.settings,
+      recent_prints: s.prints.slice(0, 20),
+    };
+    set({
+      dashboard: {
+        ...baseDash,
+        has_configured_printer: true,
+        printer_config: saved,
+        printers_list: nextList,
+      },
+    });
+    get().persistSnapshot();
+    maybeStartAndroidMqtt(saved, s.cloudSession);
   },
 
   disconnectPc: () => {

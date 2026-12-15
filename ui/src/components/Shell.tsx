@@ -174,8 +174,8 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
       {/* Main content column */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top bar */}
-        <header className="sticky top-0 z-20 h-14 px-4 md:px-6 flex items-center justify-between gap-3 border-b border-slate-200 dark:border-cockpit-border bg-white/90 dark:bg-cockpit-panel/90 backdrop-blur">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="sticky top-0 z-20 h-14 px-3 md:px-6 flex items-center justify-between gap-2 border-b border-slate-200 dark:border-cockpit-border bg-white/90 dark:bg-cockpit-panel/90 backdrop-blur">
+          <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
             <div className="md:hidden w-7 h-7 rounded-lg bg-bambu-500/15 border border-bambu-500/40 flex items-center justify-center shrink-0">
               <Disc3 className="w-4 h-4 text-bambu-500" />
             </div>
@@ -185,7 +185,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
                 aria-label={t("dash.active_printer")}
                 value={activePrinter?.id ?? ""}
                 onChange={(e) => void handleSwitchPrinter(Number(e.target.value))}
-                className="bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border rounded-lg px-2.5 py-1 text-xs font-semibold truncate max-w-[190px]"
+                className="bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border rounded-lg px-2 py-1 text-xs font-semibold truncate w-full max-w-[130px] sm:max-w-[200px] min-w-0"
               >
                 {printers.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -200,7 +200,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
             )}
 
             <span
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border shrink-0 ${
                 live.online
                   ? "bg-emerald-500/15 text-emerald-500 border-emerald-500/30"
                   : "bg-slate-500/15 text-slate-400 border-slate-500/30"
@@ -211,18 +211,18 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {pendingOpsCount > 0 && (
               <span
                 data-testid="mobile-pending-ops-badge"
-                className="md:hidden inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30"
+                className="md:hidden inline-flex items-center px-1.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30"
               >
                 +{pendingOpsCount}
               </span>
             )}
             <span className={`md:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium ${modeBadge.cls}`}>
-              <ModeIcon className="w-3 h-3" />
-              <span className="max-w-[95px] truncate">{modeBadge.label}</span>
+              <ModeIcon className="w-3 h-3 shrink-0" />
+              <span className="max-w-[78px] truncate">{modeBadge.label}</span>
             </span>
 
             {transportMode !== "android_standalone" && (

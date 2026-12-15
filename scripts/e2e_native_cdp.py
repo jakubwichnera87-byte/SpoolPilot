@@ -169,11 +169,14 @@ async def run_windows_webview2_e2e(session: NativeCdpSession, artifacts_dir: Pat
     await session.eval_js("document.querySelector('[data-testid=\"spools-sub-inventory\"]').click()")
     await session.screenshot(artifacts_dir / "win_02_spools.png")
 
-    # 2. History tab
+    # 2. History tab (Analytics Waste + 14d Daily + Service PEI Reset + Prints)
     await session.eval_js("document.querySelector('[data-testid=\"nav-history\"]').click()")
     await session.wait_for("document.querySelector('[data-testid=\"screen-history\"]')")
     await session.eval_js("document.querySelector('[data-testid=\"history-sub-analytics\"]').click()")
+    await session.wait_for("document.querySelector('[data-testid=\"analytics-waste-strip\"]')", timeout=8.0)
+    await session.wait_for("document.querySelector('[data-testid=\"analytics-daily-14d\"]')", timeout=8.0)
     await session.eval_js("document.querySelector('[data-testid=\"history-sub-service\"]').click()")
+    await session.wait_for("document.querySelector('[data-testid=\"btn-service-pei-reset\"]')", timeout=8.0)
     await session.eval_js("document.querySelector('[data-testid=\"history-sub-prints\"]').click()")
     await session.screenshot(artifacts_dir / "win_03_history.png")
 
@@ -189,9 +192,31 @@ async def run_windows_webview2_e2e(session: NativeCdpSession, artifacts_dir: Pat
     await session.wait_for("document.querySelector('[data-testid=\"gcode-rtttl-result\"]') && document.querySelector('[data-testid=\"gcode-rtttl-result\"]').innerText.includes('M1006')", timeout=10.0)
     await session.screenshot(artifacts_dir / "win_04_gcode.png")
 
-    # 4. Settings tab + Repair modal + Debug Logs modal + Language EN->PL->EN
+    # 4. Settings tab + Add/Bind Printer Modal + Quiet Hours + Repair modal + Debug Logs modal + Language EN->PL->EN
     await session.eval_js("document.querySelector('[data-testid=\"nav-settings\"]').click()")
     await session.wait_for("document.querySelector('[data-testid=\"screen-settings\"]')")
+    await session.eval_js("document.querySelector('[data-testid=\"btn-add-printer\"]').click()")
+    await session.wait_for("document.querySelector('[data-testid=\"modal-printer-bind\"]')", timeout=8.0)
+    await session.eval_js(
+        """(() => {
+          const setVal = (sel, val) => {
+            const el = document.querySelector(sel);
+            if (!el) return;
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            setter.call(el, val);
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+          };
+          setVal('[data-testid="input-printer-name"]', 'WebView2 A1 Mini');
+          setVal('[data-testid="input-printer-serial"]', '0309WV200001234');
+        })()"""
+    )
+    await session.eval_js("document.querySelector('[data-testid=\"btn-save-printer\"]').click()")
+    await session.wait_for("!document.querySelector('[data-testid=\"modal-printer-bind\"]')", timeout=10.0)
+    await session.wait_for("document.querySelector('main').innerText.includes('WebView2 A1 Mini')", timeout=10.0)
+
+    assert await session.eval_js("!!document.querySelector('[data-testid=\"chk-quiet-hours\"]')"), "Missing Quiet Hours toggle!"
+    assert await session.eval_js("!!document.querySelector('[data-testid=\"btn-pei-wash-reset\"]')"), "Missing PEI Wash Reset button!"
+
     await session.eval_js("document.querySelector('[data-testid=\"btn-repair-accounting\"]').click()")
     await session.wait_for("document.querySelector('[role=\"dialog\"]')")
     await session.eval_js("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
@@ -271,16 +296,41 @@ async def run_android_emulator_e2e(session: NativeCdpSession, artifacts_dir: Pat
     )
     await asyncio.sleep(0.3)
 
-    # Navigate all 5 bottom nav tabs & verify offline G-code PC-required card, offline Repair, Debug Logs & Android Native Tools
+    # Navigate all 5 bottom nav tabs & verify History Analytics, offline G-code card, Printer Binding Modal, Repair, Debug Logs & Android Native Tools
     for tab in ("spools", "history", "gcode", "settings"):
         await session.eval_js(f"document.querySelector('[data-testid=\"mob-nav-{tab}\"]').click()")
         await asyncio.sleep(0.25)
-        if tab == "gcode":
+        if tab == "history":
+            await session.wait_for("document.querySelector('[data-testid=\"screen-history\"]')", timeout=8.0)
+            await session.eval_js("document.querySelector('[data-testid=\"history-sub-analytics\"]').click()")
+            await session.wait_for("document.querySelector('[data-testid=\"analytics-waste-strip\"]')", timeout=8.0)
+            await session.wait_for("document.querySelector('[data-testid=\"analytics-daily-14d\"]')", timeout=8.0)
+        elif tab == "gcode":
             await session.wait_for("document.querySelector('[data-testid=\"gcode-offline-card\"]')", timeout=8.0)
             await session.screenshot(artifacts_dir / "and_02_gcode_offline.png")
         elif tab == "settings":
             await session.wait_for("document.querySelector('[data-testid=\"screen-settings\"]')", timeout=8.0)
             assert await session.eval_js("!!document.querySelector('[data-testid=\"android-native-tools\"]')"), "Missing Android native tools panel!"
+            # Test Add/Bind Printer Modal on Offline Android Standalone
+            await session.eval_js("document.querySelector('[data-testid=\"btn-add-printer\"]').click()")
+            await session.wait_for("document.querySelector('[data-testid=\"modal-printer-bind\"]')", timeout=8.0)
+            await session.eval_js(
+                """(() => {
+                  const setVal = (sel, val) => {
+                    const el = document.querySelector(sel);
+                    if (!el) return;
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    setter.call(el, val);
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                  };
+                  setVal('[data-testid="input-printer-name"]', 'Android A1 Mini');
+                  setVal('[data-testid="input-printer-serial"]', '0309AND00001234');
+                })()"""
+            )
+            await session.eval_js("document.querySelector('[data-testid=\"btn-save-printer\"]').click()")
+            await session.wait_for("!document.querySelector('[data-testid=\"modal-printer-bind\"]')", timeout=8.0)
+            await session.wait_for("document.querySelector('main').innerText.includes('Android A1 Mini')", timeout=8.0)
+            assert await session.eval_js("!!document.querySelector('[data-testid=\"chk-quiet-hours\"]')"), "Missing Quiet Hours toggle on Android!"
             await session.eval_js("document.querySelector('[data-testid=\"btn-android-test-notif\"]').click()")
             await asyncio.sleep(0.2)
             await session.eval_js("document.querySelector('[data-testid=\"btn-android-lockbar-stop\"]').click()")

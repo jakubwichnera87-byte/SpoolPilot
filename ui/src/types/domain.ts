@@ -77,6 +77,38 @@ export interface SlotView {
   } | null;
 }
 
+export interface ColorChangeScheduleItem {
+  layer: number;
+  remaining_min: number;
+  filament: number;
+  slot_label?: string;
+  color?: string;
+  ams_id?: number | null;
+  slot_id?: number | null;
+}
+
+export interface NextColorChange {
+  minutes?: number | null;
+  layer?: number;
+  filament?: number;
+  slot_label?: string;
+  color?: string;
+  remaining_changes?: number;
+  total_changes?: number;
+  schedule?: ColorChangeScheduleItem[];
+  total_min?: number;
+  slicer_rem_cur?: number | null;
+  time_factor?: number;
+  start?: {
+    filament?: number;
+    slot_label?: string;
+    color?: string;
+    ams_id?: number | null;
+    slot_id?: number | null;
+  } | null;
+  total_layers?: number;
+}
+
 export interface ColorChangeEvent {
   layer?: number;
   from_slot?: string;
@@ -89,23 +121,38 @@ export interface ColorChangeEvent {
 
 export interface ActivePrintFilament {
   active?: boolean;
+  is_printing?: boolean;
   job_title?: string;
   active_slot_label?: string;
+  slot_label?: string;
   active_ams_id?: number | null;
   active_slot_id?: number | null;
   spool_id?: number | null;
   spool_name?: string;
+  spool_label?: string;
   spool_color_hex?: string;
+  hex?: string;
   before_print_g?: number;
+  spool_before_g?: number;
+  remaining_now_g?: number;
   used_so_far_g?: number;
   now_remaining_g?: number;
+  spool_live_g?: number;
   total_job_g?: number;
+  estimated_total_g?: number;
   remaining_needed_g?: number;
+  to_use_g?: number;
   after_print_g?: number;
+  spool_after_g?: number;
   has_usage_estimate?: boolean;
   risk_level?: "safe" | "risk" | "shortage" | "unknown";
+  runout_risk?: "safe" | "risk" | "shortage" | "unknown";
   shortfall_g?: number;
-  next_color_change?: ColorChangeEvent | null;
+  finish_epoch?: number | null;
+  skipped_objects_count?: number;
+  skipped_object_names?: string[];
+  skipped_saved_g?: number;
+  next_color_change?: NextColorChange | null;
   upcoming_color_changes?: ColorChangeEvent[];
   source?: string;
   per_slot_grams?: Record<string, number>;
@@ -113,6 +160,12 @@ export interface ActivePrintFilament {
 
 export interface LivePrinterState {
   online: boolean;
+  printer_online?: boolean;
+  connected?: boolean;
+  broker_connected?: boolean;
+  lan_connected?: boolean;
+  cloud_mqtt_connected?: boolean;
+  connection_mode?: string;
   gcode_state: string;
   subtask_name: string;
   progress_pct: number;
@@ -123,13 +176,14 @@ export interface LivePrinterState {
   nozzle_target: number;
   bed_temp: number;
   bed_target: number;
-  chamber_temp?: number;
+  chamber_temp?: number | null;
   speed_level?: number;
   light_on?: boolean;
   chamber_light?: boolean;
   active_tray?: number | null;
   cover_url?: string;
   stage_label?: string;
+  stage_pl?: string;
   bed_cooldown_watch?: boolean;
   bed_cooldown_waiting?: boolean;
   bed_cooldown_armed?: boolean;
@@ -140,6 +194,9 @@ export interface LivePrinterState {
   mqtt_connected?: boolean;
   cloud_session_expired?: boolean;
   cloud_session_error?: string;
+  hms_alerts?: Array<{ code?: string; msg?: string; title?: string; severity?: string }>;
+  skipped_objects_count?: number;
+  skipped_object_names?: string[];
   active_print_filament?: ActivePrintFilament | null;
   ams_units?: Array<{
     id: number;

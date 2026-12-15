@@ -28,6 +28,7 @@ import {
   dispatchAndroidMqttCommand,
 } from "../standalone/mqttCommands";
 import { Modal } from "../components/Modal";
+import { ColorTimelineBar } from "../components/ColorTimelineBar";
 import type { SlotView } from "../types/domain";
 
 function formatEta(minutes: number): string {
@@ -46,6 +47,7 @@ function swatchHex(rgba?: string | null): string {
 
 export const DashboardScreen: React.FC = () => {
   const t = useAppStore((s) => s.t);
+  const lang = useAppStore((s) => s.settings.language);
   const dashboard = useAppStore((s) => s.dashboard);
   const live = useAppStore((s) => s.live);
   const slots = useAppStore((s) => s.slots);
@@ -453,41 +455,81 @@ export const DashboardScreen: React.FC = () => {
               <Clock className="w-3.5 h-3.5 text-bambu-400" />
               {t("dash.eta")}
             </div>
-            <div className="mt-1 font-mono font-bold text-base tabular-nums">
-              {formatEta(live.remaining_minutes)}
+            <div className="mt-1 font-mono font-bold text-base tabular-nums flex items-baseline gap-2 flex-wrap">
+              <span>{formatEta(live.remaining_minutes)}</span>
+              {isActiveJob && (live.remaining_minutes || 0) > 0 && (
+                <span className="text-[11px] font-normal text-slate-400">
+                  ({t("dash.finish_at")}{" "}
+                  {new Date(Date.now() + Math.max(0, Number(live.remaining_minutes || 0)) * 60000).toLocaleTimeString(
+                    lang === "pl" ? "pl-PL" : undefined,
+                    { hour: "2-digit", minute: "2-digit" },
+                  )}
+                  )
+                </span>
+              )}
+              {typeof live.chamber_temp === "number" && live.chamber_temp > 0 && (
+                <span className="text-[11px] font-normal text-sky-400">
+                  • {t("dash.chamber")} {Math.round(live.chamber_temp)}°C
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Active Spool Live Filament Accounting Banner */}
-        {activeSpool && activeSpool.spool_name && (
+        {/* Active HMS Printer Alerts */}
+        {Array.isArray(live.hms_alerts) && live.hms_alerts.length > 0 && (
+          <div
+            className="rounded-xl p-3 bg-red-500/10 border border-red-500/40 text-xs text-red-300 space-y-1"
+            data-testid="hms-alerts-banner"
+          >
+            <div className="font-bold flex items-center gap-1.5 text-red-400">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              {t("dash.hms_alerts")} ({live.hms_alerts.length})
+            </div>
+            {live.hms_alerts.slice(0, 4).map((al, i) => (
+              <div key={i} className="font-mono text-[11px]">
+                {al.code ? `[${al.code}] ` : ""}
+                {al.msg || al.title || "Printer warning"}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Active Spool Live Filament Accounting Banner + Color Change Timeline Bar */}
+        {activeSpool && (activeSpool.spool_name || activeSpool.spool_label) && (
           <div className={`rounded-xl p-4 border ${riskStyle} space-y-2.5`} data-testid="active-spool-card">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span
                   className="w-4 h-4 rounded-full border border-white/30 shrink-0"
-                  style={{ backgroundColor: activeSpool.spool_color_hex || "#00AE42" }}
+                  style={{ backgroundColor: activeSpool.spool_color_hex || activeSpool.hex || "#00AE42" }}
                 />
                 <span className="font-semibold text-sm truncate">
-                  {t("dash.active_spool")}: {activeSpool.spool_name}
+                  {t("dash.active_spool")}: {activeSpool.spool_name || activeSpool.spool_label}
                 </span>
-                {activeSpool.active_slot_label && (
+                {(activeSpool.active_slot_label || activeSpool.slot_label) && (
                   <span className="px-2 py-0.5 rounded bg-black/25 text-[11px] font-mono">
-                    {activeSpool.active_slot_label}
+                    {activeSpool.active_slot_label || activeSpool.slot_label}
+                  </span>
+                )}
+                {Number(activeSpool.skipped_objects_count || live.skipped_objects_count || 0) > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[11px] font-mono">
+                    {t("dash.skipped_objects")}: {activeSpool.skipped_objects_count || live.skipped_objects_count}
+                    {activeSpool.skipped_saved_g ? ` (-${Number(activeSpool.skipped_saved_g).toFixed(1)} g)` : ""}
                   </span>
                 )}
               </div>
 
-              {activeSpool.has_usage_estimate ? (
+              {activeSpool.has_usage_estimate || Number(activeSpool.estimated_total_g || 0) > 0 ? (
                 <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  {activeSpool.risk_level === "shortage" ? (
+                  {(activeSpool.risk_level || activeSpool.runout_risk) === "shortage" ? (
                     <>
                       <AlertTriangle className="w-4 h-4 text-red-400" />
                       <span>
                         {t("dash.risk_shortage")} {Math.round(activeSpool.shortfall_g || 0)} g
                       </span>
                     </>
-                  ) : activeSpool.risk_level === "risk" ? (
+                  ) : (activeSpool.risk_level || activeSpool.runout_risk) === "risk" ? (
                     <>
                       <AlertTriangle className="w-4 h-4 text-amber-400" />
                       <span>{t("dash.risk_tight")}</span>
@@ -504,47 +546,65 @@ export const DashboardScreen: React.FC = () => {
               )}
             </div>
 
-            {activeSpool.has_usage_estimate && (
+            {(activeSpool.has_usage_estimate || Number(activeSpool.estimated_total_g || 0) > 0) && (
               <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums pt-1 border-t border-white/10">
                 <div>
                   <div className="opacity-70">{t("dash.before_print")}</div>
-                  <div className="font-bold text-sm">{Math.round(activeSpool.before_print_g || 0)} g</div>
+                  <div className="font-bold text-sm">
+                    {Math.round(activeSpool.before_print_g ?? activeSpool.spool_before_g ?? activeSpool.remaining_now_g ?? 0)} g
+                  </div>
                 </div>
                 <div>
                   <div className="opacity-70">{t("dash.now_rem")}</div>
-                  <div className="font-bold text-sm">{Math.round(activeSpool.now_remaining_g || 0)} g</div>
+                  <div className="font-bold text-sm">
+                    {Math.round(activeSpool.now_remaining_g ?? activeSpool.spool_live_g ?? activeSpool.remaining_now_g ?? 0)} g
+                  </div>
                 </div>
                 <div>
                   <div className="opacity-70">{t("dash.after_print")}</div>
-                  <div className="font-bold text-sm">{Math.round(activeSpool.after_print_g || 0)} g</div>
+                  <div className="font-bold text-sm">
+                    {Math.round(activeSpool.after_print_g ?? activeSpool.spool_after_g ?? 0)} g
+                  </div>
                 </div>
               </div>
             )}
 
-            {activeSpool.upcoming_color_changes && activeSpool.upcoming_color_changes.length > 0 && (
-              <div className="pt-2 border-t border-white/10">
-                <div className="text-[11px] uppercase tracking-wider opacity-75 mb-1.5">
-                  {t("dash.color_timeline")}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {activeSpool.upcoming_color_changes.slice(0, 5).map((ev, i) => (
-                    <span
-                      key={i}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/25 text-xs font-mono"
-                    >
-                      <span
-                        className="w-2.5 h-2.5 rounded-full"
-                        style={{ backgroundColor: ev.to_color || "#00AE42" }}
-                      />
-                      <span>
-                        L{ev.layer ?? "?"} → {ev.to_slot || ev.to_name || "AMS"}
-                        {ev.eta_minutes ? ` (~${Math.round(ev.eta_minutes)}m)` : ""}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              </div>
+            {/* Full Color Change Timeline Bar (v9 1:1 parity: proportional color segments + HH:MM + in X min + layer + schedule) */}
+            {isActiveJob && activeSpool.next_color_change?.schedule && activeSpool.next_color_change.schedule.length > 0 && (
+              <ColorTimelineBar
+                ncc={activeSpool.next_color_change}
+                remainingMinutes={Number(live.remaining_minutes || 0)}
+                currentLayer={Number(live.current_layer || 0)}
+                slots={slots}
+              />
             )}
+
+            {(!activeSpool.next_color_change?.schedule || activeSpool.next_color_change.schedule.length === 0) &&
+              activeSpool.upcoming_color_changes &&
+              activeSpool.upcoming_color_changes.length > 0 && (
+                <div className="pt-2 border-t border-white/10">
+                  <div className="text-[11px] uppercase tracking-wider opacity-75 mb-1.5">
+                    {t("dash.color_timeline")}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {activeSpool.upcoming_color_changes.slice(0, 5).map((ev, i) => (
+                      <span
+                        key={i}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/25 text-xs font-mono"
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full"
+                          style={{ backgroundColor: ev.to_color || "#00AE42" }}
+                        />
+                        <span>
+                          L{ev.layer ?? "?"} → {ev.to_slot || ev.to_name || "AMS"}
+                          {ev.eta_minutes ? ` (~${Math.round(ev.eta_minutes)}m)` : ""}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
           </div>
         )}
       </section>

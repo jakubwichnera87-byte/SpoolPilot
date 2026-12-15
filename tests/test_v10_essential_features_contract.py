@@ -182,3 +182,64 @@ def test_v10_essential_features_full_contracts(tmp_path: Path, monkeypatch):
         assert mel["ok"] is True
         assert int(mel["notes_count"]) >= 5
         assert "M1006" in mel["gcode"]
+
+        # 10. Printer Binding CRUD (POST /api/printers, PATCH /api/printers/{id}) + Settings Quiet Hours / PEI / Close-to-Tray
+        r_pr_add = client.post(
+            "/api/printers",
+            json={
+                "driver_type": "bambu",
+                "name": "Bambu P1S Workshop",
+                "model": "P1S",
+                "serial_number": "01P00A444555666",
+                "ip_address": "192.168.1.77",
+                "access_code": "87654321",
+                "ams_type": "ams_std",
+                "ams_count": 1,
+                "set_active": True,
+            },
+        )
+        assert r_pr_add.status_code == 200, r_pr_add.text
+        pr_created = r_pr_add.json()
+        new_pid = int(pr_created["id"])
+        r_pr_patch = client.patch(
+            f"/api/printers/{new_pid}",
+            json={"name": "Bambu P1S Main", "ams_count": 2},
+        )
+        assert r_pr_patch.status_code == 200, r_pr_patch.text
+        pr_list = client.get("/api/dashboard").json()["printers_list"]
+        assert any(int(p["id"]) == new_pid and p["name"] == "Bambu P1S Main" for p in pr_list)
+
+        # Settings: Quiet Hours, PEI Wash Interval + Reset, Close-to-Tray, Auto-Backup
+        r_set = client.patch(
+            "/api/settings",
+            json={
+                "quiet_hours_enabled": True,
+                "quiet_hours_start": "22:30",
+                "quiet_hours_end": "06:45",
+                "pei_wash_interval_prints": 15,
+                "prints_since_pei_wash": 0,
+                "close_to_tray": True,
+                "backup_auto_enabled": True,
+            },
+        )
+        assert r_set.status_code == 200, r_set.text
+        dash_after = client.get("/api/dashboard").json()
+        assert dash_after["settings"]["quiet_hours_enabled"] is True
+        assert dash_after["settings"]["quiet_hours_start"] == "22:30"
+        assert int(dash_after["settings"]["pei_wash_interval_prints"]) == 15
+        assert int(dash_after["settings"]["prints_since_pei_wash"]) == 0
+
+        # 11. Analytics includes waste & daily_14d structures
+        r_an = client.get("/api/analytics")
+        assert r_an.status_code == 200, r_an.text
+        an_data = r_an.json()
+        assert "waste" in an_data and "failed_scrap_grams" in an_data["waste"]
+        assert "daily_14d" in an_data and isinstance(an_data["daily_14d"], list)
+        assert "by_material" in an_data
+
+        # 12. WebSocket /ws sends valid state frame matching frontend listener
+        with client.websocket_connect("/ws") as ws:
+            frame = ws.receive_json()
+            assert frame.get("type") == "state"
+            assert isinstance(frame.get("printer"), dict)
+
