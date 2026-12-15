@@ -270,12 +270,12 @@ def test_v91_zero_dead_v8_urls_and_java_handoff_and_version_parity():
     # Version parity 9.5.0 / versionCode 196
     from backend.main import app
 
-    assert app.version == "9.5.4"
-    assert 'APP_VERSION = "9.5.4"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert '#define AppVersion "9.5.4"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert app.version == "9.5.5"
+    assert 'APP_VERSION = "9.5.5"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.5.5"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     manifest = (ROOT / "android/AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionCode="205"' in manifest
-    assert 'android:versionName="9.5.4"' in manifest
+    assert 'android:versionCode="206"' in manifest
+    assert 'android:versionName="9.5.5"' in manifest
 
     # Virtual RFID & dead /api/ams/virtual-rfid / lite-unlock / dryer-feed completely removed from UI & API callers
     for rel in ("frontend/app.js", "android/assets/www/index.html", "android/assets/www/gcode_studio_mobile.js"):

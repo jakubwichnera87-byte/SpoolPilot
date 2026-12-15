@@ -158,8 +158,8 @@ def test_programmatic_java_manifest_widgets_and_javac_check(tmp_path: Path) -> N
     manifest = (REPO_ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
     assert 'android:minSdkVersion="26"' in manifest
     assert 'android:targetSdkVersion="34"' in manifest
-    assert 'android:versionCode="205"' in manifest
-    assert 'android:versionName="9.5.4"' in manifest
+    assert 'android:versionCode="206"' in manifest
+    assert 'android:versionName="9.5.5"' in manifest
     for widget in ("PrinterAppWidget", "SpoolRackWidget", "MiniPrinterWidget", "SlimStatusWidget"):
         assert widget in manifest, f"AndroidManifest missing widget {widget}"
     for xml_name in ("shortcuts.xml", "widget_info.xml", "widget_info_mini.xml", "widget_info_slim.xml", "widget_info_spool_rack.xml"):

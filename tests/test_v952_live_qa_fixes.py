@@ -13,16 +13,16 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_v952_version_parity_everywhere() -> None:
     import backend.main as main_mod
 
-    assert main_mod.app.version == "9.5.4"
-    assert 'APP_VERSION = "9.5.4"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert '#define AppVersion "9.5.4"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert main_mod.app.version == "9.5.5"
+    assert 'APP_VERSION = "9.5.5"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.5.5"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     man = (ROOT / "android/AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionName="9.5.4"' in man
-    assert 'android:versionCode="205"' in man
-    assert 'return "9.5.4";' in (ROOT / "android/src/app/bambuspool/MainActivity.java").read_text(encoding="utf-8")
-    assert "SpoolPilot-Android/9.5.4" in (ROOT / "android/src/app/bambuspool/MqttHelper.java").read_text(encoding="utf-8")
+    assert 'android:versionName="9.5.5"' in man
+    assert 'android:versionCode="206"' in man
+    assert 'return "9.5.5";' in (ROOT / "android/src/app/bambuspool/MainActivity.java").read_text(encoding="utf-8")
+    assert "SpoolPilot-Android/9.5.5" in (ROOT / "android/src/app/bambuspool/MqttHelper.java").read_text(encoding="utf-8")
     mob_html = (ROOT / "android/assets/www/index.html").read_text(encoding="utf-8")
-    assert "<title>SpoolPilot v9.5.4" in mob_html
+    assert "<title>SpoolPilot v9.5.5" in mob_html
     assert "v8.4" not in mob_html.splitlines()[5]
     mob_gs = (ROOT / "android/assets/www/gcode_studio_mobile.js").read_text(encoding="utf-8")
     assert "Calibration Towers v8.4" not in mob_gs

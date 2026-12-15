@@ -227,11 +227,12 @@ def test_3_archived_calibration_preview_empty_spool_and_pla_matte_density_guard(
             assert by_id[sp_pla]["density_adjusted"] is False
 
             assert by_id[sp_matte]["residual_source"] == "empty_spool"
-            assert by_id[sp_matte]["density_adjusted"] is True
-            # Without density guard raw obs_pct would be +6.95%; with guard it is ~+0.50%
-            assert abs(by_id[sp_matte]["observed_extra_pct"]) < 1.5
+            # v9.5.5: without proven slicer_density != spool_density from G-code/3MF metadata,
+            # never blindly assume 1.24 g/cm³ (Bambu PLA Matte already slices at 1.31-1.32 g/cm³).
+            assert by_id[sp_matte]["density_adjusted"] is False
+            assert by_id[sp_matte]["observed_extra_pct"] > 6.0
 
-            # When use_density_correction == false, PLA Matte keeps raw unadjusted drift (~+6.95%)
+            # When use_density_correction == false, PLA Matte also stays unadjusted
             settings_off = {"waste_multiplier_pct": "2.0", "use_density_correction": "false"}
             prev_off = await _build_archived_calibration_preview(conn, settings_off)
             by_id_off = {int(s["id"]): s for s in prev_off["qualified_spools"]}
