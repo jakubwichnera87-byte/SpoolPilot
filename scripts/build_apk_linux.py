@@ -116,7 +116,6 @@ sys.path.insert(0, str(repo_root))
 import backend.main as main_mod
 from backend.db import init_db
 from backend.main import _build_mobile_standalone_bundle
-from backend.recommendation_engine import build_offline_curated_recommendations
 
 main_mod.DEFAULT_BAMBUDDY_DATA_DIR = Path(os.environ["SPOOLPILOT_DATA_DIR"]) / "_isolated_no_bambuddy"
 
@@ -152,28 +151,8 @@ async def export_seed():
     bundle["prints"] = []
     bundle["spools"] = []
     bundle["slots"] = []
-    bundle["orders"] = []
-    bundle["queue"] = []
-    bundle["library"] = []
     bundle["maintenance"] = []
-    bundle["bookmarks"] = []
-    bundle["saved_models"] = []
     bundle["lan_base_url"] = ""
-    def_cost = float((bundle.get("settings") or {}).get("default_cost_per_kg") or 60.0)
-    clean_off = build_offline_curated_recommendations(
-        spools=[],
-        prints=[],
-        orders=[],
-        motogodziny=0.0,
-        preferred_themes_csv="",
-        dismissed_keys=set(),
-        default_cost_kg=def_cost,
-        lang="en",
-    )
-    bundle["gamification"] = clean_off["gamification"]
-    bundle["taste_profile"] = clean_off["taste_profile"]
-    bundle["curated_ideas"] = clean_off["smart_blueprints"]
-    bundle["smart_blueprints"] = clean_off["smart_blueprints"]
     bundle["filament_shopping_list"] = {
         "items": [],
         "order_now_count": 0,
@@ -205,7 +184,7 @@ async def export_seed():
     print(
         f"Exported sanitized seed_bundle.json "
         f"({len(bundle['spools'])} spools, {len(bundle['prints'])} prints, "
-        f"{len(bundle['smart_blueprints'])} blueprints, {len(bundle['catalog_colors'])} colors)"
+        f"{len(bundle['catalog_colors'])} colors)"
     )
 
 asyncio.run(export_seed())
