@@ -67,6 +67,10 @@ export const SpoolsScreen: React.FC = () => {
   const applyLocalSpoolUpdate = useAppStore((s) => s.applyLocalSpoolUpdate);
   const applyLocalSpoolWeigh = useAppStore((s) => s.applyLocalSpoolWeigh);
   const applyLocalSpoolFinish = useAppStore((s) => s.applyLocalSpoolFinish);
+  const applyLocalDryerStart = useAppStore((s) => s.applyLocalDryerStart);
+  const applyLocalDryerStop = useAppStore((s) => s.applyLocalDryerStop);
+  const applyLocalRecordDrying = useAppStore((s) => s.applyLocalRecordDrying);
+  const applyLocalDrySnooze = useAppStore((s) => s.applyLocalDrySnooze);
   const addToast = useAppStore((s) => s.addToast);
   const setTab = useAppStore((s) => s.setTab);
 
@@ -262,6 +266,12 @@ export const SpoolsScreen: React.FC = () => {
   };
 
   const handleSnoozeDrying = async (sp: Spool) => {
+    if (transportMode === "android_standalone") {
+      applyLocalDrySnooze(sp.id, 7);
+      setDryTarget(null);
+      addToast(t("common.saved"), "success");
+      return;
+    }
     try {
       await apiClient.request(`/api/spools/${sp.id}/snooze-drying`, {
         method: "POST",
@@ -307,6 +317,17 @@ export const SpoolsScreen: React.FC = () => {
     if (!dryTarget) return;
     const temp = Number(dryTemp || 55);
     const mins = Number(dryMinutes || 360);
+    if (transportMode === "android_standalone") {
+      const hours = Math.max(0.5, Math.round((mins / 60) * 10) / 10);
+      if (mode === "start") {
+        applyLocalDryerStart(dryTarget.id, hours, temp);
+      } else {
+        applyLocalRecordDrying(dryTarget.id, hours, temp);
+      }
+      setDryTarget(null);
+      addToast(t("common.saved"), "success");
+      return;
+    }
     try {
       if (mode === "start") {
         await apiClient.request(`/api/spools/${dryTarget.id}/dryer/start`, {
@@ -329,6 +350,11 @@ export const SpoolsScreen: React.FC = () => {
   };
 
   const handleStopDryer = async (sp: Spool) => {
+    if (transportMode === "android_standalone") {
+      applyLocalDryerStop(sp.id, true);
+      addToast(t("common.saved"), "success");
+      return;
+    }
     try {
       await apiClient.request(`/api/spools/${sp.id}/dryer/stop`, { method: "POST", body: {} });
       addToast(t("common.saved"), "success");

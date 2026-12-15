@@ -73,7 +73,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 
 from fastapi.staticfiles import StaticFiles
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from .updater import (
     _is_temp_data_dir,
@@ -3825,6 +3825,29 @@ class MobilePendingOp(BaseModel):
     slot_spool_map: dict[str, int] | None = None
     target_waste_pct: float | None = None
     reset_ema: bool | None = None
+    settings_data: dict[str, Any] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_v10_nested_op(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        out = dict(data)
+        if not out.get("op_id") and out.get("id"):
+            out["op_id"] = str(out["id"])
+        raw_payload = out.get("payload")
+        if isinstance(raw_payload, dict):
+            for pk, pv in raw_payload.items():
+                if pk not in out or out[pk] is None:
+                    out[pk] = pv
+            kind = str(out.get("kind") or "")
+            if kind in ("spool_create", "spool_update") and out.get("spool_data") is None:
+                out["spool_data"] = {
+                    k: v for k, v in raw_payload.items() if k not in ("spool_id", "client_temp_id")
+                }
+            if kind == "settings_patch" and out.get("settings_data") is None:
+                out["settings_data"] = dict(raw_payload)
+        return out
 
     @field_validator("deduct_percent")
     @classmethod
@@ -4830,6 +4853,52 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     await c_rep.commit()
                 finally:
                     await c_rep.close()
+                applied += 1
+            elif op.kind == "settings_patch" and isinstance(op.settings_data, dict):
+                safe_mobile_settings_keys = {
+                    "language",
+                    "ui_theme",
+                    "theme",
+                    "waste_multiplier_pct",
+                    "filament_waste_pct",
+                    "per_print_overhead_g",
+                    "m983_flow_cal_overhead_g",
+                    "ams_change_waste_g",
+                    "dynamic_gcode_overhead",
+                    "use_density_correction",
+                    "auto_calibrate_waste_factor",
+                    "auto_add_rfid_spools",
+                    "energy_cost_per_kwh",
+                    "energy_night_tariff_enabled",
+                    "energy_night_rate_kwh",
+                    "energy_g12_midday_enabled",
+                    "energy_g12_weekends_enabled",
+                    "printer_avg_watts",
+                    "low_spool_threshold_g",
+                    "bed_cooled_temp_c",
+                    "tts_enabled",
+                    "drying_reminder_enabled",
+                    "debug_logging_enabled",
+                }
+                key_aliases = {
+                    "filament_waste_pct": "waste_multiplier_pct",
+                    "theme": "ui_theme",
+                }
+                c_set = await get_db()
+                try:
+                    wrote_any = False
+                    for raw_k, raw_v in op.settings_data.items():
+                        k = str(raw_k or "").strip()
+                        if k not in safe_mobile_settings_keys or raw_v is None:
+                            continue
+                        db_k = key_aliases.get(k, k)
+                        val_str = "true" if raw_v is True else ("false" if raw_v is False else str(raw_v))
+                        await set_setting(c_set, db_k, val_str)
+                        wrote_any = True
+                    if wrote_any:
+                        await c_set.commit()
+                finally:
+                    await c_set.close()
                 applied += 1
             elif str(op.kind or "").startswith(("queue_", "order_", "smart_plug_", "ai_", "ams_swap_")):
                 # Retired v8.x feature op from an upgraded Android offline queue: discard cleanly so it never retries forever.

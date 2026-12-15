@@ -167,6 +167,7 @@ interface PersistedSnapshot {
   active_print_filament?: LivePrinterState["active_print_filament"];
   catalog_colors?: CatalogColorEntry[];
   spool_tares?: SpoolTareEntry[];
+  deleted_cloud_task_ids?: string[];
 }
 
 interface PairClaimResponse {
@@ -194,6 +195,7 @@ interface AppState {
   slots: SlotView[];
   prints: PrintJob[];
   totalPrintsCount: number;
+  deletedCloudTaskIds: string[];
   maintenance: MaintenanceItem[];
   shoppingItems: ShoppingItem[];
   dryingLogs: DryingLog[];
@@ -229,6 +231,13 @@ interface AppState {
   applyLocalSpoolUpdate: (spoolId: number, patch: Partial<Spool>) => void;
   applyLocalSpoolWeigh: (spoolId: number, grossWeightG: number) => EmaCalibrationResult | null;
   applyLocalSpoolFinish: (spoolId: number) => void;
+  applyLocalSlotAssign: (amsId: number, slotId: number, spoolId: number | null) => void;
+  applyLocalDryerStart: (spoolId: number, durationHours: number, tempC: number) => void;
+  applyLocalDryerStop: (spoolId: number, complete?: boolean) => void;
+  applyLocalRecordDrying: (spoolId: number, durationHours: number, tempC: number) => void;
+  applyLocalDrySnooze: (spoolId: number, days: number) => void;
+  applyLocalDeletePrint: (printId: number) => void;
+  applyLocalPerformMaint: (maintId: number) => void;
   applyLocalRepair: (preview: RepairPreviewResponse) => void;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   setPairingAndConnect: (cfg: PairingConfig) => Promise<boolean>;
@@ -238,6 +247,8 @@ interface AppState {
   handleNativeEvent: (ev: BufferedNativeEvent) => void;
   persistSnapshot: () => void;
 }
+
+const emittedCloudHintKeys = new Set<string>();
 
 let wsRef: WebSocket | null = null;
 let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -431,6 +442,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   slots: [],
   prints: [],
   totalPrintsCount: 0,
+  deletedCloudTaskIds: [],
   maintenance: [],
   shoppingItems: [],
   dryingLogs: [],
@@ -582,6 +594,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? bundle.spool_tares
         : cur.spoolTares;
 
+    const nextDeletedCloudIds = Array.from(
+      new Set([
+        ...cur.deletedCloudTaskIds,
+        ...(Array.isArray(bundle.deleted_cloud_task_ids)
+          ? bundle.deleted_cloud_task_ids.map((x) => String(x))
+          : []),
+      ]),
+    );
+
     set({
       dashboard: nextDashboard,
       live: nextLive,
@@ -590,6 +611,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       slots: hydratedSlots,
       prints: rawPrints,
       totalPrintsCount: totalCount,
+      deletedCloudTaskIds: nextDeletedCloudIds,
       maintenance: nextMaint,
       shoppingItems: nextShop,
       dryingLogs: nextDrying,
@@ -628,6 +650,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       slots: s.slots,
       prints: s.prints,
       totalPrintsCount: s.totalPrintsCount,
+      deleted_cloud_task_ids: s.deletedCloudTaskIds,
       maintenance: s.maintenance,
       maintenance_items: s.maintenance,
       shoppingItems: s.shoppingItems,
@@ -755,7 +778,15 @@ export const useAppStore = create<AppState>((set, get) => ({
                 const tempId = -Math.floor((Date.now() % 1000000) + slotIdx + 1);
                 const created: Spool = { id: tempId, ...decision.draft };
                 curSpools.unshift(created);
-                enqueuePendingOp("spool_create", decision.draft as unknown as Record<string, unknown>);
+                enqueuePendingOp("spool_create", {
+                  client_temp_id: tempId,
+                  spool_data: { ...decision.draft, _auto_rfid: true },
+                });
+                enqueuePendingOp("slot", {
+                  ams_id: tr.ams_id,
+                  slot_id: tr.slot_id,
+                  spool_id: tempId,
+                });
                 spoolsChanged = true;
                 occupiedSpoolIds.add(tempId);
                 assignSpoolToSlot(slotIdx, created);
@@ -1171,6 +1202,28 @@ export const useAppStore = create<AppState>((set, get) => ({
       const cur = get();
       const runningTask = findRunningCloudTask(tasks, cur.live.subtask_name);
       const nextLive: LivePrinterState = { ...cur.live };
+      const buildCurrentSlotSpoolMap = (slotList: SlotView[]): Record<string, number> => {
+        const m: Record<string, number> = {};
+        for (const sl of slotList) {
+          const sid = sl.spool?.id ?? sl.spool_id;
+          if (typeof sid === "number" && sid !== 0) {
+            m[`${sl.ams_id}:${sl.slot_id}`] = sid;
+          }
+        }
+        return m;
+      };
+      const maybeQueueCloudTaskHint = (taskId: string | number | undefined, slotMap: Record<string, number>) => {
+        const tid = String(taskId ?? "").trim();
+        if (!tid || Object.keys(slotMap).length === 0) return;
+        const dedupeKey = `${tid}|${JSON.stringify(slotMap)}`;
+        if (emittedCloudHintKeys.has(dedupeKey)) return;
+        emittedCloudHintKeys.add(dedupeKey);
+        enqueuePendingOp("cloud_task_spool_map", {
+          cloud_task_id: tid,
+          slot_spool_map: slotMap,
+        });
+      };
+
       if (runningTask) {
         if (runningTask.cover) nextLive.cover_url = runningTask.cover;
         const activeTray = cur.live.active_tray;
@@ -1187,6 +1240,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           spools: cur.spools,
         });
         if (activeInfo) nextLive.active_print_filament = activeInfo;
+        maybeQueueCloudTaskHint(runningTask.id, buildCurrentSlotSpoolMap(cur.slots));
       }
 
       const reconciled = reconcileFinishedCloudTasksOffline({
@@ -1194,9 +1248,22 @@ export const useAppStore = create<AppState>((set, get) => ({
         existingPrints: cur.prints,
         spools: cur.spools,
         slots: cur.slots,
+        deletedCloudTaskIds: cur.deletedCloudTaskIds,
         wasteMultiplierPct: cur.settings.waste_multiplier_pct,
         perPrintOverheadG: cur.settings.per_print_overhead_g,
       });
+
+      for (const np of reconciled.newPrints) {
+        if (np.cloud_task_id && Array.isArray(np.slot_breakdown) && np.slot_breakdown.length > 0) {
+          const tMap: Record<string, number> = {};
+          for (const sb of np.slot_breakdown) {
+            if (sb.ams_id != null && sb.slot_id != null && typeof sb.spool_id === "number" && sb.spool_id !== 0) {
+              tMap[`${sb.ams_id}:${sb.slot_id}`] = sb.spool_id;
+            }
+          }
+          maybeQueueCloudTaskHint(np.cloud_task_id, tMap);
+        }
+      }
 
       const nextPrints =
         reconciled.newPrints.length > 0 ? [...reconciled.newPrints, ...cur.prints] : cur.prints;
@@ -1211,6 +1278,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         totalPrintsCount: Math.max(cur.totalPrintsCount, nextPrints.length),
         spools: nextSpools,
         slots: nextSlots,
+        pendingOpsCount: loadPendingOps().length,
       });
       get().persistSnapshot();
       return true;
@@ -1231,7 +1299,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       is_rfid: false,
       archived: false,
     };
-    enqueuePendingOp("spool_create", { ...draft, client_temp_id: tempId });
+    enqueuePendingOp("spool_create", {
+      client_temp_id: tempId,
+      spool_data: { ...draft },
+    });
     set((s) => ({
       spools: [created, ...s.spools],
       pendingOpsCount: loadPendingOps().length,
@@ -1241,7 +1312,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   applyLocalSpoolUpdate: (spoolId, patch) => {
-    enqueuePendingOp("spool_update", { spool_id: spoolId, ...patch });
+    enqueuePendingOp("spool_update", {
+      spool_id: spoolId,
+      spool_data: { ...patch },
+    });
     set((s) => {
       const nextSpools = s.spools.map((sp) => {
         if (sp.id !== spoolId) return sp;
@@ -1340,12 +1414,216 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().persistSnapshot();
   },
 
+  applyLocalSlotAssign: (amsId, slotId, spoolId) => {
+    enqueuePendingOp("slot", {
+      ams_id: amsId,
+      slot_id: slotId,
+      spool_id: spoolId ?? 0,
+    });
+    set((s) => {
+      const chosen = spoolId ? s.spools.find((sp) => sp.id === spoolId) || null : null;
+      const nextSlots = s.slots.map((sl) => {
+        if (sl.ams_id === amsId && sl.slot_id === slotId) {
+          return { ...sl, spool_id: chosen ? chosen.id : null, spool: chosen };
+        }
+        if (chosen && (sl.spool_id === chosen.id || sl.spool?.id === chosen.id)) {
+          return { ...sl, spool_id: null, spool: null };
+        }
+        return sl;
+      });
+      return {
+        slots: nextSlots,
+        pendingOpsCount: loadPendingOps().length,
+      };
+    });
+    get().persistSnapshot();
+  },
+
+  applyLocalDryerStart: (spoolId, durationHours, tempC) => {
+    const nowIso = new Date().toISOString();
+    enqueuePendingOp("dryer_start", {
+      spool_id: spoolId,
+      duration_hours: durationHours,
+      target_temp_c: Math.round(tempC),
+      started_at: nowIso,
+    });
+    set((s) => {
+      const nextSpools = s.spools.map((sp) =>
+        sp.id === spoolId
+          ? {
+              ...sp,
+              dryer_active: {
+                started_at: nowIso,
+                target_minutes: Math.round(durationHours * 60),
+                temp_c: Math.round(tempC),
+                remaining_minutes: Math.round(durationHours * 60),
+              },
+            }
+          : sp,
+      );
+      return {
+        spools: nextSpools,
+        slots: hydrateSlotSpools(s.slots, nextSpools),
+        pendingOpsCount: loadPendingOps().length,
+      };
+    });
+    get().persistSnapshot();
+  },
+
+  applyLocalDryerStop: (spoolId, complete = true) => {
+    const nowIso = new Date().toISOString();
+    enqueuePendingOp("dryer_stop", {
+      spool_id: spoolId,
+      complete,
+    });
+    set((s) => {
+      const spObj = s.spools.find((x) => x.id === spoolId);
+      const nextSpools = s.spools.map((sp) =>
+        sp.id === spoolId
+          ? {
+              ...sp,
+              dryer_active: null,
+              last_dried_at: complete ? nowIso : sp.last_dried_at,
+            }
+          : sp,
+      );
+      const nextLogs: DryingLog[] =
+        complete && spObj
+          ? [
+              {
+                id: -Math.floor(Date.now() % 1000000),
+                spool_id: spoolId,
+                spool_name: `${spObj.brand} ${spObj.material} ${spObj.color_name}`.trim(),
+                duration_minutes: Math.round(spObj.dryer_active?.target_minutes || 240),
+                temp_c: spObj.dryer_active?.temp_c || 55,
+                dried_at: nowIso,
+                notes: "Offline Android",
+              },
+              ...s.dryingLogs,
+            ]
+          : s.dryingLogs;
+      return {
+        spools: nextSpools,
+        slots: hydrateSlotSpools(s.slots, nextSpools),
+        dryingLogs: nextLogs,
+        pendingOpsCount: loadPendingOps().length,
+      };
+    });
+    get().persistSnapshot();
+  },
+
+  applyLocalRecordDrying: (spoolId, durationHours, tempC) => {
+    const nowIso = new Date().toISOString();
+    enqueuePendingOp("dry", {
+      spool_id: spoolId,
+      duration_hours: durationHours,
+      target_temp_c: Math.round(tempC),
+    });
+    set((s) => {
+      const spObj = s.spools.find((x) => x.id === spoolId);
+      const nextSpools = s.spools.map((sp) =>
+        sp.id === spoolId ? { ...sp, last_dried_at: nowIso } : sp,
+      );
+      const nextLogs: DryingLog[] = spObj
+        ? [
+            {
+              id: -Math.floor(Date.now() % 1000000),
+              spool_id: spoolId,
+              spool_name: `${spObj.brand} ${spObj.material} ${spObj.color_name}`.trim(),
+              duration_minutes: Math.round(durationHours * 60),
+              temp_c: Math.round(tempC),
+              dried_at: nowIso,
+              notes: "Offline Android",
+            },
+            ...s.dryingLogs,
+          ]
+        : s.dryingLogs;
+      return {
+        spools: nextSpools,
+        slots: hydrateSlotSpools(s.slots, nextSpools),
+        dryingLogs: nextLogs,
+        pendingOpsCount: loadPendingOps().length,
+      };
+    });
+    get().persistSnapshot();
+  },
+
+  applyLocalDrySnooze: (spoolId, days) => {
+    enqueuePendingOp("dry_snooze", {
+      spool_id: spoolId,
+      snooze_days: days,
+    });
+    set((s) => {
+      const nextSpools = s.spools.map((sp) =>
+        sp.id === spoolId
+          ? {
+              ...sp,
+              drying_status: sp.drying_status
+                ? { ...sp.drying_status, level: "ok", days_remaining: days }
+                : { level: "ok", days_remaining: days },
+            }
+          : sp,
+      );
+      return {
+        spools: nextSpools,
+        slots: hydrateSlotSpools(s.slots, nextSpools),
+        pendingOpsCount: loadPendingOps().length,
+      };
+    });
+    get().persistSnapshot();
+  },
+
+  applyLocalDeletePrint: (printId) => {
+    const target = get().prints.find((p) => p.id === printId);
+    const cloudTid = target?.cloud_task_id ? String(target.cloud_task_id) : undefined;
+    enqueuePendingOp("print_del", {
+      print_id: printId > 0 ? printId : undefined,
+      cloud_task_id: cloudTid,
+    });
+    set((s) => {
+      const nextPrints = s.prints.filter((p) => p.id !== printId);
+      const nextDeleted =
+        cloudTid && !s.deletedCloudTaskIds.includes(cloudTid)
+          ? [...s.deletedCloudTaskIds, cloudTid]
+          : s.deletedCloudTaskIds;
+      return {
+        prints: nextPrints,
+        totalPrintsCount: Math.max(0, nextPrints.length),
+        deletedCloudTaskIds: nextDeleted,
+        pendingOpsCount: loadPendingOps().length,
+      };
+    });
+    get().persistSnapshot();
+  },
+
+  applyLocalPerformMaint: (maintId) => {
+    const nowIso = new Date().toISOString();
+    enqueuePendingOp("maint_done", { maint_id: maintId });
+    set((s) => ({
+      maintenance: s.maintenance.map((m) =>
+        m.id === maintId
+          ? {
+              ...m,
+              last_performed_at: nowIso,
+              last_performed_hours: m.current_hours ?? m.last_performed_hours,
+              hours_since: 0,
+              hours_remaining: m.interval_hours,
+              pct_used: 0,
+              status: "ok",
+            }
+          : m,
+      ),
+      pendingOpsCount: loadPendingOps().length,
+    }));
+    get().persistSnapshot();
+  },
+
   applyLocalRepair: (preview) => {
     const byId = new Map(preview.affected_spools.map((item) => [item.spool_id, item]));
     if (byId.size === 0) return;
     enqueuePendingOp("repair_accounting", {
-      affected_spool_ids: Array.from(byId.keys()),
-      total_recovered_g: preview.total_recovered_g,
+      target_waste_pct: Number(get().settings.waste_multiplier_pct ?? 2.0),
+      reset_ema: true,
     });
     set((s) => {
       const nextSpools = s.spools.map((sp) => {
@@ -1409,7 +1687,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().persistSnapshot();
 
     if (get().transportMode === "android_standalone") {
-      enqueuePendingOp("settings_patch", patch as Record<string, unknown>);
+      enqueuePendingOp("settings_patch", { settings_data: patch as Record<string, unknown> });
       set({ pendingOpsCount: loadPendingOps().length });
       return;
     }

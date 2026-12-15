@@ -212,6 +212,14 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {pendingOpsCount > 0 && (
+              <span
+                data-testid="mobile-pending-ops-badge"
+                className="md:hidden inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30"
+              >
+                +{pendingOpsCount}
+              </span>
+            )}
             <span className={`md:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium ${modeBadge.cls}`}>
               <ModeIcon className="w-3 h-3" />
               <span className="max-w-[95px] truncate">{modeBadge.label}</span>

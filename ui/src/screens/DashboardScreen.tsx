@@ -45,6 +45,7 @@ export const DashboardScreen: React.FC = () => {
   const setTab = useAppStore((s) => s.setTab);
   const refreshAll = useAppStore((s) => s.refreshAll);
   const autoSyncAmsSlots = useAppStore((s) => s.autoSyncAmsSlots);
+  const applyLocalSlotAssign = useAppStore((s) => s.applyLocalSlotAssign);
   const addToast = useAppStore((s) => s.addToast);
   const transportMode = useAppStore((s) => s.transportMode);
 
@@ -86,6 +87,13 @@ export const DashboardScreen: React.FC = () => {
   };
 
   const handleAssignSpool = async (slot: SlotView, spoolId: number) => {
+    if (transportMode === "android_standalone") {
+      applyLocalSlotAssign(slot.ams_id, slot.slot_id, spoolId);
+      setAssignModalSlot(null);
+      setAssignManualLock(false);
+      addToast(t("common.saved"), "success");
+      return;
+    }
     try {
       await apiClient.request("/api/slots/assign", {
         method: "POST",
@@ -106,6 +114,11 @@ export const DashboardScreen: React.FC = () => {
   };
 
   const handleUnassignSlot = async (slot: SlotView) => {
+    if (transportMode === "android_standalone") {
+      applyLocalSlotAssign(slot.ams_id, slot.slot_id, null);
+      addToast(t("common.saved"), "success");
+      return;
+    }
     try {
       await apiClient.request("/api/slots/unassign", {
         method: "POST",

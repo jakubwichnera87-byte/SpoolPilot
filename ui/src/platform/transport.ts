@@ -409,13 +409,20 @@ export class ApiClient {
     const ops = loadPendingOps();
     if (ops.length === 0) return { applied: 0, remaining: 0 };
 
+    const wireOps = ops.map((o) => ({
+      op_id: o.id,
+      kind: o.kind,
+      ts: o.ts,
+      ...(o.payload || {}),
+    }));
+
     const res = await this.request<{
       applied?: number;
       failed_op_ids?: string[];
       unapplied_op_ids?: string[];
     }>("/api/mobile/sync-ops", {
       method: "POST",
-      body: { ops },
+      body: { ops: wireOps },
     });
 
     const keepIds = new Set([...(res.failed_op_ids || []), ...(res.unapplied_op_ids || [])]);

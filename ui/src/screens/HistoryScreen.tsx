@@ -83,6 +83,8 @@ export const HistoryScreen: React.FC = () => {
   const refreshMaintenance = useAppStore((s) => s.refreshMaintenance);
   const refreshAll = useAppStore((s) => s.refreshAll);
   const importFullCloudHistory = useAppStore((s) => s.importFullCloudHistory);
+  const applyLocalDeletePrint = useAppStore((s) => s.applyLocalDeletePrint);
+  const applyLocalPerformMaint = useAppStore((s) => s.applyLocalPerformMaint);
   const addToast = useAppStore((s) => s.addToast);
 
   const [subTab, setSubTab] = useState<HistorySubTab>("prints");
@@ -167,6 +169,11 @@ export const HistoryScreen: React.FC = () => {
 
   const handleDeletePrint = async (printId: number) => {
     if (!window.confirm(`${t("hist.delete_print")} #${printId}?`)) return;
+    if (transportMode === "android_standalone") {
+      applyLocalDeletePrint(printId);
+      addToast(t("common.saved"), "success");
+      return;
+    }
     try {
       await apiClient.request(`/api/prints/${printId}`, { method: "DELETE" });
       addToast(t("common.saved"), "success");
@@ -256,6 +263,11 @@ export const HistoryScreen: React.FC = () => {
   };
 
   const handlePerformMaint = async (itemId: number) => {
+    if (transportMode === "android_standalone") {
+      applyLocalPerformMaint(itemId);
+      addToast(t("common.saved"), "success");
+      return;
+    }
     try {
       await apiClient.request(`/api/maintenance/${itemId}/perform`, { method: "POST", body: {} });
       addToast(t("common.saved"), "success");
