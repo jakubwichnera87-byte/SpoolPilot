@@ -785,7 +785,7 @@ async def list_prints(
     status: str = "all",
     source: str = "all",
     favorites_only: bool = False,
-    limit: int = Query(100, ge=1, le=500),
+    limit: int = Query(100, ge=1, le=10000),
     offset: int = Query(0, ge=0),
 ):
     conn = await get_db()

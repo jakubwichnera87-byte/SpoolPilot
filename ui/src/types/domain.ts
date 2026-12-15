@@ -407,3 +407,16 @@ export interface PendingMobileOp {
   ts: string;
   payload: Record<string, unknown>;
 }
+
+export interface CatalogColorEntry {
+  manufacturer: string;
+  material: string;
+  color_name: string;
+  hex_color: string;
+}
+
+export interface SpoolTareEntry {
+  name: string;
+  core_weight: number;
+}
+

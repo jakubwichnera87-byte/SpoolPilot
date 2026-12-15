@@ -47,7 +47,7 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_v951_version_parity_and_health(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     _db, main_mod = _isolate(tmp_path, monkeypatch)
     ver = main_mod.app.version
-    assert ver == "10.0.0"
+    assert ver == "10.0.1"
     assert f'APP_VERSION = "{ver}"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
     assert f'#define AppVersion "{ver}"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     man = (ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
@@ -55,6 +55,7 @@ def test_v951_version_parity_and_health(tmp_path: Path, monkeypatch: pytest.Monk
     assert f'return "{ver}";' in (ROOT / "android" / "src" / "app" / "bambuspool" / "MainActivity.java").read_text(encoding="utf-8")
     assert f"SpoolPilot-Android/{ver}" in (ROOT / "android" / "src" / "app" / "bambuspool" / "MqttHelper.java").read_text(encoding="utf-8")
     assert f'"version": "{ver}"' in (ROOT / "ui" / "package.json").read_text(encoding="utf-8")
+    assert f'MOB_APP_VERSION = "{ver}"' in (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
 
     with TestClient(main_mod.app) as client:
         r = client.get("/api/health")

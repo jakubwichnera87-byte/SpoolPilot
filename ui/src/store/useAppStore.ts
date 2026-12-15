@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
   AppSettings,
+  CatalogColorEntry,
   DashboardPayload,
   DryingLog,
   Language,
@@ -11,6 +12,7 @@ import type {
   ShoppingItem,
   SlotView,
   Spool,
+  SpoolTareEntry,
   TabId,
   ThemeMode,
   TransportMode,
@@ -20,6 +22,7 @@ import {
   attachAndroidBridgeHandler,
   getNativeBridge,
   mapLegacyTabName,
+  parseQrPairingUri,
   type BufferedNativeEvent,
 } from "../platform/androidBridge";
 import {
@@ -38,6 +41,14 @@ export interface ToastMessage {
   id: string;
   kind: "success" | "error" | "info";
   text: string;
+}
+
+export interface CloudSessionSnapshot {
+  authenticated?: boolean;
+  token?: string;
+  uid?: string;
+  email?: string;
+  region?: string;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -113,21 +124,58 @@ const DEFAULT_LIVE: LivePrinterState = {
   active_print_filament: null,
 };
 
+/**
+ * Unified persisted snapshot schema compatible with BOTH v10 UI and legacy v9 / Java
+ * (`MainActivity.java`, `PrintProgressService.java`, `PrinterAppWidget.java`).
+ */
 interface PersistedSnapshot {
-  dashboard: DashboardPayload | null;
-  spools: Spool[];
-  archivedSpools: Spool[];
-  prints: PrintJob[];
-  maintenance: MaintenanceItem[];
-  shoppingItems: ShoppingItem[];
-  dryingLogs: DryingLog[];
-  settings: AppSettings;
+  // v10 keys
+  dashboard?: DashboardPayload | null;
+  spools?: Spool[];
+  archivedSpools?: Spool[];
+  prints?: PrintJob[];
+  totalPrintsCount?: number;
+  maintenance?: MaintenanceItem[];
+  shoppingItems?: ShoppingItem[];
+  dryingLogs?: DryingLog[];
+  settings?: Partial<AppSettings>;
+  cloudSession?: CloudSessionSnapshot | null;
+
+  // v9 / Java NativeBridge / mobile bundle top-level keys
+  archived_spools?: Spool[];
+  slots?: SlotView[];
+  maintenance_items?: MaintenanceItem[];
+  shopping_items?: ShoppingItem[];
+  drying_logs?: DryingLog[];
+  printer?: (PrinterConfig & Partial<LivePrinterState>) | null;
+  printer_config?: PrinterConfig | null;
+  printers_list?: PrinterConfig[];
+  cloud?: CloudSessionSnapshot | null;
+  lan_base_url?: string;
+  remote_base_url?: string;
+  tailscale_url?: string;
+  pc_pair_token?: string;
+  mobile_pair_token?: string;
+  has_configured_printer?: boolean;
+  active_print_filament?: LivePrinterState["active_print_filament"];
+  catalog_colors?: CatalogColorEntry[];
+  spool_tares?: SpoolTareEntry[];
+}
+
+interface PairClaimResponse {
+  ok?: boolean;
+  paired?: boolean;
+  lan_base_url?: string;
+  remote_base_url?: string;
+  bundle?: PersistedSnapshot;
 }
 
 interface AppState {
   booted: boolean;
   loading: boolean;
   syncing: boolean;
+  importingCloudHistory: boolean;
+  qrScannerOpen: boolean;
   activeTab: TabId;
   transportMode: TransportMode;
   pairing: PairingConfig;
@@ -138,10 +186,14 @@ interface AppState {
   archivedSpools: Spool[];
   slots: SlotView[];
   prints: PrintJob[];
+  totalPrintsCount: number;
   maintenance: MaintenanceItem[];
   shoppingItems: ShoppingItem[];
   dryingLogs: DryingLog[];
+  catalogColors: CatalogColorEntry[];
+  spoolTares: SpoolTareEntry[];
   settings: AppSettings;
+  cloudSession: CloudSessionSnapshot | null;
   toasts: ToastMessage[];
   lastCloudTask: CloudTaskPayload | null;
   lastError: string | null;
@@ -151,6 +203,7 @@ interface AppState {
 
   // Actions
   setTab: (tab: TabId) => void;
+  setQrScannerOpen: (open: boolean) => void;
   addToast: (text: string, kind?: "success" | "error" | "info") => void;
   dismissToast: (id: string) => void;
   boot: () => Promise<void>;
@@ -160,9 +213,15 @@ interface AppState {
   refreshMaintenance: () => Promise<void>;
   refreshShopping: () => Promise<void>;
   refreshDryingLogs: () => Promise<void>;
+  refreshCatalogs: () => Promise<void>;
+  autoSyncAmsSlots: (unlockSlots?: boolean) => Promise<boolean>;
+  syncMobileBundleFromPc: () => Promise<boolean>;
+  importFullCloudHistory: () => Promise<number>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   setPairingAndConnect: (cfg: PairingConfig) => Promise<boolean>;
+  claimQrPairing: (rawQrOrUrl: string) => Promise<boolean>;
   disconnectPc: () => void;
+  hydrateFromBundle: (bundle: PersistedSnapshot, opts?: { persist?: boolean; startMqtt?: boolean }) => void;
   handleNativeEvent: (ev: BufferedNativeEvent) => void;
   persistSnapshot: () => void;
 }
@@ -181,10 +240,173 @@ function applyThemeAndLangToDom(theme: ThemeMode, lang: Language): void {
   }
 }
 
+function splitAndDedupeSpools(
+  primarySpools?: Spool[],
+  extraArchived?: Spool[],
+): { active: Spool[]; archived: Spool[] } {
+  const byId = new Map<number, Spool>();
+  for (const sp of [...(extraArchived || []), ...(primarySpools || [])]) {
+    if (sp && typeof sp.id === "number") {
+      byId.set(sp.id, sp);
+    }
+  }
+  const active: Spool[] = [];
+  const archived: Spool[] = [];
+  for (const sp of byId.values()) {
+    if (sp.archived) archived.push(sp);
+    else active.push(sp);
+  }
+  active.sort((a, b) => a.id - b.id);
+  archived.sort((a, b) => b.id - a.id);
+  return { active, archived };
+}
+
+function hydrateSlotSpools(slots: SlotView[], spools: Spool[]): SlotView[] {
+  const byId = new Map<number, Spool>();
+  for (const sp of spools) {
+    byId.set(sp.id, sp);
+  }
+  return slots.map((sl) => {
+    const sid = sl.spool?.id ?? sl.spool_id ?? null;
+    const matched = sid != null ? byId.get(sid) ?? sl.spool ?? null : sl.spool ?? null;
+    return {
+      ...sl,
+      spool_id: sid,
+      spool: matched,
+    };
+  });
+}
+
+function mergeRecentPrintsIntoFull(existing: PrintJob[], recent: PrintJob[]): PrintJob[] {
+  if (!recent.length) return existing;
+  if (!existing.length) return recent;
+  const byId = new Map<number, PrintJob>();
+  for (const p of existing) byId.set(p.id, p);
+  for (const p of recent) byId.set(p.id, p);
+  return Array.from(byId.values()).sort((a, b) => {
+    const ta = String(a.completed_at || a.started_at || a.created_at || "");
+    const tb = String(b.completed_at || b.started_at || b.created_at || "");
+    if (tb !== ta) return tb.localeCompare(ta);
+    return b.id - a.id;
+  });
+}
+
+function computeStatsFromPrints(prints: PrintJob[], activeSpools: Spool[], prCfg: PrinterConfig | null) {
+  let completed = 0;
+  let failed = 0;
+  let totalGrams = 0;
+  let totalCost = 0;
+  let totalEnergy = 0;
+  let totalKwh = 0;
+  let totalSec = 0;
+  for (const p of prints) {
+    const st = String(p.status || "").toLowerCase();
+    if (st.includes("fail") || st.includes("cancel")) failed += 1;
+    else if (st.includes("complete") || st.includes("finish") || st === "success") completed += 1;
+    totalGrams += Number(p.filament_grams || 0);
+    totalCost += Number(p.cost_pln || 0);
+    totalEnergy += Number(p.energy_pln || 0);
+    totalKwh += Number(p.energy_kwh || 0);
+    totalSec += Number(p.duration_seconds || 0);
+  }
+  const totalHours = totalSec / 3600;
+  const totalRem = activeSpools.reduce((acc, s) => acc + Math.max(0, Number(s.remaining_g || 0)), 0);
+  return {
+    total_prints: prints.length,
+    completed_prints: completed,
+    failed_prints: failed,
+    total_grams: Math.round(totalGrams * 10) / 10,
+    total_cost_pln: Math.round(totalCost * 100) / 100,
+    total_energy_pln: Math.round(totalEnergy * 100) / 100,
+    total_energy_kwh: Math.round(totalKwh * 100) / 100,
+    combined_cost_pln: Math.round((totalCost + totalEnergy) * 100) / 100,
+    total_hours: Math.round(totalHours * 10) / 10,
+    motogodziny: Number(prCfg?.total_print_hours ?? totalHours),
+    active_spools_count: activeSpools.length,
+    total_remaining_grams: Math.round(totalRem * 10) / 10,
+  };
+}
+
+function maybeStartAndroidMqtt(
+  printerCfg: PrinterConfig | null | undefined,
+  cloud: CloudSessionSnapshot | null | undefined,
+): void {
+  const nb = getNativeBridge();
+  if (!nb || typeof nb.startMqtt !== "function") return;
+  const serial = String(printerCfg?.serial_number || "").trim();
+  if (!serial) return;
+  const token = String(cloud?.token || "").trim();
+  const uid = String(cloud?.uid || "").trim();
+  const region = String(cloud?.region || "global").trim().toLowerCase();
+  if (token && uid) {
+    const host = region === "china" || region === "cn" ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
+    try {
+      nb.startMqtt(host, 8883, `u_${uid}`, token, serial, "cloud");
+    } catch {
+      // ignore bridge errors
+    }
+  }
+}
+
+function loadBundledAndroidCatalogColors(): CatalogColorEntry[] {
+  try {
+    const nb = getNativeBridge();
+    if (nb && typeof nb.loadBundledColorCatalog === "function") {
+      const raw = nb.loadBundledColorCatalog();
+      if (raw && raw.trim().startsWith("[")) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) return parsed as CatalogColorEntry[];
+      }
+    }
+  } catch {
+    // ignore malformed bundled catalog
+  }
+  return [];
+}
+
+function hexToRgbTuple(hex?: string | null): [number, number, number] | null {
+  const c = String(hex || "").replace(/^#/, "").trim();
+  if (c.length < 6) return null;
+  const r = parseInt(c.slice(0, 2), 16);
+  const g = parseInt(c.slice(2, 4), 16);
+  const b = parseInt(c.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null;
+  return [r, g, b];
+}
+
+function findBestNonRfidSpoolMatch(
+  spools: Spool[],
+  occupiedSpoolIds: Set<number>,
+  trayType: string,
+  trayColor: string,
+): Spool | null {
+  const matTarget = String(trayType || "").trim().toUpperCase().split(/[\s-]/)[0] || "";
+  const trayRgb = hexToRgbTuple(trayColor);
+  if (!matTarget || !trayRgb) return null;
+
+  let best: Spool | null = null;
+  let bestDist = 65; // close RGB tolerance to prevent false auto-assignments
+  for (const sp of spools) {
+    if (sp.archived || occupiedSpoolIds.has(sp.id)) continue;
+    const spMat = String(sp.material || "").trim().toUpperCase().split(/[\s-]/)[0] || "";
+    if (spMat !== matTarget) continue;
+    const spRgb = hexToRgbTuple(sp.rgba);
+    if (!spRgb) continue;
+    const dist = Math.hypot(spRgb[0] - trayRgb[0], spRgb[1] - trayRgb[1], spRgb[2] - trayRgb[2]);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = sp;
+    }
+  }
+  return best;
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   booted: false,
   loading: true,
   syncing: false,
+  importingCloudHistory: false,
+  qrScannerOpen: false,
   activeTab: "dashboard",
   transportMode: apiClient.getMode(),
   pairing: apiClient.getPairing(),
@@ -195,10 +417,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   archivedSpools: [],
   slots: [],
   prints: [],
+  totalPrintsCount: 0,
   maintenance: [],
   shoppingItems: [],
   dryingLogs: [],
+  catalogColors: [],
+  spoolTares: [],
   settings: DEFAULT_SETTINGS,
+  cloudSession: null,
   toasts: [],
   lastCloudTask: null,
   lastError: null,
@@ -209,46 +435,229 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setTab: (tab: TabId) => set({ activeTab: tab }),
+  setQrScannerOpen: (open: boolean) => set({ qrScannerOpen: open }),
 
   addToast: (text, kind = "info") => {
     const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     set((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind, text }] }));
     setTimeout(() => {
       get().dismissToast(id);
-    }, 4000);
+    }, 4500);
   },
 
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
+  hydrateFromBundle: (bundle, opts) => {
+    const cur = get();
+    const { active, archived } = splitAndDedupeSpools(
+      bundle.spools ?? cur.spools,
+      bundle.archivedSpools ?? bundle.archived_spools ?? cur.archivedSpools,
+    );
+    const allSpoolsForSlots = [...active, ...archived];
+    const rawSlots = bundle.slots ?? bundle.dashboard?.slots ?? cur.slots;
+    const hydratedSlots = hydrateSlotSpools(rawSlots || [], allSpoolsForSlots);
+
+    const rawPrints = Array.isArray(bundle.prints)
+      ? bundle.prints
+      : Array.isArray(bundle.dashboard?.recent_prints) && cur.prints.length === 0
+        ? bundle.dashboard.recent_prints
+        : cur.prints;
+
+    const mergedSettings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      ...(cur.settings || {}),
+      ...(bundle.dashboard?.settings || {}),
+      ...(bundle.settings || {}),
+    };
+    applyThemeAndLangToDom(mergedSettings.ui_theme, mergedSettings.language);
+
+    const nextMaint =
+      bundle.maintenance ?? bundle.maintenance_items ?? cur.maintenance;
+    const nextShop =
+      bundle.shoppingItems ?? bundle.shopping_items ?? cur.shoppingItems;
+    const nextDrying =
+      bundle.dryingLogs ?? bundle.drying_logs ?? cur.dryingLogs;
+
+    const nextPrCfg: PrinterConfig | null =
+      bundle.printer_config ??
+      bundle.dashboard?.printer_config ??
+      (bundle.printer && typeof bundle.printer.serial_number === "string"
+        ? (bundle.printer as PrinterConfig)
+        : cur.dashboard?.printer_config ?? null);
+
+    const nextPrList: PrinterConfig[] =
+      bundle.printers_list ??
+      bundle.dashboard?.printers_list ??
+      (nextPrCfg ? [nextPrCfg] : cur.dashboard?.printers_list ?? []);
+
+    const incomingCloud = bundle.cloud ?? bundle.cloudSession ?? null;
+    const nextCloudSession: CloudSessionSnapshot | null = incomingCloud
+      ? {
+          authenticated: Boolean(
+            incomingCloud.authenticated || (incomingCloud.token && incomingCloud.uid) || incomingCloud.email,
+          ),
+          token: incomingCloud.token ?? cur.cloudSession?.token ?? "",
+          uid: incomingCloud.uid ?? cur.cloudSession?.uid ?? "",
+          email: incomingCloud.email ?? cur.cloudSession?.email ?? "",
+          region: incomingCloud.region ?? cur.cloudSession?.region ?? mergedSettings.bambu_cloud_region ?? "global",
+        }
+      : cur.cloudSession;
+
+    const nextLive: LivePrinterState = {
+      ...DEFAULT_LIVE,
+      ...cur.live,
+      ...(bundle.dashboard?.printer || {}),
+      ...(bundle.active_print_filament !== undefined
+        ? { active_print_filament: bundle.active_print_filament }
+        : {}),
+    };
+
+    const computedStats = computeStatsFromPrints(rawPrints, active, nextPrCfg);
+    const nextDashboard: DashboardPayload = bundle.dashboard
+      ? {
+          ...bundle.dashboard,
+          spools: active,
+          slots: hydratedSlots,
+          settings: mergedSettings,
+          printer_config: nextPrCfg,
+          printers_list: nextPrList,
+          cloud: {
+            authenticated: Boolean(bundle.dashboard.cloud?.authenticated || nextCloudSession?.authenticated),
+            email: bundle.dashboard.cloud?.email || nextCloudSession?.email || "",
+            uid: bundle.dashboard.cloud?.uid || nextCloudSession?.uid || "",
+            region: bundle.dashboard.cloud?.region || nextCloudSession?.region || "global",
+            last_sync_at: bundle.dashboard.cloud?.last_sync_at,
+            last_ok: bundle.dashboard.cloud?.last_ok,
+            last_error: bundle.dashboard.cloud?.last_error,
+            session_expired: bundle.dashboard.cloud?.session_expired,
+            session_error: bundle.dashboard.cloud?.session_error,
+          },
+        }
+      : {
+          has_configured_printer: Boolean(bundle.has_configured_printer ?? nextPrCfg),
+          archived_spools_count: archived.length,
+          printer: nextLive,
+          active_print_filament: nextLive.active_print_filament ?? null,
+          printer_config: nextPrCfg,
+          printers_list: nextPrList,
+          slots: hydratedSlots,
+          spools: active,
+          lan_base_url: bundle.lan_base_url || cur.pairing.pcBaseUrl,
+          stats: computedStats,
+          cloud: {
+            authenticated: Boolean(nextCloudSession?.authenticated),
+            email: nextCloudSession?.email || "",
+            uid: nextCloudSession?.uid || "",
+            region: nextCloudSession?.region || "global",
+          },
+          settings: mergedSettings,
+          recent_prints: rawPrints.slice(0, 20),
+        };
+
+    const totalCount = Math.max(
+      Number(bundle.totalPrintsCount || 0),
+      Number(nextDashboard.stats?.total_prints || 0),
+      rawPrints.length,
+    );
+
+    const nextCatalogColors =
+      Array.isArray(bundle.catalog_colors) && bundle.catalog_colors.length > 0
+        ? bundle.catalog_colors
+        : cur.catalogColors;
+    const nextSpoolTares =
+      Array.isArray(bundle.spool_tares) && bundle.spool_tares.length > 0
+        ? bundle.spool_tares
+        : cur.spoolTares;
+
+    set({
+      dashboard: nextDashboard,
+      live: nextLive,
+      spools: active,
+      archivedSpools: archived,
+      slots: hydratedSlots,
+      prints: rawPrints,
+      totalPrintsCount: totalCount,
+      maintenance: nextMaint,
+      shoppingItems: nextShop,
+      dryingLogs: nextDrying,
+      catalogColors: nextCatalogColors,
+      spoolTares: nextSpoolTares,
+      settings: mergedSettings,
+      cloudSession: nextCloudSession,
+    });
+
+    if (opts?.persist !== false) {
+      get().persistSnapshot();
+    }
+    if (opts?.startMqtt) {
+      maybeStartAndroidMqtt(nextPrCfg, nextCloudSession);
+    }
+  },
+
   persistSnapshot: () => {
     const s = get();
+    const prCfg = s.dashboard?.printer_config ?? null;
+    const printersList = s.dashboard?.printers_list ?? (prCfg ? [prCfg] : []);
+    const cloudObj: CloudSessionSnapshot = {
+      authenticated: Boolean(s.cloudSession?.authenticated || s.dashboard?.cloud?.authenticated),
+      token: s.cloudSession?.token || "",
+      uid: s.cloudSession?.uid || s.dashboard?.cloud?.uid || "",
+      email: s.cloudSession?.email || s.dashboard?.cloud?.email || "",
+      region: s.cloudSession?.region || s.dashboard?.cloud?.region || s.settings.bambu_cloud_region || "global",
+    };
+
+    // Save BOTH v10 keys AND v9/Java NativeBridge keys so PrintProgressService & PrinterAppWidget work seamlessly!
     const snap: PersistedSnapshot = {
       dashboard: s.dashboard,
       spools: s.spools,
       archivedSpools: s.archivedSpools,
+      archived_spools: s.archivedSpools,
+      slots: s.slots,
       prints: s.prints,
+      totalPrintsCount: s.totalPrintsCount,
       maintenance: s.maintenance,
+      maintenance_items: s.maintenance,
       shoppingItems: s.shoppingItems,
+      shopping_items: s.shoppingItems,
       dryingLogs: s.dryingLogs,
+      drying_logs: s.dryingLogs,
+      catalog_colors: s.catalogColors,
+      spool_tares: s.spoolTares,
       settings: s.settings,
+      cloudSession: cloudObj,
+      cloud: cloudObj,
+      printer: prCfg,
+      printer_config: prCfg,
+      printers_list: printersList,
+      has_configured_printer: Boolean(prCfg),
+      lan_base_url: s.pairing.pcBaseUrl,
+      remote_base_url: s.pairing.tailscaleUrl || "",
+      pc_pair_token: s.pairing.pairToken,
     };
     saveLocalSnapshot(snap);
+
     const nb = getNativeBridge();
-    if (nb && typeof nb.updateWidgets === "function") {
+    if (nb) {
+      const widgetPayload = JSON.stringify({
+        online: s.live.online,
+        printerName: prCfg?.name || prCfg?.model || "SpoolPilot",
+        state: s.live.gcode_state,
+        job: s.live.subtask_name,
+        progress_pct: s.live.progress_pct,
+        progress: s.live.progress_pct,
+        remaining_minutes: s.live.remaining_minutes,
+        nozzle_temp: s.live.nozzle_temp,
+        bed_temp: s.live.bed_temp,
+        active_spool: s.live.active_print_filament?.spool_name || "",
+        active_remaining_g: s.live.active_print_filament?.now_remaining_g ?? null,
+        connMode: s.transportMode === "android_paired" ? "pc" : "cloud",
+      });
       try {
-        nb.updateWidgets(
-          JSON.stringify({
-            online: s.live.online,
-            state: s.live.gcode_state,
-            job: s.live.subtask_name,
-            progress_pct: s.live.progress_pct,
-            remaining_minutes: s.live.remaining_minutes,
-            nozzle_temp: s.live.nozzle_temp,
-            bed_temp: s.live.bed_temp,
-            active_spool: s.live.active_print_filament?.spool_name || "",
-            active_remaining_g: s.live.active_print_filament?.now_remaining_g ?? null,
-          }),
-        );
+        if (typeof nb.updateLiveWidgetSnapshot === "function") {
+          nb.updateLiveWidgetSnapshot(widgetPayload);
+        } else if (typeof nb.updateWidgets === "function") {
+          nb.updateWidgets(widgetPayload);
+        }
       } catch {
         // ignore widget bridge errors
       }
@@ -260,6 +669,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     switch (ev.type) {
       case "mob_tab": {
         set({ activeTab: mapLegacyTabName(ev.tab) });
+        break;
+      }
+      case "open_qr_scanner": {
+        set({ activeTab: "settings", qrScannerOpen: true });
         break;
       }
       case "flush_persist": {
@@ -288,33 +701,83 @@ export const useAppStore = create<AppState>((set, get) => ({
           const curSlots = [...st.slots];
           let spoolsChanged = false;
 
-          // Zero-duplicate offline Bambu RFID auto-add when enabled in settings
-          if (st.settings.auto_create_rfid_spools !== false && parsed.trays.length > 0) {
+          const assignSpoolToSlot = (targetIdx: number, spoolObj: Spool) => {
+            if (targetIdx < 0 || !curSlots[targetIdx]) return;
+            // Release this spool from any other slot first so a spool is never duplicated across two slots
+            for (let j = 0; j < curSlots.length; j++) {
+              if (j !== targetIdx && (curSlots[j]?.spool_id === spoolObj.id || curSlots[j]?.spool?.id === spoolObj.id)) {
+                curSlots[j] = { ...curSlots[j]!, spool: null, spool_id: null };
+                spoolsChanged = true;
+              }
+            }
+            if (curSlots[targetIdx]!.spool_id !== spoolObj.id || curSlots[targetIdx]!.spool?.id !== spoolObj.id) {
+              curSlots[targetIdx] = {
+                ...curSlots[targetIdx]!,
+                spool: spoolObj,
+                spool_id: spoolObj.id,
+                manual_lock: false,
+              };
+              spoolsChanged = true;
+            }
+          };
+
+          if (parsed.trays.length > 0) {
+            const occupiedSpoolIds = new Set<number>();
+            for (const sl of curSlots) {
+              const sid = sl.spool?.id ?? sl.spool_id;
+              if (typeof sid === "number") occupiedSpoolIds.add(sid);
+            }
+
+            // Pass 1: RFID trays (exact tag_uid / tray_uuid / manual-to-RFID auto-bind / auto-create)
             for (const tr of parsed.trays) {
               if (!tr.is_rfid) continue;
               const slotIdx = curSlots.findIndex((sl) => sl.ams_id === tr.ams_id && sl.slot_id === tr.slot_id);
-              const existingSlotSpoolId = slotIdx >= 0 ? curSlots[slotIdx]?.spool?.id ?? curSlots[slotIdx]?.spool_id ?? null : null;
+              if (slotIdx >= 0 && curSlots[slotIdx]?.manual_lock) continue;
+
+              const existingSlotSpoolId =
+                slotIdx >= 0 ? curSlots[slotIdx]?.spool?.id ?? curSlots[slotIdx]?.spool_id ?? null : null;
               const decision = matchOrCreateBambuRfidSpool(curSpools, existingSlotSpoolId, tr);
-              if (decision.action === "create_new") {
-                const tempId = -Math.floor(Date.now() % 1000000);
+
+              if (decision.action === "create_new" && st.settings.auto_create_rfid_spools !== false) {
+                const tempId = -Math.floor((Date.now() % 1000000) + slotIdx + 1);
                 const created: Spool = { id: tempId, ...decision.draft };
                 curSpools.unshift(created);
                 enqueuePendingOp("spool_create", decision.draft as unknown as Record<string, unknown>);
                 spoolsChanged = true;
-                if (slotIdx >= 0 && curSlots[slotIdx]) {
-                  curSlots[slotIdx] = { ...curSlots[slotIdx]!, spool: created, spool_id: tempId };
-                }
+                occupiedSpoolIds.add(tempId);
+                assignSpoolToSlot(slotIdx, created);
               } else if (decision.action === "bind_existing") {
                 const spIdx = curSpools.findIndex((sp) => sp.id === decision.spool_id);
                 if (spIdx >= 0 && curSpools[spIdx]) {
-                  curSpools[spIdx] = {
+                  const updated: Spool = {
                     ...curSpools[spIdx]!,
                     tag_uid: decision.tag_uid,
                     color_name: decision.color_name,
                     is_rfid: true,
                   };
+                  curSpools[spIdx] = updated;
                   spoolsChanged = true;
+                  occupiedSpoolIds.add(updated.id);
+                  assignSpoolToSlot(slotIdx, updated);
                 }
+              } else if (decision.action === "match_existing") {
+                const matched = curSpools.find((sp) => sp.id === decision.spool_id);
+                if (matched) {
+                  occupiedSpoolIds.add(matched.id);
+                  assignSpoolToSlot(slotIdx, matched);
+                }
+              }
+            }
+
+            // Pass 2: Non-RFID trays (3rd-party filaments configured in Bambu Studio/Handy -> auto-match by material + color)
+            for (const tr of parsed.trays) {
+              if (tr.is_rfid) continue;
+              const slotIdx = curSlots.findIndex((sl) => sl.ams_id === tr.ams_id && sl.slot_id === tr.slot_id);
+              if (slotIdx < 0 || curSlots[slotIdx]?.manual_lock || curSlots[slotIdx]?.spool) continue;
+              const matched = findBestNonRfidSpoolMatch(curSpools, occupiedSpoolIds, tr.tray_type, tr.tray_color);
+              if (matched) {
+                occupiedSpoolIds.add(matched.id);
+                assignSpoolToSlot(slotIdx, matched);
               }
             }
           }
@@ -347,16 +810,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         break;
       }
       case "qr_scanned": {
-        try {
-          const url = new URL(ev.raw);
-          const token = url.searchParams.get("token") || "";
-          const base = `${url.protocol}//${url.host}`;
-          if (base && token) {
-            void st.setPairingAndConnect({ pcBaseUrl: base, pairToken: token });
-          }
-        } catch {
-          st.addToast(`QR: ${ev.raw}`, "info");
-        }
+        void st.claimQrPairing(ev.raw);
         break;
       }
       case "wifi_auto_sync": {
@@ -369,15 +823,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       case "backup_restored": {
         try {
-          const parsed = JSON.parse(ev.json) as Partial<PersistedSnapshot>;
-          if (parsed && Array.isArray(parsed.spools)) {
-            set({
-              spools: parsed.spools,
-              prints: Array.isArray(parsed.prints) ? parsed.prints : st.prints,
-              settings: parsed.settings ? { ...st.settings, ...parsed.settings } : st.settings,
-            });
-            st.persistSnapshot();
+          const parsed = JSON.parse(ev.json) as PersistedSnapshot;
+          if (parsed && (Array.isArray(parsed.spools) || Array.isArray(parsed.prints))) {
+            st.hydrateFromBundle(parsed, { persist: true, startMqtt: true });
             st.addToast("Backup restored", "success");
+          } else {
+            st.addToast("Invalid backup JSON", "error");
           }
         } catch {
           st.addToast("Invalid backup JSON", "error");
@@ -392,31 +843,26 @@ export const useAppStore = create<AppState>((set, get) => ({
   boot: async () => {
     if (get().booted) return;
 
-    // 1. Hydrate local snapshot instantly for zero-flicker startup (especially offline Android)
+    // 1. Reload pairing config (migrates v9 NativeBridge.loadState pairing keys automatically)
+    const pairing = apiClient.reloadPairingFromStorage();
+    set({ pairing });
+
+    // 2. Hydrate local snapshot (handles BOTH v10 snapshots AND legacy v9 Android store JSON!)
     const snap = loadLocalSnapshot<PersistedSnapshot>();
     if (snap) {
-      const mergedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...(snap.settings || {}) };
-      applyThemeAndLangToDom(mergedSettings.ui_theme, mergedSettings.language);
-      set({
-        dashboard: snap.dashboard || null,
-        live: snap.dashboard?.printer || DEFAULT_LIVE,
-        spools: snap.spools || [],
-        archivedSpools: snap.archivedSpools || [],
-        slots: snap.dashboard?.slots || [],
-        prints: snap.prints || [],
-        maintenance: snap.maintenance || [],
-        shoppingItems: snap.shoppingItems || [],
-        dryingLogs: snap.dryingLogs || [],
-        settings: mergedSettings,
-      });
+      get().hydrateFromBundle(snap, { persist: false, startMqtt: apiClient.isAndroidEnv() });
     } else {
       applyThemeAndLangToDom(DEFAULT_SETTINGS.ui_theme, DEFAULT_SETTINGS.language);
     }
 
-    // 2. Attach to the synchronous pre-mount Android bridge & drain any early buffered events!
+    // 3. Attach to the synchronous pre-mount Android bridge & drain any early buffered events!
     attachAndroidBridgeHandler({
       onEvent: (ev) => get().handleNativeEvent(ev),
       onAndroidBack: () => {
+        if (get().qrScannerOpen) {
+          set({ qrScannerOpen: false });
+          return true;
+        }
         if (get().activeTab !== "dashboard") {
           set({ activeTab: "dashboard" });
           return true;
@@ -427,10 +873,21 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     set({ booted: true });
 
-    // 3. Initial sync from PC backend (or fallback cleanly to offline Android standalone)
+    // 4. Initial sync from PC backend (pulls dashboard + FULL print history + FULL catalog!)
+    const bundledColors = loadBundledAndroidCatalogColors();
+    if (bundledColors.length > 0 && get().catalogColors.length === 0) {
+      set({ catalogColors: bundledColors });
+    }
     await get().refreshAll(false);
+    if (!apiClient.isAndroidEnv() || apiClient.getMode() === "android_paired") {
+      void get().refreshPrints();
+      void get().refreshCatalogs();
+      if (apiClient.isAndroidEnv()) {
+        void get().syncMobileBundleFromPc();
+      }
+    }
 
-    // 4. Open live WebSocket on PC local mode for real-time telemetry updates
+    // 5. Open live WebSocket on PC local mode for real-time telemetry updates
     if (!apiClient.isAndroidEnv() && typeof WebSocket !== "undefined") {
       const connectWs = () => {
         try {
@@ -461,7 +918,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       connectWs();
     }
 
-    // 5. Periodic gentle background refresh
+    // 6. Periodic gentle background refresh
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(() => {
       if (apiClient.hasPcBaseUrl()) {
@@ -496,6 +953,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       const mergedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...(dash.settings || {}) };
       applyThemeAndLangToDom(mergedSettings.ui_theme, mergedSettings.language);
 
+      // NEVER clobber full print history with the 20-item dashboard.recent_prints list!
+      const mergedPrints = mergeRecentPrintsIntoFull(get().prints, dash.recent_prints || []);
+      const statsTotal = Number(dash.stats?.total_prints || 0);
+      const nextTotalPrints = Math.max(statsTotal, mergedPrints.length);
+
       set({
         dashboard: dash,
         live: {
@@ -504,7 +966,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         },
         spools: dash.spools || [],
         slots: dash.slots || [],
-        prints: dash.recent_prints || get().prints,
+        prints: mergedPrints,
+        totalPrintsCount: nextTotalPrints,
         settings: mergedSettings,
         transportMode: apiClient.getMode(),
         pendingOpsCount: loadPendingOps().length,
@@ -513,6 +976,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         lastError: null,
       });
       get().persistSnapshot();
+
+      // If backend has more prints than currently loaded in memory, fetch the full history!
+      if (statsTotal > mergedPrints.length) {
+        void get().refreshPrints();
+      }
     } catch (err) {
       set({
         loading: false,
@@ -526,8 +994,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshSpools: async (includeArchived = false) => {
     try {
       const qs = includeArchived ? "?include_archived=true" : "";
-      const res = await apiClient.request<{ spools?: Spool[] } | Spool[]>(`/api/spools${qs}`);
-      const list = Array.isArray(res) ? res : res.spools || [];
+      const res = await apiClient.request<{ spools?: Spool[]; items?: Spool[] } | Spool[]>(`/api/spools${qs}`);
+      const list = Array.isArray(res) ? res : res.spools ?? res.items ?? [];
       if (includeArchived) {
         set({
           spools: list.filter((s) => !s.archived),
@@ -544,12 +1012,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshPrints: async () => {
     try {
-      const res = await apiClient.request<{ prints?: PrintJob[] } | PrintJob[]>("/api/prints?limit=120");
-      const list = Array.isArray(res) ? res : res.prints || [];
-      set({ prints: list });
+      const res = await apiClient.request<{ items?: PrintJob[]; prints?: PrintJob[]; total?: number } | PrintJob[]>(
+        "/api/prints?limit=5000",
+      );
+      const list = Array.isArray(res) ? res : res.items ?? res.prints ?? [];
+      const total = Array.isArray(res) ? list.length : Math.max(Number(res.total || 0), list.length);
+      set({ prints: list, totalPrintsCount: total });
       get().persistSnapshot();
     } catch {
-      // keep cached prints
+      // keep cached prints offline
     }
   },
 
@@ -575,12 +1046,113 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshDryingLogs: async () => {
     try {
-      const res = await apiClient.request<{ logs?: DryingLog[] } | DryingLog[]>("/api/drying-logs");
-      const logs = Array.isArray(res) ? res : res.logs || [];
+      const res = await apiClient.request<{ items?: DryingLog[]; logs?: DryingLog[] } | DryingLog[]>(
+        "/api/drying-logs",
+      );
+      const logs = Array.isArray(res) ? res : res.items ?? res.logs ?? [];
       set({ dryingLogs: logs });
       get().persistSnapshot();
     } catch {
       // keep cached
+    }
+  },
+
+  refreshCatalogs: async () => {
+    try {
+      if (get().transportMode === "android_standalone") {
+        const bundled = loadBundledAndroidCatalogColors();
+        if (bundled.length > 0 && get().catalogColors.length === 0) {
+          set({ catalogColors: bundled });
+        }
+        return;
+      }
+      const res = await apiClient.request<{
+        colors?: CatalogColorEntry[];
+        spool_tares?: SpoolTareEntry[];
+      }>("/api/catalogs");
+      const colors = Array.isArray(res.colors) ? res.colors : get().catalogColors;
+      const tares = Array.isArray(res.spool_tares) ? res.spool_tares : get().spoolTares;
+      set({ catalogColors: colors, spoolTares: tares });
+      get().persistSnapshot();
+    } catch {
+      const bundled = loadBundledAndroidCatalogColors();
+      if (bundled.length > 0 && get().catalogColors.length === 0) {
+        set({ catalogColors: bundled });
+      }
+    }
+  },
+
+  autoSyncAmsSlots: async (unlockSlots = true) => {
+    if (get().transportMode === "android_standalone") {
+      get().addToast(get().t("gcode.offline_title"), "info");
+      return false;
+    }
+    try {
+      const res = await apiClient.request<{
+        synced_trays?: number;
+        unlocked_count?: number;
+      }>("/api/ams/sync-now", {
+        method: "POST",
+        body: { unlock_slots: unlockSlots, request_pushall: true },
+      });
+      await get().refreshAll(true);
+      const synced = Number(res?.synced_trays || 0);
+      const msg =
+        synced > 0
+          ? `${get().t("dash.ams_synced_toast")} (${synced})`
+          : get().t("dash.ams_synced_toast");
+      get().addToast(msg, "success");
+      return true;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : get().t("common.error"), "error");
+      return false;
+    }
+  },
+
+  syncMobileBundleFromPc: async () => {
+    try {
+      const lang = get().settings.language === "pl" ? "pl" : "en";
+      const bundle = await apiClient.request<PersistedSnapshot>(
+        `/api/mobile/bundle?full_export=true&lang=${lang}`,
+      );
+      if (bundle && typeof bundle === "object") {
+        get().hydrateFromBundle(bundle, { persist: true, startMqtt: apiClient.isAndroidEnv() });
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  },
+
+  importFullCloudHistory: async () => {
+    set({ importingCloudHistory: true });
+    try {
+      const res = await apiClient.request<{ ok?: boolean; imported?: number; updated?: number; error?: string }>(
+        "/api/cloud/import-full-history",
+        { method: "POST", body: {}, timeoutMs: 60000 },
+      );
+      if (res && res.ok === false && res.error) {
+        get().addToast(res.error, "error");
+        return 0;
+      }
+      await get().refreshAll(true);
+      await get().refreshPrints();
+      if (apiClient.isAndroidEnv()) {
+        await get().syncMobileBundleFromPc();
+      }
+      const count = Number(res?.imported || 0) + Number(res?.updated || 0);
+      const msg =
+        count > 0
+          ? `${get().t("hist.import_cloud_done")} (+${count})`
+          : get().t("hist.import_cloud_done");
+      get().addToast(msg, "success");
+      return count;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : get().t("common.error"), "error");
+      return 0;
+    } finally {
+      set({ importingCloudHistory: false });
     }
   },
 
@@ -610,6 +1182,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       await apiClient.request<{ ok: boolean }>("/api/health");
       await get().refreshAll(false);
+      await get().refreshPrints();
+      if (apiClient.isAndroidEnv()) {
+        await get().syncMobileBundleFromPc();
+      }
       get().addToast(get().t("status.pc_connected"), "success");
       return true;
     } catch (err) {
@@ -619,13 +1195,80 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  claimQrPairing: async (rawQrOrUrl: string) => {
+    const parsed = parseQrPairingUri(rawQrOrUrl);
+    if (!parsed) {
+      get().addToast(get().t("set.pair_invalid_qr"), "error");
+      return false;
+    }
+
+    const candidates = [parsed.lanUrl, parsed.tailscaleUrl].filter(Boolean);
+    const lang = get().settings.language === "pl" ? "pl" : "en";
+    get().addToast(get().t("set.pair_claiming"), "info");
+    set({ syncing: true });
+
+    let lastErr: unknown = null;
+    for (const base of candidates) {
+      try {
+        const claimUrl = `${base}/api/mobile/pair-claim?t=${encodeURIComponent(parsed.token)}&lang=${lang}`;
+        const res = await apiClient.requestAbsolute<PairClaimResponse>(claimUrl, {
+          method: "GET",
+          bearerToken: parsed.token,
+          timeoutMs: 15000,
+        });
+
+        // Always keep the URL that actually succeeded (`base`) as primary so pairing via
+        // Tailscale (away from home) or localhost never gets overwritten by an unreachable LAN IP!
+        const altUrl = [parsed.tailscaleUrl, res.remote_base_url, res.lan_base_url, parsed.lanUrl]
+          .map((u) => String(u || "").trim().replace(/\/+$/, ""))
+          .find((u) => Boolean(u) && u !== base) || "";
+        apiClient.setPairing({
+          pcBaseUrl: base,
+          tailscaleUrl: altUrl,
+          pairToken: parsed.token,
+        });
+        apiClient.setPcReachable(true);
+        set({
+          pairing: apiClient.getPairing(),
+          transportMode: apiClient.getMode(),
+          qrScannerOpen: false,
+        });
+
+        if (res.bundle && typeof res.bundle === "object") {
+          get().hydrateFromBundle(res.bundle, { persist: true, startMqtt: apiClient.isAndroidEnv() });
+        }
+        await get().refreshAll(true);
+        await get().refreshPrints();
+
+        set({ syncing: false, loading: false, lastError: null });
+        get().addToast(get().t("set.pair_success"), "success");
+        return true;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    set({ syncing: false });
+    // Fallback to direct pairing connection if server did not support /api/mobile/pair-claim
+    const ok = await get().setPairingAndConnect({
+      pcBaseUrl: parsed.lanUrl || parsed.tailscaleUrl,
+      tailscaleUrl: parsed.lanUrl && parsed.tailscaleUrl ? parsed.tailscaleUrl : "",
+      pairToken: parsed.token,
+    });
+    if (!ok && lastErr) {
+      get().addToast(lastErr instanceof Error ? lastErr.message : get().t("common.error"), "error");
+    }
+    return ok;
+  },
+
   disconnectPc: () => {
-    apiClient.setPairing({ pcBaseUrl: "", pairToken: "" });
+    apiClient.setPairing({ pcBaseUrl: "", tailscaleUrl: "", pairToken: "" });
     apiClient.setPcReachable(false);
     set({
-      pairing: { pcBaseUrl: "", pairToken: "" },
+      pairing: { pcBaseUrl: "", tailscaleUrl: "", pairToken: "" },
       transportMode: apiClient.getMode(),
     });
+    get().persistSnapshot();
     get().addToast(get().t("status.cloud_standalone"), "info");
   },
 }));

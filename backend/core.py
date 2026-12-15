@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-APP_VERSION = "10.0.0"
+APP_VERSION = "10.0.1"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -5055,6 +5055,14 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
             ]
         except Exception:  # noqa: BLE001 - optional in the bundle
             catalog_colors = []
+        try:
+            cur_tares = await conn.execute("SELECT name, core_weight FROM spool_catalog ORDER BY name ASC")
+            spool_tares = [
+                {"name": r["name"], "core_weight": float(r["core_weight"] or 250.0)}
+                for r in await cur_tares.fetchall()
+            ]
+        except Exception:  # noqa: BLE001 - optional in the bundle
+            spool_tares = []
         return {
             "version": _get_app_version(),
             "app_name": "SpoolPilot",
@@ -5069,6 +5077,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
             "printers_list": printers_list,
             "hardware_catalog": _hardware_catalog_dict(),
             "catalog_colors": catalog_colors,
+            "spool_tares": spool_tares,
             "cloud": {
                 "token": settings.get("bambu_cloud_token") or "",
                 "email": settings.get("bambu_cloud_email") or "",

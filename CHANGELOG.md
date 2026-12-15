@@ -4,6 +4,13 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [10.0.1] - 2026-12-15
+
+### Fixed & Restored (Full History, 1-Scan QR Pairing, Full Filament Catalog & AMS Auto-Assign)
+- **Restored Full Print History & Drying Logs (PC + Android):** Fixed `useAppStore.ts` reading `res.prints` / `res.logs` instead of `{ items, total }` from `/api/prints` and `/api/drying-logs`, raised `/api/prints` max limit to `10,000`, enabled `full_export=True` on `/api/mobile/bundle` & `/api/mobile/pair-claim`, fixed Analytics summary field names, and added History search, status filters, and **"Import Full Cloud History"** (`POST /api/cloud/import-full-history`).
+- **Restored 1-Scan QR Code Pairing & Exact `MainActivity.java` `NativeBridge` Parity:** Added built-in WebView camera QR scanner modal (`getUserMedia` + `BarcodeDetector` + link paste fallback), `/api/mobile/pair-claim` full bundle transfer, automatic LAN → Tailscale fallback, PC QR copy/rotate controls, exact 5-arg `httpRequestAsync` + 2-arg JSON `__onNativeHttpAsync` + 1-arg `onNativeMqttMessage` + SAF backup + widget bridge alignment, and lossless v9 → v10 Android `NativeBridge.loadState()` migration.
+- **Restored Full Multi-Brand Filament Catalog & Automatic AMS Spool Assignment:** Added `FilamentCatalogPicker` (600+ official colors across all brands/lines, live search, auto density & empty-spool tare presets from `/api/catalogs` and bundled Android catalog), **"Auto-Assign from AMS"** (`unlock_slots: true`), `AUTO` / `Locked` badges, optional `manual_lock` (default off), and complete offline Android RFID + non-RFID MQTT slot auto-assignment.
+
 ## [10.0.0] - 2026-12-15
 
 ### Changed (Complete Clean Architecture Rebuild — Focused Bambu Lab Ecosystem)

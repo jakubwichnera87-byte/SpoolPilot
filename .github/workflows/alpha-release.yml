@@ -1,8 +1,8 @@
-name: SpoolPilot Alpha Cloud Build Factory (auto-alpha)
+name: SpoolPilot Alpha Cloud Build Factory (alpha)
 
 on:
   push:
-    branches: ["auto-alpha"]
+    branches: ["alpha", "auto-alpha"]
   workflow_dispatch:
 
 concurrency:

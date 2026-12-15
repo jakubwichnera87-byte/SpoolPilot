@@ -4,6 +4,13 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [10.0.1] - 2026-12-15
+
+### Naprawiono i przywrócono (Pełna historia wydruków, parowanie QR 1 skanem, pełny katalog szpul i auto-przypisywanie AMS)
+- **Przywrócono CAŁĄ historię wydruków i suszenia (PC + Android):** Naprawiono odczyt `{ items, total }` z `/api/prints` i `/api/drying-logs` w `useAppStore.ts`, podniesiono limit `/api/prints` do `10 000`, włączono pełny eksport `full_export=True` w `/api/mobile/bundle` i `/api/mobile/pair-claim`, naprawiono pola w Analityce oraz dodano wyszukiwarkę, filtry statusu i przycisk **„Importuj pełną historię z Chmury”** (`POST /api/cloud/import-full-history`).
+- **Przywrócono parowanie kodem QR (1 skan) + 100% zgodności z `MainActivity.java` i migrację z v9:** Dodano wbudowany skaner aparatu QR w WebView (`getUserMedia` + `BarcodeDetector` + wklejenie linku), pobieranie pełnego stanu przez `/api/mobile/pair-claim`, automatyczny fallback LAN → Tailscale, przyciski kopiowania i rotacji QR na PC, dokładną zgodność `NativeBridge` (5-arg `httpRequestAsync`, 2-arg JSON `__onNativeHttpAsync`, 1-arg `onNativeMqttMessage`, SAF backup, widżety) oraz bezstratną migrację istniejącego stanu v9 z `NativeBridge.loadState()`.
+- **Przywrócono pełny katalog szpul/kolorów i automatyczne przypisywanie AMS:** Dodano selektor `FilamentCatalogPicker` (600+ kolorów wszystkich marek i linii, wyszukiwarka, automatyczna gęstość i katalog tar pustych szpul z `/api/catalogs` oraz wbudowanego katalogu APK), przycisk **„Auto-przypisz z AMS”** (`unlock_slots: true`), odznaki `AUTO` / `Zablokowany`, opcjonalną blokadę ręczną (domyślnie wyłączona) oraz pełne offline auto-przypisywanie RFID i non-RFID w MQTT na Androidzie.
+
 ## [10.0.0] - 2026-12-15
 
 ### Zmieniono (Kompletna Przebudowa Architektury — Czysty Ekosystem Bambu Lab)

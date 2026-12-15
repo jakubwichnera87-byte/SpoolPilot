@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Cloud,
+  CloudDownload,
   Wifi,
   Scale,
   Zap,
@@ -10,19 +11,24 @@ import {
   Wrench,
   FileText,
   Download,
+  Upload,
   RefreshCw,
   LogOut,
   CheckCircle2,
+  Copy,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { apiClient } from "../platform/transport";
 import { getNativeBridge } from "../platform/androidBridge";
 import { Modal } from "../components/Modal";
+import { QrScannerModal } from "../components/QrScannerModal";
 import type { Language, RepairPreviewResponse, ThemeMode } from "../types/domain";
 
 interface PairInfoResponse {
   lan_url?: string;
   tailscale_url?: string;
+  pair_url?: string;
+  pair_deep_link?: string;
   qr_data_uri?: string;
   token?: string;
 }
@@ -38,8 +44,14 @@ export const SettingsScreen: React.FC = () => {
   const dashboard = useAppStore((s) => s.dashboard);
   const transportMode = useAppStore((s) => s.transportMode);
   const pairing = useAppStore((s) => s.pairing);
+  const qrScannerOpen = useAppStore((s) => s.qrScannerOpen);
+  const importingCloudHistory = useAppStore((s) => s.importingCloudHistory);
+  const setQrScannerOpen = useAppStore((s) => s.setQrScannerOpen);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const setPairingAndConnect = useAppStore((s) => s.setPairingAndConnect);
+  const claimQrPairing = useAppStore((s) => s.claimQrPairing);
+  const importFullCloudHistory = useAppStore((s) => s.importFullCloudHistory);
+  const hydrateFromBundle = useAppStore((s) => s.hydrateFromBundle);
   const disconnectPc = useAppStore((s) => s.disconnectPc);
   const refreshAll = useAppStore((s) => s.refreshAll);
   const addToast = useAppStore((s) => s.addToast);
@@ -53,8 +65,10 @@ export const SettingsScreen: React.FC = () => {
 
   // Pairing
   const [pcUrl, setPcUrl] = useState(pairing.pcBaseUrl);
+  const [tsUrl, setTsUrl] = useState(pairing.tailscaleUrl || "");
   const [pcToken, setPcToken] = useState(pairing.pairToken);
   const [pairInfo, setPairInfo] = useState<PairInfoResponse | null>(null);
+  const [rotatingPair, setRotatingPair] = useState(false);
 
   // Repair Before/After Modal
   const [repairOpen, setRepairOpen] = useState(false);
@@ -65,8 +79,15 @@ export const SettingsScreen: React.FC = () => {
   const [logsOpen, setLogsOpen] = useState(false);
   const [debugLogs, setDebugLogs] = useState<DebugLogsResponse | null>(null);
 
-  // Updater status
+  // Updater status & backup file input
   const [updateMsg, setUpdateMsg] = useState<string>("");
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setPcUrl(pairing.pcBaseUrl);
+    setTsUrl(pairing.tailscaleUrl || "");
+    setPcToken(pairing.pairToken);
+  }, [pairing.pcBaseUrl, pairing.tailscaleUrl, pairing.pairToken]);
 
   useEffect(() => {
     if (transportMode === "pc_local") {
@@ -79,16 +100,45 @@ export const SettingsScreen: React.FC = () => {
     }
   }, [transportMode]);
 
+  const handleRotateQr = async () => {
+    setRotatingPair(true);
+    try {
+      const next = await apiClient.request<PairInfoResponse>("/api/mobile/pair-rotate", {
+        method: "POST",
+        body: {},
+      });
+      setPairInfo(next);
+      addToast(t("common.saved"), "success");
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    } finally {
+      setRotatingPair(false);
+    }
+  };
+
+  const handleCopyPairLink = async () => {
+    const link = pairInfo?.pair_deep_link || pairInfo?.pair_url || "";
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link);
+      addToast(t("gcode.copied"), "success");
+    } catch {
+      addToast(link, "info");
+    }
+  };
+
   const handleCloudLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await apiClient.request<{ ok?: boolean; needs_code?: boolean; needs_verification?: boolean; message?: string }>(
-        "/api/cloud/login",
-        {
-          method: "POST",
-          body: { email: cloudEmail.trim(), password: cloudPass, region: cloudRegion },
-        },
-      );
+      const res = await apiClient.request<{
+        ok?: boolean;
+        needs_code?: boolean;
+        needs_verification?: boolean;
+        message?: string;
+      }>("/api/cloud/login", {
+        method: "POST",
+        body: { email: cloudEmail.trim(), password: cloudPass, region: cloudRegion },
+      });
       if (res.needs_code || res.needs_verification) {
         setVerifyNeeded(true);
         addToast(res.message || "Enter verification code sent to email", "info");
@@ -198,10 +248,33 @@ export const SettingsScreen: React.FC = () => {
 
   const handleExportBackup = async () => {
     try {
-      const bundle = await apiClient.request<Record<string, unknown>>("/api/backup/export-json");
-      const json = JSON.stringify(bundle, null, 2);
+      let json = "";
+      if (transportMode === "android_standalone") {
+        const st = useAppStore.getState();
+        json = JSON.stringify(
+          {
+            spools: st.spools,
+            archived_spools: st.archivedSpools,
+            prints: st.prints,
+            slots: st.slots,
+            maintenance_items: st.maintenance,
+            shopping_items: st.shoppingItems,
+            drying_logs: st.dryingLogs,
+            settings: st.settings,
+          },
+          null,
+          2,
+        );
+      } else {
+        const bundle = await apiClient.request<Record<string, unknown>>("/api/backup/export-json");
+        json = JSON.stringify(bundle, null, 2);
+      }
       const fname = `SpoolPilot_Backup_${new Date().toISOString().slice(0, 10)}.json`;
       const nb = getNativeBridge();
+      if (nb && typeof nb.saveExportViaSafPicker === "function") {
+        nb.saveExportViaSafPicker(fname, "application/json", json);
+        return;
+      }
       if (nb && typeof nb.exportBackupSaf === "function") {
         nb.exportBackupSaf(fname, json);
         return;
@@ -219,15 +292,50 @@ export const SettingsScreen: React.FC = () => {
     }
   };
 
+  const handleImportBackupClick = () => {
+    const nb = getNativeBridge();
+    if (nb && typeof nb.openBackupViaSafPicker === "function") {
+      nb.openBackupViaSafPicker();
+      return;
+    }
+    if (nb && typeof nb.importBackupSaf === "function") {
+      nb.importBackupSaf();
+      return;
+    }
+    backupInputRef.current?.click();
+  };
+
+  const handleBackupFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (transportMode === "android_standalone") {
+        hydrateFromBundle(parsed, { persist: true, startMqtt: true });
+        addToast(t("common.saved"), "success");
+      } else {
+        await apiClient.request("/api/backup/import-json", { method: "POST", body: parsed });
+        addToast(t("common.saved"), "success");
+        await refreshAll(false);
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
   const handleCheckUpdates = async () => {
     try {
-      const res = await apiClient.request<{ update_available?: boolean; latest_version?: string; current_version?: string }>(
-        "/api/updater/check?force=true",
-      );
+      const res = await apiClient.request<{
+        update_available?: boolean;
+        latest_version?: string;
+        current_version?: string;
+      }>("/api/updater/check?force=true");
       if (res.update_available) {
         setUpdateMsg(`${t("set.updater_available")}: v${res.latest_version}`);
       } else {
-        setUpdateMsg(`${t("set.updater_uptodate")} (v${res.current_version || "10.0.0"})`);
+        setUpdateMsg(`${t("set.updater_uptodate")} (v${res.current_version || "10.0.1"})`);
       }
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
@@ -282,9 +390,11 @@ export const SettingsScreen: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-bambu-500/10 border border-bambu-500/30">
             <div className="text-xs">
               <div className="text-slate-400">{t("set.cloud_connected_as")}</div>
-              <div className="font-bold text-sm text-bambu-400">{cloud.email || cloud.uid} ({cloud.region})</div>
+              <div className="font-bold text-sm text-bambu-400">
+                {cloud.email || cloud.uid} ({cloud.region})
+              </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => void handleCloudSync()}
@@ -293,6 +403,17 @@ export const SettingsScreen: React.FC = () => {
                 <RefreshCw className="w-3.5 h-3.5" />
                 {t("set.cloud_sync_now")}
               </button>
+              {transportMode !== "android_standalone" && (
+                <button
+                  type="button"
+                  disabled={importingCloudHistory}
+                  onClick={() => void importFullCloudHistory()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-bambu-500/15 hover:bg-bambu-500/25 disabled:opacity-50 text-bambu-400"
+                >
+                  <CloudDownload className="w-3.5 h-3.5" />
+                  {importingCloudHistory ? t("hist.importing_cloud") : t("hist.import_cloud_full")}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void handleImportFleet()}
@@ -368,7 +489,9 @@ export const SettingsScreen: React.FC = () => {
                 >
                   <div>
                     <div className="font-semibold">{pr.name || pr.model}</div>
-                    <div className="font-mono text-slate-400">{pr.model} • {pr.serial_number}</div>
+                    <div className="font-mono text-slate-400">
+                      {pr.model} • {pr.serial_number}
+                    </div>
                   </div>
                   {pr.is_active ? (
                     <span className="px-2 py-0.5 rounded-full bg-bambu-500/20 text-bambu-400 font-bold">
@@ -393,63 +516,115 @@ export const SettingsScreen: React.FC = () => {
         )}
       </section>
 
-      {/* PC Pairing (QR on PC, Connect form on Android) */}
+      {/* PC Pairing (QR on PC, QR Camera Scanner + Connect form on Android) */}
       <section className="rounded-2xl p-5 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-4">
-        <h2 className="font-bold text-sm flex items-center gap-2">
-          <Wifi className="w-4 h-4 text-sky-400" />
-          {t("set.section_pairing")}
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-bold text-sm flex items-center gap-2">
+            <Wifi className="w-4 h-4 text-sky-400" />
+            {t("set.section_pairing")}
+          </h2>
+          {transportMode === "android_paired" && (
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400">
+              {t("set.pair_connected_badge")}
+            </span>
+          )}
+        </div>
 
         {transportMode === "pc_local" && pairInfo ? (
           <div className="flex flex-col sm:flex-row items-center gap-5">
             {pairInfo.qr_data_uri && (
               <img
+                data-testid="pc-pair-qr-img"
                 src={pairInfo.qr_data_uri}
                 alt="Mobile Pair QR"
-                className="w-36 h-36 rounded-xl bg-white p-2 border border-slate-300"
+                className="w-40 h-40 rounded-xl bg-white p-2 border border-slate-300 shrink-0"
               />
             )}
-            <div className="space-y-1.5 text-xs">
+            <div className="space-y-2 text-xs flex-1">
               <p className="text-slate-400">{t("set.pair_qr_hint")}</p>
               {pairInfo.lan_url && <div className="font-mono">LAN: {pairInfo.lan_url}</div>}
               {pairInfo.tailscale_url && <div className="font-mono">Tailscale: {pairInfo.tailscale_url}</div>}
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  data-testid="btn-copy-pair-link"
+                  onClick={() => void handleCopyPairLink()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border font-semibold"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  {t("set.pair_copy_link")}
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-rotate-pair-qr"
+                  disabled={rotatingPair}
+                  onClick={() => void handleRotateQr()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-50 text-sky-400 font-semibold"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${rotatingPair ? "animate-spin" : ""}`} />
+                  {t("set.pair_rotate")}
+                </button>
+              </div>
             </div>
           </div>
         ) : (
           <div className="space-y-3 text-sm">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                placeholder="http://192.168.1.50:8090"
-                value={pcUrl}
-                onChange={(e) => setPcUrl(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border font-mono text-xs"
-              />
-              <input
-                placeholder={t("set.pair_token")}
-                value={pcToken}
-                onChange={(e) => setPcToken(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border font-mono text-xs"
-              />
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                data-testid="btn-scan-qr"
+                onClick={() => setQrScannerOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-bambu-500 hover:bg-bambu-600 text-white text-xs font-semibold shadow-sm"
+              >
+                <QrCode className="w-4 h-4" />
+                {t("set.pair_scan_qr")}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <label className="space-y-1">
+                <span className="text-[11px] text-slate-400">{t("set.pair_pc_url")}</span>
+                <input
+                  data-testid="input-pair-lan-url"
+                  placeholder="http://192.168.1.50:8090"
+                  value={pcUrl}
+                  onChange={(e) => setPcUrl(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border font-mono text-xs"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] text-slate-400">{t("set.pair_ts_url")}</span>
+                <input
+                  data-testid="input-pair-ts-url"
+                  placeholder="http://100.x.y.z:8090"
+                  value={tsUrl}
+                  onChange={(e) => setTsUrl(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border font-mono text-xs"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] text-slate-400">{t("set.pair_token")}</span>
+                <input
+                  data-testid="input-pair-token"
+                  placeholder={t("set.pair_token")}
+                  value={pcToken}
+                  onChange={(e) => setPcToken(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border font-mono text-xs"
+                />
+              </label>
             </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => void setPairingAndConnect({ pcBaseUrl: pcUrl, pairToken: pcToken })}
-                className="px-4 py-2 rounded-xl bg-bambu-500 text-white text-xs font-semibold"
+                data-testid="btn-pair-connect"
+                onClick={() =>
+                  void setPairingAndConnect({ pcBaseUrl: pcUrl, tailscaleUrl: tsUrl, pairToken: pcToken })
+                }
+                className="px-4 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 text-xs font-semibold"
               >
                 {t("set.pair_save")}
               </button>
-              {getNativeBridge()?.startQrScanner && (
-                <button
-                  type="button"
-                  onClick={() => getNativeBridge()?.startQrScanner?.()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-500/15 text-sky-400 text-xs font-semibold"
-                >
-                  <QrCode className="w-4 h-4" />
-                  {t("set.pair_scan_qr")}
-                </button>
-              )}
-              {pairing.pcBaseUrl && (
+              {(pairing.pcBaseUrl || pairing.tailscaleUrl) && (
                 <button
                   type="button"
                   onClick={disconnectPc}
@@ -671,6 +846,14 @@ export const SettingsScreen: React.FC = () => {
           {t("set.section_backup")}
         </h2>
 
+        <input
+          ref={backupInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={(e) => void handleBackupFileSelected(e)}
+        />
+
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
@@ -679,6 +862,15 @@ export const SettingsScreen: React.FC = () => {
           >
             <Download className="w-3.5 h-3.5" />
             {t("set.backup_export")}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleImportBackupClick}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            {t("set.backup_import")}
           </button>
 
           <button
@@ -719,6 +911,13 @@ export const SettingsScreen: React.FC = () => {
         )}
       </section>
 
+      {/* Built-in Camera QR Scanner Modal (Android & Browser) */}
+      <QrScannerModal
+        open={qrScannerOpen}
+        onClose={() => setQrScannerOpen(false)}
+        onDetected={(raw) => void claimQrPairing(raw)}
+      />
+
       {/* Repair Before/After Modal */}
       <Modal open={repairOpen} title={t("set.repair_title")} onClose={() => setRepairOpen(false)} maxWidthClass="max-w-2xl">
         {repairBusy && !repairPreview ? (
@@ -728,8 +927,12 @@ export const SettingsScreen: React.FC = () => {
         ) : (
           <div className="space-y-4">
             <div className="p-3 rounded-xl bg-bambu-500/10 border border-bambu-500/30 text-xs font-mono flex justify-between">
-              <span>{t("set.repair_restored")}: <strong>+{repairPreview.total_recovered_g ?? 0} g</strong></span>
-              <span>Colors fixed: <strong>{repairPreview.color_fixes_count ?? 0}</strong></span>
+              <span>
+                {t("set.repair_restored")}: <strong>+{repairPreview.total_recovered_g ?? 0} g</strong>
+              </span>
+              <span>
+                Colors fixed: <strong>{repairPreview.color_fixes_count ?? 0}</strong>
+              </span>
             </div>
             <div className="space-y-2 max-h-72 overflow-y-auto">
               {(repairPreview.affected_spools || []).map((sp) => {
@@ -760,7 +963,11 @@ export const SettingsScreen: React.FC = () => {
               })}
             </div>
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setRepairOpen(false)} className="px-4 py-2 rounded-xl text-xs bg-slate-200 dark:bg-cockpit-card">
+              <button
+                type="button"
+                onClick={() => setRepairOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs bg-slate-200 dark:bg-cockpit-card"
+              >
                 {t("common.cancel")}
               </button>
               <button
@@ -798,8 +1005,8 @@ export const SettingsScreen: React.FC = () => {
           </div>
           <pre className="p-3 rounded-xl bg-slate-950 text-slate-200 text-[11px] font-mono overflow-auto max-h-96 whitespace-pre-wrap">
             {(debugLogs?.entries || [])
-              .map((e) => `[${e.ts || ""}] ${e.level || "INFO"} ${e.logger || ""}: ${e.message || ""}`)
-              .join("\n") || "No debug entries recorded yet."}
+              .map((e) => `${e.ts || ""} [${e.level || "INFO"}] ${e.logger || ""}: ${e.message || ""}`)
+              .join("\n") || "No debug log entries yet."}
           </pre>
         </div>
       </Modal>

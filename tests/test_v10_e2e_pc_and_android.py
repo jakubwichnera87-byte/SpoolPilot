@@ -1,19 +1,22 @@
-"""SpoolPilot v10.0 Comprehensive Chromium CDP E2E Suite:
-1. PC Local UI (`frontend/dist/` served by FastAPI) — all 5 tabs, subtabs, modals, EN+PL, Dark+Light.
+"""SpoolPilot v10.0+ Comprehensive Chromium CDP E2E Suite:
+1. PC Local UI (`frontend/dist/` served by FastAPI) — all 5 tabs, subtabs, modals, full print history (>20 prints),
+   full filament color & tare catalog picker, PC QR pairing card, EN+PL, Dark+Light.
 2. Offline Standalone Android (`file:///.../android/assets/www/index.html`, 390x844) — proves non-ESM IIFE
-   loads over `file://` without CORS blank screen, tests synchronous bridge callbacks, all 5 tabs,
-   and clean PC-connection-required state on G-code Wizard.
-3. Paired Android (`file:///.../android/assets/www/index.html` paired to live FastAPI PC server)
-   in BOTH EN and PL with 0 console errors, 0 page errors, and 0 horizontal overflow.
+   loads over `file://` without CORS blank screen, tests synchronous bridge callbacks, legacy v9 NativeBridge.loadState()
+   migration, 1-arg MQTT telemetry, QR scanner modal, and clean PC-connection-required state on G-code Wizard.
+3. 1-Scan QR Pairing & Paired Android (`spoolpilot://pair?lan=...&t=...` -> `/api/mobile/pair-claim`) — verifies
+   full print history transfer (>20 prints), full color catalog, G-code Wizard unlock, EN+PL, 0 errors, 0 overflow.
 """
 from __future__ import annotations
 
 import json
 import os
 import socket
+import sqlite3
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote
 from urllib.request import urlopen
 
 import pytest
@@ -32,9 +35,43 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _seed_historical_prints(db_path: Path, count: int = 35) -> None:
+    """Seed >20 prints directly into SQLite so tests prove FULL print history loads (not truncated to recent_prints!)."""
+    conn = sqlite3.connect(str(db_path))
+    try:
+        for i in range(1, count + 1):
+            ts = f"2026-11-{(i % 28) + 1:02d} 12:{i % 60:02d}:00"
+            title = f"Historical_Print_Item_{i:03d}"
+            conn.execute(
+                """
+                INSERT INTO prints (
+                    title, filename, status, filament_grams, filament_type,
+                    cost_pln, energy_cost_pln, duration_seconds, started_at, completed_at, created_at, source
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    title,
+                    f"{title}.gcode.3mf",
+                    "completed" if i % 7 != 0 else "failed",
+                    round(15.0 + i * 1.2, 1),
+                    "PLA" if i % 2 == 0 else "PETG",
+                    round(2.5 + i * 0.1, 2),
+                    0.45,
+                    1800 + i * 60,
+                    ts,
+                    ts,
+                    ts,
+                    "cloud",
+                ),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 @pytest.fixture(scope="module")
 def live_pc_server(tmp_path_factory):
-    """Run an isolated FastAPI server backed by a temporary SQLite DB."""
+    """Run an isolated FastAPI server backed by a temporary SQLite DB with seeded print history."""
     data_dir = tmp_path_factory.mktemp("sp_v10_e2e")
     os.environ["SPOOLPILOT_DATA_DIR"] = str(data_dir)
     os.environ["BAMBUSPOOL_DATA_DIR"] = str(data_dir)
@@ -42,8 +79,9 @@ def live_pc_server(tmp_path_factory):
     import backend.db as db_mod
     import backend.main as main_mod
 
+    db_mod._DB_INITIALIZED = False
     db_mod.DATA_DIR = data_dir
-    db_mod.DB_PATH = data_dir / "spoolpilot.db"
+    db_mod.DB_PATH = data_dir / "bambuspool.db"
     main_mod.DEFAULT_BAMBUDDY_DATA_DIR = data_dir / "_no_bambuddy"
 
     port = _free_port()
@@ -64,10 +102,18 @@ def live_pc_server(tmp_path_factory):
     else:
         raise RuntimeError("Live PC server did not become healthy in time")
 
+    _seed_historical_prints(db_mod.get_db_path(), count=35)
+
     with urlopen(f"{base_url}/api/mobile/pair-info", timeout=3.0) as r:
         pair_info = json.loads(r.read().decode("utf-8"))
 
-    yield base_url, pair_info.get("token", "")
+    # Extract token from pair_url (`...&t=<TOKEN>`)
+    token = ""
+    pair_url = pair_info.get("pair_url") or ""
+    if "t=" in pair_url:
+        token = pair_url.split("t=", 1)[1].split("&", 1)[0]
+
+    yield base_url, token
 
     server.should_exit = True
     t.join(timeout=5.0)
@@ -81,27 +127,36 @@ def test_v10_built_artifacts_exist_and_android_is_non_esm():
     assert "MOB_APP_VERSION" in raw
 
 
-def test_v10_e2e_pc_local_all_5_tabs_modals_and_i18n(live_pc_server):
+def test_v10_e2e_pc_local_all_5_tabs_full_history_catalog_and_qr(live_pc_server):
     base_url, _ = live_pc_server
     with CdpBrowser() as browser:
         page = browser.new_page(width=1280, height=820, mobile=False)
-        page.goto(base_url, settle_ms=600)
+        page.goto(base_url, settle_ms=700)
         page.wait_for("!!document.querySelector('[data-testid=\"screen-dashboard\"]')", timeout=12.0)
 
-        # 1. Spools tab: Inventory, Add Spool modal, Drying, Shopping
+        # 1. Spools tab: Verify FULL Filament & Color Catalog + Tare Presets inside Add Spool modal!
         page.eval("document.querySelector('[data-testid=\"nav-spools\"]').click()")
         page.wait_for("!!document.querySelector('[data-testid=\"screen-spools\"]')")
         page.eval("document.querySelector('[data-testid=\"btn-add-spool\"]').click()")
-        page.wait_for("!!document.querySelector('[role=\"dialog\"]')")
+        page.wait_for("!!document.querySelector('[data-testid=\"filament-catalog-picker\"]')", timeout=10.0)
+        catalog_swatches = page.eval("document.querySelectorAll('[data-testid=\"catalog-color-swatch\"]').length")
+        assert catalog_swatches >= 20, f"Expected full color catalog swatches, got {catalog_swatches}"
+        tare_options = page.eval("document.querySelectorAll('[data-testid=\"catalog-tare-select\"] option').length")
+        assert tare_options >= 10, f"Expected full spool tare presets, got {tare_options}"
+        # Click a catalog swatch and submit new spool
+        page.eval("document.querySelector('[data-testid=\"catalog-color-swatch\"]').click()")
         page.eval("document.querySelector('[role=\"dialog\"] button[type=\"submit\"]').click()")
         time.sleep(0.4)
         page.eval("document.querySelector('[data-testid=\"spools-sub-drying\"]').click()")
         page.eval("document.querySelector('[data-testid=\"spools-sub-shopping\"]').click()")
         page.eval("document.querySelector('[data-testid=\"spools-sub-inventory\"]').click()")
 
-        # 2. History tab: Prints, Analytics, Service
+        # 2. History tab: Verify ALL 35 prints load (including oldest Historical_Print_Item_001!)
         page.eval("document.querySelector('[data-testid=\"nav-history\"]').click()")
         page.wait_for("!!document.querySelector('[data-testid=\"screen-history\"]')")
+        page.wait_for("document.querySelectorAll('[data-testid=\"history-print-row\"]').length >= 35", timeout=10.0)
+        has_oldest = page.eval("document.querySelector('[data-testid=\"screen-history\"]').innerText.includes('Historical_Print_Item_001')")
+        assert has_oldest, "Oldest historical print #001 missing from PC History!"
         page.eval("document.querySelector('[data-testid=\"history-sub-analytics\"]').click()")
         page.eval("document.querySelector('[data-testid=\"history-sub-service\"]').click()")
         page.eval("document.querySelector('[data-testid=\"history-sub-prints\"]').click()")
@@ -111,9 +166,10 @@ def test_v10_e2e_pc_local_all_5_tabs_modals_and_i18n(live_pc_server):
         page.wait_for("!!document.querySelector('[data-testid=\"screen-gcode\"]')")
         page.wait_for("!!document.querySelector('pre') && document.querySelector('pre').innerText.length > 40", timeout=12.0)
 
-        # 4. Settings tab: Repair modal, Debug Logs modal, Language EN -> PL -> EN, Theme Dark -> Light -> Dark
+        # 4. Settings tab: PC QR code visible, Repair modal, Debug Logs modal, Language EN -> PL -> EN, Theme Dark -> Light -> Dark
         page.eval("document.querySelector('[data-testid=\"nav-settings\"]').click()")
         page.wait_for("!!document.querySelector('[data-testid=\"screen-settings\"]')")
+        page.wait_for("!!document.querySelector('[data-testid=\"pc-pair-qr-img\"]')", timeout=8.0)
         page.eval("document.querySelector('[data-testid=\"btn-repair-accounting\"]').click()")
         page.wait_for("!!document.querySelector('[role=\"dialog\"]')")
         page.eval("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
@@ -122,7 +178,6 @@ def test_v10_e2e_pc_local_all_5_tabs_modals_and_i18n(live_pc_server):
         page.wait_for("!!document.querySelector('[role=\"dialog\"]')")
         page.eval("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
         page.wait_for("!document.querySelector('[role=\"dialog\"]')")
-        page.wait_for("!!document.querySelector('[data-testid=\"select-language\"]')")
 
         # Switch language to PL via React controlled select change
         page.eval(
@@ -163,8 +218,8 @@ def test_v10_e2e_pc_local_all_5_tabs_modals_and_i18n(live_pc_server):
         assert not page.console_errors, f"PC console errors: {page.console_errors}"
 
 
-def test_v10_e2e_android_offline_file_protocol_and_bridge():
-    """Prove classic non-ESM IIFE Android bundle boots cleanly directly via file:// protocol!"""
+def test_v10_e2e_android_offline_file_protocol_bridge_and_qr_modal():
+    """Prove classic non-ESM IIFE Android bundle boots over file://, handles 1-arg MQTT, and opens QR Scanner modal."""
     with CdpBrowser() as browser:
         page = browser.new_page(width=390, height=844, mobile=True)
         page.goto(f"file://{ANDROID_HTML.resolve()}", settle_ms=500)
@@ -176,6 +231,7 @@ def test_v10_e2e_android_offline_file_protocol_and_bridge():
               typeof window.__onNativeHttpAsync === 'function' &&
               typeof window.onNativeMqttMessage === 'function' &&
               typeof window.onNativeMqttStatus === 'function' &&
+              typeof window.openQrScannerModal === 'function' &&
               typeof window.mobTab === 'function' &&
               typeof window.handleAndroidBack === 'function' &&
               typeof window.flushPersistNow === 'function'
@@ -183,11 +239,11 @@ def test_v10_e2e_android_offline_file_protocol_and_bridge():
         )
         assert cb_ok, "Missing required window.* Android bridge callbacks!"
 
-        # Simulate live MQTT telemetry push from MainActivity.java
+        # Simulate live 1-arg MQTT telemetry push from MainActivity.java
         page.eval(
             """(() => {
-              window.onNativeMqttStatus(true, "connected");
-              window.onNativeMqttMessage("device/SN1/report", JSON.stringify({
+              window.onNativeMqttStatus("connected", "cloud");
+              window.onNativeMqttMessage(JSON.stringify({
                 print: {
                   gcode_state: "RUNNING",
                   mc_percent: 42,
@@ -203,12 +259,20 @@ def test_v10_e2e_android_offline_file_protocol_and_bridge():
         )
         page.wait_for("document.querySelector('main').innerText.includes('Offline_Stand_Test')", timeout=5.0)
 
-        # Navigate all 5 bottom nav tabs and verify offline G-code PC-required state (Hardening #6)
+        # Navigate all 5 bottom nav tabs, verify offline G-code PC-required card & QR Scanner Modal on Settings
         for tab in ("spools", "history", "gcode", "settings", "dashboard"):
             page.eval(f"document.querySelector('[data-testid=\"mob-nav-{tab}\"]').click()")
             time.sleep(0.15)
             if tab == "gcode":
                 page.wait_for("!!document.querySelector('[data-testid=\"gcode-offline-card\"]')", timeout=5.0)
+            if tab == "settings":
+                page.wait_for("!!document.querySelector('[data-testid=\"btn-scan-qr\"]')", timeout=5.0)
+                page.eval("document.querySelector('[data-testid=\"btn-scan-qr\"]').click()")
+                page.wait_for("!!document.querySelector('[data-testid=\"qr-scanner-modal\"]')", timeout=5.0)
+                # Android Back button should close QR scanner modal cleanly
+                closed = page.eval("window.handleAndroidBack()")
+                assert closed is True
+                page.wait_for("!document.querySelector('[data-testid=\"qr-scanner-modal\"]')", timeout=5.0)
 
         # Verify mobTab() widget shortcut callback works
         page.eval("window.mobTab('spools')")
@@ -220,25 +284,35 @@ def test_v10_e2e_android_offline_file_protocol_and_bridge():
         assert not page.console_errors, f"Android offline console errors: {page.console_errors}"
 
 
-def test_v10_e2e_android_paired_en_and_pl_zero_errors(live_pc_server):
-    """Verify paired Android unlocks G-code Wizard & runs zero-error in EN+PL against live PC."""
+def test_v10_e2e_android_1scan_qr_pairing_restores_full_history_and_catalog(live_pc_server):
+    """Verify 1-scan QR pairing (spoolpilot://pair?lan=...&t=...) transfers FULL history (35+ prints) & catalog to Android."""
     base_url, pair_token = live_pc_server
+    assert pair_token, "Expected non-empty pairing token from PC /api/mobile/pair-info"
+    qr_uri = f"spoolpilot://pair?lan={quote(base_url, safe='')}&t={quote(pair_token, safe='')}"
+
     with AndroidStaticServer() as and_srv, CdpBrowser() as browser:
         page = browser.new_page(width=390, height=844, mobile=True)
-        page.goto(and_srv.index_url, settle_ms=400)
+        page.goto(and_srv.index_url, settle_ms=500)
         page.wait_for("!!document.querySelector('[data-testid=\"screen-dashboard\"]')", timeout=12.0)
 
-        # Pair phone to live PC server
-        page.eval(
-            f"""(() => {{
-              localStorage.setItem("spoolpilot_v10_pairing", JSON.stringify({{
-                pcBaseUrl: {json.dumps(base_url)},
-                pairToken: {json.dumps(pair_token)}
-              }}));
-            }})()"""
+        # Trigger 1-scan QR pairing callback exactly like MainActivity.java does!
+        page.eval(f"window.onNativeQrScanned({json.dumps(qr_uri)})")
+
+        # Paired Android MUST automatically claim full history & unlock G-code Wizard!
+        page.eval("document.querySelector('[data-testid=\"mob-nav-history\"]').click()")
+        page.wait_for("!!document.querySelector('[data-testid=\"screen-history\"]')", timeout=10.0)
+        page.wait_for("document.querySelectorAll('[data-testid=\"history-print-row\"]').length >= 35", timeout=15.0)
+        has_oldest = page.eval(
+            "document.querySelector('[data-testid=\"screen-history\"]').innerText.includes('Historical_Print_Item_001')"
         )
-        page.goto(and_srv.index_url, settle_ms=800)
-        page.wait_for("!!document.querySelector('[data-testid=\"screen-dashboard\"]')", timeout=12.0)
+        assert has_oldest, "1-scan QR pairing did not transfer full historical prints to Android!"
+
+        # Verify full color catalog also transferred to Android
+        page.eval("document.querySelector('[data-testid=\"mob-nav-spools\"]').click()")
+        page.wait_for("!!document.querySelector('[data-testid=\"btn-add-spool\"]')", timeout=8.0)
+        page.eval("document.querySelector('[data-testid=\"btn-add-spool\"]').click()")
+        page.wait_for("!!document.querySelector('[data-testid=\"filament-catalog-picker\"]')", timeout=10.0)
+        page.eval("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
 
         # Paired Android MUST unlock G-code Wizard (NOT offline card!)
         page.eval("document.querySelector('[data-testid=\"mob-nav-gcode\"]').click()")

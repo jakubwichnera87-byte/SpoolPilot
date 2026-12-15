@@ -61,8 +61,12 @@ async def apply_mobile_pending_ops(payload: MobileSyncOpsPayload):
 
 
 @router.get("/api/mobile/bundle")
-async def get_mobile_standalone_bundle(request: Request, lang: str = ""):
-    bundle = await _build_mobile_standalone_bundle(port=_resolve_server_port(request), lang=lang)
+async def get_mobile_standalone_bundle(request: Request, lang: str = "", full_export: bool = True):
+    bundle = await _build_mobile_standalone_bundle(
+        port=_resolve_server_port(request),
+        lang=lang,
+        full_export=full_export,
+    )
     if not await _request_has_pair_auth(request):
         _redact_bundle_account_secrets(bundle)
     return bundle
@@ -167,7 +171,7 @@ async def claim_mobile_qr_pairing(request: Request, t: str = "", lang: str = "")
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, saved_tok)
-    bundle = await _build_mobile_standalone_bundle(port=port, lang=lang)
+    bundle = await _build_mobile_standalone_bundle(port=port, lang=lang, full_export=True)
     bundle["lan_base_url"] = urls["lan_url"]
     if urls["tailscale_url"]:
         bundle["remote_base_url"] = urls["tailscale_url"]

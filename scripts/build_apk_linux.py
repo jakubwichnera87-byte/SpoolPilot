@@ -176,6 +176,11 @@ async def export_seed():
             }
             for r in await cur_c.fetchall()
         ]
+        cur_t = await conn_c.execute("SELECT name, core_weight FROM spool_catalog ORDER BY name ASC")
+        bundle["spool_tares"] = [
+            {"name": r["name"], "core_weight": float(r["core_weight"] or 250.0)}
+            for r in await cur_t.fetchall()
+        ]
     finally:
         await conn_c.close()
     out_path = Path(os.environ["SPOOLPILOT_SEED_OUT"])

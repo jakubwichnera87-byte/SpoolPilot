@@ -2,9 +2,9 @@
  * Unified Transport Layer:
  *  - PC Local (`pc_local`): same-origin FastAPI (`fetch` + WebSocket `/ws`)
  *  - Android Paired (`android_paired`): PC LAN / Tailscale base URL + `Authorization: Bearer <token>`
- *    using `NativeBridge.httpRequestAsync` when available (falls back to `fetch`)
+ *    with automatic LAN -> Tailscale fallback using `NativeBridge.httpRequestAsync` when available
  *  - Android Standalone (`android_standalone`): localStorage / NativeBridge state + `pending_ops` queue
- *    + direct Bambu Cloud API requests when PC is unreachable.
+ *    + automatic lossless v9 -> v10 state migration.
  */
 import type { PendingMobileOp, TransportMode } from "../types/domain";
 import { getNativeBridge, isAndroidNativeEnv, nativeHttpRequestAsync } from "./androidBridge";
@@ -15,7 +15,30 @@ const PENDING_OPS_KEY = "spoolpilot_v10_pending_ops";
 
 export interface PairingConfig {
   pcBaseUrl: string;
+  tailscaleUrl?: string;
   pairToken: string;
+}
+
+function cleanBaseUrl(raw: unknown): string {
+  return String(raw || "").trim().replace(/\/+$/, "");
+}
+
+function tryReadNativeStateObject(): Record<string, unknown> | null {
+  try {
+    const nb = getNativeBridge();
+    if (nb && typeof nb.loadState === "function") {
+      const raw = nb.loadState();
+      if (raw && raw.trim().startsWith("{")) {
+        const obj = JSON.parse(raw) as unknown;
+        if (obj && typeof obj === "object") {
+          return obj as Record<string, unknown>;
+        }
+      }
+    }
+  } catch {
+    // ignore malformed native state
+  }
+  return null;
 }
 
 export function loadPairingConfig(): PairingConfig {
@@ -23,24 +46,60 @@ export function loadPairingConfig(): PairingConfig {
     const raw = localStorage.getItem(PAIRING_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PairingConfig>;
+      const pcBaseUrl = cleanBaseUrl(parsed.pcBaseUrl);
+      const tailscaleUrl = cleanBaseUrl(parsed.tailscaleUrl);
+      const pairToken = String(parsed.pairToken || "").trim();
+      if (pcBaseUrl || tailscaleUrl) {
+        return { pcBaseUrl, tailscaleUrl, pairToken };
+      }
+    }
+
+    // 1. Migrate legacy v9 pairing keys stored inside NativeBridge.loadState() JSON
+    const nativeObj = tryReadNativeStateObject();
+    if (nativeObj) {
+      const lanUrl = cleanBaseUrl(nativeObj.lan_base_url || nativeObj.pc_base_url);
+      const tsUrl = cleanBaseUrl(nativeObj.remote_base_url || nativeObj.tailscale_url);
+      const tok = String(
+        nativeObj.pc_pair_token || nativeObj.mobile_pair_token || nativeObj.pair_token || "",
+      ).trim();
+      if (lanUrl || tsUrl) {
+        return {
+          pcBaseUrl: lanUrl || tsUrl,
+          tailscaleUrl: lanUrl && tsUrl && tsUrl !== lanUrl ? tsUrl : "",
+          pairToken: tok,
+        };
+      }
+    }
+
+    // 2. Migrate legacy v9 localStorage keys seamlessly if present
+    const legUrl = cleanBaseUrl(
+      localStorage.getItem("sp_pc_url") || localStorage.getItem("mob_pc_url") || "",
+    );
+    const legTs = cleanBaseUrl(
+      localStorage.getItem("sp_ts_url") || localStorage.getItem("mob_remote_url") || "",
+    );
+    const legTok = (
+      localStorage.getItem("sp_pair_token") ||
+      localStorage.getItem("mob_pair_token") ||
+      ""
+    ).trim();
+    if (legUrl || legTs) {
       return {
-        pcBaseUrl: String(parsed.pcBaseUrl || "").trim().replace(/\/+$/, ""),
-        pairToken: String(parsed.pairToken || "").trim(),
+        pcBaseUrl: legUrl || legTs,
+        tailscaleUrl: legUrl && legTs && legTs !== legUrl ? legTs : "",
+        pairToken: legTok,
       };
     }
-    // Migrate legacy v9 localStorage keys seamlessly if present
-    const legUrl = (localStorage.getItem("sp_pc_url") || localStorage.getItem("mob_pc_url") || "").trim().replace(/\/+$/, "");
-    const legTok = (localStorage.getItem("sp_pair_token") || localStorage.getItem("mob_pair_token") || "").trim();
-    if (legUrl) return { pcBaseUrl: legUrl, pairToken: legTok };
   } catch {
     // ignore storage errors
   }
-  return { pcBaseUrl: "", pairToken: "" };
+  return { pcBaseUrl: "", tailscaleUrl: "", pairToken: "" };
 }
 
 export function savePairingConfig(cfg: PairingConfig): void {
   const clean: PairingConfig = {
-    pcBaseUrl: String(cfg.pcBaseUrl || "").trim().replace(/\/+$/, ""),
+    pcBaseUrl: cleanBaseUrl(cfg.pcBaseUrl),
+    tailscaleUrl: cleanBaseUrl(cfg.tailscaleUrl),
     pairToken: String(cfg.pairToken || "").trim(),
   };
   try {
@@ -87,8 +146,12 @@ export function saveLocalSnapshot(data: unknown): void {
     const json = JSON.stringify(data);
     localStorage.setItem(SNAPSHOT_STORAGE_KEY, json);
     const nb = getNativeBridge();
-    if (nb && typeof nb.saveState === "function") {
-      nb.saveState(json);
+    if (nb) {
+      if (typeof nb.saveStateAsync === "function") {
+        nb.saveStateAsync(json);
+      } else if (typeof nb.saveState === "function") {
+        nb.saveState(json);
+      }
     }
   } catch {
     // ignore quota errors
@@ -116,11 +179,19 @@ export class ApiClient {
   private pairing: PairingConfig;
   private isAndroid: boolean;
   private pcReachable: boolean;
+  private activeAndroidBase: string;
 
   constructor() {
     this.isAndroid = isAndroidNativeEnv();
     this.pairing = loadPairingConfig();
     this.pcReachable = !this.isAndroid;
+    this.activeAndroidBase = this.pairing.pcBaseUrl || this.pairing.tailscaleUrl || "";
+  }
+
+  public reloadPairingFromStorage(): PairingConfig {
+    this.pairing = loadPairingConfig();
+    this.activeAndroidBase = this.pairing.pcBaseUrl || this.pairing.tailscaleUrl || "";
+    return { ...this.pairing };
   }
 
   public getPairing(): PairingConfig {
@@ -128,10 +199,14 @@ export class ApiClient {
   }
 
   public setPairing(cfg: PairingConfig): void {
+    const pcBaseUrl = cleanBaseUrl(cfg.pcBaseUrl);
+    const tailscaleUrl = cleanBaseUrl(cfg.tailscaleUrl);
     this.pairing = {
-      pcBaseUrl: cfg.pcBaseUrl.trim().replace(/\/+$/, ""),
-      pairToken: cfg.pairToken.trim(),
+      pcBaseUrl,
+      tailscaleUrl: tailscaleUrl && tailscaleUrl !== pcBaseUrl ? tailscaleUrl : "",
+      pairToken: String(cfg.pairToken || "").trim(),
     };
+    this.activeAndroidBase = this.pairing.pcBaseUrl || this.pairing.tailscaleUrl || "";
     savePairingConfig(this.pairing);
   }
 
@@ -141,7 +216,7 @@ export class ApiClient {
 
   public getMode(): TransportMode {
     if (!this.isAndroid) return "pc_local";
-    if (this.pairing.pcBaseUrl && this.pcReachable) return "android_paired";
+    if (this.hasPcBaseUrl() && this.pcReachable) return "android_paired";
     return "android_standalone";
   }
 
@@ -150,15 +225,111 @@ export class ApiClient {
   }
 
   public hasPcBaseUrl(): boolean {
-    return !this.isAndroid || Boolean(this.pairing.pcBaseUrl);
+    return !this.isAndroid || Boolean(this.pairing.pcBaseUrl || this.pairing.tailscaleUrl);
   }
 
-  public resolveUrl(path: string): string {
+  public getCandidateBases(): string[] {
+    if (!this.isAndroid) return [""];
+    const list: string[] = [];
+    const pushUnique = (u: string) => {
+      const c = cleanBaseUrl(u);
+      if (c && !list.includes(c)) list.push(c);
+    };
+    pushUnique(this.activeAndroidBase);
+    pushUnique(this.pairing.pcBaseUrl);
+    pushUnique(this.pairing.tailscaleUrl || "");
+    return list;
+  }
+
+  public resolveUrl(path: string, baseOverride?: string): string {
     if (path.startsWith("http://") || path.startsWith("https://")) return path;
     if (!this.isAndroid) return path;
-    const base = this.pairing.pcBaseUrl;
+    const base = cleanBaseUrl(baseOverride ?? (this.activeAndroidBase || this.pairing.pcBaseUrl || this.pairing.tailscaleUrl));
     if (!base) throw new Error("PC_NOT_PAIRED");
     return `${base}${path.startsWith("/") ? path : "/" + path}`;
+  }
+
+  private async executeHttpOnce<T>(
+    url: string,
+    method: string,
+    headers: Record<string, string>,
+    bodyStr: string,
+    hasBody: boolean,
+    timeoutMs: number,
+  ): Promise<T> {
+    const nb = getNativeBridge();
+    if (this.isAndroid && nb && typeof nb.httpRequestAsync === "function") {
+      const res = await nativeHttpRequestAsync(method, url, headers, bodyStr, timeoutMs);
+      if (res.error || res.status === 0) {
+        throw new Error(res.error || "Network error");
+      }
+      if (res.status >= 400) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const j = JSON.parse(res.body) as { detail?: string };
+          if (j.detail) detail = String(j.detail);
+        } catch {
+          // ignore
+        }
+        const httpErr = new Error(detail) as Error & { status?: number };
+        httpErr.status = res.status;
+        throw httpErr;
+      }
+      if (!res.body.trim()) return {} as T;
+      return JSON.parse(res.body) as T;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, {
+        method,
+        headers,
+        body: hasBody ? bodyStr : undefined,
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        let detail = `HTTP ${resp.status}`;
+        try {
+          const j = (await resp.json()) as { detail?: string };
+          if (j.detail) detail = String(j.detail);
+        } catch {
+          // ignore
+        }
+        const httpErr = new Error(detail) as Error & { status?: number };
+        httpErr.status = resp.status;
+        throw httpErr;
+      }
+      const text = await resp.text();
+      if (!text.trim()) return {} as T;
+      return JSON.parse(text) as T;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Direct absolute URL request (used by 1-scan QR pair-claim before pairing is persisted). */
+  public async requestAbsolute<T>(
+    absoluteUrl: string,
+    opts?: {
+      method?: string;
+      body?: unknown;
+      bearerToken?: string;
+      timeoutMs?: number;
+    },
+  ): Promise<T> {
+    const method = (opts?.method || "GET").toUpperCase();
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (opts?.bearerToken) {
+      headers.Authorization = `Bearer ${opts.bearerToken}`;
+    }
+    let bodyStr = "";
+    const hasBody = opts?.body !== undefined;
+    if (hasBody) {
+      headers["Content-Type"] = "application/json";
+      bodyStr = JSON.stringify(opts.body);
+    }
+    return this.executeHttpOnce<T>(absoluteUrl, method, headers, bodyStr, hasBody, opts?.timeoutMs ?? 12000);
   }
 
   public async request<T>(
@@ -171,7 +342,6 @@ export class ApiClient {
     },
   ): Promise<T> {
     const method = (opts?.method || "GET").toUpperCase();
-    const url = this.resolveUrl(path);
     const headers: Record<string, string> = {
       Accept: "application/json",
       ...(opts?.headers || {}),
@@ -181,66 +351,59 @@ export class ApiClient {
     }
 
     let bodyStr = "";
-    if (opts?.body !== undefined) {
+    const hasBody = opts?.body !== undefined;
+    if (hasBody) {
       headers["Content-Type"] = "application/json";
       bodyStr = JSON.stringify(opts.body);
     }
+    const timeoutMs = opts?.timeoutMs ?? 15000;
 
-    const nb = getNativeBridge();
-    if (this.isAndroid && nb && typeof nb.httpRequestAsync === "function") {
-      const res = await nativeHttpRequestAsync(method, url, headers, bodyStr, opts?.timeoutMs ?? 15000);
-      if (res.error || res.status === 0) {
-        this.pcReachable = false;
-        throw new Error(res.error || "Network error");
+    // Absolute URL or PC local: single request
+    if (!this.isAndroid || path.startsWith("http://") || path.startsWith("https://")) {
+      const url = this.resolveUrl(path);
+      try {
+        const data = await this.executeHttpOnce<T>(url, method, headers, bodyStr, hasBody, timeoutMs);
+        this.pcReachable = true;
+        return data;
+      } catch (err) {
+        if (this.isAndroid) this.pcReachable = false;
+        throw err;
       }
-      if (res.status >= 400) {
-        let detail = `HTTP ${res.status}`;
-        try {
-          const j = JSON.parse(res.body) as { detail?: string };
-          if (j.detail) detail = String(j.detail);
-        } catch {
-          // ignore
-        }
-        throw new Error(detail);
-      }
-      this.pcReachable = true;
-      if (!res.body.trim()) return {} as T;
-      return JSON.parse(res.body) as T;
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), opts?.timeoutMs ?? 15000);
-    try {
-      const resp = await fetch(url, {
-        method,
-        headers,
-        body: opts?.body !== undefined ? bodyStr : undefined,
-        signal: controller.signal,
-      });
-      if (!resp.ok) {
-        let detail = `HTTP ${resp.status}`;
-        try {
-          const j = (await resp.json()) as { detail?: string };
-          if (j.detail) detail = String(j.detail);
-        } catch {
-          // ignore
-        }
-        throw new Error(detail);
-      }
-      this.pcReachable = true;
-      const text = await resp.text();
-      if (!text.trim()) return {} as T;
-      return JSON.parse(text) as T;
-    } catch (err) {
-      if (this.isAndroid) this.pcReachable = false;
-      throw err;
-    } finally {
-      clearTimeout(timer);
+    // Android paired: try primary base (LAN) first, then seamlessly fallback to Tailscale if configured!
+    const candidates = this.getCandidateBases();
+    if (candidates.length === 0) {
+      this.pcReachable = false;
+      throw new Error("PC_NOT_PAIRED");
     }
+
+    let lastErr: unknown = new Error("Network error");
+    for (const base of candidates) {
+      const url = this.resolveUrl(path, base);
+      try {
+        const data = await this.executeHttpOnce<T>(url, method, headers, bodyStr, hasBody, timeoutMs);
+        this.activeAndroidBase = base;
+        this.pcReachable = true;
+        return data;
+      } catch (err) {
+        lastErr = err;
+        // Do NOT retry across bases if server actually responded with an application HTTP error (4xx/5xx)
+        const status = (err as { status?: number })?.status;
+        if (typeof status === "number" && status >= 400) {
+          this.activeAndroidBase = base;
+          this.pcReachable = true;
+          throw err;
+        }
+      }
+    }
+
+    this.pcReachable = false;
+    throw lastErr;
   }
 
   public async flushPendingOpsToPc(): Promise<{ applied: number; remaining: number }> {
-    if (!this.isAndroid || !this.pairing.pcBaseUrl) {
+    if (!this.isAndroid || !this.hasPcBaseUrl()) {
       return { applied: 0, remaining: loadPendingOps().length };
     }
     const ops = loadPendingOps();

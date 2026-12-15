@@ -16,6 +16,7 @@ import {
 import { useAppStore } from "../store/useAppStore";
 import { apiClient, enqueuePendingOp } from "../platform/transport";
 import { Modal } from "../components/Modal";
+import { FilamentCatalogPicker } from "../components/FilamentCatalogPicker";
 import type { Spool } from "../types/domain";
 
 type SpoolsSubTab = "inventory" | "drying" | "shopping";
@@ -42,11 +43,14 @@ export const SpoolsScreen: React.FC = () => {
   const dashboard = useAppStore((s) => s.dashboard);
   const shoppingItems = useAppStore((s) => s.shoppingItems);
   const dryingLogs = useAppStore((s) => s.dryingLogs);
+  const catalogColors = useAppStore((s) => s.catalogColors);
+  const spoolTares = useAppStore((s) => s.spoolTares);
   const transportMode = useAppStore((s) => s.transportMode);
   const refreshAll = useAppStore((s) => s.refreshAll);
   const refreshSpools = useAppStore((s) => s.refreshSpools);
   const refreshShopping = useAppStore((s) => s.refreshShopping);
   const refreshDryingLogs = useAppStore((s) => s.refreshDryingLogs);
+  const refreshCatalogs = useAppStore((s) => s.refreshCatalogs);
   const addToast = useAppStore((s) => s.addToast);
   const setTab = useAppStore((s) => s.setTab);
 
@@ -75,6 +79,10 @@ export const SpoolsScreen: React.FC = () => {
     estimated_price_pln: 80,
     is_refill: true,
   });
+
+  useEffect(() => {
+    if (catalogColors.length === 0) void refreshCatalogs();
+  }, [catalogColors.length, refreshCatalogs]);
 
   useEffect(() => {
     if (showArchived) void refreshSpools(true);
@@ -692,9 +700,30 @@ export const SpoolsScreen: React.FC = () => {
         open={editSpool !== null}
         title={isNewSpool ? t("spools.add_spool") : `${t("spools.edit")} #${editSpool?.id ?? ""}`}
         onClose={() => setEditSpool(null)}
+        maxWidthClass="max-w-2xl"
       >
         {editSpool && (
           <form onSubmit={(e) => void handleSaveSpool(e)} className="space-y-3 text-sm">
+            {/* Full Built-in + Custom Filament & Color Catalog Picker */}
+            <FilamentCatalogPicker
+              colors={catalogColors}
+              tares={spoolTares}
+              selectedColorName={editSpool.color_name}
+              selectedHex={editSpool.rgba}
+              onSelect={(sel) =>
+                setEditSpool({
+                  ...editSpool,
+                  brand: sel.brand,
+                  material: sel.material,
+                  subtype: sel.subtype,
+                  color_name: sel.color_name,
+                  rgba: sel.rgba,
+                  density_g_cm3: sel.density_g_cm3,
+                  ...(sel.core_weight !== undefined ? { core_weight: sel.core_weight } : {}),
+                })
+              }
+            />
+
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1">
                 <span className="text-xs text-slate-400">{t("spools.brand")}</span>
@@ -733,12 +762,23 @@ export const SpoolsScreen: React.FC = () => {
               </label>
               <label className="space-y-1">
                 <span className="text-xs text-slate-400">{t("spools.color_hex")}</span>
-                <input
-                  type="color"
-                  value={swatchHex(editSpool.rgba)}
-                  onChange={(e) => setEditSpool({ ...editSpool, rgba: e.target.value.replace("#", "") + "FF" })}
-                  className="w-full h-10 rounded-xl bg-transparent cursor-pointer"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    value={swatchHex(editSpool.rgba)}
+                    onChange={(e) => setEditSpool({ ...editSpool, rgba: e.target.value.replace("#", "") + "FF" })}
+                    className="w-14 h-10 rounded-xl bg-transparent cursor-pointer shrink-0"
+                  />
+                  <input
+                    type="text"
+                    value={swatchHex(editSpool.rgba)}
+                    onChange={(e) => {
+                      const clean = e.target.value.replace(/^#/, "").trim();
+                      if (clean.length <= 8) setEditSpool({ ...editSpool, rgba: clean });
+                    }}
+                    className="flex-1 px-2.5 py-2 rounded-xl font-mono text-xs bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                  />
+                </div>
               </label>
               <label className="space-y-1">
                 <span className="text-xs text-slate-400">{t("spools.cost_per_kg")}</span>
@@ -768,6 +808,31 @@ export const SpoolsScreen: React.FC = () => {
                   className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
                 />
               </label>
+
+              {spoolTares.length > 0 && (
+                <label className="space-y-1 col-span-2">
+                  <span className="text-xs text-slate-400">{t("spools.catalog_tare_preset")}</span>
+                  <select
+                    data-testid="catalog-tare-select"
+                    value=""
+                    onChange={(e) => {
+                      const w = Number(e.target.value);
+                      if (Number.isFinite(w) && w > 0) {
+                        setEditSpool({ ...editSpool, core_weight: w });
+                      }
+                    }}
+                    className="w-full px-3 py-2 rounded-xl text-xs bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                  >
+                    <option value="">{t("spools.catalog_tare_custom")}</option>
+                    {spoolTares.map((tr) => (
+                      <option key={tr.name} value={tr.core_weight}>
+                        {tr.name} ({tr.core_weight} g)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
               <label className="space-y-1">
                 <span className="text-xs text-slate-400">{t("spools.density")}</span>
                 <input
@@ -799,13 +864,43 @@ export const SpoolsScreen: React.FC = () => {
                 />
               </label>
             </div>
-            <div className="flex justify-end gap-2 pt-3">
-              <button type="button" onClick={() => setEditSpool(null)} className="px-4 py-2 rounded-xl text-xs font-medium bg-slate-200 dark:bg-cockpit-card">
-                {t("common.cancel")}
-              </button>
-              <button type="submit" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
-                {t("common.save")}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
+              {transportMode !== "android_standalone" ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const matLine = [editSpool.material, editSpool.subtype].filter(Boolean).join(" ").trim() || "PLA";
+                      await apiClient.request("/api/catalogs/colors", {
+                        method: "POST",
+                        body: {
+                          manufacturer: String(editSpool.brand || "Custom").trim(),
+                          material: matLine,
+                          color_name: String(editSpool.color_name || "Custom").trim(),
+                          hex_color: swatchHex(editSpool.rgba),
+                        },
+                      });
+                      await refreshCatalogs();
+                      addToast(t("common.saved"), "success");
+                    } catch (err) {
+                      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+                    }
+                  }}
+                  className="px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 text-bambu-400"
+                >
+                  + {t("spools.catalog_save_custom")}
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setEditSpool(null)} className="px-4 py-2 rounded-xl text-xs font-medium bg-slate-200 dark:bg-cockpit-card">
+                  {t("common.cancel")}
+                </button>
+                <button type="submit" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
+                  {t("common.save")}
+                </button>
+              </div>
             </div>
           </form>
         )}
@@ -917,8 +1012,25 @@ export const SpoolsScreen: React.FC = () => {
       </Modal>
 
       {/* Add Shopping Item Modal */}
-      <Modal open={shopModalOpen} title={t("spools.shop_add")} onClose={() => setShopModalOpen(false)}>
+      <Modal open={shopModalOpen} title={t("spools.shop_add")} onClose={() => setShopModalOpen(false)} maxWidthClass="max-w-xl">
         <form onSubmit={(e) => void handleAddShoppingItem(e)} className="space-y-3 text-sm">
+          <FilamentCatalogPicker
+            colors={catalogColors}
+            tares={spoolTares}
+            selectedColorName={newShop.color_name}
+            selectedHex={newShop.rgba}
+            compact
+            onSelect={(sel) =>
+              setNewShop({
+                ...newShop,
+                brand: sel.brand,
+                material: sel.material,
+                subtype: sel.subtype,
+                color_name: sel.color_name,
+                rgba: swatchHex(sel.rgba),
+              })
+            }
+          />
           <div className="grid grid-cols-2 gap-3">
             <input
               placeholder={t("spools.brand")}

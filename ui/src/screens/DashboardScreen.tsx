@@ -44,10 +44,12 @@ export const DashboardScreen: React.FC = () => {
   const spools = useAppStore((s) => s.spools);
   const setTab = useAppStore((s) => s.setTab);
   const refreshAll = useAppStore((s) => s.refreshAll);
+  const autoSyncAmsSlots = useAppStore((s) => s.autoSyncAmsSlots);
   const addToast = useAppStore((s) => s.addToast);
   const transportMode = useAppStore((s) => s.transportMode);
 
   const [assignModalSlot, setAssignModalSlot] = useState<SlotView | null>(null);
+  const [assignManualLock, setAssignManualLock] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const stateUpper = String(live.gcode_state || "IDLE").toUpperCase();
@@ -74,13 +76,28 @@ export const DashboardScreen: React.FC = () => {
     }
   };
 
+  const handleAutoSyncAms = async () => {
+    setBusyAction("/api/ams/sync-now");
+    try {
+      await autoSyncAmsSlots(true);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleAssignSpool = async (slot: SlotView, spoolId: number) => {
     try {
       await apiClient.request("/api/slots/assign", {
         method: "POST",
-        body: { ams_id: slot.ams_id, slot_id: slot.slot_id, spool_id: spoolId },
+        body: {
+          ams_id: slot.ams_id,
+          slot_id: slot.slot_id,
+          spool_id: spoolId,
+          manual_lock: assignManualLock,
+        },
       });
       setAssignModalSlot(null);
+      setAssignManualLock(false);
       addToast(t("common.saved"), "success");
       await refreshAll(true);
     } catch (err) {
@@ -378,11 +395,12 @@ export const DashboardScreen: React.FC = () => {
           </h2>
           <button
             type="button"
+            data-testid="btn-ams-auto-sync"
             disabled={busyAction !== null || transportMode === "android_standalone"}
-            onClick={() => void runPrinterPost("/api/ams/sync-now", {}, t("dash.sync_ams"))}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border hover:border-bambu-500/50 disabled:opacity-40"
+            onClick={() => void handleAutoSyncAms()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400 border border-bambu-500/30 disabled:opacity-40"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className={`w-3.5 h-3.5 ${busyAction === "/api/ams/sync-now" ? "animate-spin" : ""}`} />
             {t("dash.sync_ams")}
           </button>
         </div>
@@ -396,6 +414,10 @@ export const DashboardScreen: React.FC = () => {
               activeSpool &&
               activeSpool.active_ams_id === slot.ams_id &&
               activeSpool.active_slot_id === slot.slot_id;
+            const liveTrayLabel = [slot.live_tray?.tray_sub_brands, slot.live_tray?.tray_type]
+              .filter(Boolean)
+              .join(" ")
+              .trim();
 
             return (
               <div
@@ -407,7 +429,7 @@ export const DashboardScreen: React.FC = () => {
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-cockpit-card font-mono text-xs font-bold">
                       {slot.title}
                     </span>
@@ -417,11 +439,24 @@ export const DashboardScreen: React.FC = () => {
                       </span>
                     )}
                   </div>
-                  {sp?.is_rfid ? (
-                    <span className="px-1.5 py-0.5 rounded bg-bambu-500/15 text-bambu-400 text-[10px] font-bold">
-                      RFID
-                    </span>
-                  ) : null}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {sp?.is_rfid ? (
+                      <span className="px-1.5 py-0.5 rounded bg-bambu-500/15 text-bambu-400 text-[10px] font-bold">
+                        RFID
+                      </span>
+                    ) : null}
+                    {sp ? (
+                      slot.manual_lock ? (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-bold">
+                          🔒 {t("dash.ams_locked_badge")}
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[10px] font-bold">
+                          {t("dash.ams_auto_badge")}
+                        </span>
+                      )
+                    ) : null}
+                  </div>
                 </div>
 
                 {sp ? (
@@ -455,7 +490,10 @@ export const DashboardScreen: React.FC = () => {
                     <div className="flex items-center gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() => setAssignModalSlot(slot)}
+                        onClick={() => {
+                          setAssignManualLock(Boolean(slot.manual_lock));
+                          setAssignModalSlot(slot);
+                        }}
                         className="flex-1 py-1 rounded-lg text-[11px] font-medium bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10"
                       >
                         {t("dash.assign_spool")}
@@ -474,14 +512,25 @@ export const DashboardScreen: React.FC = () => {
                   <div className="py-4 text-center space-y-2">
                     <Disc3 className="w-7 h-7 mx-auto text-slate-400/50" />
                     <div className="text-xs text-slate-400">{t("dash.empty_slot")}</div>
-                    <button
-                      type="button"
-                      onClick={() => setAssignModalSlot(slot)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      {t("dash.assign_spool")}
-                    </button>
+                    {liveTrayLabel && (
+                      <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-cockpit-card text-[10px] font-mono text-slate-400">
+                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: hex }} />
+                        <span>{liveTrayLabel}</span>
+                      </div>
+                    )}
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAssignManualLock(false);
+                          setAssignModalSlot(slot);
+                        }}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        {t("dash.assign_spool")}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -517,34 +566,46 @@ export const DashboardScreen: React.FC = () => {
         title={`${t("dash.assign_spool")} — ${assignModalSlot?.title || ""}`}
         onClose={() => setAssignModalSlot(null)}
       >
-        <div className="space-y-2 max-h-80 overflow-y-auto">
-          {spools.length === 0 ? (
-            <div className="text-sm text-slate-400 text-center py-6">{t("spools.empty_state")}</div>
-          ) : (
-            spools.map((sp) => (
-              <button
-                key={sp.id}
-                type="button"
-                onClick={() => assignModalSlot && void handleAssignSpool(assignModalSlot, sp.id)}
-                className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card hover:border-bambu-500 border border-slate-200 dark:border-cockpit-border text-left transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span
-                    className="w-6 h-6 rounded-full border border-white/20 shrink-0"
-                    style={{ backgroundColor: swatchHex(sp.rgba) }}
-                  />
-                  <div className="min-w-0">
-                    <div className="font-semibold text-sm truncate">
-                      {sp.brand} {sp.material} {sp.subtype} — {sp.color_name}
-                    </div>
-                    <div className="text-xs text-slate-400 font-mono">
-                      #{sp.id} • {Math.round(sp.remaining_g)} g / {Math.round(sp.label_weight)} g
+        <div className="space-y-3">
+          <label className="flex items-center gap-2 text-xs p-2.5 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border cursor-pointer">
+            <input
+              type="checkbox"
+              checked={assignManualLock}
+              onChange={(e) => setAssignManualLock(e.target.checked)}
+              className="accent-bambu-500"
+            />
+            <span>{t("dash.ams_manual_lock_label")}</span>
+          </label>
+
+          <div className="space-y-2 max-h-80 overflow-y-auto">
+            {spools.length === 0 ? (
+              <div className="text-sm text-slate-400 text-center py-6">{t("spools.empty_state")}</div>
+            ) : (
+              spools.map((sp) => (
+                <button
+                  key={sp.id}
+                  type="button"
+                  onClick={() => assignModalSlot && void handleAssignSpool(assignModalSlot, sp.id)}
+                  className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card hover:border-bambu-500 border border-slate-200 dark:border-cockpit-border text-left transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className="w-6 h-6 rounded-full border border-white/20 shrink-0"
+                      style={{ backgroundColor: swatchHex(sp.rgba) }}
+                    />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm truncate">
+                        {sp.brand} {sp.material} {sp.subtype} — {sp.color_name}
+                      </div>
+                      <div className="text-xs text-slate-400 font-mono">
+                        #{sp.id} • {Math.round(sp.remaining_g)} g / {Math.round(sp.label_weight)} g
+                      </div>
                     </div>
                   </div>
-                </div>
-              </button>
-            ))
-          )}
+                </button>
+              ))
+            )}
+          </div>
         </div>
       </Modal>
     </div>

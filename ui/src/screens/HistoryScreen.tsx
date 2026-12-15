@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -10,23 +10,33 @@ import {
   Clock,
   Zap,
   Disc3,
+  Search,
+  CloudDownload,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { apiClient } from "../platform/transport";
 import { Modal } from "../components/Modal";
 
 type HistorySubTab = "prints" | "analytics" | "service";
+type PrintStatusFilter = "all" | "completed" | "failed";
 
 interface AnalyticsPayload {
   summary?: {
     total_prints?: number;
+    total_finished?: number;
     completed_prints?: number;
+    completed_count?: number;
     failed_prints?: number;
+    failed_count?: number;
+    cancelled_count?: number;
     success_rate_pct?: number;
     total_grams?: number;
     total_cost_pln?: number;
+    filament_cost_pln?: number;
     total_energy_pln?: number;
+    energy_cost_pln?: number;
     total_energy_kwh?: number;
+    energy_kwh?: number;
     combined_cost_pln?: number;
     total_hours?: number;
   };
@@ -48,36 +58,87 @@ function formatDuration(sec: number): string {
 export const HistoryScreen: React.FC = () => {
   const t = useAppStore((s) => s.t);
   const prints = useAppStore((s) => s.prints);
+  const totalPrintsCount = useAppStore((s) => s.totalPrintsCount);
   const maintenance = useAppStore((s) => s.maintenance);
   const dashboard = useAppStore((s) => s.dashboard);
   const settings = useAppStore((s) => s.settings);
   const transportMode = useAppStore((s) => s.transportMode);
+  const importingCloudHistory = useAppStore((s) => s.importingCloudHistory);
   const refreshPrints = useAppStore((s) => s.refreshPrints);
   const refreshMaintenance = useAppStore((s) => s.refreshMaintenance);
   const refreshAll = useAppStore((s) => s.refreshAll);
+  const importFullCloudHistory = useAppStore((s) => s.importFullCloudHistory);
   const addToast = useAppStore((s) => s.addToast);
 
   const [subTab, setSubTab] = useState<HistorySubTab>("prints");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<PrintStatusFilter>("all");
+  const [visibleLimit, setVisibleLimit] = useState(100);
   const [expandedPrintId, setExpandedPrintId] = useState<number | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
   const [addMaintOpen, setAddMaintOpen] = useState(false);
   const [newMaint, setNewMaint] = useState({ name: "", interval_hours: 100, description: "" });
 
   useEffect(() => {
-    void refreshPrints();
-  }, [refreshPrints]);
+    if (transportMode !== "android_standalone") {
+      void refreshPrints();
+    }
+  }, [refreshPrints, transportMode]);
 
   useEffect(() => {
-    if (subTab === "service") void refreshMaintenance();
+    if (subTab === "service" && transportMode !== "android_standalone") {
+      void refreshMaintenance();
+    }
     if (subTab === "analytics" && transportMode !== "android_standalone") {
       apiClient
         .request<AnalyticsPayload>("/api/analytics")
         .then(setAnalytics)
         .catch(() => {
-          // keep fallback from dashboard.stats
+          // keep fallback from dashboard.stats / local prints
         });
     }
   }, [subTab, transportMode, refreshMaintenance]);
+
+  const filteredPrints = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return prints.filter((p) => {
+      const st = String(p.status || "").toLowerCase();
+      const isOk = st.includes("finish") || st.includes("complete") || st === "success";
+      const isFail = st.includes("fail") || st.includes("cancel");
+      if (statusFilter === "completed" && !isOk) return false;
+      if (statusFilter === "failed" && !isFail) return false;
+      if (q) {
+        const hay = [
+          p.title,
+          p.filament_type,
+          p.notes,
+          ...(p.slot_breakdown || []).map((sb) => sb.spool_name || sb.slot_label || ""),
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [prints, searchQuery, statusFilter]);
+
+  const visiblePrints = useMemo(
+    () => filteredPrints.slice(0, visibleLimit),
+    [filteredPrints, visibleLimit],
+  );
+
+  const localByMaterial = useMemo(() => {
+    const map = new Map<string, { material: string; grams: number; prints: number }>();
+    for (const p of prints) {
+      const mat = String(p.filament_type || "PLA").trim() || "PLA";
+      const cur = map.get(mat) || { material: mat, grams: 0, prints: 0 };
+      cur.grams += Number(p.filament_grams || 0);
+      cur.prints += 1;
+      map.set(mat, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => b.grams - a.grams);
+  }, [prints]);
 
   const handleDeletePrint = async (printId: number) => {
     if (!window.confirm(`${t("hist.delete_print")} #${printId}?`)) return;
@@ -122,13 +183,39 @@ export const HistoryScreen: React.FC = () => {
   };
 
   const stats = dashboard?.stats;
-  const sumFilamentCost = analytics?.summary?.total_cost_pln ?? stats?.total_cost_pln ?? 0;
-  const sumEnergyCost = analytics?.summary?.total_energy_pln ?? stats?.total_energy_pln ?? 0;
-  const sumCombinedCost = analytics?.summary?.combined_cost_pln ?? stats?.combined_cost_pln ?? 0;
-  const totalPrints = analytics?.summary?.total_prints ?? stats?.total_prints ?? prints.length;
-  const completedPrints = analytics?.summary?.completed_prints ?? stats?.completed_prints ?? 0;
+  const sumFilamentCost =
+    analytics?.summary?.filament_cost_pln ??
+    analytics?.summary?.total_cost_pln ??
+    stats?.total_cost_pln ??
+    0;
+  const sumEnergyCost =
+    analytics?.summary?.energy_cost_pln ??
+    analytics?.summary?.total_energy_pln ??
+    stats?.total_energy_pln ??
+    0;
+  const sumCombinedCost =
+    analytics?.summary?.combined_cost_pln ??
+    stats?.combined_cost_pln ??
+    sumFilamentCost + sumEnergyCost;
+  const totalPrints =
+    analytics?.summary?.total_finished ??
+    analytics?.summary?.total_prints ??
+    stats?.total_prints ??
+    prints.length;
+  const completedPrints =
+    analytics?.summary?.completed_count ??
+    analytics?.summary?.completed_prints ??
+    stats?.completed_prints ??
+    0;
   const successRate =
-    analytics?.summary?.success_rate_pct ?? (totalPrints > 0 ? Math.round((completedPrints / totalPrints) * 100) : 100);
+    analytics?.summary?.success_rate_pct ??
+    (totalPrints > 0 ? Math.round((completedPrints / totalPrints) * 100) : 100);
+  const materialBreakdown =
+    analytics?.by_material && analytics.by_material.length > 0
+      ? analytics.by_material
+      : localByMaterial;
+
+  const totalKnownPrints = Math.max(totalPrintsCount, prints.length);
 
   return (
     <div className="space-y-5" data-testid="screen-history">
@@ -137,7 +224,7 @@ export const HistoryScreen: React.FC = () => {
         <div className="inline-flex p-1 rounded-xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border">
           {(
             [
-              { id: "prints", label: t("hist.sub_prints") },
+              { id: "prints", label: `${t("hist.sub_prints")} (${totalKnownPrints})` },
               { id: "analytics", label: t("hist.sub_analytics") },
               { id: "service", label: t("hist.sub_service") },
             ] as const
@@ -158,6 +245,19 @@ export const HistoryScreen: React.FC = () => {
           ))}
         </div>
 
+        {subTab === "prints" && transportMode !== "android_standalone" && (
+          <button
+            type="button"
+            data-testid="btn-import-full-cloud-history"
+            disabled={importingCloudHistory}
+            onClick={() => void importFullCloudHistory()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-bambu-500/15 hover:bg-bambu-500/25 disabled:opacity-50 text-bambu-400 border border-bambu-500/30"
+          >
+            <CloudDownload className="w-4 h-4" />
+            {importingCloudHistory ? t("hist.importing_cloud") : t("hist.import_cloud_full")}
+          </button>
+        )}
+
         {subTab === "service" && (
           <button
             type="button"
@@ -172,102 +272,178 @@ export const HistoryScreen: React.FC = () => {
 
       {/* PRINTS SUBTAB */}
       {subTab === "prints" && (
-        <div className="space-y-2.5">
-          {prints.length === 0 ? (
+        <div className="space-y-3">
+          {/* Search + status filters + count badge */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                data-testid="input-history-search"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setVisibleLimit(100);
+                }}
+                placeholder={t("hist.search_placeholder")}
+                className="w-full pl-9 pr-3 py-2 rounded-xl text-xs bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border"
+              />
+            </div>
+
+            <div className="inline-flex p-0.5 rounded-xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-xs">
+              {(
+                [
+                  { id: "all", label: t("hist.filter_all") },
+                  { id: "completed", label: t("hist.filter_completed") },
+                  { id: "failed", label: t("hist.filter_failed") },
+                ] as const
+              ).map((flt) => (
+                <button
+                  key={flt.id}
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter(flt.id);
+                    setVisibleLimit(100);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg font-medium transition-colors ${
+                    statusFilter === flt.id
+                      ? "bg-bambu-500 text-white"
+                      : "text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5"
+                  }`}
+                >
+                  {flt.label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              data-testid="history-prints-count"
+              className="text-xs font-mono text-slate-400 tabular-nums px-2"
+            >
+              {t("hist.showing_count")} {filteredPrints.length} {t("hist.of_total")} {totalKnownPrints}
+            </div>
+          </div>
+
+          {filteredPrints.length === 0 ? (
             <div className="rounded-2xl p-10 text-center bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-sm text-slate-400">
               {t("hist.no_prints")}
             </div>
           ) : (
-            prints.map((p) => {
-              const expanded = expandedPrintId === p.id;
-              const statusLow = String(p.status || "").toLowerCase();
-              const isOk = statusLow.includes("finish") || statusLow.includes("complete") || statusLow === "success";
-              const isFail = statusLow.includes("fail") || statusLow.includes("cancel");
+            <div className="space-y-2.5">
+              {visiblePrints.map((p) => {
+                const expanded = expandedPrintId === p.id;
+                const statusLow = String(p.status || "").toLowerCase();
+                const isOk =
+                  statusLow.includes("finish") || statusLow.includes("complete") || statusLow === "success";
+                const isFail = statusLow.includes("fail") || statusLow.includes("cancel");
 
-              return (
-                <div
-                  key={p.id}
-                  className="rounded-2xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border overflow-hidden"
-                >
-                  <div className="p-4 flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            isOk ? "bg-emerald-400" : isFail ? "bg-red-400" : "bg-sky-400"
-                          }`}
-                        />
-                        <span className="font-semibold text-sm truncate">{p.title || `Print #${p.id}`}</span>
+                return (
+                  <div
+                    key={p.id}
+                    data-testid="history-print-row"
+                    className="rounded-2xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border overflow-hidden"
+                  >
+                    <div className="p-4 flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              isOk ? "bg-emerald-400" : isFail ? "bg-red-400" : "bg-sky-400"
+                            }`}
+                          />
+                          <span className="font-semibold text-sm truncate">{p.title || `Print #${p.id}`}</span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-3 text-xs font-mono text-slate-400 tabular-nums">
+                          <span>{Math.round((p.filament_grams || 0) * 10) / 10} g</span>
+                          <span>{formatDuration(p.duration_seconds)}</span>
+                          {p.cost_pln ? <span>{p.cost_pln.toFixed(2)} PLN</span> : null}
+                          {p.energy_pln ? <span>⚡ {p.energy_pln.toFixed(2)} PLN</span> : null}
+                          <span>{String(p.completed_at || p.created_at || "").slice(0, 16)}</span>
+                        </div>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-3 text-xs font-mono text-slate-400 tabular-nums">
-                        <span>{Math.round((p.filament_grams || 0) * 10) / 10} g</span>
-                        <span>{formatDuration(p.duration_seconds)}</span>
-                        {p.cost_pln ? <span>{p.cost_pln.toFixed(2)} PLN</span> : null}
-                        {p.energy_pln ? <span>⚡ {p.energy_pln.toFixed(2)} PLN</span> : null}
-                        <span>{String(p.completed_at || p.created_at || "").slice(0, 16)}</span>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedPrintId(expanded ? null : p.id)}
+                          className="p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/10"
+                          title={t("hist.breakdown")}
+                        >
+                          {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeletePrint(p.id)}
+                          className="p-2 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10"
+                          title={t("hist.delete_print")}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedPrintId(expanded ? null : p.id)}
-                        className="p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/10"
-                        title={t("hist.breakdown")}
-                      >
-                        {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeletePrint(p.id)}
-                        className="p-2 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10"
-                        title={t("hist.delete_print")}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Per-slot Precision Accounting v2 Debug Breakdown */}
-                  {expanded && (
-                    <div className="px-4 pb-4 pt-2 border-t border-slate-200 dark:border-cockpit-border bg-slate-50/70 dark:bg-cockpit-card/50 space-y-2">
-                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                        {t("hist.breakdown")}
-                      </div>
-                      {p.slot_breakdown && p.slot_breakdown.length > 0 ? (
-                        <div className="space-y-2">
-                          {p.slot_breakdown.map((sb, idx) => (
-                            <div
-                              key={idx}
-                              className="p-3 rounded-xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-xs space-y-1.5"
-                            >
-                              <div className="flex items-center justify-between font-semibold">
-                                <span>{sb.spool_name || sb.slot_label || `Slot #${idx + 1}`}</span>
-                                <span className="font-mono text-bambu-400">{sb.grams} g</span>
-                              </div>
-                              {sb.breakdown && (
-                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 text-[11px] font-mono text-slate-400 tabular-nums">
-                                  <div>{t("hist.base_slicer")}: {sb.breakdown.base_slicer_g} g</div>
-                                  <div>{t("hist.density_factor")}: ×{sb.breakdown.density_factor} ({sb.breakdown.density_source})</div>
-                                  <div>{t("hist.startup_overhead")}: +{sb.breakdown.startup_overhead_g} g</div>
-                                  <div>{t("hist.ams_waste")}: +{sb.breakdown.ams_waste_g} g ({sb.breakdown.ams_swaps})</div>
-                                  <div>{t("hist.waste_factor")}: +{sb.breakdown.waste_factor_g} g ({sb.breakdown.waste_pct}%)</div>
-                                  <div className="font-bold text-slate-200">{t("hist.total_deducted")}: {sb.breakdown.total_deducted_g} g</div>
+                    {/* Per-slot Precision Accounting v2 Debug Breakdown */}
+                    {expanded && (
+                      <div className="px-4 pb-4 pt-2 border-t border-slate-200 dark:border-cockpit-border bg-slate-50/70 dark:bg-cockpit-card/50 space-y-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                          {t("hist.breakdown")}
+                        </div>
+                        {p.slot_breakdown && p.slot_breakdown.length > 0 ? (
+                          <div className="space-y-2">
+                            {p.slot_breakdown.map((sb, idx) => (
+                              <div
+                                key={idx}
+                                className="p-3 rounded-xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-xs space-y-1.5"
+                              >
+                                <div className="flex items-center justify-between font-semibold">
+                                  <span>{sb.spool_name || sb.slot_label || `Slot #${idx + 1}`}</span>
+                                  <span className="font-mono text-bambu-400">{sb.grams} g</span>
                                 </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="text-xs text-slate-400 font-mono">
-                          Total: {p.filament_grams} g • {p.filament_type || "PLA"}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                                {sb.breakdown && (
+                                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 text-[11px] font-mono text-slate-400 tabular-nums">
+                                    <div>{t("hist.base_slicer")}: {sb.breakdown.base_slicer_g} g</div>
+                                    <div>
+                                      {t("hist.density_factor")}: ×{sb.breakdown.density_factor} ({sb.breakdown.density_source})
+                                    </div>
+                                    <div>{t("hist.startup_overhead")}: +{sb.breakdown.startup_overhead_g} g</div>
+                                    <div>
+                                      {t("hist.ams_waste")}: +{sb.breakdown.ams_waste_g} g ({sb.breakdown.ams_swaps})
+                                    </div>
+                                    <div>
+                                      {t("hist.waste_factor")}: +{sb.breakdown.waste_factor_g} g ({sb.breakdown.waste_pct}%)
+                                    </div>
+                                    <div className="font-bold text-slate-200">
+                                      {t("hist.total_deducted")}: {sb.breakdown.total_deducted_g} g
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="text-xs text-slate-400 font-mono">
+                            Total: {p.filament_grams} g • {p.filament_type || "PLA"}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {filteredPrints.length > visibleLimit && (
+                <div className="flex justify-center pt-2">
+                  <button
+                    type="button"
+                    data-testid="btn-history-show-more"
+                    onClick={() => setVisibleLimit((prev) => prev + 200)}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border hover:border-bambu-500/50 text-bambu-400"
+                  >
+                    {t("hist.show_more")} ({filteredPrints.length - visibleLimit})
+                  </button>
                 </div>
-              );
-            })
+              )}
+            </div>
           )}
         </div>
       )}
@@ -308,10 +484,10 @@ export const HistoryScreen: React.FC = () => {
 
           <div className="rounded-2xl p-5 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
             <h3 className="font-bold text-sm">{t("hist.analytics_by_material")}</h3>
-            {analytics?.by_material && analytics.by_material.length > 0 ? (
+            {materialBreakdown.length > 0 ? (
               <div className="space-y-2.5">
-                {analytics.by_material.map((m) => {
-                  const maxG = Math.max(1, ...analytics.by_material!.map((x) => x.grams || 0));
+                {materialBreakdown.map((m) => {
+                  const maxG = Math.max(1, ...materialBreakdown.map((x) => x.grams || 0));
                   const pct = Math.min(100, Math.round(((m.grams || 0) / maxG) * 100));
                   return (
                     <div key={m.material} className="space-y-1">
@@ -434,7 +610,11 @@ export const HistoryScreen: React.FC = () => {
             />
           </label>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setAddMaintOpen(false)} className="px-4 py-2 rounded-xl text-xs bg-slate-200 dark:bg-cockpit-card">
+            <button
+              type="button"
+              onClick={() => setAddMaintOpen(false)}
+              className="px-4 py-2 rounded-xl text-xs bg-slate-200 dark:bg-cockpit-card"
+            >
               {t("common.cancel")}
             </button>
             <button type="submit" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
