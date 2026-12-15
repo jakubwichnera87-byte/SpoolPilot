@@ -19,6 +19,14 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { apiClient } from "../platform/transport";
+import { getNativeBridge } from "../platform/androidBridge";
+import {
+  buildBambuChamberLightCmd,
+  buildBambuCoolBedCmd,
+  buildBambuPrintActionCmd,
+  buildBambuSpeedCmd,
+  dispatchAndroidMqttCommand,
+} from "../standalone/mqttCommands";
 import { Modal } from "../components/Modal";
 import type { SlotView } from "../types/domain";
 
@@ -61,10 +69,83 @@ export const DashboardScreen: React.FC = () => {
   const stats = dashboard?.stats;
 
   const runPrinterPost = async (path: string, body?: Record<string, unknown>, label?: string) => {
+    const nb = getNativeBridge();
+    if (path === "/api/printer/clear-plate" && nb && typeof nb.clearFinishedPrintState === "function") {
+      try {
+        nb.clearFinishedPrintState();
+      } catch {
+        // ignore bridge error
+      }
+    }
+
     if (transportMode === "android_standalone") {
+      const serial = String(dashboard?.printer_config?.serial_number || "").trim();
+      if (path === "/api/printer/clear-plate") {
+        useAppStore.setState((s) => ({
+          live: { ...s.live, plate_needs_clearing: false },
+        }));
+        addToast(label || t("common.saved"), "success");
+        return;
+      }
+      if (path === "/api/printer/cool-bed-now") {
+        if (isActiveJob) {
+          addToast(t("dash.cool_bed_printing_guard"), "info");
+          return;
+        }
+        const arm = body?.arm !== false;
+        const ok = dispatchAndroidMqttCommand(serial, buildBambuCoolBedCmd(arm));
+        if (ok) {
+          useAppStore.setState((s) => ({ live: { ...s.live, active_cool_fan_on: arm } }));
+          addToast(`${label || t("dash.cool_bed")} (${t("dash.mqtt_sent")})`, "success");
+        } else {
+          addToast(t("dash.mqtt_failed"), "error");
+        }
+        return;
+      }
+      if (path === "/api/printer/action") {
+        const act = String(body?.action || "").toLowerCase();
+        if (act === "pause" || act === "resume" || act === "stop") {
+          const ok = dispatchAndroidMqttCommand(serial, buildBambuPrintActionCmd(act));
+          addToast(ok ? `${label || act} (${t("dash.mqtt_sent")})` : t("dash.mqtt_failed"), ok ? "success" : "error");
+          return;
+        }
+      }
+      if (path === "/api/printer/light") {
+        const on = Boolean(body?.on);
+        const ok = dispatchAndroidMqttCommand(serial, buildBambuChamberLightCmd(on));
+        if (ok) {
+          useAppStore.setState((s) => ({ live: { ...s.live, chamber_light: on, light_on: on } }));
+          addToast(`${label || t("dash.light")} (${t("dash.mqtt_sent")})`, "success");
+        } else {
+          addToast(t("dash.mqtt_failed"), "error");
+        }
+        return;
+      }
+      if (path === "/api/printer/speed") {
+        const lvl = Number(body?.level || 2);
+        if (lvl === 1 || lvl === 2 || lvl === 3 || lvl === 4) {
+          const ok = dispatchAndroidMqttCommand(serial, buildBambuSpeedCmd(lvl));
+          if (ok) {
+            useAppStore.setState((s) => ({ live: { ...s.live, speed_level: lvl } }));
+            addToast(`${label || t("dash.speed")} (${t("dash.mqtt_sent")})`, "success");
+          } else {
+            addToast(t("dash.mqtt_failed"), "error");
+          }
+          return;
+        }
+      }
+      if (path === "/api/printer/bed-cooldown-watch") {
+        const arm = Boolean(body?.arm);
+        useAppStore.setState((s) => ({
+          live: { ...s.live, bed_cooldown_armed: arm, bed_cooldown_watch: arm, bed_cooldown_waiting: arm },
+        }));
+        addToast(arm ? t("dash.cooldown_armed") : t("dash.cooldown_watch"), "success");
+        return;
+      }
       addToast(t("gcode.offline_title"), "info");
       return;
     }
+
     setBusyAction(path);
     try {
       await apiClient.request(path, { method: "POST", body: body || {} });
@@ -235,10 +316,15 @@ export const DashboardScreen: React.FC = () => {
             <button
               type="button"
               disabled={busyAction !== null}
-              onClick={() => void runPrinterPost("/api/printer/light", { on: !live.light_on }, t("dash.light"))}
+              onClick={() => {
+                const isLightOn = Boolean(live.chamber_light ?? live.light_on);
+                void runPrinterPost("/api/printer/light", { on: !isLightOn }, t("dash.light"));
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border"
             >
-              <Lightbulb className={`w-3.5 h-3.5 ${live.light_on ? "text-amber-400" : ""}`} />
+              <Lightbulb
+                className={`w-3.5 h-3.5 ${live.chamber_light || live.light_on ? "text-amber-400" : ""}`}
+              />
               {t("dash.light")}
             </button>
             <button
@@ -253,21 +339,26 @@ export const DashboardScreen: React.FC = () => {
             <button
               type="button"
               disabled={busyAction !== null}
-              onClick={() =>
+              onClick={() => {
+                const armed = Boolean(
+                  live.bed_cooldown_waiting ?? live.bed_cooldown_watch ?? live.bed_cooldown_armed,
+                );
                 void runPrinterPost(
                   "/api/printer/bed-cooldown-watch",
-                  { arm: !live.bed_cooldown_watch },
-                  !live.bed_cooldown_watch ? t("dash.cooldown_armed") : t("dash.cooldown_watch"),
-                )
-              }
+                  { arm: !armed },
+                  !armed ? t("dash.cooldown_armed") : t("dash.cooldown_watch"),
+                );
+              }}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border ${
-                live.bed_cooldown_watch
+                live.bed_cooldown_waiting || live.bed_cooldown_watch || live.bed_cooldown_armed
                   ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
-                  : "bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border-slate-300 dark:border-cockpit-border"
+                  : "bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border"
               }`}
             >
               <Thermometer className="w-3.5 h-3.5" />
-              {live.bed_cooldown_watch ? t("dash.cooldown_armed") : t("dash.cooldown_watch")}
+              {live.bed_cooldown_waiting || live.bed_cooldown_watch || live.bed_cooldown_armed
+                ? t("dash.cooldown_armed")
+                : t("dash.cooldown_watch")}
             </button>
             <button
               type="button"
@@ -281,8 +372,8 @@ export const DashboardScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Speed level switcher during active prints */}
-        {isActiveJob && transportMode !== "android_standalone" && (
+        {/* Speed level switcher during active prints (PC, Paired Android, and Standalone Android MQTT) */}
+        {isActiveJob && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="text-slate-400 font-semibold">{t("dash.speed")}:</span>
             {[

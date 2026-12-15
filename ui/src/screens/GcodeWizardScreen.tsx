@@ -10,6 +10,9 @@ import {
   Download,
   Save,
   Music,
+  Trash2,
+  BookmarkPlus,
+  ShieldCheck,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { apiClient } from "../platform/transport";
@@ -40,6 +43,42 @@ interface PatchFileResult {
   download_token?: string;
   download_url?: string;
   changes?: string[];
+  detail?: string;
+}
+
+interface WizardTemplateItem {
+  name: string;
+  config: Record<string, unknown>;
+}
+
+interface FileAnalysisResult {
+  ok?: boolean;
+  filename?: string;
+  analysis?: {
+    weight_g?: number;
+    total_time?: string;
+    cost_pln?: number;
+    nozzle_temp?: string | number;
+    bed_temp?: string | number;
+    layers?: number;
+    filament?: string;
+    printer?: string;
+    ams_load_ok?: boolean;
+    mesh_ok?: boolean;
+    m622_balanced?: boolean;
+    warnings?: string[];
+    [key: string]: unknown;
+  };
+  detail?: string;
+}
+
+interface RtttlParseResult {
+  ok?: boolean;
+  name?: string;
+  notes_count?: number;
+  bpm?: number;
+  duration_sec?: number;
+  gcode?: string;
   detail?: string;
 }
 
@@ -120,11 +159,44 @@ export const GcodeWizardScreen: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [savingSlicer, setSavingSlicer] = useState(false);
 
-  // .3mf / .gcode file patcher state
+  // .3mf / .gcode file patcher + X-Ray analyzer state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [patching, setPatching] = useState(false);
   const [patchResult, setPatchResult] = useState<PatchFileResult | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysisResult, setAnalysisResult] = useState<FileAnalysisResult | null>(null);
+
+  // Saved custom wizard templates
+  const [templates, setTemplates] = useState<WizardTemplateItem[]>([]);
+  const [templateName, setTemplateName] = useState("");
+  const [savingTemplate, setSavingTemplate] = useState(false);
+
+  // Custom RTTTL -> M1006 melody composer
+  const [rtttlInput, setRtttlInput] = useState("Mario:d=4,o=5,b=100:16e6,16e6,32p,8e6,16c6,8e6,8g6");
+  const [rtttlResult, setRtttlResult] = useState<RtttlParseResult | null>(null);
+  const [rtttlBusy, setRtttlBusy] = useState(false);
+
+  const loadTemplates = async () => {
+    if (transportMode === "android_standalone") return;
+    try {
+      const res = await apiClient.request<{ ok?: boolean; templates?: Record<string, Record<string, unknown>> | WizardTemplateItem[] }>(
+        "/api/gcode-studio/wizard/templates",
+      );
+      if (Array.isArray(res.templates)) {
+        setTemplates(res.templates);
+      } else if (res.templates && typeof res.templates === "object") {
+        setTemplates(
+          Object.entries(res.templates).map(([name, cfg]) => ({
+            name,
+            config: (cfg && typeof cfg === "object" ? cfg : {}) as Record<string, unknown>,
+          })),
+        );
+      }
+    } catch {
+      // templates optional
+    }
+  };
 
   const runPreview = async (cfgToSend: Record<string, unknown>) => {
     if (transportMode === "android_standalone") return;
@@ -145,6 +217,7 @@ export const GcodeWizardScreen: React.FC = () => {
   useEffect(() => {
     if (transportMode === "android_standalone") return;
     let cancelled = false;
+    void loadTemplates();
     apiClient
       .request<WizardCatalogResponse>("/api/gcode-studio/catalog")
       .then((cat) => {
@@ -186,6 +259,84 @@ export const GcodeWizardScreen: React.FC = () => {
       addToast(t("gcode.copied"), "success");
     } catch {
       addToast(t("common.error"), "error");
+    }
+  };
+
+  const handleSaveTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = templateName.trim();
+    if (!clean || transportMode === "android_standalone") return;
+    setSavingTemplate(true);
+    try {
+      await apiClient.request("/api/gcode-studio/wizard/templates", {
+        method: "POST",
+        body: { name: clean, config },
+      });
+      setTemplateName("");
+      addToast(t("common.saved"), "success");
+      await loadTemplates();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const handleDeleteTemplate = async (name: string) => {
+    try {
+      await apiClient.request(`/api/gcode-studio/wizard/templates/${encodeURIComponent(name)}`, {
+        method: "DELETE",
+      });
+      addToast(t("common.saved"), "success");
+      await loadTemplates();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleAnalyzeFile = async () => {
+    if (!selectedFile || transportMode === "android_standalone") return;
+    setAnalyzing(true);
+    setAnalysisResult(null);
+    try {
+      const form = new FormData();
+      form.append("price_per_kg_pln", "60");
+      form.append("file", selectedFile);
+      const headers: Record<string, string> = {};
+      if (transportMode === "android_paired" && pairing.pairToken) {
+        headers.Authorization = `Bearer ${pairing.pairToken}`;
+      }
+      const resp = await fetch(apiClient.resolveUrl("/api/gcode-studio/tools/analyze"), {
+        method: "POST",
+        headers,
+        body: form,
+      });
+      const data = (await resp.json().catch(() => ({}))) as FileAnalysisResult;
+      if (!resp.ok || data.ok === false) {
+        throw new Error(data.detail || `HTTP ${resp.status}`);
+      }
+      setAnalysisResult(data);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const handleParseRtttl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rtttlInput.trim() || transportMode === "android_standalone") return;
+    setRtttlBusy(true);
+    try {
+      const res = await apiClient.request<RtttlParseResult>("/api/gcode-studio/melodies/parse-rtttl", {
+        method: "POST",
+        body: { rtttl: rtttlInput.trim(), volume_pct: 70, tempo_scale: 1.0, transpose_semitones: 0 },
+      });
+      setRtttlResult(res);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    } finally {
+      setRtttlBusy(false);
     }
   };
 
@@ -446,15 +597,15 @@ export const GcodeWizardScreen: React.FC = () => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200 dark:border-cockpit-border text-xs">
           {[
-            { key: "parallel_preheat", label: "Parallel Nozzle + Bed Preheat" },
+            { key: "parallel_preheat", label: t("gcode.parallel_preheat") },
             { key: "nozzle_wipe", label: t("gcode.nozzle_wipe") },
             { key: "vibration_sweep", label: t("gcode.vibration_sweep") },
-            { key: "anti_ooze_tip", label: "Anti-Ooze Retraction Tip" },
-            { key: "ams_unload_end", label: "AMS Unload After Print" },
-            { key: "wait_bed_cool", label: "Wait for Bed Cooldown" },
-            { key: "post_fan_cool_90s", label: "90s Post-Print Cooling Fan" },
+            { key: "anti_ooze_tip", label: t("gcode.anti_ooze_tip") },
+            { key: "ams_unload_end", label: t("gcode.ams_unload_end") },
+            { key: "wait_bed_cool", label: t("gcode.wait_bed_cool") },
+            { key: "post_fan_cool_90s", label: t("gcode.post_fan_cool_90s") },
             { key: "end_lamp_blink", label: t("gcode.end_lamp_blink") },
-            { key: "present_print", label: "Present Print Forward at End" },
+            { key: "present_print", label: t("gcode.present_print") },
           ].map((opt) => (
             <label
               key={opt.key}
@@ -532,6 +683,16 @@ export const GcodeWizardScreen: React.FC = () => {
             />
             <button
               type="button"
+              disabled={!selectedFile || analyzing}
+              onClick={() => void handleAnalyzeFile()}
+              data-testid="btn-gcode-analyze-file"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30 text-xs font-semibold disabled:opacity-40"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              {analyzing ? t("gcode.xray_analyzing") : t("gcode.xray_btn")}
+            </button>
+            <button
+              type="button"
               disabled={!selectedFile || patching}
               onClick={() => void handlePatchFile()}
               data-testid="btn-gcode-patch-file"
@@ -542,6 +703,56 @@ export const GcodeWizardScreen: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {analysisResult?.analysis && (
+          <div
+            className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs space-y-2"
+            data-testid="gcode-xray-result"
+          >
+            <div className="font-bold text-sky-400 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4" />
+              {t("gcode.xray_title")} — {analysisResult.filename}
+            </div>
+            <div className="flex flex-wrap gap-3 font-mono text-[11px] text-slate-300">
+              {analysisResult.analysis.weight_g != null && (
+                <span>{Number(analysisResult.analysis.weight_g).toFixed(1)} g</span>
+              )}
+              {analysisResult.analysis.total_time && <span>{String(analysisResult.analysis.total_time)}</span>}
+              {analysisResult.analysis.cost_pln != null && (
+                <span>{Number(analysisResult.analysis.cost_pln).toFixed(2)} PLN</span>
+              )}
+              {analysisResult.analysis.nozzle_temp && !String(analysisResult.analysis.nozzle_temp).startsWith("?") && (
+                <span>
+                  Nozzle{" "}
+                  {String(analysisResult.analysis.nozzle_temp).includes("°")
+                    ? String(analysisResult.analysis.nozzle_temp)
+                    : `${String(analysisResult.analysis.nozzle_temp)}°C`}
+                </span>
+              )}
+              {analysisResult.analysis.bed_temp && !String(analysisResult.analysis.bed_temp).startsWith("?") && (
+                <span>
+                  Bed{" "}
+                  {String(analysisResult.analysis.bed_temp).includes("°")
+                    ? String(analysisResult.analysis.bed_temp)
+                    : `${String(analysisResult.analysis.bed_temp)}°C`}
+                </span>
+              )}
+              {analysisResult.analysis.layers != null && (
+                <span>Layers: {String(analysisResult.analysis.layers)}</span>
+              )}
+              <span className={analysisResult.analysis.m622_balanced ? "text-emerald-400" : "text-red-400"}>
+                M622: {analysisResult.analysis.m622_balanced ? "OK" : "ERR"}
+              </span>
+            </div>
+            {Array.isArray(analysisResult.analysis.warnings) && analysisResult.analysis.warnings.length > 0 && (
+              <ul className="text-[11px] text-amber-300 list-disc pl-4 space-y-0.5">
+                {analysisResult.analysis.warnings.map((w, i) => (
+                  <li key={i}>{w}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {patchResult?.download_url && (
           <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs">
@@ -571,6 +782,110 @@ export const GcodeWizardScreen: React.FC = () => {
             </a>
           </div>
         )}
+      </div>
+
+      {/* Saved Custom Wizard Templates & Custom RTTTL Melody Composer */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
+          <h2 className="font-bold text-sm flex items-center gap-2">
+            <BookmarkPlus className="w-4 h-4 text-bambu-500" />
+            {t("gcode.templates_title")}
+          </h2>
+          <form onSubmit={(e) => void handleSaveTemplate(e)} className="flex gap-2">
+            <input
+              value={templateName}
+              onChange={(e) => setTemplateName(e.target.value)}
+              placeholder={t("gcode.template_name_placeholder")}
+              data-testid="gcode-template-name-input"
+              className="flex-1 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border text-xs"
+            />
+            <button
+              type="submit"
+              disabled={!templateName.trim() || savingTemplate}
+              data-testid="btn-gcode-save-template"
+              className="px-3 py-1.5 rounded-xl bg-bambu-500 hover:bg-bambu-600 text-white text-xs font-semibold disabled:opacity-40"
+            >
+              {t("gcode.template_save")}
+            </button>
+          </form>
+          {templates.length === 0 ? (
+            <div className="text-xs text-slate-400">{t("gcode.template_empty")}</div>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {templates.map((tpl) => (
+                <div
+                  key={tpl.name}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const merged = { ...config, ...tpl.config };
+                      setConfig(merged);
+                      void runPreview(merged);
+                    }}
+                    className="font-medium hover:text-bambu-400"
+                  >
+                    {tpl.name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteTemplate(tpl.name)}
+                    className="p-0.5 text-slate-400 hover:text-red-400"
+                    title={t("spools.delete")}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
+          <h2 className="font-bold text-sm flex items-center gap-2">
+            <Music className="w-4 h-4 text-sky-400" />
+            {t("gcode.rtttl_title")}
+          </h2>
+          <form onSubmit={(e) => void handleParseRtttl(e)} className="flex gap-2">
+            <input
+              value={rtttlInput}
+              onChange={(e) => setRtttlInput(e.target.value)}
+              placeholder={t("gcode.rtttl_placeholder")}
+              data-testid="gcode-rtttl-input"
+              className="flex-1 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border text-xs font-mono"
+            />
+            <button
+              type="submit"
+              disabled={!rtttlInput.trim() || rtttlBusy}
+              data-testid="btn-gcode-parse-rtttl"
+              className="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-semibold disabled:opacity-40"
+            >
+              {t("gcode.rtttl_convert")}
+            </button>
+          </form>
+          {rtttlResult?.gcode && (
+            <div className="space-y-1.5" data-testid="gcode-rtttl-result">
+              <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                <span>
+                  {rtttlResult.name || "M1006"} • {rtttlResult.notes_count ?? 0} notes
+                  {rtttlResult.duration_sec ? ` • ${Number(rtttlResult.duration_sec).toFixed(1)}s` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyText(rtttlResult.gcode || "")}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-bambu-500/15 text-bambu-400 font-semibold"
+                >
+                  <Copy className="w-3 h-3" />
+                  {t("gcode.rtttl_copy")}
+                </button>
+              </div>
+              <pre className="p-2 rounded-lg bg-slate-950 text-sky-300 text-[10px] font-mono overflow-auto max-h-24 whitespace-pre-wrap">
+                {rtttlResult.gcode}
+              </pre>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Conflict & Safety Verification Card */}

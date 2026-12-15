@@ -694,6 +694,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         } else if (typeof nb.updateWidgets === "function") {
           nb.updateWidgets(widgetPayload);
         }
+        if (typeof nb.updateWidgetsNow === "function") {
+          nb.updateWidgetsNow();
+        }
       } catch {
         // ignore widget bridge errors
       }
@@ -851,14 +854,78 @@ export const useAppStore = create<AppState>((set, get) => ({
             ...(spoolsChanged ? { spools: curSpools, slots: curSlots, pendingOpsCount: loadPendingOps().length } : {}),
           });
 
-          // Automatically pull Bambu Cloud running/finished task grams when PC is powered off!
-          if (st.transportMode === "android_standalone" && st.cloudSession?.token) {
-            if (prevState !== "RUNNING" && nextState === "RUNNING") {
-              set({ lastCloudTask: null });
-              setTimeout(() => void get().syncBambuCloudStandalone(), 6000);
-              setTimeout(() => void get().syncBambuCloudStandalone(), 22000);
-            } else if (prevState === "RUNNING" && (nextState === "FINISH" || nextState === "FAILED")) {
-              setTimeout(() => void get().syncBambuCloudStandalone(), 8000);
+          // Native Android alerts (print finished/failed, filament runout shortage, bed cooldown reached)
+          if (st.transportMode === "android_standalone") {
+            const nb = getNativeBridge();
+            const notifyLocal = (title: string, body: string) => {
+              try {
+                if (nb && typeof nb.notifyUser === "function") {
+                  nb.notifyUser(title, body);
+                }
+                if (nb && typeof nb.vibrateShort === "function") {
+                  nb.vibrateShort();
+                }
+              } catch {
+                // ignore notification errors
+              }
+              if (st.settings.voice_tts_enabled && typeof window !== "undefined" && "speechSynthesis" in window) {
+                try {
+                  const u = new SpeechSynthesisUtterance(`${title}. ${body}`);
+                  u.lang = st.settings.language === "pl" ? "pl-PL" : "en-US";
+                  window.speechSynthesis.speak(u);
+                } catch {
+                  // ignore TTS errors
+                }
+              }
+            };
+
+            const jobTitle = nextLive.subtask_name || st.dashboard?.printer_config?.name || "3D Print";
+            if (prevState === "RUNNING" && nextState === "FINISH") {
+              set((cur) => ({ live: { ...cur.live, plate_needs_clearing: true } }));
+              notifyLocal(st.t("notif.print_finished_title"), jobTitle);
+            } else if (prevState === "RUNNING" && nextState === "FAILED") {
+              notifyLocal(st.t("notif.print_failed_title"), jobTitle);
+            }
+
+            if (
+              nextState === "RUNNING" &&
+              nextLive.active_print_filament?.risk_level === "shortage" &&
+              st.live.active_print_filament?.risk_level !== "shortage"
+            ) {
+              const spName = nextLive.active_print_filament.spool_name || "";
+              const deficit = Math.round(
+                nextLive.active_print_filament.shortfall_g ??
+                  Math.abs(nextLive.active_print_filament.after_print_g ?? 0),
+              );
+              notifyLocal(
+                st.t("notif.runout_title"),
+                `${spName ? `${spName} — ` : ""}${st.t("notif.runout_body")} (-${deficit} g)`,
+              );
+            }
+
+            const coolTarget = Number(st.settings.bed_cooled_temp_c || 39);
+            if (
+              st.live.bed_cooldown_armed &&
+              nextLive.bed_temp > 0 &&
+              nextLive.bed_temp <= coolTarget &&
+              nextState !== "RUNNING"
+            ) {
+              set((cur) => ({ live: { ...cur.live, bed_cooldown_armed: false } }));
+              notifyLocal(
+                st.t("dash.cooldown_watch"),
+                `${Math.round(nextLive.bed_temp)}°C ≤ ${coolTarget}°C`,
+              );
+            }
+
+            // Automatically pull Bambu Cloud running/finished task grams when PC is powered off!
+            if (st.cloudSession?.token) {
+              if (prevState !== "RUNNING" && nextState === "RUNNING") {
+                set({ lastCloudTask: null });
+                setTimeout(() => void get().syncBambuCloudStandalone(), 6000);
+                setTimeout(() => void get().syncBambuCloudStandalone(), 22000);
+              } else if (prevState === "RUNNING" && (nextState === "FINISH" || nextState === "FAILED")) {
+                setTimeout(() => void get().syncBambuCloudStandalone(), 8000);
+              }
             }
           }
         } catch {
@@ -872,6 +939,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       case "wifi_auto_sync": {
         void st.refreshAll(true);
+        break;
+      }
+      case "lock_bar_status": {
+        st.addToast(
+          ev.active ? st.t("set.android_lockbar_preview") : st.t("set.android_lockbar_stop"),
+          ev.active ? "success" : "info",
+        );
         break;
       }
       case "export_result": {

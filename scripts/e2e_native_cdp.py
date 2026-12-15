@@ -177,13 +177,16 @@ async def run_windows_webview2_e2e(session: NativeCdpSession, artifacts_dir: Pat
     await session.eval_js("document.querySelector('[data-testid=\"history-sub-prints\"]').click()")
     await session.screenshot(artifacts_dir / "win_03_history.png")
 
-    # 3. G-code Wizard tab (verify M1006 melodies, .3mf patcher card & Save to Slicer)
+    # 3. G-code Wizard tab (verify M1006 melodies, .3mf patcher card, Save to Slicer, Templates & RTTTL)
     await session.eval_js("document.querySelector('[data-testid=\"nav-gcode\"]').click()")
     await session.wait_for("document.querySelector('[data-testid=\"screen-gcode\"]')")
     await session.wait_for("document.querySelector('pre') && document.querySelector('pre').innerText.length > 40", timeout=15.0)
     await session.wait_for("document.querySelectorAll('[data-testid=\"select-start-melody\"] option').length >= 5", timeout=10.0)
     assert await session.eval_js("!!document.querySelector('[data-testid=\"gcode-patch-file-card\"]')"), "Missing .3mf patcher card!"
     assert await session.eval_js("!!document.querySelector('[data-testid=\"btn-gcode-save-slicer\"]')"), "Missing Save to Slicer button!"
+    assert await session.eval_js("!!document.querySelector('[data-testid=\"gcode-template-name-input\"]')"), "Missing Wizard Templates input!"
+    await session.eval_js("document.querySelector('[data-testid=\"btn-gcode-parse-rtttl\"]').click()")
+    await session.wait_for("document.querySelector('[data-testid=\"gcode-rtttl-result\"]') && document.querySelector('[data-testid=\"gcode-rtttl-result\"]').innerText.includes('M1006')", timeout=10.0)
     await session.screenshot(artifacts_dir / "win_04_gcode.png")
 
     # 4. Settings tab + Repair modal + Debug Logs modal + Language EN->PL->EN
@@ -229,7 +232,7 @@ async def run_android_emulator_e2e(session: NativeCdpSession, artifacts_dir: Pat
     assert bridge_check["hasHttpCb"] and bridge_check["hasMqttCb"] and bridge_check["hasMobTab"] and bridge_check["hasBack"]
     assert bridge_check["proto"] == "file:", f"Expected file: protocol in Android WebView, got {bridge_check['proto']}"
 
-    # Push live MQTT payload through real onNativeMqttMessage callback
+    # Push live MQTT payload through real onNativeMqttMessage callback (RUNNING -> FINISH triggers native notification)
     await session.eval_js(
         """(() => {
           window.onNativeMqttStatus(true, "connected");
@@ -249,7 +252,26 @@ async def run_android_emulator_e2e(session: NativeCdpSession, artifacts_dir: Pat
     )
     await session.wait_for("document.querySelector('main').innerText.includes('Emulator_Real_WebView_Job')", timeout=8.0)
 
-    # Navigate all 5 bottom nav tabs & verify offline G-code PC-required card, offline Repair & Debug Logs
+    # Trigger RUNNING -> FINISH transition through real Java NativeBridge.notifyUser & clearFinishedPrintState
+    await session.eval_js(
+        """(() => {
+          window.onNativeMqttMessage("device/EMU01/report", JSON.stringify({
+            print: {
+              gcode_state: "FINISH",
+              mc_percent: 100,
+              layer_num: 110,
+              total_layer_num: 110,
+              mc_remaining_time: 0,
+              nozzle_temper: 45,
+              bed_temper: 35,
+              subtask_name: "Emulator_Real_WebView_Job"
+            }
+          }));
+        })()"""
+    )
+    await asyncio.sleep(0.3)
+
+    # Navigate all 5 bottom nav tabs & verify offline G-code PC-required card, offline Repair, Debug Logs & Android Native Tools
     for tab in ("spools", "history", "gcode", "settings"):
         await session.eval_js(f"document.querySelector('[data-testid=\"mob-nav-{tab}\"]').click()")
         await asyncio.sleep(0.25)
@@ -258,6 +280,11 @@ async def run_android_emulator_e2e(session: NativeCdpSession, artifacts_dir: Pat
             await session.screenshot(artifacts_dir / "and_02_gcode_offline.png")
         elif tab == "settings":
             await session.wait_for("document.querySelector('[data-testid=\"screen-settings\"]')", timeout=8.0)
+            assert await session.eval_js("!!document.querySelector('[data-testid=\"android-native-tools\"]')"), "Missing Android native tools panel!"
+            await session.eval_js("document.querySelector('[data-testid=\"btn-android-test-notif\"]').click()")
+            await asyncio.sleep(0.2)
+            await session.eval_js("document.querySelector('[data-testid=\"btn-android-lockbar-stop\"]').click()")
+            await asyncio.sleep(0.2)
             await session.eval_js("document.querySelector('[data-testid=\"btn-repair-accounting\"]').click()")
             await session.wait_for("document.querySelector('[role=\"dialog\"]')", timeout=8.0)
             await session.eval_js("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")

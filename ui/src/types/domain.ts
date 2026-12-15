@@ -126,10 +126,17 @@ export interface LivePrinterState {
   chamber_temp?: number;
   speed_level?: number;
   light_on?: boolean;
+  chamber_light?: boolean;
   active_tray?: number | null;
   cover_url?: string;
   stage_label?: string;
   bed_cooldown_watch?: boolean;
+  bed_cooldown_waiting?: boolean;
+  bed_cooldown_armed?: boolean;
+  active_bed_cooling?: boolean;
+  active_cool_fan_on?: boolean;
+  finish_ready_to_clear?: boolean;
+  plate_needs_clearing?: boolean;
   mqtt_connected?: boolean;
   cloud_session_expired?: boolean;
   cloud_session_error?: string;
@@ -204,11 +211,16 @@ export interface PrintJob {
   started_at?: string | null;
   completed_at?: string | null;
   created_at?: string | null;
+  thumbnail_url?: string | null;
   thumbnail_path?: string | null;
   cover_url?: string | null;
   spool_id?: number | null;
   slot_breakdown?: PrintSlotUsage[];
   notes?: string;
+  grams_deducted?: number | boolean;
+  planned_grams?: number;
+  archive_3mf_path?: string | null;
+  has_3mf?: boolean;
 }
 
 export interface MaintenanceItem {
