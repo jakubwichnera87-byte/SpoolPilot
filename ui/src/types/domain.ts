@@ -1,0 +1,409 @@
+export type TabId = "dashboard" | "spools" | "history" | "gcode" | "settings";
+export type Language = "en" | "pl";
+export type ThemeMode = "dark" | "light";
+export type TransportMode = "pc_local" | "android_paired" | "android_standalone";
+
+export interface Spool {
+  id: number;
+  brand: string;
+  material: string;
+  subtype: string;
+  color_name: string;
+  rgba: string;
+  label_weight: number;
+  core_weight: number;
+  weight_used: number;
+  remaining_g: number;
+  theoretical_remaining_g?: number;
+  total_deducted_g?: number;
+  remaining_pct?: number;
+  cost_per_kg: number;
+  density_g_cm3?: number | null;
+  flow_ratio?: number | null;
+  pa_k?: number | null;
+  tag_uid?: string;
+  tray_uuid?: string;
+  tray_info_idx?: string;
+  is_rfid: boolean | number;
+  archived: boolean | number;
+  notes?: string;
+  last_dried_at?: string | null;
+  drying_status?: {
+    level?: "ok" | "soon" | "due" | "overdue" | string;
+    days_since_dried?: number | null;
+    days_remaining?: number | null;
+    recommended_temp_c?: number;
+    recommended_hours?: number;
+  } | null;
+  dryer_active?: {
+    started_at?: string;
+    target_minutes?: number;
+    temp_c?: number;
+    remaining_minutes?: number;
+  } | null;
+  burn_rate?: {
+    grams_per_day?: number;
+    days_left?: number | null;
+    prints_count?: number;
+  } | null;
+  updated_at?: string;
+  created_at?: string;
+}
+
+export interface SlotView {
+  ams_id: number;
+  slot_id: number;
+  title: string;
+  subtitle?: string;
+  unit_group?: string;
+  ams_type?: string;
+  is_external?: boolean;
+  spool: Spool | null;
+  spool_id?: number | null;
+  manual_lock?: boolean;
+  unit_telemetry?: {
+    humidity?: number | string | null;
+    humidity_raw?: number | string | null;
+    temp?: number | string | null;
+  } | null;
+  live_tray?: {
+    tray_type?: string;
+    tray_sub_brands?: string;
+    tray_info_idx?: string;
+    tray_color?: string;
+    tag_uid?: string;
+    remain?: number | null;
+    is_rfid?: boolean;
+  } | null;
+}
+
+export interface ColorChangeEvent {
+  layer?: number;
+  from_slot?: string;
+  to_slot?: string;
+  to_color?: string;
+  to_name?: string;
+  eta_minutes?: number | null;
+  grams_before?: number;
+}
+
+export interface ActivePrintFilament {
+  active?: boolean;
+  job_title?: string;
+  active_slot_label?: string;
+  active_ams_id?: number | null;
+  active_slot_id?: number | null;
+  spool_id?: number | null;
+  spool_name?: string;
+  spool_color_hex?: string;
+  before_print_g?: number;
+  used_so_far_g?: number;
+  now_remaining_g?: number;
+  total_job_g?: number;
+  remaining_needed_g?: number;
+  after_print_g?: number;
+  has_usage_estimate?: boolean;
+  risk_level?: "safe" | "risk" | "shortage" | "unknown";
+  shortfall_g?: number;
+  next_color_change?: ColorChangeEvent | null;
+  upcoming_color_changes?: ColorChangeEvent[];
+  source?: string;
+  per_slot_grams?: Record<string, number>;
+}
+
+export interface LivePrinterState {
+  online: boolean;
+  gcode_state: string;
+  subtask_name: string;
+  progress_pct: number;
+  current_layer: number;
+  total_layers: number;
+  remaining_minutes: number;
+  nozzle_temp: number;
+  nozzle_target: number;
+  bed_temp: number;
+  bed_target: number;
+  chamber_temp?: number;
+  speed_level?: number;
+  light_on?: boolean;
+  active_tray?: number | null;
+  cover_url?: string;
+  stage_label?: string;
+  bed_cooldown_watch?: boolean;
+  mqtt_connected?: boolean;
+  cloud_session_expired?: boolean;
+  cloud_session_error?: string;
+  active_print_filament?: ActivePrintFilament | null;
+  ams_units?: Array<{
+    id: number;
+    humidity?: string | number | null;
+    temp?: string | number | null;
+    trays?: Array<Record<string, unknown>>;
+  }>;
+}
+
+export interface PrinterConfig {
+  id: number;
+  name: string;
+  model: string;
+  serial_number: string;
+  ip_address?: string;
+  access_code?: string;
+  ams_type?: string;
+  ams_count?: number;
+  is_active: boolean | number;
+  connection_mode?: string;
+  total_print_hours?: number;
+  hours_offset?: number;
+  due_maint_count?: number;
+}
+
+export interface PrintBreakdown {
+  base_slicer_g: number;
+  density_factor: number;
+  density_delta_g: number;
+  slicer_density_g_cm3: number | null;
+  spool_density_g_cm3: number | null;
+  density_source: string;
+  startup_overhead_g: number;
+  overhead_source: string;
+  flow_cali_active: boolean;
+  ams_swaps: number;
+  ams_waste_g: number;
+  ams_waste_skipped_reason: string;
+  waste_pct: number;
+  waste_source: string;
+  waste_factor_g: number;
+  total_deducted_g: number;
+}
+
+export interface PrintSlotUsage {
+  ams_id?: number;
+  slot_id?: number;
+  slot_label?: string;
+  spool_id?: number | null;
+  spool_name?: string;
+  color_hex?: string;
+  grams: number;
+  raw_grams?: number;
+  breakdown?: PrintBreakdown | null;
+}
+
+export interface PrintJob {
+  id: number;
+  cloud_task_id?: string | null;
+  title: string;
+  status: string;
+  filament_grams: number;
+  filament_type?: string;
+  cost_pln?: number;
+  energy_pln?: number;
+  energy_kwh?: number;
+  duration_seconds: number;
+  started_at?: string | null;
+  completed_at?: string | null;
+  created_at?: string | null;
+  thumbnail_path?: string | null;
+  cover_url?: string | null;
+  spool_id?: number | null;
+  slot_breakdown?: PrintSlotUsage[];
+  notes?: string;
+}
+
+export interface MaintenanceItem {
+  id: number;
+  name: string;
+  description?: string;
+  interval_hours: number;
+  last_performed_hours: number;
+  last_performed_at?: string | null;
+  current_hours?: number;
+  hours_since?: number;
+  hours_remaining?: number;
+  pct_used?: number;
+  status?: "ok" | "soon" | "due" | "overdue" | string;
+}
+
+export interface ShoppingItem {
+  id: number;
+  brand: string;
+  material: string;
+  subtype?: string;
+  color_name: string;
+  rgba?: string;
+  quantity: number;
+  estimated_price_pln?: number;
+  is_refill?: boolean | number;
+  bought: boolean | number;
+  notes?: string;
+  url?: string;
+}
+
+export interface ForecastShoppingItem {
+  material: string;
+  subtype?: string;
+  color_name: string;
+  rgba?: string;
+  remaining_g: number;
+  days_left: number | null;
+  recommended_rolls: number;
+  recommended_format?: "refill" | "with_spool" | string;
+  urgency?: "order_now" | "order_soon" | "ok" | string;
+  estimated_pln?: number;
+}
+
+export interface DryingLog {
+  id: number;
+  spool_id: number;
+  spool_name?: string;
+  temp_c: number;
+  duration_minutes: number;
+  dried_at: string;
+  notes?: string;
+}
+
+export interface AppSettings {
+  language: Language;
+  ui_theme: ThemeMode;
+  currency: string;
+  default_cost_per_kg: number;
+  energy_cost_per_kwh: number;
+  energy_night_rate_kwh: number;
+  energy_night_tariff_enabled: boolean;
+  energy_night_start: string;
+  energy_night_end: string;
+  energy_g12_midday_enabled: boolean;
+  energy_g12_midday_start: string;
+  energy_g12_midday_end: string;
+  energy_g12_weekend_enabled: boolean;
+  printer_avg_watts: number;
+  low_spool_threshold_g: number;
+  notify_low_spool: boolean;
+  per_print_overhead_g: number;
+  dynamic_gcode_overhead: boolean;
+  m983_flow_cal_overhead_g: number;
+  track_manual_load_purge: boolean;
+  manual_load_purge_g: number;
+  use_density_correction: boolean;
+  per_material_calibration: boolean;
+  material_waste_factors?: Record<string, { waste_pct: number; samples?: number }>;
+  ams_change_waste_g: number;
+  waste_multiplier_pct: number;
+  auto_calibrate_waste_factor: boolean;
+  waste_calibration_samples: number;
+  waste_last_calibrated_at: string;
+  waste_last_drift_g: number;
+  auto_create_rfid_spools: boolean;
+  voice_tts_enabled: boolean;
+  notify_print_finish: boolean;
+  notify_print_failed: boolean;
+  notify_bed_cooled: boolean;
+  bed_cooled_temp_c: number;
+  notify_drying_reminder: boolean;
+  notify_maintenance_due: boolean;
+  dry_days_pa_tpu: number;
+  dry_days_petg_abs: number;
+  dry_days_pla: number;
+  pei_wash_interval_prints: number;
+  prints_since_pei_wash: number;
+  maintenance_warn_before_hours: number;
+  bambu_cloud_region: string;
+  cloud_sync_enabled: boolean;
+  cloud_sync_interval_sec: number;
+  backup_auto_enabled: boolean;
+  backup_interval_hours: number;
+  last_backup_at: string;
+  debug_logging?: boolean;
+  start_with_windows?: boolean;
+  close_to_tray?: boolean;
+  extra_reusable_spools?: number;
+  reorder_lead_days?: number;
+  [key: string]: unknown;
+}
+
+export interface DashboardPayload {
+  has_configured_printer: boolean;
+  archived_spools_count?: number;
+  printer: LivePrinterState;
+  active_print_filament?: ActivePrintFilament | null;
+  printer_config: PrinterConfig | null;
+  printers_list: PrinterConfig[];
+  slots: SlotView[];
+  spools: Spool[];
+  filament_shopping_list?: {
+    items: ForecastShoppingItem[];
+    order_now_count: number;
+    order_soon_count: number;
+    total_recommended_rolls: number;
+    estimated_total_pln: number;
+    lead_days: number;
+  };
+  drying_alerts?: Array<Record<string, unknown>>;
+  unread_notifications?: number;
+  lan_base_url?: string;
+  stats: {
+    total_prints: number;
+    completed_prints: number;
+    failed_prints: number;
+    total_grams: number;
+    total_cost_pln: number;
+    total_energy_pln: number;
+    total_energy_kwh: number;
+    combined_cost_pln: number;
+    total_hours: number;
+    motogodziny: number;
+    active_spools_count: number;
+    total_remaining_grams: number;
+  };
+  cloud: {
+    authenticated: boolean;
+    email: string;
+    uid: string;
+    region: string;
+    last_sync_at?: string | null;
+    last_ok?: boolean | null;
+    last_error?: string | null;
+    session_expired?: boolean;
+    session_error?: string;
+  };
+  settings: AppSettings;
+  recent_prints: PrintJob[];
+}
+
+export interface RepairSpoolPreview {
+  spool_id: number;
+  name?: string;
+  spool_name?: string;
+  material: string;
+  subtype: string;
+  color_before?: string;
+  color_after?: string;
+  old_color_name?: string;
+  new_color_name?: string;
+  color_changed?: boolean;
+  before_remaining_g?: number;
+  after_remaining_g?: number;
+  recovered_g?: number;
+  old_remaining_g?: number;
+  new_remaining_g?: number;
+  delta_g?: number;
+  old_weight_used_g?: number;
+  new_weight_used_g?: number;
+  prints_affected: number;
+  reasons?: string[];
+}
+
+export interface RepairPreviewResponse {
+  ok: boolean;
+  affected_spools_count: number;
+  total_recovered_g: number;
+  color_fixes_count: number;
+  affected_spools: RepairSpoolPreview[];
+}
+
+export interface PendingMobileOp {
+  id: string;
+  kind: string;
+  ts: string;
+  payload: Record<string, unknown>;
+}

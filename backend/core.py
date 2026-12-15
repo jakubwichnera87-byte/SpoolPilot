@@ -6,6 +6,18 @@ import sys
 
 APP_VERSION = "9.5.6"
 
+_CORS_ORIGIN_REGEX = (
+    r"^https?://("
+    r"localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\]"
+    r"|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|192\.168\.\d{1,3}\.\d{1,3}"
+    r"|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r"|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}"
+    r"|[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net"
+    r"|[a-z0-9-]+\.local"
+    r")(:\d{1,5})?$"
+)
+
 
 def _get_app_version() -> str:
     main_mod = sys.modules.get("backend.main")
@@ -5942,6 +5954,7 @@ __all__ = [
     "annotations",
     "sys",
     "APP_VERSION",
+    "_CORS_ORIGIN_REGEX",
     "_get_app_version",
     "asyncio",
     "csv",

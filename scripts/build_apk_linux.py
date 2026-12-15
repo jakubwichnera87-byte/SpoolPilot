@@ -273,6 +273,9 @@ def _verify_apk_integrity_and_privacy(apk_path: Path) -> None:
         assert "assets/www/seed_bundle.json" in names, "assets/www/seed_bundle.json missing!"
 
         raw_html = zf.read("assets/www/index.html").decode("utf-8")
+        assert 'type="module"' not in raw_html, (
+            "CRITICAL: ESM <script type=\"module\"> found in packaged Android assets/www/index.html (causes file:// CORS blank screen)!"
+        )
         assert f'"{expected_ver}"' in raw_html, (
             f"Expected MOB_APP_VERSION '{expected_ver}' in packaged assets/www/index.html!"
         )
