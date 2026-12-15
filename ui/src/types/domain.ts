@@ -231,10 +231,13 @@ export interface ShoppingItem {
   subtype?: string;
   color_name: string;
   rgba?: string;
-  quantity: number;
+  hex?: string;
+  quantity?: number;
+  qty?: number;
   estimated_price_pln?: number;
   is_refill?: boolean | number;
   bought: boolean | number;
+  note?: string;
   notes?: string;
   url?: string;
 }
@@ -257,7 +260,8 @@ export interface DryingLog {
   spool_id: number;
   spool_name?: string;
   temp_c: number;
-  duration_minutes: number;
+  duration_hours?: number;
+  duration_minutes?: number;
   dried_at: string;
   notes?: string;
 }
@@ -265,6 +269,7 @@ export interface DryingLog {
 export interface AppSettings {
   language: Language;
   ui_theme: ThemeMode;
+  update_channel?: "stable" | "alpha" | string;
   currency: string;
   default_cost_per_kg: number;
   energy_cost_per_kwh: number;

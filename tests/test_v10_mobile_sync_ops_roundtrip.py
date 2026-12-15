@@ -213,3 +213,117 @@ def test_v10_mobile_sync_ops_legacy_nested_payload_backward_compat(tmp_path: Pat
         assert data["unapplied_op_ids"] == []
         assert data["failed_op_ids"] == []
         assert int(data["id_map"]["-777"]) > 0
+
+
+def test_v10_ui_backend_contracts_drying_duplicates_settings_backups_shopping(tmp_path: Path, monkeypatch):
+    """Regression guard locking down all 1:1 UI <-> FastAPI contracts audited in v10 Alpha."""
+    db_path = _setup_isolated_db(tmp_path, monkeypatch)
+
+    with TestClient(app) as client:
+        # 1. Create two identical Bambu PLA Basic Black spools -> verify /duplicates & /merge contract
+        sp_payload = {
+            "brand": "Bambu Lab",
+            "material": "PLA",
+            "subtype": "Basic",
+            "color_name": "Black",
+            "rgba": "000000FF",
+            "label_weight": 1000,
+            "core_weight": 250,
+        }
+        s1 = client.post("/api/spools", json=sp_payload)
+        s2 = client.post("/api/spools", json=sp_payload)
+        assert s1.status_code == 200 and s2.status_code == 200
+        id1 = int(s1.json()["id"])
+
+        dups = client.get("/api/spools/duplicates")
+        assert dups.status_code == 200
+        pairs = dups.json()["pairs"]
+        assert len(pairs) >= 1
+        pair0 = pairs[0]
+        assert "recommended_keep_id" in pair0 and "recommended_merge_id" in pair0
+        assert "keep" in pair0 and "duplicate" in pair0
+        merge_r = client.post(
+            "/api/spools/merge",
+            json={
+                "keep_spool_id": pair0["recommended_keep_id"],
+                "merge_spool_id": pair0["recommended_merge_id"],
+            },
+        )
+        assert merge_r.status_code == 200, merge_r.text
+        kept_id = int(pair0["recommended_keep_id"])
+
+        # 2. Drying start + record drying with duration_hours (UI contract)
+        r_dry_start = client.post(
+            f"/api/spools/{kept_id}/dryer/start",
+            json={"temp_c": 55, "duration_hours": 6.0},
+        )
+        assert r_dry_start.status_code == 200, r_dry_start.text
+        r_dry_stop = client.post(f"/api/spools/{kept_id}/dryer/stop", json={})
+        assert r_dry_stop.status_code == 200, r_dry_stop.text
+        r_dry_log = client.post(
+            f"/api/spools/{kept_id}/dry",
+            json={"temp_c": 55, "duration_hours": 4.0},
+        )
+        assert r_dry_log.status_code == 200, r_dry_log.text
+        logs_r = client.get("/api/drying-logs")
+        assert logs_r.status_code == 200
+        items = logs_r.json()["items"]
+        assert len(items) >= 1 and float(items[0]["duration_hours"]) > 0
+
+        # 3. Settings PATCH for G12 midday, G12w weekends, voice TTS, and debug_logging
+        r_set = client.patch(
+            "/api/settings",
+            json={
+                "energy_g12_midday_enabled": True,
+                "energy_g12_weekend_enabled": True,
+                "voice_tts_enabled": True,
+                "debug_logging": True,
+            },
+        )
+        assert r_set.status_code == 200, r_set.text
+        dash = client.get("/api/dashboard").json()
+        assert dash["settings"]["energy_g12_midday_enabled"] is True
+        assert dash["settings"]["energy_g12_weekend_enabled"] is True
+        assert dash["settings"]["voice_tts_enabled"] is True
+        assert dash["settings"]["debug_logging"] is True
+
+        # 4. Shopping list add (qty + color_hex), read (qty + hex), and delete
+        r_shop = client.post(
+            "/api/shopping-list",
+            json={
+                "brand": "Bambu Lab",
+                "material": "PETG",
+                "subtype": "HF",
+                "color_name": "Gray",
+                "color_hex": "#888888",
+                "qty": 2,
+                "is_refill": True,
+            },
+        )
+        assert r_shop.status_code == 200, r_shop.text
+        shop_list = client.get("/api/shopping-list").json()["items"]
+        assert len(shop_list) >= 1
+        assert int(shop_list[0]["qty"]) == 2
+        assert shop_list[0]["hex"].upper().startswith("#888888")
+        r_shop_del = client.delete(f"/api/shopping-list/{shop_list[0]['id']}")
+        assert r_shop_del.status_code == 200
+
+        # 5. JSON Backup export -> import (/api/backup/import & /api/backup/import-json)
+        exported = client.get("/api/backup/export-json").json()
+        assert isinstance(exported, dict) and "spools" in exported
+        r_imp = client.post("/api/backup/import", json=exported)
+        assert r_imp.status_code == 200, r_imp.text
+        r_imp_alias = client.post("/api/backup/import-json", json=exported)
+        assert r_imp_alias.status_code == 200, r_imp_alias.text
+
+        # 6. SQLite Backup run -> overview -> restore via JSON body { path }
+        r_bk_run = client.post("/api/backups/run", json={})
+        assert r_bk_run.status_code == 200, r_bk_run.text
+        ov = client.get("/api/backups/overview").json()
+        bks = ov.get("backups") or []
+        assert len(bks) >= 1
+        assert bks[0].get("filename") and bks[0].get("path") and bks[0].get("created_at")
+        r_bk_rest = client.post("/api/backups/restore", json={"path": bks[0]["path"]})
+        assert r_bk_rest.status_code == 200, r_bk_rest.text
+        _ = (db_path, id1)
+

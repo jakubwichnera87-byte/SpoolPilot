@@ -31,6 +31,8 @@ export interface NativeBridgeApi {
   shareExportFile?: (fileName: string, mimeType: string, utf8Content: string) => string;
   saveExportViaSafPicker?: (fileName: string, mimeType: string, utf8Content: string) => void;
   openBackupViaSafPicker?: () => void;
+  downloadBinaryToDownloads?: (urlStr: string, fileName: string, mimeType: string, shareAfter: boolean) => void;
+  downloadAndInstallUpdate?: (urlStr: string) => void;
   vibrateShort?: () => void;
   notifyUser?: (title: string, body: string) => void;
   startMqtt?: (

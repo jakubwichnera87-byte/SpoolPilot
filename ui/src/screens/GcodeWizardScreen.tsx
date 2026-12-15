@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { apiClient } from "../platform/transport";
+import { getNativeBridge } from "../platform/androidBridge";
 
 interface WizardPreviewResult {
   ok: boolean;
@@ -551,6 +552,18 @@ export const GcodeWizardScreen: React.FC = () => {
               href={apiClient.resolveUrl(patchResult.download_url)}
               download={patchResult.output_filename || "SpoolPilot_Wizard.gcode.3mf"}
               data-testid="gcode-download-patched"
+              onClick={(e) => {
+                const nb = getNativeBridge();
+                if (nb && typeof nb.downloadBinaryToDownloads === "function") {
+                  e.preventDefault();
+                  nb.downloadBinaryToDownloads(
+                    apiClient.resolveUrl(patchResult.download_url!),
+                    patchResult.output_filename || "SpoolPilot_Wizard.gcode.3mf",
+                    "application/octet-stream",
+                    true,
+                  );
+                }
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-semibold"
             >
               <Download className="w-3.5 h-3.5" />

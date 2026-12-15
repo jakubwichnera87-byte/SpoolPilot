@@ -276,6 +276,7 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "labor_rate_pln_h": _float_set(settings, "labor_rate_pln_h", 40.0),
                 "printer_purchase_price_pln": _float_set(settings, "printer_purchase_price_pln", 899.0),
                 "voice_tts_enabled": _bool_set(settings, "voice_tts_enabled", False),
+                "debug_logging": _bool_set(settings, "debug_logging", False),
                 "auto_finish_photo": _bool_set(settings, "auto_finish_photo", True),
                 "auto_clear_finished_after_cooldown": _bool_set(settings, "auto_clear_finished_after_cooldown", True),
                 "blink_led_on_finish": _bool_set(settings, "blink_led_on_finish", False),

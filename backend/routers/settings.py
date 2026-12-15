@@ -137,6 +137,7 @@ async def export_portable_json_bundle(request: Request, lang: str = ""):
 
 
 @router.post("/api/backup/import")
+@router.post("/api/backup/import-json")
 @router.post("/api/backups/restore")
 async def restore_database_backup(request: Request, path: str | None = None, force: bool = False):
     if not await _request_has_pair_auth(request):
@@ -328,6 +329,9 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "ui_density",
         "ui_experience_mode",
         "debug_logging",
+        "energy_g12_midday_enabled",
+        "energy_g12_weekend_enabled",
+        "voice_tts_enabled",
     }
     secret_non_empty_keys = {
         "thingiverse_api_token",
@@ -383,6 +387,9 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "blink_led_on_finish",
         "active_fan_until_bed_cooled",
         "energy_night_tariff_enabled",
+        "energy_g12_midday_enabled",
+        "energy_g12_weekend_enabled",
+        "voice_tts_enabled",
         "notify_low_spool",
         "notify_ams_humidity",
         "dynamic_gcode_overhead",

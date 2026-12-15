@@ -28,7 +28,21 @@ function swatchHex(rgba?: string | null): string {
   return clean.length >= 6 ? `#${clean.slice(0, 6)}` : "#00AE42";
 }
 
+interface DuplicateSpoolSummary {
+  id: number;
+  brand?: string;
+  material?: string;
+  subtype?: string;
+  color_name?: string;
+  remaining_g?: number;
+  is_rfid?: boolean;
+}
+
 interface DuplicatePair {
+  recommended_keep_id?: number;
+  recommended_merge_id?: number;
+  keep?: DuplicateSpoolSummary;
+  duplicate?: DuplicateSpoolSummary;
   primary_id?: number;
   duplicate_id?: number;
   keep_id?: number;
@@ -41,10 +55,14 @@ interface DuplicatePair {
 interface SpoolUsageLogEntry {
   id?: number;
   event_type?: string;
+  grams_used?: number;
   delta_grams?: number;
+  cost_pln?: number;
   remaining_after_g?: number;
   note?: string;
   print_title?: string;
+  print_status?: string;
+  event_time?: string;
   created_at?: string;
 }
 
@@ -315,10 +333,10 @@ export const SpoolsScreen: React.FC = () => {
 
   const handleStartDryer = async (mode: "start" | "log") => {
     if (!dryTarget) return;
-    const temp = Number(dryTemp || 55);
-    const mins = Number(dryMinutes || 360);
+    const temp = Math.round(Number(dryTemp || 55));
+    const mins = Math.max(15, Number(dryMinutes || 360));
+    const hours = Math.max(0.25, Math.round((mins / 60) * 100) / 100);
     if (transportMode === "android_standalone") {
-      const hours = Math.max(0.5, Math.round((mins / 60) * 10) / 10);
       if (mode === "start") {
         applyLocalDryerStart(dryTarget.id, hours, temp);
       } else {
@@ -332,12 +350,12 @@ export const SpoolsScreen: React.FC = () => {
       if (mode === "start") {
         await apiClient.request(`/api/spools/${dryTarget.id}/dryer/start`, {
           method: "POST",
-          body: { temp_c: temp, target_minutes: mins },
+          body: { temp_c: temp, duration_hours: hours },
         });
       } else {
         await apiClient.request(`/api/spools/${dryTarget.id}/dry`, {
           method: "POST",
-          body: { temp_c: temp, duration_minutes: mins },
+          body: { temp_c: temp, duration_hours: hours },
         });
       }
       setDryTarget(null);
@@ -376,8 +394,8 @@ export const SpoolsScreen: React.FC = () => {
   };
 
   const handleMergePair = async (pair: DuplicatePair) => {
-    const keepId = pair.keep_id ?? pair.primary_id;
-    const dropId = pair.drop_id ?? pair.duplicate_id;
+    const keepId = pair.recommended_keep_id ?? pair.keep?.id ?? pair.keep_id ?? pair.primary_id;
+    const dropId = pair.recommended_merge_id ?? pair.duplicate?.id ?? pair.drop_id ?? pair.duplicate_id;
     if (!keepId || !dropId) return;
     try {
       await apiClient.request("/api/spools/merge", {
@@ -400,6 +418,8 @@ export const SpoolsScreen: React.FC = () => {
         method: "POST",
         body: {
           ...newShop,
+          qty: Number(newShop.quantity || 1),
+          color_hex: swatchHex(newShop.rgba),
           rgba: hx.length === 6 ? hx + "FF" : hx,
         },
       });
@@ -417,6 +437,16 @@ export const SpoolsScreen: React.FC = () => {
       addToast(t("common.saved"), "success");
       await refreshShopping();
       await refreshAll(true);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleDeleteShoppingItem = async (itemId: number) => {
+    try {
+      await apiClient.request(`/api/shopping-list/${itemId}`, { method: "DELETE" });
+      addToast(t("common.saved"), "success");
+      await refreshShopping();
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
     }
@@ -712,7 +742,10 @@ export const SpoolsScreen: React.FC = () => {
                     <div>
                       <span className="font-semibold">{log.spool_name || `Spool #${log.spool_id}`}</span>
                       <span className="text-slate-400 ml-2 font-mono">
-                        {log.temp_c}°C • {log.duration_minutes} min
+                        {log.temp_c}°C •{" "}
+                        {typeof log.duration_hours === "number" && log.duration_hours > 0
+                          ? `${log.duration_hours} h`
+                          : `${log.duration_minutes ?? 0} min`}
                       </span>
                     </div>
                     <span className="font-mono text-slate-400">{String(log.dried_at || "").slice(0, 16)}</span>
@@ -780,38 +813,55 @@ export const SpoolsScreen: React.FC = () => {
               <div className="text-xs text-slate-400 py-6 text-center">Shopping list is empty.</div>
             ) : (
               <div className="space-y-2">
-                {shoppingItems.map((it) => (
-                  <div
-                    key={it.id}
-                    className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-5 h-5 rounded-full shrink-0"
-                        style={{ backgroundColor: swatchHex(it.rgba) }}
-                      />
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold truncate">
-                          {it.brand} {it.material} {it.subtype} — {it.color_name} (×{it.quantity})
-                        </div>
-                        <div className="text-xs text-slate-400 font-mono">
-                          {it.is_refill ? t("spools.shop_refill") : t("spools.shop_with_spool")} •{" "}
-                          {Math.round(it.estimated_price_pln || 0)} PLN
+                {shoppingItems.map((it) => {
+                  const qtyVal = Number(it.qty ?? it.quantity ?? 1);
+                  const swatch = swatchHex(it.hex || it.rgba);
+                  return (
+                    <div
+                      key={it.id}
+                      className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-5 h-5 rounded-full shrink-0 border border-black/15 dark:border-white/20"
+                          style={{ backgroundColor: swatch }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold truncate">
+                            {it.brand} {it.material} {it.subtype} — {it.color_name} (×{qtyVal})
+                          </div>
+                          <div className="text-xs text-slate-400 font-mono">
+                            {it.is_refill ? t("spools.shop_refill") : t("spools.shop_with_spool")}
+                            {it.estimated_price_pln ? ` • ${Math.round(it.estimated_price_pln)} PLN` : ""}
+                            {it.note || it.notes ? ` • ${it.note || it.notes}` : ""}
+                          </div>
                         </div>
                       </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!it.bought && transportMode !== "android_standalone" && (
+                          <button
+                            type="button"
+                            onClick={() => void handleShopToStock(it.id)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400 text-xs font-semibold"
+                          >
+                            <PackageCheck className="w-3.5 h-3.5" />
+                            {t("spools.shop_to_stock")}
+                          </button>
+                        )}
+                        {transportMode !== "android_standalone" && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteShoppingItem(it.id)}
+                            title={t("spools.delete")}
+                            className="p-1.5 rounded-lg hover:bg-red-500/15 text-red-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    {!it.bought && (
-                      <button
-                        type="button"
-                        onClick={() => void handleShopToStock(it.id)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400 text-xs font-semibold shrink-0"
-                      >
-                        <PackageCheck className="w-3.5 h-3.5" />
-                        {t("spools.shop_to_stock")}
-                      </button>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1094,7 +1144,7 @@ export const SpoolsScreen: React.FC = () => {
             </label>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
-            {dryTarget && transportMode !== "android_standalone" && (
+            {dryTarget && (
               <button
                 type="button"
                 onClick={() => void handleSnoozeDrying(dryTarget)}
@@ -1149,28 +1199,40 @@ export const SpoolsScreen: React.FC = () => {
                 <div className="py-6 text-center text-xs text-slate-400">{t("spools.no_logs")}</div>
               ) : (
                 <div className="divide-y divide-slate-200 dark:divide-cockpit-border max-h-64 overflow-y-auto">
-                  {spoolLogs.map((lg, idx) => (
-                    <div key={lg.id ?? idx} className="py-2 flex items-center justify-between gap-2 text-xs">
-                      <div className="min-w-0">
-                        <div className="font-semibold truncate">
-                          {lg.print_title || lg.note || lg.event_type || "Event"}
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-400">
-                          {String(lg.created_at || "").slice(0, 16)}
-                        </div>
-                      </div>
-                      <div className="font-mono text-right shrink-0">
-                        {typeof lg.delta_grams === "number" && (
-                          <div className={lg.delta_grams < 0 ? "text-amber-400" : "text-emerald-400"}>
-                            {lg.delta_grams > 0 ? `+${lg.delta_grams.toFixed(1)}` : lg.delta_grams.toFixed(1)} g
+                  {spoolLogs.map((lg, idx) => {
+                    const usedG =
+                      typeof lg.grams_used === "number"
+                        ? -Math.abs(lg.grams_used)
+                        : typeof lg.delta_grams === "number"
+                          ? lg.delta_grams
+                          : null;
+                    return (
+                      <div key={lg.id ?? idx} className="py-2 flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="font-semibold truncate">
+                            {lg.print_title || lg.note || lg.event_type || "Print"}
                           </div>
-                        )}
-                        {typeof lg.remaining_after_g === "number" && (
-                          <div className="text-[10px] text-slate-400">→ {Math.round(lg.remaining_after_g)} g</div>
-                        )}
+                          <div className="text-[11px] font-mono text-slate-400">
+                            {String(lg.event_time || lg.created_at || "").slice(0, 16)}
+                            {lg.print_status ? ` • ${lg.print_status}` : ""}
+                          </div>
+                        </div>
+                        <div className="font-mono text-right shrink-0">
+                          {usedG !== null && (
+                            <div className={usedG < 0 ? "text-amber-400" : "text-emerald-400"}>
+                              {usedG > 0 ? `+${usedG.toFixed(1)}` : usedG.toFixed(1)} g
+                            </div>
+                          )}
+                          {typeof lg.cost_pln === "number" && lg.cost_pln > 0 && (
+                            <div className="text-[10px] text-slate-400">{lg.cost_pln.toFixed(2)} PLN</div>
+                          )}
+                          {typeof lg.remaining_after_g === "number" && (
+                            <div className="text-[10px] text-slate-400">→ {Math.round(lg.remaining_after_g)} g</div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1179,31 +1241,47 @@ export const SpoolsScreen: React.FC = () => {
       </Modal>
 
       {/* Duplicates Modal */}
-      <Modal open={dupModalOpen} title={t("spools.duplicates_title")} onClose={() => setDupModalOpen(false)}>
+      <Modal open={dupModalOpen} title={t("spools.duplicates_title")} onClose={() => setDupModalOpen(false)} maxWidthClass="max-w-xl">
         {dupPairs.length === 0 ? (
           <div className="text-sm text-slate-400 text-center py-6">{t("spools.duplicates_none")}</div>
         ) : (
           <div className="space-y-2.5">
-            {dupPairs.map((pair, idx) => (
-              <div
-                key={idx}
-                className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex items-center justify-between gap-2"
-              >
-                <div className="text-xs">
-                  <div className="font-semibold">
-                    #{pair.keep_id ?? pair.primary_id} ⇄ #{pair.drop_id ?? pair.duplicate_id}
-                  </div>
-                  <div className="text-slate-400">{pair.reason || "Duplicate pair"}</div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleMergePair(pair)}
-                  className="px-3 py-1.5 rounded-lg bg-bambu-500 text-white text-xs font-semibold"
+            {dupPairs.map((pair, idx) => {
+              const keepId = pair.recommended_keep_id ?? pair.keep?.id ?? pair.keep_id ?? pair.primary_id;
+              const dropId = pair.recommended_merge_id ?? pair.duplicate?.id ?? pair.drop_id ?? pair.duplicate_id;
+              const keepLabel = pair.keep
+                ? `${pair.keep.brand || ""} ${pair.keep.material || ""} ${pair.keep.subtype || ""} ${pair.keep.color_name || ""}`.trim()
+                : pair.primary_name || "";
+              const dupLabel = pair.duplicate
+                ? `${pair.duplicate.brand || ""} ${pair.duplicate.material || ""} ${pair.duplicate.subtype || ""} ${pair.duplicate.color_name || ""}`.trim()
+                : pair.duplicate_name || "";
+              return (
+                <div
+                  key={idx}
+                  className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex items-center justify-between gap-3"
                 >
-                  {t("spools.merge_now")}
-                </button>
-              </div>
-            ))}
+                  <div className="text-xs min-w-0 space-y-0.5">
+                    <div className="font-semibold truncate">
+                      Keep #{keepId} {keepLabel}
+                      {pair.keep?.is_rfid ? " [RFID]" : ""}
+                      {typeof pair.keep?.remaining_g === "number" ? ` (${Math.round(pair.keep.remaining_g)} g)` : ""}
+                    </div>
+                    <div className="text-slate-400 truncate">
+                      Merge #{dropId} {dupLabel}
+                      {typeof pair.duplicate?.remaining_g === "number" ? ` (${Math.round(pair.duplicate.remaining_g)} g)` : ""} •{" "}
+                      {pair.reason || "duplicate"}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleMergePair(pair)}
+                    className="px-3 py-1.5 rounded-lg bg-bambu-500 hover:bg-bambu-600 text-white text-xs font-semibold shrink-0"
+                  >
+                    {t("spools.merge_now")}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </Modal>

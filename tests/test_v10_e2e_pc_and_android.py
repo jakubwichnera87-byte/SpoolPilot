@@ -297,6 +297,11 @@ def test_v10_e2e_android_offline_file_protocol_bridge_and_qr_modal():
                 page.wait_for("!!document.querySelector('[role=\"dialog\"]')", timeout=5.0)
                 page.eval("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
                 page.wait_for("!document.querySelector('[role=\"dialog\"]')", timeout=5.0)
+                # Offline Debug Logs modal must display local Android diagnostics cleanly
+                page.eval("document.querySelector('[data-testid=\"btn-view-debug-logs\"]').click()")
+                page.wait_for("!!document.querySelector('[role=\"dialog\"] pre') && document.querySelector('[role=\"dialog\"] pre').innerText.includes('android_standalone')", timeout=5.0)
+                page.eval("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
+                page.wait_for("!document.querySelector('[role=\"dialog\"]')", timeout=5.0)
 
         # Verify mobTab() widget shortcut callback works
         page.eval("window.mobTab('spools')")

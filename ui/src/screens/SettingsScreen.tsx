@@ -66,6 +66,8 @@ export const SettingsScreen: React.FC = () => {
   const [cloudPass, setCloudPass] = useState("");
   const [cloudRegion, setCloudRegion] = useState(settings.bambu_cloud_region || "global");
   const [verifyNeeded, setVerifyNeeded] = useState(false);
+  const [verifyMode, setVerifyMode] = useState<"email" | "tfa">("email");
+  const [tfaKey, setTfaKey] = useState("");
   const [verifyCode, setVerifyCode] = useState("");
 
   // Pairing
@@ -87,9 +89,18 @@ export const SettingsScreen: React.FC = () => {
   // Updater status, SQLite backups overview & Windows autostart
   const [updateMsg, setUpdateMsg] = useState<string>("");
   const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [updateApkUrl, setUpdateApkUrl] = useState<string>("");
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [backupsList, setBackupsList] = useState<
-    Array<{ name?: string; path?: string; size_mb?: number; mtime?: string }>
+    Array<{
+      filename?: string;
+      name?: string;
+      path?: string;
+      size_mb?: number;
+      created_at?: string;
+      mtime?: string;
+      folder_label?: string;
+    }>
   >([]);
   const [backupBusy, setBackupBusy] = useState(false);
   const [autostart, setAutostart] = useState<{ supported: boolean; enabled: boolean }>({
@@ -108,8 +119,24 @@ export const SettingsScreen: React.FC = () => {
     if (transportMode === "android_standalone") return;
     try {
       const res = await apiClient.request<{
-        existing_backups?: Array<{ name?: string; path?: string; size_mb?: number; mtime?: string }>;
-        backups?: Array<{ name?: string; path?: string; size_mb?: number; mtime?: string }>;
+        existing_backups?: Array<{
+          filename?: string;
+          name?: string;
+          path?: string;
+          size_mb?: number;
+          created_at?: string;
+          mtime?: string;
+          folder_label?: string;
+        }>;
+        backups?: Array<{
+          filename?: string;
+          name?: string;
+          path?: string;
+          size_mb?: number;
+          created_at?: string;
+          mtime?: string;
+          folder_label?: string;
+        }>;
       }>("/api/backups/overview");
       setBackupsList(res.existing_backups || res.backups || []);
     } catch {
@@ -170,18 +197,27 @@ export const SettingsScreen: React.FC = () => {
     try {
       const res = await apiClient.request<{
         ok?: boolean;
+        status?: string;
+        tfa_key?: string;
         needs_code?: boolean;
         needs_verification?: boolean;
+        error?: string;
         message?: string;
       }>("/api/cloud/login", {
         method: "POST",
         body: { email: cloudEmail.trim(), password: cloudPass, region: cloudRegion },
       });
-      if (res.needs_code || res.needs_verification) {
+      if (res.status === "verify_code" || res.status === "tfa" || res.needs_code || res.needs_verification) {
         setVerifyNeeded(true);
+        setVerifyMode(res.status === "tfa" ? "tfa" : "email");
+        setTfaKey(String(res.tfa_key || ""));
         addToast(res.message || "Enter verification code sent to email", "info");
+      } else if (res.status === "error" || res.ok === false) {
+        addToast(res.error || res.message || t("common.error"), "error");
       } else {
         setCloudPass("");
+        setVerifyNeeded(false);
+        setTfaKey("");
         addToast(t("common.saved"), "success");
         await refreshAll(false);
       }
@@ -193,12 +229,28 @@ export const SettingsScreen: React.FC = () => {
   const handleCloudVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiClient.request("/api/cloud/verify", {
+      const res = await apiClient.request<{
+        ok?: boolean;
+        status?: string;
+        error?: string;
+        message?: string;
+      }>("/api/cloud/verify", {
         method: "POST",
-        body: { email: cloudEmail.trim(), code: verifyCode.trim(), region: cloudRegion },
+        body: {
+          email: cloudEmail.trim(),
+          code: verifyCode.trim(),
+          region: cloudRegion,
+          mode: verifyMode,
+          tfa_key: tfaKey,
+        },
       });
+      if (res.status === "error" || res.ok === false) {
+        addToast(res.error || res.message || t("common.error"), "error");
+        return;
+      }
       setVerifyNeeded(false);
       setVerifyCode("");
+      setTfaKey("");
       setCloudPass("");
       addToast(t("common.saved"), "success");
       await refreshAll(false);
@@ -314,6 +366,25 @@ export const SettingsScreen: React.FC = () => {
 
   const openDebugLogs = async () => {
     setLogsOpen(true);
+    if (transportMode === "android_standalone") {
+      const st = useAppStore.getState();
+      const nb = getNativeBridge();
+      const mqttDiag = nb && typeof nb.getMqttDiagnostic === "function" ? nb.getMqttDiagnostic() : "N/A";
+      const netMode = nb && typeof nb.getNetworkMode === "function" ? nb.getNetworkMode() : "web";
+      const appVer = nb && typeof nb.getAppVersion === "function" ? nb.getAppVersion() : "10.0.1";
+      const ts = new Date().toISOString().slice(0, 19);
+      setDebugLogs({
+        debug_logging: Boolean(st.settings.debug_logging),
+        entries: [
+          { ts, level: "INFO", logger: "android", message: `App v${appVer} | mode=${st.transportMode} | net=${netMode}` },
+          { ts, level: "INFO", logger: "pairing", message: `LAN=${st.pairing.pcBaseUrl || "(none)"} | Tailscale=${st.pairing.tailscaleUrl || "(none)"}` },
+          { ts, level: "INFO", logger: "mqtt", message: `online=${st.live.online} | state=${st.live.gcode_state} | diag=${mqttDiag}` },
+          { ts, level: "INFO", logger: "store", message: `spools=${st.spools.length} | prints=${st.prints.length} | pendingOps=${st.pendingOpsCount}` },
+          { ts, level: "INFO", logger: "cloud", message: `authenticated=${Boolean(st.cloudSession?.authenticated)} | region=${st.cloudSession?.region || st.settings.bambu_cloud_region}` },
+        ],
+      });
+      return;
+    }
     try {
       const res = await apiClient.request<DebugLogsResponse>("/api/debug/logs?limit=200");
       setDebugLogs(res);
@@ -323,10 +394,48 @@ export const SettingsScreen: React.FC = () => {
   };
 
   const clearDebugLogs = async () => {
+    if (transportMode === "android_standalone") {
+      setDebugLogs({ entries: [], debug_logging: Boolean(settings.debug_logging) });
+      return;
+    }
     try {
       await apiClient.request("/api/debug/logs/clear", { method: "POST", body: {} });
       addToast(t("common.saved"), "success");
       await openDebugLogs();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleDownloadDebugLogs = async () => {
+    try {
+      let text = "";
+      if (transportMode === "android_standalone") {
+        text = (debugLogs?.entries || [])
+          .map((e) => `${e.ts || ""} [${e.level || "INFO"}] ${e.logger || ""}: ${e.message || ""}`)
+          .join("\n");
+      } else {
+        const headers: Record<string, string> = {};
+        if (transportMode === "android_paired" && pairing.pairToken) {
+          headers.Authorization = `Bearer ${pairing.pairToken}`;
+        }
+        const resp = await fetch(apiClient.resolveUrl("/api/debug/logs/download"), { headers });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        text = await resp.text();
+      }
+      const fname = `SpoolPilot_Debug_${new Date().toISOString().slice(0, 10)}.txt`;
+      const nb = getNativeBridge();
+      if (nb && typeof nb.saveExportViaSafPicker === "function") {
+        nb.saveExportViaSafPicker(fname, "text/plain", text);
+        return;
+      }
+      const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fname;
+      a.click();
+      URL.revokeObjectURL(url);
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
     }
@@ -402,7 +511,7 @@ export const SettingsScreen: React.FC = () => {
         hydrateFromBundle(parsed, { persist: true, startMqtt: true });
         addToast(t("common.saved"), "success");
       } else {
-        await apiClient.request("/api/backup/import-json", { method: "POST", body: parsed });
+        await apiClient.request("/api/backup/import", { method: "POST", body: parsed });
         addToast(t("common.saved"), "success");
         await refreshAll(false);
       }
@@ -428,9 +537,9 @@ export const SettingsScreen: React.FC = () => {
     if (!window.confirm(`${t("set.backup_restore_btn")}?`)) return;
     setBackupBusy(true);
     try {
-      await apiClient.request(`/api/backups/restore?path=${encodeURIComponent(backupPath)}`, {
+      await apiClient.request("/api/backups/restore", {
         method: "POST",
-        body: {},
+        body: { path: backupPath },
       });
       addToast(t("common.saved"), "success");
       await refreshAll(false);
@@ -456,16 +565,39 @@ export const SettingsScreen: React.FC = () => {
 
   const handleCheckUpdates = async () => {
     try {
+      if (transportMode === "android_standalone") {
+        const res = await apiClient.requestAbsolute<{
+          tag_name?: string;
+          assets?: Array<{ name?: string; browser_download_url?: string }>;
+        }>("https://api.github.com/repos/jakubwichnera87-byte/SpoolPilot/releases/tags/alpha-latest", {
+          method: "GET",
+          timeoutMs: 12000,
+        });
+        const apkAsset = (res.assets || []).find((a) => String(a.name || "").toLowerCase().endsWith(".apk"));
+        if (apkAsset?.browser_download_url) {
+          setUpdateAvailable(true);
+          setUpdateApkUrl(apkAsset.browser_download_url);
+          setUpdateMsg(`${t("set.updater_available")}: ${res.tag_name || "alpha-latest"}`);
+        } else {
+          setUpdateAvailable(false);
+          setUpdateMsg(`${t("set.updater_uptodate")} (v10.0.1)`);
+        }
+        return;
+      }
       const res = await apiClient.request<{
         update_available?: boolean;
         latest_version?: string;
         current_version?: string;
+        apk_download_url?: string;
+        download_url?: string;
       }>("/api/updater/check?force=true");
       if (res.update_available) {
         setUpdateAvailable(true);
+        setUpdateApkUrl(String(res.apk_download_url || ""));
         setUpdateMsg(`${t("set.updater_available")}: v${res.latest_version}`);
       } else {
         setUpdateAvailable(false);
+        setUpdateApkUrl("");
         setUpdateMsg(`${t("set.updater_uptodate")} (v${res.current_version || "10.0.1"})`);
       }
     } catch (err) {
@@ -1093,6 +1225,22 @@ export const SettingsScreen: React.FC = () => {
                 {installingUpdate ? t("common.loading") : t("set.updater_install_now")}
               </button>
             )}
+            {updateAvailable && transportMode !== "pc_local" && updateApkUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  const nb = getNativeBridge();
+                  if (nb && typeof nb.downloadAndInstallUpdate === "function") {
+                    nb.downloadAndInstallUpdate(updateApkUrl);
+                  } else {
+                    window.open(updateApkUrl, "_blank", "noopener,noreferrer");
+                  }
+                }}
+                className="px-3 py-1 rounded-lg bg-bambu-500 text-white font-sans font-semibold"
+              >
+                {t("set.updater_install_now")}
+              </button>
+            )}
           </div>
         )}
 
@@ -1102,13 +1250,15 @@ export const SettingsScreen: React.FC = () => {
             <div className="space-y-1.5 max-h-44 overflow-y-auto">
               {backupsList.slice(0, 8).map((bk, idx) => (
                 <div
-                  key={bk.path || bk.name || idx}
+                  key={bk.path || bk.filename || bk.name || idx}
                   className="p-2.5 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0">
-                    <div className="font-mono font-semibold truncate">{bk.name || bk.path}</div>
+                    <div className="font-mono font-semibold truncate">{bk.filename || bk.name || bk.path}</div>
                     <div className="text-[11px] font-mono text-slate-400">
-                      {bk.size_mb ? `${bk.size_mb} MB` : ""} {bk.mtime ? `• ${bk.mtime}` : ""}
+                      {bk.size_mb ? `${bk.size_mb} MB` : ""}
+                      {bk.created_at || bk.mtime ? ` • ${bk.created_at || bk.mtime}` : ""}
+                      {bk.folder_label ? ` • ${bk.folder_label}` : ""}
                     </div>
                   </div>
                   {bk.path && (
@@ -1211,14 +1361,13 @@ export const SettingsScreen: React.FC = () => {
             >
               {t("set.debug_clear")}
             </button>
-            {transportMode === "pc_local" && (
-              <a
-                href="/api/debug/logs/download"
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-bambu-500 text-white"
-              >
-                {t("set.debug_download")}
-              </a>
-            )}
+            <button
+              type="button"
+              onClick={() => void handleDownloadDebugLogs()}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-bambu-500 text-white"
+            >
+              {t("set.debug_download")}
+            </button>
           </div>
           <pre className="p-3 rounded-xl bg-slate-950 text-slate-200 text-[11px] font-mono overflow-auto max-h-96 whitespace-pre-wrap">
             {(debugLogs?.entries || [])
