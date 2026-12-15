@@ -26,7 +26,7 @@ function buildStandaloneDiagnostic(): ConnectionDiagnosticReport {
   });
 
   steps.push({
-    id: "printer",
+    id: "printer_config",
     label: "Active Bambu Lab Printer",
     status: pr?.serial_number ? "ok" : "fail",
     detail: pr?.serial_number
