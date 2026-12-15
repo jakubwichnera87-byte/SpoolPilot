@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 
 from ..core import get_all_settings, get_data_dir, get_db, hub
 from ..gcode_studio.router import resolve_wizard_download_token
+from ..printer_hub import plan_slots_to_trays
+from ..threemf import parse_3mf_file
 from ..services.lan_ftps import (
     ftps_delete_file,
     ftps_list_files,
@@ -66,6 +68,51 @@ def _loaded_global_trays_from_hub() -> set[int]:
         elif aid == 255:
             loaded.add(254)
     return loaded
+
+
+def _auto_resolve_ams_mapping_for_3mf(local_path: Path, plate_index: int = 1) -> list[int] | None:
+    """Automatically build 0-based `ams_mapping` for a sliced `.3mf` / `.gcode.3mf` by matching each
+    plate filament's material + color against currently loaded AMS trays (so 1-click UI LAN printing
+    maps multicolor jobs accurately without requiring manual tray index input)."""
+    if not local_path.is_file() or not local_path.name.lower().endswith(".3mf"):
+        return None
+    try:
+        parsed = parse_3mf_file(local_path, plate_index)
+        if not parsed.slots:
+            return None
+        trays_live = hub.state.get("ams_trays") or {}
+        loaded_pairs: list[tuple[int, int]] = []
+        for tr in trays_live.values():
+            if not isinstance(tr, dict) or not tr.get("present", True):
+                continue
+            aid = int(tr.get("ams_id", 0))
+            sid = int(tr.get("slot_id", 0))
+            if 0 <= aid <= 3 and 0 <= sid <= 3 and (tr.get("tray_type") or tr.get("rgba") or tr.get("tray_color")):
+                loaded_pairs.append((aid, sid))
+        loaded_pairs.sort()
+        if not loaded_pairs:
+            return None
+        plan = plan_slots_to_trays(parsed.slots, loaded_pairs, None, trays_live)
+        max_sid = max(int(s.slot_id) for s in parsed.slots)
+        if max_sid <= 0 or max_sid > 32:
+            return None
+        fallback_global = loaded_pairs[0][0] * 4 + loaded_pairs[0][1]
+        used_sids = {int(s.slot_id) for s in parsed.slots}
+        mapping: list[int] = []
+        for sid_1based in range(1, max_sid + 1):
+            if sid_1based not in used_sids:
+                mapping.append(-1)
+                continue
+            pair = plan.get(sid_1based)
+            if pair and 0 <= pair[0] <= 3 and 0 <= pair[1] <= 3:
+                mapping.append(pair[0] * 4 + pair[1])
+            else:
+                idx_fb = min(sid_1based - 1, len(loaded_pairs) - 1)
+                p_fb = loaded_pairs[idx_fb]
+                mapping.append(p_fb[0] * 4 + p_fb[1] if 0 <= p_fb[0] <= 3 else fallback_global)
+        return mapping
+    except Exception:
+        return None
 
 
 class PushSpoolToAmsRequest(BaseModel):
@@ -606,11 +653,14 @@ async def upload_and_print_lan_3mf(
     tmp_dir = get_data_dir() / "temp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     tmp_file = tmp_dir / f"lan_up_{secrets.token_hex(6)}_{orig_name}"
+    auto_mapping: list[int] | None = None
     try:
         content = await file.read()
         if len(content) > 250 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="File exceeds 250 MB limit.")
         tmp_file.write_bytes(content)
+        if start_print and use_ams:
+            auto_mapping = _auto_resolve_ams_mapping_for_3mf(tmp_file, plate_index)
         up_res = await ftps_upload_file(ip, code, tmp_file, remote_filename=orig_name, remote_dir="/cache", model=model)
     except HTTPException:
         raise
@@ -627,6 +677,7 @@ async def upload_and_print_lan_3mf(
                 remote_dir="/cache",
                 sequence_id="0",
                 plate_index=plate_index,
+                ams_mapping=auto_mapping,
                 loaded_global_trays=_loaded_global_trays_from_hub(),
                 use_ams=use_ams,
                 bed_leveling=bed_leveling,
@@ -668,13 +719,16 @@ async def send_wizard_token_to_lan_printer(payload: WizardTokenLanPrintRequest):
 
     dispatched = None
     if payload.start_print:
+        eff_mapping = payload.ams_mapping
+        if not eff_mapping and payload.use_ams:
+            eff_mapping = _auto_resolve_ams_mapping_for_3mf(local_path, payload.plate_index)
         try:
             cmd_payload = build_project_file_command(
                 remote_filename=up_res["remote_filename"],
                 remote_dir="/cache",
                 sequence_id="0",
                 plate_index=payload.plate_index,
-                ams_mapping=payload.ams_mapping,
+                ams_mapping=eff_mapping,
                 loaded_global_trays=_loaded_global_trays_from_hub(),
                 use_ams=payload.use_ams,
                 bed_leveling=payload.bed_leveling,

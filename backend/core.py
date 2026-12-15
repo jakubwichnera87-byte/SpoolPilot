@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-APP_VERSION = "10.0.2"
+APP_VERSION = "10.0.3"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -1131,6 +1131,50 @@ def _serialize_spool(
     flow_ratio_val = round(float(row["flow_ratio"]), 3) if ("flow_ratio" in row_keys and row["flow_ratio"] is not None) else None
     pa_k_val = round(float(row["pa_k"]), 4) if ("pa_k" in row_keys and row["pa_k"] is not None) else None
 
+    dryer_active_obj: dict[str, Any] | None = None
+    if drying_info.get("is_drying"):
+        dt_start = _parse_drying_dt(drying_info.get("drying_started_at"))
+        dt_until = _parse_drying_dt(drying_info.get("drying_until"))
+        if dt_start is not None and dt_until is not None and dt_until > dt_start:
+            target_mins = max(1, int(round((dt_until - dt_start).total_seconds() / 60.0)))
+        else:
+            target_mins = max(1, int(round(float(drying_info.get("recommended_hours") or 4.0) * 60.0)))
+        rem_sec = int(drying_info.get("drying_remaining_sec") or 0)
+        rem_mins = max(0, int((rem_sec + 59) // 60)) if rem_sec > 0 else 0
+        eff_temp = (
+            drying_info.get("drying_target_temp")
+            if drying_info.get("drying_target_temp") is not None
+            else drying_info.get("recommended_temp_c") or 55
+        )
+        dryer_active_obj = {
+            "started_at": drying_info.get("drying_started_at"),
+            "target_minutes": target_mins,
+            "temp_c": int(eff_temp),
+            "remaining_minutes": rem_mins,
+        }
+
+    days_since_d = drying_info.get("days_since_dried")
+    interval_d = int(drying_info.get("interval_days") or 0)
+    days_rem_d = (
+        round(max(0.0, float(interval_d) - float(days_since_d)), 1)
+        if (interval_d > 0 and days_since_d is not None)
+        else None
+    )
+    raw_dry_status = str(drying_info.get("status") or "ok")
+    if raw_dry_status == "due":
+        dry_level = "overdue" if (days_since_d is not None and interval_d > 0 and float(days_since_d) > interval_d * 1.5) else "due"
+    elif raw_dry_status == "soon":
+        dry_level = "soon"
+    else:
+        dry_level = "ok"
+    drying_status_obj = {
+        "level": dry_level,
+        "days_since_dried": days_since_d,
+        "days_remaining": days_rem_d,
+        "recommended_temp_c": int(drying_info.get("recommended_temp_c") or 55),
+        "recommended_hours": float(drying_info.get("recommended_hours") or 6.0),
+    }
+
     return {
         "id": sid,
         "brand": row["brand"] or "Bambu Lab",
@@ -1193,10 +1237,13 @@ def _serialize_spool(
             else used_w
         ),
         "assigned_slots": assigned,
+        "last_dried_at": drying_info.get("last_dried_at"),
         "drying_started_at": row["drying_started_at"] if "drying_started_at" in row_keys else None,
         "drying_until": row["drying_until"] if "drying_until" in row_keys else None,
         "drying_target_temp": int(row["drying_target_temp"]) if ("drying_target_temp" in row_keys and row["drying_target_temp"] is not None) else None,
         "drying_snoozed_until": row["drying_snoozed_until"] if "drying_snoozed_until" in row_keys else None,
+        "dryer_active": dryer_active_obj,
+        "drying_status": drying_status_obj,
         "drying": drying_info,
     }
 

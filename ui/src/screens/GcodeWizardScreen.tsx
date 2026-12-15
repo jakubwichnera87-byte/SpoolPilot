@@ -22,6 +22,8 @@ interface WizardPreviewResult {
   ok: boolean;
   machine_start_gcode: string;
   machine_end_gcode: string;
+  before_layer_change_gcode?: string;
+  timelapse_gcode?: string;
   saved_sec?: number;
   est_waste_saved_g?: number;
   safety_warnings?: string[];
@@ -33,6 +35,7 @@ interface WizardCatalogResponse {
   ok?: boolean;
   available_printers?: string[];
   wizard_melody_options?: string[];
+  wizard_templates?: Record<string, Record<string, unknown>>;
   bambu_studio_installed?: boolean;
   bambu_studio_running?: boolean;
 }
@@ -93,9 +96,10 @@ const DEFAULT_PRINTER_MODELS = [
 
 const BUILD_PLATES = [
   "Textured PEI Plate (Teksturowana)",
-  "Smooth PEI Plate / High Temp Plate",
-  "Cool Plate",
-  "Engineering Plate",
+  "Smooth PEI / High Temp Plate (Gładka)",
+  "Bambu Cool Plate SuperTack",
+  "Bambu Cool Plate",
+  "Zamiennik PEO / PEY / Holo (Bez QR)",
 ];
 
 const FLUSH_OPTIONS = [
@@ -104,6 +108,23 @@ const FLUSH_OPTIONS = [
   "25 mm (Poop Saver)",
   "10 mm (minimum)",
 ];
+
+const PEI_Z_OFFSETS = ["-0.04", "-0.02", "0.00", "+0.02", "+0.04"];
+const ZHOP_HEIGHTS = ["factory", "0", "0.2", "0.4", "0.6", "0.8", "1", "1.2"];
+const ZHOP_TYPES = ["factory", "Auto Lift", "Spiral Lift", "Slope Lift", "Normal Lift"];
+const ZHOP_ABOVE_OPTS = ["0", "0.16", "0.2", "0.4", "0.6", "1"];
+
+type ZhopPresetId = "factory" | "spiral_04" | "slope_04" | "overhang_06" | "safe_08" | "mini_02" | "off";
+
+const ZHOP_PRESETS: Record<ZhopPresetId, { z_hop_height: string; z_hop_type: string; z_hop_above: string; z_hop_below: string }> = {
+  factory: { z_hop_height: "factory", z_hop_type: "factory", z_hop_above: "0", z_hop_below: "0" },
+  spiral_04: { z_hop_height: "0.4", z_hop_type: "Spiral Lift", z_hop_above: "0.2", z_hop_below: "0" },
+  slope_04: { z_hop_height: "0.4", z_hop_type: "Slope Lift", z_hop_above: "0.2", z_hop_below: "0" },
+  overhang_06: { z_hop_height: "0.6", z_hop_type: "Spiral Lift", z_hop_above: "0.2", z_hop_below: "0" },
+  safe_08: { z_hop_height: "0.8", z_hop_type: "Normal Lift", z_hop_above: "0.2", z_hop_below: "0" },
+  mini_02: { z_hop_height: "0.2", z_hop_type: "Spiral Lift", z_hop_above: "0.16", z_hop_below: "0" },
+  off: { z_hop_height: "0", z_hop_type: "Auto Lift", z_hop_above: "0", z_hop_below: "0" },
+};
 
 const DEFAULT_MELODY_OPTIONS = ["Fabryczna Bambu", "Cisza (Mute)"];
 
@@ -128,6 +149,7 @@ export const GcodeWizardScreen: React.FC = () => {
 
   const [printerModels, setPrinterModels] = useState<string[]>(DEFAULT_PRINTER_MODELS);
   const [melodyOptions, setMelodyOptions] = useState<string[]>(DEFAULT_MELODY_OPTIONS);
+  const [starterTemplates, setStarterTemplates] = useState<Record<string, Record<string, unknown>>>({});
   const [slicerInstalled, setSlicerInstalled] = useState<boolean>(false);
 
   const [config, setConfig] = useState<Record<string, unknown>>({
@@ -137,23 +159,68 @@ export const GcodeWizardScreen: React.FC = () => {
     ams_load: true,
     flush_amount: "25 mm (Poop Saver)",
     parallel_preheat: true,
+    bed_heat_soak: false,
     abl_mode: "checkbox",
     flow_cal_mode: "skip",
     vibration_sweep: false,
     nozzle_wipe: false,
     prime_line: "short",
+    pei_z_offset: "-0.02",
+    tangle_detect: true,
+    plate_detect: true,
+    clump_detect: false,
+    spaghetti_detect: true,
+    motor_noise_cancel: true,
+    logo_lamp: true,
+    clear_timelapse: false,
     start_sound: false,
     start_melody: "Cisza (Mute)",
+    start_melody_volume: 100,
     end_sound: true,
     end_melody: "Fabryczna Bambu",
+    end_melody_volume: 100,
     ams_unload_end: true,
     anti_ooze_tip: true,
+    end_bed_mode: "off",
     wait_bed_cool: false,
     wait_bed_cool_temp: "39",
+    wait_bed_cool_sec: 0,
     post_fan_cool_90s: false,
+    slow_anneal_cooldown: false,
     end_lamp_blink: false,
+    end_showcase_pose: false,
     present_print: true,
+    auto_eject: false,
+    layer2_speed: "100%",
+    z_hop_height: "factory",
+    z_hop_type: "factory",
+    z_hop_above: "0",
+    z_hop_below: "0",
   });
+
+  const updateWizField = (key: string, val: unknown) => {
+    setConfig((prev) => {
+      const next: Record<string, unknown> = { ...prev, [key]: val };
+      if (key === "start_melody") {
+        next.start_sound = val !== "Cisza (Mute)";
+      } else if (key === "end_melody") {
+        next.end_sound = val !== "Cisza (Mute)";
+      } else if (key === "auto_eject" && Boolean(val)) {
+        next.present_print = false;
+        next.end_showcase_pose = false;
+        next.end_bed_mode = "off";
+      } else if (key === "present_print" && Boolean(val)) {
+        next.auto_eject = false;
+        next.end_showcase_pose = false;
+      } else if (key === "end_showcase_pose" && Boolean(val)) {
+        next.auto_eject = false;
+        next.present_print = false;
+      } else if ((key === "wait_bed_cool" || key === "slow_anneal_cooldown") && Boolean(val)) {
+        next.end_bed_mode = "off";
+      }
+      return next;
+    });
+  };
 
   const [preview, setPreview] = useState<WizardPreviewResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -232,6 +299,9 @@ export const GcodeWizardScreen: React.FC = () => {
             : DEFAULT_MELODY_OPTIONS;
         setPrinterModels(printers);
         setMelodyOptions(melodies);
+        if (cat.wizard_templates && typeof cat.wizard_templates === "object") {
+          setStarterTemplates(cat.wizard_templates);
+        }
         setSlicerInstalled(Boolean(cat.bambu_studio_installed));
         setConfig((prev) => {
           const nextPrinter = printers.includes(String(prev.base_printer || ""))
@@ -458,13 +528,41 @@ export const GcodeWizardScreen: React.FC = () => {
       </div>
 
       {/* Wizard Controls */}
-      <div className="rounded-2xl p-5 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-4">
+      <div className="rounded-2xl p-5 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-5">
+        {/* Built-in Quick Starter Templates */}
+        {Object.keys(starterTemplates).length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pb-3 border-b border-slate-200 dark:border-cockpit-border" data-testid="gcode-starter-templates">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 mr-1">
+              {t("gcode.quick_starters")}:
+            </span>
+            {Object.entries(starterTemplates).map(([name, tplCfg]) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => {
+                  const merged = {
+                    ...config,
+                    ...tplCfg,
+                    base_printer: config.base_printer || tplCfg.base_printer,
+                  };
+                  setConfig(merged);
+                  void runPreview(merged);
+                }}
+                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-100 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border hover:border-bambu-500/60 hover:text-bambu-400 transition-colors"
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Core Machine & Calibration Selects */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
           <label className="space-y-1">
             <span className="text-xs text-slate-400">{t("gcode.printer_model")}</span>
             <select
               value={String(config.base_printer || printerModels[0])}
-              onChange={(e) => setConfig({ ...config, base_printer: e.target.value })}
+              onChange={(e) => updateWizField("base_printer", e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             >
               {printerModels.map((m) => (
@@ -479,7 +577,7 @@ export const GcodeWizardScreen: React.FC = () => {
             <span className="text-xs text-slate-400">{t("gcode.plate_type")}</span>
             <select
               value={String(config.build_plate || BUILD_PLATES[0])}
-              onChange={(e) => setConfig({ ...config, build_plate: e.target.value })}
+              onChange={(e) => updateWizField("build_plate", e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             >
               {BUILD_PLATES.map((p) => (
@@ -494,12 +592,12 @@ export const GcodeWizardScreen: React.FC = () => {
             <span className="text-xs text-slate-400">Auto Bed Leveling (ABL)</span>
             <select
               value={String(config.abl_mode || "checkbox")}
-              onChange={(e) => setConfig({ ...config, abl_mode: e.target.value })}
+              onChange={(e) => updateWizField("abl_mode", e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             >
-              <option value="checkbox">Smart / Checkbox</option>
-              <option value="skip">Skip (Use Stored Mesh)</option>
-              <option value="force">Force Full Mesh</option>
+              <option value="checkbox">{t("gcode.abl_checkbox")}</option>
+              <option value="skip">{t("gcode.abl_skip")}</option>
+              <option value="force">{t("gcode.abl_force")}</option>
             </select>
           </label>
 
@@ -507,12 +605,12 @@ export const GcodeWizardScreen: React.FC = () => {
             <span className="text-xs text-slate-400">Flow Dynamics (M983)</span>
             <select
               value={String(config.flow_cal_mode || "skip")}
-              onChange={(e) => setConfig({ ...config, flow_cal_mode: e.target.value })}
+              onChange={(e) => updateWizField("flow_cal_mode", e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             >
-              <option value="skip">Skip Flow Calibration</option>
-              <option value="checkbox">Checkbox (Single Pass)</option>
-              <option value="force">Force Flow Calibration</option>
+              <option value="skip">{t("gcode.flow_skip")}</option>
+              <option value="checkbox">{t("gcode.flow_checkbox")}</option>
+              <option value="force">{t("gcode.flow_force")}</option>
             </select>
           </label>
 
@@ -520,7 +618,7 @@ export const GcodeWizardScreen: React.FC = () => {
             <span className="text-xs text-slate-400">{t("gcode.flush_amount")}</span>
             <select
               value={String(config.flush_amount || "25 mm (Poop Saver)")}
-              onChange={(e) => setConfig({ ...config, flush_amount: e.target.value })}
+              onChange={(e) => updateWizField("flush_amount", e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             >
               {FLUSH_OPTIONS.map((f) => (
@@ -535,123 +633,362 @@ export const GcodeWizardScreen: React.FC = () => {
             <span className="text-xs text-slate-400">{t("gcode.prime_line")}</span>
             <select
               value={String(config.prime_line || "short")}
-              onChange={(e) => setConfig({ ...config, prime_line: e.target.value })}
+              onChange={(e) => updateWizField("prime_line", e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             >
-              <option value="short">Short (35 mm)</option>
-              <option value="factory">Factory Full</option>
-              <option value="none">None (Skip)</option>
+              <option value="short">{t("gcode.prime_short")}</option>
+              <option value="factory">{t("gcode.prime_factory")}</option>
+              <option value="none">{t("gcode.prime_none")}</option>
             </select>
           </label>
 
           <label className="space-y-1">
-            <span className="text-xs text-slate-400 flex items-center gap-1">
-              <Music className="w-3 h-3 text-bambu-500" />
-              {t("gcode.start_melody")}
-            </span>
+            <span className="text-xs text-slate-400">{t("gcode.pei_z_offset")}</span>
             <select
-              data-testid="select-start-melody"
-              value={String(config.start_melody || "Cisza (Mute)")}
-              onChange={(e) =>
-                setConfig({
-                  ...config,
-                  start_melody: e.target.value,
-                  start_sound: e.target.value !== "Cisza (Mute)",
-                })
-              }
+              data-testid="select-pei-z-offset"
+              value={String(config.pei_z_offset || "-0.02")}
+              onChange={(e) => updateWizField("pei_z_offset", e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             >
-              {melodyOptions.map((m) => (
-                <option key={m} value={m}>
-                  {m}
+              {PEI_Z_OFFSETS.map((z) => (
+                <option key={z} value={z}>
+                  {z} mm
                 </option>
               ))}
             </select>
           </label>
 
           <label className="space-y-1">
-            <span className="text-xs text-slate-400 flex items-center gap-1">
-              <Music className="w-3 h-3 text-sky-400" />
-              {t("gcode.end_melody")}
-            </span>
+            <span className="text-xs text-slate-400">{t("gcode.layer2_speed")}</span>
             <select
-              data-testid="select-end-melody"
-              value={String(config.end_melody || "Fabryczna Bambu")}
-              onChange={(e) =>
-                setConfig({
-                  ...config,
-                  end_melody: e.target.value,
-                  end_sound: e.target.value !== "Cisza (Mute)",
-                })
-              }
+              data-testid="select-layer2-speed"
+              value={String(config.layer2_speed || "100%")}
+              onChange={(e) => updateWizField("layer2_speed", e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             >
-              {melodyOptions.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
+              <option value="100%">{t("gcode.speed_100")}</option>
+              <option value="50%">{t("gcode.speed_50")}</option>
+              <option value="124%">{t("gcode.speed_124")}</option>
+              <option value="166%">{t("gcode.speed_166")}</option>
             </select>
           </label>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200 dark:border-cockpit-border text-xs">
-          {[
-            { key: "parallel_preheat", label: t("gcode.parallel_preheat") },
-            { key: "nozzle_wipe", label: t("gcode.nozzle_wipe") },
-            { key: "vibration_sweep", label: t("gcode.vibration_sweep") },
-            { key: "anti_ooze_tip", label: t("gcode.anti_ooze_tip") },
-            { key: "ams_unload_end", label: t("gcode.ams_unload_end") },
-            { key: "wait_bed_cool", label: t("gcode.wait_bed_cool") },
-            { key: "post_fan_cool_90s", label: t("gcode.post_fan_cool_90s") },
-            { key: "end_lamp_blink", label: t("gcode.end_lamp_blink") },
-            { key: "present_print", label: t("gcode.present_print") },
-          ].map((opt) => (
-            <label
-              key={opt.key}
-              className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border cursor-pointer"
-            >
-              <input
-                type="checkbox"
-                checked={Boolean(config[opt.key])}
-                onChange={(e) => setConfig({ ...config, [opt.key]: e.target.checked })}
-                className="accent-bambu-500 rounded"
-              />
-              <span className="font-medium">{opt.label}</span>
+        {/* Section 1: Start & Sensors */}
+        <details open className="pt-3 border-t border-slate-200 dark:border-cockpit-border space-y-2.5" data-testid="gcode-sec-start-sensors">
+          <summary className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-300 cursor-pointer select-none">
+            🚀 {t("gcode.sec_start_sensors")}
+          </summary>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 text-xs">
+            {[
+              { key: "ams_load", label: t("gcode.ams_load") },
+              { key: "parallel_preheat", label: t("gcode.parallel_preheat") },
+              { key: "bed_heat_soak", label: t("gcode.bed_heat_soak") },
+              { key: "vibration_sweep", label: t("gcode.vibration_sweep") },
+              { key: "nozzle_wipe", label: t("gcode.nozzle_wipe") },
+              { key: "tangle_detect", label: t("gcode.tangle_detect") },
+              { key: "plate_detect", label: t("gcode.plate_detect") },
+              { key: "clump_detect", label: t("gcode.clump_detect") },
+              { key: "spaghetti_detect", label: t("gcode.spaghetti_detect") },
+              { key: "motor_noise_cancel", label: t("gcode.motor_noise_cancel") },
+              { key: "logo_lamp", label: t("gcode.logo_lamp") },
+              { key: "clear_timelapse", label: t("gcode.clear_timelapse") },
+            ].map((opt) => (
+              <label
+                key={opt.key}
+                className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  data-testid={`chk-wiz-${opt.key}`}
+                  checked={Boolean(config[opt.key])}
+                  onChange={(e) => updateWizField(opt.key, e.target.checked)}
+                  className="accent-bambu-500 rounded"
+                />
+                <span className="font-medium">{opt.label}</span>
+              </label>
+            ))}
+          </div>
+        </details>
+
+        {/* Section 2: Z-Hop & Extruder Clearance */}
+        <details open className="pt-3 border-t border-slate-200 dark:border-cockpit-border space-y-3" data-testid="gcode-sec-zhop">
+          <summary className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-300 cursor-pointer select-none">
+            🔼 {t("gcode.sec_zhop")}
+          </summary>
+          <div className="flex flex-wrap gap-1.5 pt-2">
+            {(
+              [
+                { id: "factory", label: t("gcode.zhop_preset_factory") },
+                { id: "spiral_04", label: t("gcode.zhop_preset_spiral04") },
+                { id: "slope_04", label: t("gcode.zhop_preset_slope04") },
+                { id: "overhang_06", label: t("gcode.zhop_preset_overhang06") },
+                { id: "safe_08", label: t("gcode.zhop_preset_safe08") },
+                { id: "mini_02", label: t("gcode.zhop_preset_mini02") },
+                { id: "off", label: t("gcode.zhop_preset_off") },
+              ] as const
+            ).map((zp) => {
+              const p = ZHOP_PRESETS[zp.id];
+              const isActive =
+                String(config.z_hop_height || "factory") === p.z_hop_height &&
+                (p.z_hop_height === "0" || String(config.z_hop_type || "factory") === p.z_hop_type);
+              return (
+                <button
+                  key={zp.id}
+                  type="button"
+                  data-testid={`btn-zhop-${zp.id}`}
+                  onClick={() => setConfig((prev) => ({ ...prev, ...p }))}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                    isActive
+                      ? "bg-bambu-500/20 border-bambu-500 text-bambu-400"
+                      : "bg-slate-100 dark:bg-cockpit-card border-slate-200 dark:border-cockpit-border hover:border-bambu-500/50"
+                  }`}
+                >
+                  {zp.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+            <label className="space-y-1">
+              <span className="text-xs text-slate-400">{t("gcode.zhop_height")}</span>
+              <select
+                data-testid="select-zhop-height"
+                value={String(config.z_hop_height ?? "factory")}
+                onChange={(e) => updateWizField("z_hop_height", e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              >
+                {ZHOP_HEIGHTS.map((h) => (
+                  <option key={h} value={h}>
+                    {h === "factory" ? t("gcode.zhop_preset_factory") : h === "0" ? t("gcode.zhop_preset_off") : `${h} mm`}
+                  </option>
+                ))}
+              </select>
             </label>
-          ))}
-        </div>
 
-        {(Boolean(config.wait_bed_cool) || transportMode === "pc_local") && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-cockpit-border text-xs">
+            <label className={`space-y-1 ${String(config.z_hop_height) === "0" ? "opacity-50" : ""}`}>
+              <span className="text-xs text-slate-400">{t("gcode.zhop_type")}</span>
+              <select
+                data-testid="select-zhop-type"
+                disabled={String(config.z_hop_height) === "0"}
+                value={String(config.z_hop_type ?? "factory")}
+                onChange={(e) => updateWizField("z_hop_type", e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border disabled:opacity-60"
+              >
+                {ZHOP_TYPES.map((zt) => (
+                  <option key={zt} value={zt}>
+                    {zt === "factory" ? t("gcode.zhop_preset_factory") : zt}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className={`space-y-1 ${String(config.z_hop_height) === "0" ? "opacity-50" : ""}`}>
+              <span className="text-xs text-slate-400">{t("gcode.zhop_above")}</span>
+              <select
+                disabled={String(config.z_hop_height) === "0"}
+                value={String(config.z_hop_above ?? "0")}
+                onChange={(e) => updateWizField("z_hop_above", e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border disabled:opacity-60"
+              >
+                {ZHOP_ABOVE_OPTS.map((a) => (
+                  <option key={a} value={a}>
+                    {a === "0" ? "0 mm" : `> ${a} mm`}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className={`space-y-1 ${String(config.z_hop_height) === "0" ? "opacity-50" : ""}`}>
+              <span className="text-xs text-slate-400">{t("gcode.zhop_below")}</span>
+              <input
+                type="number"
+                min={0}
+                max={350}
+                step={1}
+                disabled={String(config.z_hop_height) === "0"}
+                value={Number(config.z_hop_below || 0)}
+                onChange={(e) =>
+                  updateWizField("z_hop_below", String(Math.max(0, Math.min(350, Number(e.target.value || 0)))))
+                }
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border disabled:opacity-60"
+              />
+            </label>
+          </div>
+        </details>
+
+        {/* Section 3: Melodies, Cooling & End G-code */}
+        <details open className="pt-3 border-t border-slate-200 dark:border-cockpit-border space-y-3" data-testid="gcode-sec-melodies-end">
+          <summary className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-300 cursor-pointer select-none">
+            🎵 {t("gcode.sec_melodies_end")}
+          </summary>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 text-sm">
+            <label className="space-y-1">
+              <span className="text-xs text-slate-400 flex items-center gap-1">
+                <Music className="w-3 h-3 text-bambu-500" />
+                {t("gcode.start_melody")}
+              </span>
+              <select
+                data-testid="select-start-melody"
+                value={String(config.start_melody || "Cisza (Mute)")}
+                onChange={(e) => updateWizField("start_melody", e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              >
+                {melodyOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-xs text-slate-400 flex justify-between">
+                <span>{t("gcode.start_volume")}</span>
+                <span className="font-mono text-bambu-400">{Number(config.start_melody_volume ?? 100)}%</span>
+              </span>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                step={5}
+                value={Number(config.start_melody_volume ?? 100)}
+                onChange={(e) => updateWizField("start_melody_volume", Number(e.target.value))}
+                className="w-full accent-bambu-500 mt-2"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-xs text-slate-400 flex items-center gap-1">
+                <Music className="w-3 h-3 text-sky-400" />
+                {t("gcode.end_melody")}
+              </span>
+              <select
+                data-testid="select-end-melody"
+                value={String(config.end_melody || "Fabryczna Bambu")}
+                onChange={(e) => updateWizField("end_melody", e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              >
+                {melodyOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-xs text-slate-400 flex justify-between">
+                <span>{t("gcode.end_volume")}</span>
+                <span className="font-mono text-sky-400">{Number(config.end_melody_volume ?? 100)}%</span>
+              </span>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                step={5}
+                value={Number(config.end_melody_volume ?? 100)}
+                onChange={(e) => updateWizField("end_melody_volume", Number(e.target.value))}
+                className="w-full accent-sky-500 mt-2"
+              />
+            </label>
+
+            <label
+              className={`space-y-1 ${
+                Boolean(config.wait_bed_cool) || Boolean(config.slow_anneal_cooldown) || Boolean(config.auto_eject)
+                  ? "opacity-50"
+                  : ""
+              }`}
+            >
+              <span className="text-xs text-slate-400">{t("gcode.end_bed_mode")}</span>
+              <select
+                data-testid="select-end-bed-mode"
+                disabled={
+                  Boolean(config.wait_bed_cool) || Boolean(config.slow_anneal_cooldown) || Boolean(config.auto_eject)
+                }
+                value={String(config.end_bed_mode || "off")}
+                onChange={(e) => updateWizField("end_bed_mode", e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border disabled:opacity-60"
+              >
+                <option value="off">{t("gcode.end_bed_off")}</option>
+                <option value="warm_55">{t("gcode.end_bed_warm55")}</option>
+                <option value="warm_70">{t("gcode.end_bed_warm70")}</option>
+              </select>
+            </label>
+
+            <label className={`space-y-1 ${config.wait_bed_cool ? "" : "opacity-50"}`}>
+              <span className="text-xs text-slate-400">{t("gcode.bed_cool_temp")}</span>
+              <select
+                data-testid="select-bed-cool-temp"
+                disabled={!config.wait_bed_cool}
+                value={String(config.wait_bed_cool_temp || "39")}
+                onChange={(e) => updateWizField("wait_bed_cool_temp", e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border disabled:opacity-60"
+              >
+                <option value="90s">90 s (Express)</option>
+                <option value="45">≤ 45°C</option>
+                <option value="42">≤ 42°C</option>
+                <option value="39">≤ 39°C</option>
+                <option value="35">≤ 35°C</option>
+              </select>
+            </label>
+
+            <label className={`space-y-1 ${config.wait_bed_cool ? "" : "opacity-50"}`}>
+              <span className="text-xs text-slate-400">{t("gcode.cool_custom_sec")}</span>
+              <input
+                type="number"
+                min={0}
+                max={1800}
+                step={15}
+                disabled={!config.wait_bed_cool}
+                value={Number(config.wait_bed_cool_sec || 0)}
+                onChange={(e) => updateWizField("wait_bed_cool_sec", Number(e.target.value || 0))}
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border disabled:opacity-60"
+              />
+            </label>
+
             {transportMode === "pc_local" && (
               <label className="space-y-1">
-                <span className="text-slate-400">{t("gcode.profile_name")}</span>
+                <span className="text-xs text-slate-400">{t("gcode.profile_name")}</span>
                 <input
                   type="text"
                   value={String(config.profile_name || "")}
-                  onChange={(e) => setConfig({ ...config, profile_name: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border text-sm"
+                  onChange={(e) => updateWizField("profile_name", e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
                 />
               </label>
             )}
-            {Boolean(config.wait_bed_cool) && (
-              <label className="space-y-1">
-                <span className="text-slate-400">{t("gcode.bed_cool_temp")}</span>
-                <select
-                  value={String(config.wait_bed_cool_temp || "39")}
-                  onChange={(e) => setConfig({ ...config, wait_bed_cool_temp: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border text-sm"
-                >
-                  <option value="35">≤ 35°C</option>
-                  <option value="39">≤ 39°C</option>
-                  <option value="42">≤ 42°C</option>
-                  <option value="45">≤ 45°C</option>
-                </select>
-              </label>
-            )}
           </div>
-        )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1 text-xs">
+            {[
+              { key: "ams_unload_end", label: t("gcode.ams_unload_end") },
+              { key: "anti_ooze_tip", label: t("gcode.anti_ooze_tip") },
+              { key: "present_print", label: t("gcode.present_print") },
+              { key: "wait_bed_cool", label: t("gcode.wait_bed_cool") },
+              { key: "post_fan_cool_90s", label: t("gcode.post_fan_cool_90s") },
+              { key: "slow_anneal_cooldown", label: t("gcode.slow_anneal") },
+              { key: "end_lamp_blink", label: t("gcode.end_lamp_blink") },
+              { key: "end_showcase_pose", label: t("gcode.showcase_pose") },
+              { key: "auto_eject", label: t("gcode.auto_eject") },
+            ].map((opt) => (
+              <label
+                key={opt.key}
+                className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  data-testid={`chk-wiz-${opt.key}`}
+                  checked={Boolean(config[opt.key])}
+                  onChange={(e) => updateWizField(opt.key, e.target.checked)}
+                  className="accent-bambu-500 rounded"
+                />
+                <span className="font-medium">{opt.label}</span>
+              </label>
+            ))}
+          </div>
+        </details>
       </div>
 
       {/* Patch .gcode.3mf / .gcode File Card */}
@@ -1001,6 +1338,38 @@ export const GcodeWizardScreen: React.FC = () => {
               </pre>
             </div>
           </div>
+
+          {Array.isArray(preview.changes) && preview.changes.length > 0 && (
+            <div className="flex flex-wrap gap-1.5" data-testid="gcode-preview-changes">
+              {preview.changes.map((chg, idx) => (
+                <span
+                  key={idx}
+                  className="px-2 py-0.5 rounded-lg text-[11px] font-mono bg-bambu-500/10 text-bambu-400 border border-bambu-500/20"
+                >
+                  ✓ {chg}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {Boolean(preview.before_layer_change_gcode && preview.before_layer_change_gcode.trim()) && (
+            <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-2">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-sm">{t("gcode.before_layer_gcode")}</h3>
+                <button
+                  type="button"
+                  onClick={() => void copyText(preview.before_layer_change_gcode || "")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-violet-500/15 text-violet-400 font-semibold"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  {t("gcode.copy_layer")}
+                </button>
+              </div>
+              <pre className="p-3 rounded-xl bg-slate-950 text-violet-300 text-[11px] font-mono overflow-auto max-h-48 whitespace-pre-wrap">
+                {preview.before_layer_change_gcode}
+              </pre>
+            </div>
+          )}
         </>
       )}
     </div>

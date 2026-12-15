@@ -976,8 +976,10 @@ class BambuLanPrinterEmulator:
                 self.state["bed_temper"] = 60.0
                 self.state["bed_target_temper"] = 60.0
                 self.state["s_obj"] = []
+                self.state["use_ams"] = bool(pr.get("use_ams", True))
                 mapping = pr.get("ams_mapping")
                 if isinstance(mapping, list) and mapping:
+                    self.state["ams_mapping"] = list(mapping)
                     self.state["ams"]["tray_now"] = str(mapping[0])
             elif cmd == "skip_objects":
                 objs = pr.get("obj_list") or []

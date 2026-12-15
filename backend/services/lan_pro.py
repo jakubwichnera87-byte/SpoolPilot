@@ -481,7 +481,7 @@ def build_project_file_command(
                 clean_mapping.append(iv)
         elif loaded_global_trays:
             first_tray = sorted(t for t in loaded_global_trays if 0 <= t < 16)
-            clean_mapping = [first_tray[0]] if first_tray else [0]
+            clean_mapping = first_tray if first_tray else [0]
     else:
         clean_mapping = [254]
 
