@@ -616,7 +616,11 @@ export const SpoolsScreen: React.FC = () => {
                           <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: hex }} />
                         </div>
                         <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-mono text-slate-400">
-                          <span>#{sp.id}</span>
+                          {sp.id > 0 ? (
+                            <span>#{sp.id}</span>
+                          ) : (
+                            <span className="text-amber-400">Offline</span>
+                          )}
                           {sp.density_g_cm3 ? <span>{sp.density_g_cm3} g/cm³</span> : null}
                           {sp.flow_ratio ? <span>FR {sp.flow_ratio}</span> : null}
                           {sp.pa_k ? <span>K {sp.pa_k}</span> : null}

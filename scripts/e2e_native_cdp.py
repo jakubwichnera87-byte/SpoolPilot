@@ -177,10 +177,13 @@ async def run_windows_webview2_e2e(session: NativeCdpSession, artifacts_dir: Pat
     await session.eval_js("document.querySelector('[data-testid=\"history-sub-prints\"]').click()")
     await session.screenshot(artifacts_dir / "win_03_history.png")
 
-    # 3. G-code Wizard tab
+    # 3. G-code Wizard tab (verify M1006 melodies, .3mf patcher card & Save to Slicer)
     await session.eval_js("document.querySelector('[data-testid=\"nav-gcode\"]').click()")
     await session.wait_for("document.querySelector('[data-testid=\"screen-gcode\"]')")
     await session.wait_for("document.querySelector('pre') && document.querySelector('pre').innerText.length > 40", timeout=15.0)
+    await session.wait_for("document.querySelectorAll('[data-testid=\"select-start-melody\"] option').length >= 5", timeout=10.0)
+    assert await session.eval_js("!!document.querySelector('[data-testid=\"gcode-patch-file-card\"]')"), "Missing .3mf patcher card!"
+    assert await session.eval_js("!!document.querySelector('[data-testid=\"btn-gcode-save-slicer\"]')"), "Missing Save to Slicer button!"
     await session.screenshot(artifacts_dir / "win_04_gcode.png")
 
     # 4. Settings tab + Repair modal + Debug Logs modal + Language EN->PL->EN
@@ -246,7 +249,7 @@ async def run_android_emulator_e2e(session: NativeCdpSession, artifacts_dir: Pat
     )
     await session.wait_for("document.querySelector('main').innerText.includes('Emulator_Real_WebView_Job')", timeout=8.0)
 
-    # Navigate all 5 bottom nav tabs & verify offline G-code PC-required card
+    # Navigate all 5 bottom nav tabs & verify offline G-code PC-required card, offline Repair & Debug Logs
     for tab in ("spools", "history", "gcode", "settings"):
         await session.eval_js(f"document.querySelector('[data-testid=\"mob-nav-{tab}\"]').click()")
         await asyncio.sleep(0.25)
@@ -255,6 +258,14 @@ async def run_android_emulator_e2e(session: NativeCdpSession, artifacts_dir: Pat
             await session.screenshot(artifacts_dir / "and_02_gcode_offline.png")
         elif tab == "settings":
             await session.wait_for("document.querySelector('[data-testid=\"screen-settings\"]')", timeout=8.0)
+            await session.eval_js("document.querySelector('[data-testid=\"btn-repair-accounting\"]').click()")
+            await session.wait_for("document.querySelector('[role=\"dialog\"]')", timeout=8.0)
+            await session.eval_js("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
+            await session.wait_for("!document.querySelector('[role=\"dialog\"]')", timeout=8.0)
+            await session.eval_js("document.querySelector('[data-testid=\"btn-view-debug-logs\"]').click()")
+            await session.wait_for("document.querySelector('[role=\"dialog\"] pre') && document.querySelector('[role=\"dialog\"] pre').innerText.includes('android_standalone')", timeout=8.0)
+            await session.eval_js("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
+            await session.wait_for("!document.querySelector('[role=\"dialog\"]')", timeout=8.0)
             await session.screenshot(artifacts_dir / "and_03_settings.png")
 
     # Hardware Android Back button test via adb keyevent 4 -> should return from Settings to Dashboard without exiting app!

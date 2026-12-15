@@ -329,7 +329,7 @@ function computeStatsFromPrints(prints: PrintJob[], activeSpools: Spool[], prCfg
     else if (st.includes("complete") || st.includes("finish") || st === "success") completed += 1;
     totalGrams += Number(p.filament_grams || 0);
     totalCost += Number(p.cost_pln || 0);
-    totalEnergy += Number(p.energy_pln || 0);
+    totalEnergy += Number(p.energy_cost_pln ?? p.energy_pln ?? 0);
     totalKwh += Number(p.energy_kwh || 0);
     totalSec += Number(p.duration_seconds || 0);
   }

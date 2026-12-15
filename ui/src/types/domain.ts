@@ -197,6 +197,7 @@ export interface PrintJob {
   filament_grams: number;
   filament_type?: string;
   cost_pln?: number;
+  energy_cost_pln?: number;
   energy_pln?: number;
   energy_kwh?: number;
   duration_seconds: number;

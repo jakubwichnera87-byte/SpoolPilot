@@ -528,7 +528,7 @@ export const GcodeWizardScreen: React.FC = () => {
                 setSelectedFile(e.target.files?.[0] || null);
                 setPatchResult(null);
               }}
-              className="text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-200 dark:file:bg-cockpit-card file:text-xs file:font-semibold"
+              className="text-xs text-slate-600 dark:text-slate-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-300 dark:file:border-cockpit-border file:bg-slate-200 dark:file:bg-cockpit-card file:text-slate-800 dark:file:text-slate-100 file:text-xs file:font-semibold file:cursor-pointer"
             />
             <button
               type="button"

@@ -471,7 +471,18 @@ export const HistoryScreen: React.FC = () => {
                     className="rounded-2xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border overflow-hidden"
                   >
                     <div className="p-3.5 sm:p-4 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setExpandedPrintId(expanded ? null : p.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setExpandedPrintId(expanded ? null : p.id);
+                          }
+                        }}
+                        className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer text-left"
+                      >
                         {thumbUrl && (
                           <img
                             src={thumbUrl}
@@ -496,7 +507,9 @@ export const HistoryScreen: React.FC = () => {
                             <span>{Math.round((p.filament_grams || 0) * 10) / 10} g</span>
                             <span>{formatDuration(p.duration_seconds)}</span>
                             {p.cost_pln ? <span>{p.cost_pln.toFixed(2)} PLN</span> : null}
-                            {p.energy_pln ? <span>⚡ {p.energy_pln.toFixed(2)} PLN</span> : null}
+                            {(p.energy_cost_pln ?? p.energy_pln) ? (
+                              <span>⚡ {Number(p.energy_cost_pln ?? p.energy_pln).toFixed(2)} PLN</span>
+                            ) : null}
                             <span>{String(p.completed_at || p.created_at || "").slice(0, 16)}</span>
                           </div>
                         </div>
@@ -505,6 +518,7 @@ export const HistoryScreen: React.FC = () => {
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
+                          data-testid="btn-expand-print"
                           onClick={() => setExpandedPrintId(expanded ? null : p.id)}
                           className="p-2 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-white/10"
                           title={t("hist.breakdown")}
@@ -790,7 +804,7 @@ export const HistoryScreen: React.FC = () => {
               <option value="">—</option>
               {spools.map((sp) => (
                 <option key={sp.id} value={sp.id}>
-                  #{sp.id} {sp.brand} {sp.material} {sp.subtype} — {sp.color_name} ({Math.round(sp.remaining_g)} g)
+                  {sp.id > 0 ? `#${sp.id}` : "Offline"} {sp.brand} {sp.material} {sp.subtype} — {sp.color_name} ({Math.round(sp.remaining_g)} g)
                 </option>
               ))}
             </select>

@@ -616,7 +616,10 @@ export const DashboardScreen: React.FC = () => {
           {[
             { label: t("dash.stat_prints"), value: String(stats.total_prints) },
             { label: t("dash.stat_filament"), value: `${(stats.total_grams / 1000).toFixed(2)} kg` },
-            { label: t("dash.stat_hours"), value: `${stats.motogodziny.toFixed(1)} h` },
+            {
+              label: t("dash.stat_hours"),
+              value: `${Math.max(Number(stats.motogodziny || 0), Number(stats.total_hours || 0)).toFixed(1)} h`,
+            },
             { label: t("dash.stat_cost"), value: `${stats.combined_cost_pln.toFixed(0)} PLN` },
             { label: t("dash.stat_spools"), value: String(stats.active_spools_count) },
           ].map((kpi) => (
@@ -669,7 +672,7 @@ export const DashboardScreen: React.FC = () => {
                         {sp.brand} {sp.material} {sp.subtype} — {sp.color_name}
                       </div>
                       <div className="text-xs text-slate-400 font-mono">
-                        #{sp.id} • {Math.round(sp.remaining_g)} g / {Math.round(sp.label_weight)} g
+                        {sp.id > 0 ? `#${sp.id}` : "Offline"} • {Math.round(sp.remaining_g)} g / {Math.round(sp.label_weight)} g
                       </div>
                     </div>
                   </div>
