@@ -90,8 +90,10 @@ from .bambu_hardware import (
 from .burn_rate import enrich_spools_with_burn_rate
 from .gcode_analysis import (
     apply_filament_loss_factor,
+    build_filament_accounting_breakdown,
     classify_runout_risk,
     compute_density_ratio,
+    compute_density_ratio_with_meta,
     compute_drift_margin_g,
     compute_segmented_used_g,
     compute_self_calibrated_waste_pct,
@@ -332,7 +334,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="9.5.4", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.5.5", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -1241,7 +1243,8 @@ def _serialize_spool(
     label_w = float(row["label_weight"] or 1000.0)
     used_w = round(float(row["weight_used"] or 0.0), 2)
     core_w = _core_weight_or_default(row["core_weight"])
-    remaining_g = round(max(0.0, label_w - used_w), 1)
+    theoretical_remaining_g = round(label_w - used_w, 1)
+    remaining_g = round(max(0.0, theoretical_remaining_g), 1)
     pct_left = round(max(0.0, min(100.0, (remaining_g / max(label_w, 1.0)) * 100.0)), 1)
     eff_cost = float(row["cost_per_kg"]) if row["cost_per_kg"] is not None else default_cost_kg
     rgba = normalize_rgba(row["rgba"])
@@ -1269,6 +1272,7 @@ def _serialize_spool(
         "core_weight": core_w,
         "weight_used": used_w,
         "remaining_g": remaining_g,
+        "theoretical_remaining_g": theoretical_remaining_g,
         "gross_estimate_g": round(remaining_g + core_w, 1),
         "pct_left": pct_left,
         "is_low_spool": (remaining_g <= low_thresh) if low_thresh > 0 else False,
@@ -2021,13 +2025,35 @@ def _compute_active_print_filament(
     dens_ratio_live = 1.0
     if use_dens_live and sp is not None:
         sp_d_live = sp.get("density_g_cm3")
-        sl_d_live = ga_live.slicer_density_for_tool(0, sp_mat_live) if ga_live is not None else default_density_for_material(sp_mat_live, "")
-        dens_ratio_live = compute_density_ratio(sp_d_live, sp_mat_live, sp_sub_live, sl_d_live, sp_mat_live)
+        proj_d_live = (
+            parsed_3mf.slot_density.get(int(live_sid))
+            if (parsed_3mf is not None and live_sid is not None and isinstance(getattr(parsed_3mf, "slot_density", None), dict))
+            else None
+        )
+        if ga_live is not None:
+            sl_d_live, sl_d_src_live = ga_live.resolve_slicer_density(0, fallback_slot_density=proj_d_live)
+        elif proj_d_live is not None and 0.6 <= float(proj_d_live) <= 3.0:
+            sl_d_live, sl_d_src_live = float(proj_d_live), "3mf_project_settings"
+        else:
+            sl_d_live, sl_d_src_live = None, "unavailable"
+        dens_ratio_live, _ = compute_density_ratio_with_meta(
+            sp_d_live,
+            sp_mat_live,
+            sp_sub_live,
+            slicer_density=sl_d_live,
+            slicer_material=sp_mat_live,
+            slicer_density_source=sl_d_src_live,
+        )
     swaps_live_cnt = len(ga_live.color_changes) if (ga_live is not None and getattr(ga_live, "color_changes", None)) else 0
+    slicer_includes_flush_live = bool(
+        (parsed_3mf is not None and float(getattr(parsed_3mf, "purge_grams", 0.0) or 0.0) > 0.05)
+        or (ga_live is not None and ga_live.waste_mm(0) > 0.5)
+    )
+    eff_ams_swap_live = 0.0 if slicer_includes_flush_live else ams_swap_g_live
     apply_loss = bool(
         settings is not None
         and live_g <= 0.0
-        and (waste_mult_pct > 0.0 or overhead_g > 0.0 or abs(dens_ratio_live - 1.0) >= 0.004 or (swaps_live_cnt > 0 and ams_swap_g_live > 0.0))
+        and (waste_mult_pct > 0.0 or overhead_g > 0.0 or abs(dens_ratio_live - 1.0) >= 0.004 or (swaps_live_cnt > 0 and eff_ams_swap_live > 0.0))
     )
 
     raw_original_est_g = est_g
@@ -2039,7 +2065,7 @@ def _compute_active_print_filament(
             add_overhead=True,
             density_ratio=dens_ratio_live,
             ams_changes_count=swaps_live_cnt,
-            ams_change_waste_g=ams_swap_g_live,
+            ams_change_waste_g=eff_ams_swap_live,
         )
         if (apply_loss and raw_original_est_g > 0.0)
         else raw_original_est_g
@@ -4392,45 +4418,9 @@ async def _build_archived_calibration_preview(conn: Any, settings: dict[str, Any
             skipped.append({**base_info, "reason": "residual_outside_1_80g"})
             continue
 
-        # Double-count protection for density != 1.24 g/cm³ (e.g. PLA Matte 1.32) finished before density correction.
+        # Only keep raw residual; never blindly assume archived spools were sliced at 1.24 g/cm³
+        # (Bambu Studio / OrcaSlicer profiles for PLA Matte / PETG already use native density).
         eff_residual_g = residual_g
-        if use_density_corr and abs(spool_density - 1.24) > 0.015:
-            already_density_corrected = False
-            try:
-                cur_dc = await conn.execute(
-                    """
-                    SELECT p.slot_breakdown_json
-                    FROM spool_usage_logs l
-                    JOIN prints p ON p.id = l.print_id
-                    WHERE l.spool_id = ? AND l.print_id IS NOT NULL
-                    ORDER BY l.id DESC LIMIT 20
-                    """,
-                    (sid,),
-                )
-                for dc_r in await cur_dc.fetchall():
-                    raw_bd = dc_r["slot_breakdown_json"]
-                    if not raw_bd:
-                        continue
-                    try:
-                        bd_list = json.loads(raw_bd)
-                    except Exception:
-                        continue
-                    for bd_it in bd_list if isinstance(bd_list, list) else []:
-                        if isinstance(bd_it, dict) and int(bd_it.get("spool_id") or 0) == sid:
-                            dr_v = bd_it.get("density_ratio")
-                            if dr_v is not None and abs(float(dr_v) - 1.0) > 0.005:
-                                already_density_corrected = True
-                                break
-                    if already_density_corrected:
-                        break
-            except Exception:
-                already_density_corrected = False
-            if not already_density_corrected:
-                dens_ratio = spool_density / 1.24
-                density_explained_g = used_w * (dens_ratio - 1.0)
-                eff_residual_g = round(residual_g - density_explained_g, 1)
-                base_info["density_adjusted"] = True
-                base_info["residual_g"] = eff_residual_g
 
         obs_pct = round((eff_residual_g / used_w) * 100.0, 2)
         if abs(obs_pct) > 12.0:
@@ -4524,6 +4514,504 @@ async def apply_archived_spools_calibration(payload: dict[str, Any] | None = Non
         await conn.close()
 
 
+async def _build_accounting_repair_preview(
+    conn: Any,
+    settings: dict[str, Any],
+    *,
+    target_waste_pct: float = 2.0,
+    reset_ema: bool = True,
+    selected_spool_ids: set[int] | None = None,
+) -> dict[str, Any]:
+    """Read-only BEFORE / AFTER audit of active spools & deducted prints affected by historical v2 over-deduction.
+
+    Recalculates ONLY genuinely over-deducted prints (never inflates past prints, skips prints before `last_weighed_at`,
+    and is 100% idempotent once applied):
+    1. Removes unverified density ratios (e.g. blind 1.32/1.24 = +6.45% on Bambu PLA Matte without proven G-code mismatch)
+    2. Removes double-counted static + M983 startup overhead (`2.45 g -> 1.5 g`)
+    3. Removes duplicate AMS color-change waste when slicer/Cloud weight already includes flush/prime tower
+    4. Re-computes prints charged at a poisoned high EMA waste factor (e.g. 3.2%) down to `target_waste_pct` (default 2.0%)
+    """
+    clean_waste_pct = round(max(0.0, min(15.0, float(target_waste_pct if target_waste_pct is not None else 2.0))), 2)
+    cur_global_waste = round(_float_set(settings, "waste_multiplier_pct", 2.0), 2)
+    per_print_overhead_g = max(0.0, _float_set(settings, "per_print_overhead_g", 1.5))
+    cur_cal_samples = _int_set(settings, "waste_calibration_samples", 0)
+    cur_last_drift = round(_float_set(settings, "waste_last_drift_g", 0.0), 1)
+    cur_mat_factors = _parse_json_dict_setting(settings, "material_waste_factors_json")
+    default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
+
+    cur_sp = await conn.execute("SELECT * FROM spools WHERE COALESCE(archived, 0) = 0 ORDER BY id ASC")
+    sp_rows = await cur_sp.fetchall()
+    spools_by_id: dict[int, Any] = {}
+    for sr in sp_rows:
+        sid = int(sr["id"])
+        if selected_spool_ids is not None and sid not in selected_spool_ids:
+            continue
+        spools_by_id[sid] = sr
+
+    from .filament_catalog import resolve_bambu_rfid_color_name
+
+    cat_rows_bambu: list[tuple[str, str, str, str]] = []
+    try:
+        cur_cb = await conn.execute(
+            "SELECT manufacturer, material, color_name, hex_color FROM color_catalog WHERE LOWER(manufacturer) LIKE '%bambu%'"
+        )
+        cat_rows_bambu = [
+            (str(r["manufacturer"]), str(r["material"]), str(r["color_name"]), str(r["hex_color"]))
+            for r in await cur_cb.fetchall()
+        ]
+    except Exception:
+        cat_rows_bambu = []
+
+    spool_acc: dict[int, dict[str, Any]] = {}
+    for sid, sr in spools_by_id.items():
+        sr_keys = set(sr.keys())
+        label_w = float(sr["label_weight"] or 1000.0)
+        used_w = round(float(sr["weight_used"] or 0.0), 2)
+        sp_dens = (
+            float(sr["density_g_cm3"])
+            if ("density_g_cm3" in sr_keys and sr["density_g_cm3"] is not None and 0.6 <= float(sr["density_g_cm3"]) <= 3.0)
+            else default_density_for_material(sr["material"] or "PLA", sr["subtype"] or "")
+        )
+        raw_brand = str(sr["brand"] or "").strip()
+        raw_cname = str(sr["color_name"] or "").strip()
+        is_bambu_sp = ("bambu" in raw_brand.lower()) or bool(sr["is_rfid"] if "is_rfid" in sr_keys else 0)
+        color_after = ""
+        if is_bambu_sp and (not raw_cname or raw_cname.startswith("#")):
+            cand_cname = resolve_bambu_rfid_color_name(
+                normalize_rgba(sr["rgba"]),
+                material=str(sr["material"] or "PLA"),
+                subtype=str(sr["subtype"] or ""),
+                extra_catalog=cat_rows_bambu,
+            )
+            if cand_cname and not cand_cname.startswith("#"):
+                color_after = cand_cname
+        spool_acc[sid] = {
+            "spool_id": sid,
+            "name": " ".join(x for x in [sr["brand"], sr["material"], sr["subtype"], sr["color_name"]] if x).strip() or f"Spool #{sid}",
+            "material": sr["material"] or "PLA",
+            "subtype": sr["subtype"] or "",
+            "hex": hex6(normalize_rgba(sr["rgba"])),
+            "label_weight": label_w,
+            "spool_density": sp_dens,
+            "cost_per_kg": float(sr["cost_per_kg"]) if sr["cost_per_kg"] is not None else default_cost_kg,
+            "last_weighed_at": str(sr["last_weighed_at"] or "").strip() if "last_weighed_at" in sr_keys else "",
+            "before_weight_used_g": used_w,
+            "before_theoretical_remaining_g": round(label_w - used_w, 1),
+            "before_remaining_g": round(max(0.0, label_w - used_w), 1),
+            "recovered_g": 0.0,
+            "density_saved_g": 0.0,
+            "waste_saved_g": 0.0,
+            "overhead_saved_g": 0.0,
+            "ams_saved_g": 0.0,
+            "prints_affected": 0,
+            "color_before": raw_cname if color_after else "",
+            "color_after": color_after,
+        }
+
+    cur_pr = await conn.execute(
+        """
+        SELECT id, title, source, status, filament_grams, planned_grams, purge_grams,
+               slot_breakdown_json, completed_at, created_at
+        FROM prints
+        WHERE COALESCE(grams_deducted, 0) = 1
+          AND slot_breakdown_json IS NOT NULL
+          AND slot_breakdown_json != ''
+        ORDER BY id ASC
+        """
+    )
+    pr_rows = await cur_pr.fetchall()
+    print_patches: list[dict[str, Any]] = []
+    affected_print_ids: set[int] = set()
+
+    for pr in pr_rows:
+        try:
+            bds = json.loads(pr["slot_breakdown_json"])
+        except Exception:
+            continue
+        if not isinstance(bds, list) or not bds:
+            continue
+
+        pr_ts = str(pr["completed_at"] or pr["created_at"] or "").strip()
+        pr_source = str(pr["source"] or "").lower()
+        pr_purge_g = float(pr["purge_grams"] or 0.0)
+        pr_planned_total = float(pr["planned_grams"] or 0.0)
+        new_bds: list[dict[str, Any]] = []
+        pr_changed = False
+        pr_usage_deltas: list[tuple[int, float, float]] = []  # (spool_id, old_g, new_g)
+
+        for idx_bd, raw_bd in enumerate(bds):
+            if not isinstance(raw_bd, dict):
+                new_bds.append(raw_bd)
+                continue
+            bd = dict(raw_bd)
+            sid_val = bd.get("spool_id")
+            try:
+                sid = int(sid_val) if sid_val is not None else 0
+            except (TypeError, ValueError):
+                sid = 0
+            old_g = round(float(bd.get("grams") or 0.0), 2)
+            if sid <= 0 or sid not in spool_acc or old_g <= 0.0:
+                new_bds.append(bd)
+                continue
+
+            sp_info = spool_acc[sid]
+            # Never retroactively touch prints that happened BEFORE a physical scale weigh-in!
+            if sp_info["last_weighed_at"] and pr_ts and pr_ts <= sp_info["last_weighed_at"]:
+                new_bds.append(bd)
+                continue
+
+            ac = bd.get("accounting") if isinstance(bd.get("accounting"), dict) else None
+            new_g = old_g
+            new_acct = dict(ac) if ac else None
+            d_save = 0.0
+            w_save = 0.0
+            ov_save = 0.0
+            ams_save = 0.0
+
+            if ac is not None:
+                base_g = float(ac.get("base_slicer_g") or ac.get("raw_g") or 0.0)
+                if base_g > 0.0:
+                    old_dens = float(ac.get("density_factor") or ac.get("density_ratio") or 1.0)
+                    old_ov = float(ac.get("startup_overhead_g") or ac.get("overhead_g") or 0.0)
+                    ov_src = str(ac.get("overhead_source") or "static_fallback")
+                    old_ams = float(ac.get("ams_waste_g") or ac.get("ams_swap_waste_g") or 0.0)
+                    old_wpct = float(ac.get("waste_pct") or 0.0)
+                    old_swaps = int(ac.get("ams_swaps") or 0)
+
+                    # 1. Density: keep != 1.0 ONLY when proven real slicer_density_g_cm3 differed > 0.01 g/cm³
+                    sl_d_raw = ac.get("slicer_density_g_cm3")
+                    d_src = str(ac.get("density_source") or "")
+                    proven_mismatch = False
+                    if sl_d_raw is not None and d_src in ("gcode_filament_density", "3mf_project_settings"):
+                        try:
+                            sl_d_f = float(sl_d_raw)
+                            if 0.6 <= sl_d_f <= 3.0 and round(abs(sp_info["spool_density"] - sl_d_f), 4) > 0.01:
+                                proven_mismatch = True
+                        except (TypeError, ValueError):
+                            proven_mismatch = False
+                    new_dens = old_dens if proven_mismatch else 1.0
+                    new_d_src = d_src if proven_mismatch else "repaired_no_slicer_mismatch"
+
+                    # 2. Startup overhead: fix static_fallback double-count (e.g. 1.5 + 0.95 = 2.45 g -> 1.5 g)
+                    new_ov = per_print_overhead_g if (ov_src == "static_fallback" and old_ov > per_print_overhead_g + 0.05) else old_ov
+                    # 3. AMS color-change waste: skip when slicer/Cloud already includes flush/prime tower
+                    flush_included = pr_purge_g > 0.05 or pr_source in ("cloud", "hybrid")
+                    new_ams_per = 0.0 if flush_included else (old_ams / max(1, old_swaps) if old_swaps > 0 else 0.0)
+                    # 4. Waste %: bring poisoned high EMA % down to clean_waste_pct (never increase!)
+                    new_wpct = min(old_wpct, clean_waste_pct) if old_wpct > 0.0 else 0.0
+
+                    cand_g, cand_acct = build_filament_accounting_breakdown(
+                        base_g,
+                        waste_multiplier_pct=new_wpct,
+                        waste_source="repaired_clean" if new_wpct < old_wpct else str(ac.get("waste_source") or "global"),
+                        startup_overhead_g=new_ov,
+                        add_overhead=(new_ov > 0.0),
+                        overhead_source=ov_src if new_ov > 0.0 else "none",
+                        flow_cali_active=bool(ac.get("flow_cali_active", False)),
+                        density_ratio=new_dens,
+                        density_meta={
+                            "spool_density_g_cm3": round(sp_info["spool_density"], 3),
+                            "slicer_density_g_cm3": sl_d_raw if proven_mismatch else None,
+                            "density_factor": new_dens,
+                            "density_source": new_d_src,
+                            "applied": proven_mismatch,
+                        },
+                        ams_changes_count=old_swaps if not flush_included else 0,
+                        ams_change_waste_g=new_ams_per,
+                        ams_waste_skipped_reason="repaired_flush_included" if (flush_included and old_ams > 0.0) else str(ac.get("ams_waste_skipped_reason") or ""),
+                    )
+                    if old_g > cand_g + 0.04:
+                        new_g = cand_g
+                        new_acct = cand_acct
+                        d_save = max(0.0, round(base_g * (old_dens - new_dens), 2))
+                        w_save = max(0.0, round(base_g * old_dens * (old_wpct / 100.0) - base_g * new_dens * (new_wpct / 100.0), 2))
+                        ov_save = max(0.0, round(old_ov - new_ov, 2))
+                        ams_save = max(0.0, round(old_ams - cand_acct["ams_waste_g"], 2))
+            else:
+                # Older Bambu Cloud / LAN print without `accounting` dict: use saved `planned_grams`!
+                base_g = float(bd.get("planned_grams") or 0.0)
+                if base_g <= 0.0 and len(bds) == 1 and pr_planned_total > 0.0:
+                    base_g = pr_planned_total
+                if base_g > 0.0 and old_g > base_g:
+                    clean_ov = per_print_overhead_g if idx_bd == 0 else 0.0
+                    cand_g, cand_acct = build_filament_accounting_breakdown(
+                        base_g,
+                        waste_multiplier_pct=clean_waste_pct,
+                        waste_source="repaired_clean",
+                        startup_overhead_g=clean_ov,
+                        add_overhead=(clean_ov > 0.0),
+                        overhead_source="cloud_static_fallback" if clean_ov > 0.0 else "none",
+                        density_ratio=1.0,
+                        density_meta={
+                            "spool_density_g_cm3": round(sp_info["spool_density"], 3),
+                            "slicer_density_g_cm3": None,
+                            "density_factor": 1.0,
+                            "density_source": "repaired_no_slicer_meta",
+                            "applied": False,
+                        },
+                        ams_changes_count=0,
+                        ams_change_waste_g=0.0,
+                        ams_waste_skipped_reason="repaired_flush_included",
+                    )
+                    if old_g > cand_g + 0.04:
+                        new_g = cand_g
+                        new_acct = cand_acct
+                        excess = round(old_g - cand_g, 2)
+                        # Attribute excess cleanly (density gap if spool_density > 1.25 and old_g matches ~density/1.24, else waste/overhead)
+                        est_dens_gap = round(base_g * max(0.0, sp_info["spool_density"] / 1.24 - 1.0), 2) if sp_info["spool_density"] > 1.25 else 0.0
+                        if est_dens_gap > 0.1 and excess >= est_dens_gap * 0.7:
+                            d_save = min(excess, est_dens_gap)
+                            w_save = round(max(0.0, excess - d_save), 2)
+                        else:
+                            w_save = excess
+
+            if new_g < old_g - 0.04:
+                delta_g = round(old_g - new_g, 2)
+                bd["grams"] = new_g
+                bd["cost_pln"] = round((new_g / 1000.0) * sp_info["cost_per_kg"], 2)
+                if new_acct is not None:
+                    bd["accounting"] = new_acct
+                sp_info["recovered_g"] = round(sp_info["recovered_g"] + delta_g, 2)
+                sp_info["density_saved_g"] = round(sp_info["density_saved_g"] + d_save, 2)
+                sp_info["waste_saved_g"] = round(sp_info["waste_saved_g"] + w_save, 2)
+                sp_info["overhead_saved_g"] = round(sp_info["overhead_saved_g"] + ov_save, 2)
+                sp_info["ams_saved_g"] = round(sp_info["ams_saved_g"] + ams_save, 2)
+                sp_info["prints_affected"] += 1
+                pr_changed = True
+                pr_usage_deltas.append((sid, old_g, new_g))
+            new_bds.append(bd)
+
+        if pr_changed:
+            affected_print_ids.add(int(pr["id"]))
+            new_tot_g = round(sum(float(x.get("grams") or 0.0) for x in new_bds if isinstance(x, dict)), 2)
+            new_tot_cost = round(sum(float(x.get("cost_pln") or 0.0) for x in new_bds if isinstance(x, dict)), 2)
+            print_patches.append(
+                {
+                    "print_id": int(pr["id"]),
+                    "new_bds_json": json.dumps(new_bds, ensure_ascii=False),
+                    "new_filament_grams": new_tot_g,
+                    "new_cost_pln": new_tot_cost,
+                    "usage_deltas": pr_usage_deltas,
+                }
+            )
+
+    affected_spools: list[dict[str, Any]] = []
+    total_recovered_g = 0.0
+    color_fixes_count = 0
+    for sid, info in spool_acc.items():
+        has_color_fix = bool(info.get("color_after"))
+        if info["recovered_g"] <= 0.04 and not has_color_fix:
+            continue
+        if has_color_fix:
+            color_fixes_count += 1
+        after_used = round(max(0.0, info["before_weight_used_g"] - info["recovered_g"]), 2)
+        actual_rec = round(info["before_weight_used_g"] - after_used, 2)
+        after_theo_rem = round(info["label_weight"] - after_used, 1)
+        after_rem = round(max(0.0, after_theo_rem), 1)
+        total_recovered_g = round(total_recovered_g + actual_rec, 2)
+        affected_spools.append(
+            {
+                "spool_id": sid,
+                "name": info["name"],
+                "material": info["material"],
+                "subtype": info["subtype"],
+                "hex": info["hex"],
+                "label_weight": info["label_weight"],
+                "prints_affected": info["prints_affected"],
+                "before_weight_used_g": info["before_weight_used_g"],
+                "after_weight_used_g": after_used,
+                "before_remaining_g": info["before_remaining_g"],
+                "after_remaining_g": after_rem,
+                "before_theoretical_remaining_g": info["before_theoretical_remaining_g"],
+                "after_theoretical_remaining_g": after_theo_rem,
+                "recovered_g": actual_rec,
+                "density_saved_g": info["density_saved_g"],
+                "waste_saved_g": info["waste_saved_g"],
+                "overhead_saved_g": info["overhead_saved_g"],
+                "ams_saved_g": info["ams_saved_g"],
+                "color_before": info.get("color_before") or "",
+                "color_after": info.get("color_after") or "",
+            }
+        )
+
+    ema_needs_reset = bool(
+        reset_ema
+        and (
+            abs(cur_global_waste - clean_waste_pct) > 0.005
+            or cur_cal_samples > 0
+            or abs(cur_last_drift) > 0.05
+            or bool(cur_mat_factors)
+        )
+    )
+    return {
+        "ok": True,
+        "target_waste_pct": clean_waste_pct,
+        "reset_ema": bool(reset_ema),
+        "ema_needs_reset": ema_needs_reset,
+        "ema_before": {
+            "waste_multiplier_pct": cur_global_waste,
+            "calibration_samples": cur_cal_samples,
+            "last_drift_g": cur_last_drift,
+            "material_waste_factors": cur_mat_factors,
+        },
+        "ema_after": {
+            "waste_multiplier_pct": clean_waste_pct if reset_ema else cur_global_waste,
+            "calibration_samples": 0 if reset_ema else cur_cal_samples,
+            "last_drift_g": 0.0 if reset_ema else cur_last_drift,
+            "material_waste_factors": {} if reset_ema else cur_mat_factors,
+        },
+        "affected_spools_count": len(affected_spools),
+        "affected_prints_count": len(affected_print_ids),
+        "color_fixes_count": color_fixes_count,
+        "total_recovered_g": total_recovered_g,
+        "affected_spools": affected_spools,
+        "_print_patches": print_patches,
+    }
+
+
+async def _apply_accounting_repair(
+    conn: Any,
+    settings: dict[str, Any],
+    *,
+    target_waste_pct: float = 2.0,
+    reset_ema: bool = True,
+    selected_spool_ids: set[int] | None = None,
+) -> dict[str, Any]:
+    """Execute the idempotent accounting repair transaction inside `conn`."""
+    preview = await _build_accounting_repair_preview(
+        conn,
+        settings,
+        target_waste_pct=target_waste_pct,
+        reset_ema=reset_ema,
+        selected_spool_ids=selected_spool_ids,
+    )
+    patches = preview.pop("_print_patches", [])
+    nothing_to_do = (preview["affected_spools_count"] <= 0) and (not preview["ema_needs_reset"])
+    if nothing_to_do:
+        return {**preview, "applied": False}
+
+    for pt in patches:
+        await conn.execute(
+            """
+            UPDATE prints
+            SET slot_breakdown_json = ?,
+                filament_grams = ?,
+                cost_pln = ?
+            WHERE id = ?
+            """,
+            (pt["new_bds_json"], pt["new_filament_grams"], pt["new_cost_pln"], pt["print_id"]),
+        )
+        for sid, _old_g, new_g in pt["usage_deltas"]:
+            await conn.execute(
+                """
+                UPDATE spool_usage_logs
+                SET grams_used = ?
+                WHERE print_id = ? AND spool_id = ?
+                """,
+                (new_g, pt["print_id"], sid),
+            )
+
+    for sp_item in preview["affected_spools"]:
+        rec_g = float(sp_item["recovered_g"] or 0.0)
+        sid = int(sp_item["spool_id"])
+        col_after = str(sp_item.get("color_after") or "").strip()
+        if col_after:
+            await conn.execute(
+                """
+                UPDATE spools
+                SET weight_used = ?,
+                    grams_used_since_last_weigh = ROUND(MAX(0.0, COALESCE(grams_used_since_last_weigh, 0.0) - ?), 2),
+                    color_name = ?,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (float(sp_item["after_weight_used_g"]), rec_g, col_after, sid),
+            )
+        else:
+            await conn.execute(
+                """
+                UPDATE spools
+                SET weight_used = ?,
+                    grams_used_since_last_weigh = ROUND(MAX(0.0, COALESCE(grams_used_since_last_weigh, 0.0) - ?), 2),
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (float(sp_item["after_weight_used_g"]), rec_g, sid),
+            )
+
+    if preview["ema_needs_reset"]:
+        clean_pct = float(preview["target_waste_pct"])
+        await set_setting(conn, "waste_multiplier_pct", f"{clean_pct:.2f}")
+        await set_setting(conn, "waste_calibration_samples", "0")
+        await set_setting(conn, "waste_last_drift_g", "0.0")
+        await set_setting(conn, "waste_last_calibrated_at", "")
+        await set_setting(conn, "material_waste_factors_json", "{}")
+
+    logger.info(
+        "[AccountingRepair] Applied repair: %d spools (+%.2fg recovered across %d prints, %d color fixes), ema_reset=%s (target=%.2f%%)",
+        preview["affected_spools_count"],
+        preview["total_recovered_g"],
+        preview["affected_prints_count"],
+        preview.get("color_fixes_count", 0),
+        preview["ema_needs_reset"],
+        preview["target_waste_pct"],
+    )
+    return {**preview, "applied": True}
+
+
+@app.get("/api/accounting/repair-preview")
+async def api_accounting_repair_preview(
+    request: Request,
+    target_waste_pct: float = 2.0,
+    reset_ema: bool = True,
+):
+    """Read-only BEFORE / AFTER preview of over-deducted spools & EMA reset (no DB writes)."""
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Localhost or paired mobile token required.")
+    conn = await get_db()
+    try:
+        settings = await get_all_settings(conn)
+        prev = await _build_accounting_repair_preview(
+            conn, settings, target_waste_pct=target_waste_pct, reset_ema=reset_ema
+        )
+        prev.pop("_print_patches", None)
+        return prev
+    finally:
+        await conn.close()
+
+
+@app.post("/api/accounting/repair-apply")
+async def api_accounting_repair_apply(request: Request, payload: dict[str, Any] | None = None):
+    """Apply the BEFORE / AFTER over-deduction repair to active spools, print breakdowns, and EMA settings."""
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Localhost or paired mobile token required.")
+    body = payload or {}
+    target_waste_pct = float(body.get("target_waste_pct", 2.0))
+    reset_ema = bool(body.get("reset_ema", True))
+    sel_raw = body.get("spool_ids")
+    selected_ids: set[int] | None = None
+    if isinstance(sel_raw, list) and sel_raw:
+        selected_ids = {int(x) for x in sel_raw if str(x).isdigit()}
+
+    conn = await get_db()
+    try:
+        await conn.execute("BEGIN IMMEDIATE")
+        settings = await get_all_settings(conn)
+        res = await _apply_accounting_repair(
+            conn,
+            settings,
+            target_waste_pct=target_waste_pct,
+            reset_ema=reset_ema,
+            selected_spool_ids=selected_ids,
+        )
+        await conn.commit()
+        if res.get("applied"):
+            await hub.broadcast("refresh")
+        return res
+    finally:
+        await conn.close()
+
+
 @app.post("/api/spools")
 async def create_spool(payload: SpoolCreate):
     conn = await get_db()
@@ -4552,6 +5040,75 @@ async def create_spool(payload: SpoolCreate):
         clean_tray_uuid = (payload.tray_uuid or "").strip().upper() or None
         clean_tag_uid = (payload.tag_uid or "").strip().upper() or None
         eff_is_rfid = 1 if (payload.is_rfid or clean_tray_uuid or clean_tag_uid) else 0
+        eff_brand = payload.brand.strip() or ("Bambu Lab" if eff_is_rfid else "Generic")
+        eff_material = payload.material.strip() or "PLA"
+        eff_subtype = payload.subtype.strip()
+        eff_color_name = payload.color_name.strip()
+        if ("bambu" in eff_brand.lower() or eff_is_rfid == 1) and (not eff_color_name or eff_color_name.startswith("#")):
+            from .filament_catalog import resolve_bambu_rfid_color_name
+
+            cat_rows_cs: list[tuple[str, str, str, str]] = []
+            try:
+                cur_cc = await conn.execute(
+                    "SELECT manufacturer, material, color_name, hex_color FROM color_catalog WHERE LOWER(manufacturer) LIKE '%bambu%'"
+                )
+                cat_rows_cs = [
+                    (str(r["manufacturer"]), str(r["material"]), str(r["color_name"]), str(r["hex_color"]))
+                    for r in await cur_cc.fetchall()
+                ]
+            except Exception:
+                cat_rows_cs = []
+            resolved_cn = resolve_bambu_rfid_color_name(
+                rgba,
+                material=eff_material,
+                subtype=eff_subtype,
+                extra_catalog=cat_rows_cs,
+            )
+            if resolved_cn:
+                eff_color_name = resolved_cn
+
+        # Hard RFID uniqueness guard: never create a duplicate active spool for the same physical Bambu RFID tag
+        real_rfids_in = [
+            rf for rf in (_clean_rfid_norm(clean_tray_uuid), _clean_rfid_norm(clean_tag_uid)) if rf
+        ]
+        if real_rfids_in:
+            ex_rfid_row = None
+            for rf in real_rfids_in:
+                cur_ex = await conn.execute(
+                    "SELECT * FROM spools WHERE (UPPER(tray_uuid) = ? OR UPPER(tag_uid) = ?) AND archived = 0 LIMIT 1",
+                    (rf, rf),
+                )
+                ex_rfid_row = await cur_ex.fetchone()
+                if ex_rfid_row is not None:
+                    break
+            if ex_rfid_row is not None:
+                ex_sid = int(ex_rfid_row["id"])
+                ex_cname = str(ex_rfid_row["color_name"] or "").strip()
+                need_heal_col = bool((not ex_cname or ex_cname.startswith("#")) and eff_color_name and not eff_color_name.startswith("#"))
+                need_cloud_id = bool(payload.cloud_spool_id and not ex_rfid_row["cloud_spool_id"])
+                if need_heal_col or need_cloud_id:
+                    await conn.execute(
+                        """
+                        UPDATE spools
+                        SET color_name = CASE WHEN ? THEN ? ELSE color_name END,
+                            cloud_spool_id = CASE WHEN ? THEN ? ELSE cloud_spool_id END,
+                            updated_at = datetime('now')
+                        WHERE id = ?
+                        """,
+                        (
+                            1 if need_heal_col else 0,
+                            eff_color_name,
+                            1 if need_cloud_id else 0,
+                            payload.cloud_spool_id,
+                            ex_sid,
+                        ),
+                    )
+                    await conn.commit()
+                    cur_ex2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (ex_sid,))
+                    ex_rfid_row = await cur_ex2.fetchone()
+                default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
+                return _serialize_spool(ex_rfid_row, default_cost_kg, None, settings)
+
         cur = await conn.execute(
             """
             INSERT INTO spools (
@@ -4564,10 +5121,10 @@ async def create_spool(payload: SpoolCreate):
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                payload.brand.strip() or "Generic",
-                payload.material.strip() or "PLA",
-                payload.subtype.strip(),
-                payload.color_name.strip(),
+                eff_brand,
+                eff_material,
+                eff_subtype,
+                eff_color_name,
                 rgba,
                 label_w,
                 eff_core_w,
@@ -4867,15 +5424,12 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
         if _bool_set(settings, "auto_calibrate_waste_factor", True):
             cur_waste_pct = _float_set(settings, "waste_multiplier_pct", 2.0)
             cal_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-            # Shift both inputs by max(0, -expected_remaining_raw) so over-counted spools (weight_used > label_weight)
-            # still preserve exact signed drift_g = exp - meas and allow downward calibration.
-            cal_shift = max(0.0, -expected_remaining_raw)
-            cal_exp_rem = expected_remaining_raw + cal_shift
-            cal_meas_rem = remaining + cal_shift
+            # Pass unclamped theoretical remaining (`label_weight - weight_used`) directly so
+            # over-deducted spools displaying 0.0 g preserve full signed negative drift and drive EMA DOWN.
             waste_cal = compute_self_calibrated_waste_pct(
                 cur_waste_pct,
-                expected_remaining_g=cal_exp_rem,
-                measured_remaining_g=cal_meas_rem,
+                expected_remaining_g=expected_remaining_raw,
+                measured_remaining_g=remaining,
                 grams_used_since_last_weigh=since_weigh_g,
             )
             if waste_cal.get("updated"):
@@ -5113,14 +5667,12 @@ async def _finish_spool_impl(
         mat_waste_cal: dict[str, Any] | None = None
         if not skip_calibration and _bool_set(settings, "auto_calibrate_waste_factor", True):
             cal_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-            # Preserve signed drift even on over-counted spools (weight_used > label_weight -> negative expected_remaining_raw):
-            # compute_self_calibrated_waste_pct requires non-negative inputs and computes drift_g = exp - meas.
-            cal_exp_rem = max(0.0, expected_remaining_raw)
-            cal_meas_rem = max(0.0, -expected_remaining_raw)
+            # Pass unclamped theoretical remaining (`label_weight - weight_used`) directly so
+            # over-counted spools (negative theoretical remaining) still calibrate EMA downward cleanly.
             waste_cal = compute_self_calibrated_waste_pct(
                 prev_cal_waste_pct,
-                expected_remaining_g=cal_exp_rem,
-                measured_remaining_g=cal_meas_rem,
+                expected_remaining_g=expected_remaining_raw,
+                measured_remaining_g=0.0,
                 grams_used_since_last_weigh=since_weigh_g,
             )
             if waste_cal.get("updated"):
@@ -5140,8 +5692,8 @@ async def _finish_spool_impl(
                     row["material"] or "PLA",
                     row["subtype"] or "",
                     prev_cal_waste_pct,
-                    expected_remaining_g=cal_exp_rem,
-                    measured_remaining_g=cal_meas_rem,
+                    expected_remaining_g=expected_remaining_raw,
+                    measured_remaining_g=0.0,
                     grams_used_since_last_weigh=since_weigh_g,
                     timestamp_str=cal_ts,
                 )
@@ -8101,6 +8653,8 @@ class MobilePendingOp(BaseModel):
     platform: str | None = None
     external_id: str | None = None
     slot_spool_map: dict[str, int] | None = None
+    target_waste_pct: float | None = None
+    reset_ema: bool | None = None
 
     @field_validator("deduct_percent")
     @classmethod
@@ -8438,6 +8992,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
         c_cid_in: Any,
         tray_uuid_in: str = "",
         tag_uid_in: str = "",
+        include_archived: bool = False,
     ) -> int | None:
         clean_rfids = []
         for raw_rf in (tray_uuid_in, tag_uid_in):
@@ -8466,9 +9021,129 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 rr = await cur_r.fetchone()
                 if rr:
                     return int(rr["id"])
+            if include_archived:
+                for rf in clean_rfids:
+                    cur_ra = await c_chk.execute(
+                        "SELECT id FROM spools WHERE (UPPER(tray_uuid) = ? OR UPPER(tag_uid) = ?) AND archived = 1 LIMIT 1",
+                        (rf, rf),
+                    )
+                    rra = await cur_ra.fetchone()
+                    if rra:
+                        return int(rra["id"])
         finally:
             await c_chk.close()
         return None
+
+    async def _link_existing_manual_bambu_spool_for_rfid(sdata_in: dict[str, Any]) -> int | None:
+        """If an incoming mobile RFID spool_create matches an existing unlinked manual Bambu spool on PC, link RFID instead of duplicating."""
+        rf_tray = _clean_rfid_norm(sdata_in.get("tray_uuid"))
+        rf_tag = _clean_rfid_norm(sdata_in.get("tag_uid"))
+        if not rf_tray and not rf_tag:
+            return None
+        from .filament_catalog import resolve_bambu_rfid_color_name, resolve_bambu_rfid_line
+
+        in_mat, in_sub, _ = resolve_bambu_rfid_line(
+            str(sdata_in.get("material") or "PLA"),
+            str(sdata_in.get("subtype") or ""),
+        )
+        in_rgba = normalize_rgba(sdata_in.get("color_hex") or sdata_in.get("hex") or sdata_in.get("rgba") or "#FFFFFF")
+        in_lw = float(sdata_in.get("label_weight") or 1000.0)
+        c_m = await get_db()
+        try:
+            cat_rows_m: list[tuple[str, str, str, str]] = []
+            try:
+                cur_cm = await c_m.execute(
+                    "SELECT manufacturer, material, color_name, hex_color FROM color_catalog WHERE LOWER(manufacturer) LIKE '%bambu%'"
+                )
+                cat_rows_m = [
+                    (str(r["manufacturer"]), str(r["material"]), str(r["color_name"]), str(r["hex_color"]))
+                    for r in await cur_cm.fetchall()
+                ]
+            except Exception:
+                cat_rows_m = []
+            in_cname = str(sdata_in.get("color_name") or "").strip()
+            if not in_cname or in_cname.startswith("#"):
+                in_cname = resolve_bambu_rfid_color_name(
+                    in_rgba, material=in_mat, subtype=in_sub, extra_catalog=cat_rows_m
+                )
+            in_cname_low = in_cname.strip().lower()
+
+            cur_un = await c_m.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
+            best_cand: tuple[tuple[int, int, float, int], Any] | None = None
+            for cand in await cur_un.fetchall():
+                if _clean_rfid_norm(cand["tray_uuid"]) or _clean_rfid_norm(cand["tag_uid"]):
+                    continue
+                c_brand = str(cand["brand"] or "").strip().lower()
+                if c_brand and "bambu" not in c_brand:
+                    continue
+                c_lw = float(cand["label_weight"] or 1000.0)
+                if abs(c_lw - in_lw) > 150.0:
+                    continue
+                c_mat, c_sub, _ = resolve_bambu_rfid_line(str(cand["material"] or ""), str(cand["subtype"] or ""))
+                if c_mat.strip().upper() != in_mat.strip().upper():
+                    continue
+                c_sub_n = c_sub.strip().lower().rstrip("+")
+                i_sub_n = in_sub.strip().lower().rstrip("+")
+                if c_sub_n and i_sub_n and c_sub_n != i_sub_n:
+                    continue
+                exact_sub = bool(c_sub_n and i_sub_n and c_sub_n == i_sub_n) or (not c_sub_n and not i_sub_n)
+                c_rgba = normalize_rgba(cand["rgba"])
+                cdist = color_distance(c_rgba, in_rgba)
+                c_cname_low = str(cand["color_name"] or "").strip().lower()
+                name_match = bool(
+                    c_cname_low and in_cname_low and not c_cname_low.startswith("#") and not in_cname_low.startswith("#") and c_cname_low == in_cname_low
+                )
+                canon_match = False
+                if not name_match and in_cname_low and not in_cname_low.startswith("#"):
+                    c_res = resolve_bambu_rfid_color_name(
+                        c_rgba, material=c_mat, subtype=c_sub or in_sub, extra_catalog=cat_rows_m
+                    ).strip().lower()
+                    if c_res and not c_res.startswith("#"):
+                        canon_match = c_res == in_cname_low
+                if not (name_match or canon_match or cdist <= 28.0):
+                    continue
+                score = (0 if exact_sub else 1, 0 if (name_match or canon_match) else 1, round(cdist, 2), int(cand["id"]))
+                if best_cand is None or score < best_cand[0]:
+                    best_cand = (score, cand)
+
+            if best_cand is None:
+                return None
+            matched_sid = int(best_cand[1]["id"])
+            await c_m.execute(
+                """
+                UPDATE spools
+                SET tray_uuid = ?,
+                    tag_uid = ?,
+                    is_rfid = 1,
+                    brand = CASE WHEN TRIM(COALESCE(brand, '')) = '' THEN 'Bambu Lab' ELSE brand END,
+                    subtype = CASE WHEN TRIM(COALESCE(subtype, '')) = '' THEN ? ELSE subtype END,
+                    color_name = CASE
+                        WHEN TRIM(COALESCE(color_name, '')) = '' OR TRIM(color_name) LIKE '#%'
+                        THEN ?
+                        ELSE color_name
+                    END,
+                    cloud_spool_id = CASE
+                        WHEN cloud_spool_id IS NULL AND ? IS NOT NULL THEN ?
+                        ELSE cloud_spool_id
+                    END,
+                    updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (
+                    rf_tray or None,
+                    rf_tag or None,
+                    in_sub,
+                    in_cname,
+                    sdata_in.get("cloud_spool_id"),
+                    sdata_in.get("cloud_spool_id"),
+                    matched_sid,
+                ),
+            )
+            await c_m.commit()
+            logger.info("[SyncOps] Linked mobile RFID spool_create (%s) to existing manual PC spool #%d", rf_tray or rf_tag, matched_sid)
+            return matched_sid
+        finally:
+            await c_m.close()
 
     for op in payload.ops:
         op_id = (op.op_id or "").strip()
@@ -8479,7 +9154,13 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 if op.kind == "spool_create" and isinstance(op.spool_data, dict):
                     dup_uuid = (op.client_uuid or op.spool_data.get("client_uuid") or "").strip()
                     dup_cid = op.cloud_spool_id or op.spool_data.get("cloud_spool_id")
-                    dup_real_id = await _resolve_existing_spool_id(dup_uuid, dup_cid)
+                    dup_real_id = await _resolve_existing_spool_id(
+                        dup_uuid,
+                        dup_cid,
+                        tray_uuid_in=str(op.spool_data.get("tray_uuid") or ""),
+                        tag_uid_in=str(op.spool_data.get("tag_uid") or ""),
+                        include_archived=bool(op.spool_data.get("_auto_rfid")),
+                    )
                     if dup_real_id is not None:
                         if op.client_temp_id is not None:
                             temp_id_map[int(op.client_temp_id)] = dup_real_id
@@ -8680,6 +9361,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 await hub.acknowledge_plate_cleared(**cp_kwargs)
                 applied += 1
             elif op.kind == "spool_create" and isinstance(op.spool_data, dict):
+                is_auto_rfid = bool(op.spool_data.get("_auto_rfid"))
                 sdata = _sanitize_mobile_spool_dict(dict(op.spool_data))
                 c_uuid = (op.client_uuid or sdata.get("client_uuid") or "").strip()
                 c_cid = op.cloud_spool_id or sdata.get("cloud_spool_id")
@@ -8693,15 +9375,21 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     c_cid,
                     tray_uuid_in=str(sdata.get("tray_uuid") or ""),
                     tag_uid_in=str(sdata.get("tag_uid") or ""),
+                    include_archived=is_auto_rfid,
                 )
                 if existing_real_id is not None:
                     real_id = existing_real_id
                     skipped_duplicates += 1
                 else:
-                    created = await create_spool(SpoolCreate(**{k: v for k, v in sdata.items() if k in SpoolCreate.model_fields}))
-                    real_id = int(created["id"])
-                    batch_created_spools.add(real_id)
-                    applied += 1
+                    linked_manual_id = await _link_existing_manual_bambu_spool_for_rfid(sdata)
+                    if linked_manual_id is not None:
+                        real_id = linked_manual_id
+                        applied += 1
+                    else:
+                        created = await create_spool(SpoolCreate(**{k: v for k, v in sdata.items() if k in SpoolCreate.model_fields}))
+                        real_id = int(created["id"])
+                        batch_created_spools.add(real_id)
+                        applied += 1
                 if op.client_temp_id is not None:
                     temp_id_map[int(op.client_temp_id)] = real_id
                 if op.spool_id and op.spool_id != real_id:
@@ -8943,6 +9631,21 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     op.slot_spool_map,
                     reconcile_existing=True,
                 )
+                applied += 1
+            elif op.kind == "repair_accounting":
+                c_rep = await get_db()
+                try:
+                    await c_rep.execute("BEGIN IMMEDIATE")
+                    rep_settings = await get_all_settings(c_rep)
+                    await _apply_accounting_repair(
+                        c_rep,
+                        rep_settings,
+                        target_waste_pct=float(op.target_waste_pct if op.target_waste_pct is not None else 2.0),
+                        reset_ema=bool(op.reset_ema if op.reset_ema is not None else True),
+                    )
+                    await c_rep.commit()
+                finally:
+                    await c_rep.close()
                 applied += 1
             elif str(op.kind or "").startswith(("queue_", "order_", "smart_plug_", "ai_", "ams_swap_")):
                 # Retired v8.x feature op from an upgraded Android offline queue: discard cleanly so it never retries forever.

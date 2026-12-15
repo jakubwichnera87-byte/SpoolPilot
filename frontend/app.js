@@ -2896,6 +2896,20 @@ function renderDashboard(data) {
         ? entries.map(([k, v]) => `<span class="badge" title="${esc(k)}: ${Number(v.samples || 0)}×">${esc(k)}: ${Number(v.waste_pct).toFixed(2)}%</span>`).join("")
         : `<span class="muted-line" style="font-size:0.75rem">${isPlLang() ? "Per materiał: czeka na próbki" : "Per-material: waiting for samples"}</span>`;
     }
+    const precBanner = $("#pc-prec-mode-banner");
+    if (precBanner) {
+      const prMode = String(data?.printer?.connection_mode || "").toLowerCase();
+      const hasLanGcode = Boolean(data?.printer?.ip_address && data?.printer?.access_code && prMode !== "cloud_only");
+      if (hasLanGcode) {
+        precBanner.textContent = isPlLang()
+          ? "🟢 Tryb hybrydowy (PC + G-code/.3mf): korekta gęstości (tylko gdy metadane pliku różnią się >0,01 g/cm³), dynamiczny narzut i stg_cur=24 są aktywne."
+          : "🟢 Hybrid PC + G-code/.3mf mode: density correction (only when file metadata differs >0.01 g/cm³), dynamic overhead & stg_cur=24 are active.";
+      } else {
+        precBanner.textContent = isPlLang()
+          ? "☁️ Tryb Cloud (brak FTPS .3mf): korekta gęstości bezpiecznie pomijana (×1.00), dynamiczny narzut przechodzi na stały narzut bez M983, a waga z chmury zawiera już płukanie AMS (zero dublowania)."
+          : "☁️ Cloud-only mode (no FTPS .3mf): density correction safely skipped (×1.00), startup overhead uses flat fallback without M983, and Cloud weights already include AMS flush (zero double-counting).";
+      }
+    }
     if ($("#lbl-waste-cal-status")) {
       const calN = Number(s.waste_calibration_samples || 0);
       const lastD = Number(s.waste_last_drift_g || 0);
@@ -10436,11 +10450,11 @@ function _renderPairModalView() {
     const isGitHubApk = /^https:\/\/github\.com\//i.test(String(_lastPairInfo.apk_url || ""));
     $("#pair-modal-desc").innerHTML = isGitHubApk
       ? (pl
-        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.4.apk</strong> bezpośrednio z GitHub Releases:"
-        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.4.apk</strong> directly from GitHub Releases:")
+        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.5.apk</strong> bezpośrednio z GitHub Releases:"
+        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.5.apk</strong> directly from GitHub Releases:")
       : (pl
-        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.4.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.4.apk</strong> directly from this PC over Wi-Fi:");
+        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.5.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.5.apk</strong> directly from this PC over Wi-Fi:");
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;
@@ -10630,7 +10644,9 @@ function renderPrintsList(items) {
             const filLbl = formatBreakdownFilamentLabelPc(b, p);
             const slotTxt = String(b.slot_label || "").trim();
             const labelPart = slotTxt && filLbl ? `${slotTxt} • ${filLbl}` : (filLbl || slotTxt);
-            return `<span class="bd-chip"><span class="bd-dot${dCls}" style="background:${esc(cHex)}"></span>${esc(labelPart)}: ${Number(b.grams || 0).toFixed(1)} g</span>`;
+            const ac = b.accounting && typeof b.accounting === "object" ? b.accounting : null;
+            const acTip = ac ? formatAccountingBreakdownPc(ac, pl) : "";
+            return `<span class="bd-chip"${acTip ? ` title="${esc(acTip)}"` : ""}><span class="bd-dot${dCls}" style="background:${esc(cHex)}"></span>${esc(labelPart)}: ${Number(b.grams || 0).toFixed(1)} g${ac ? " ⓘ" : ""}</span>`;
           }
         )
         .join("");
@@ -10962,10 +10978,29 @@ window.openUsageCorrection = async (printId) => {
   });
 };
 
+function formatAccountingBreakdownPc(ac, pl = false) {
+  if (!ac || typeof ac !== "object") return "";
+  const base = Number(ac.base_slicer_g ?? ac.raw_g ?? 0);
+  const df = Number(ac.density_factor ?? ac.density_ratio ?? 1);
+  const ov = Number(ac.startup_overhead_g ?? ac.overhead_g ?? 0);
+  const amsW = Number(ac.ams_waste_g ?? ac.ams_swap_waste_g ?? 0);
+  const wPct = Number(ac.waste_pct ?? 0);
+  const wG = Number(ac.waste_factor_g ?? Number(((base * df) * (wPct / 100)).toFixed(2)));
+  const tot = Number(ac.total_deducted_g ?? 0);
+  const dSrc = String(ac.density_source || "");
+  const ovSrc = String(ac.overhead_source || "");
+  return pl
+    ? `Baza slicera: ${base.toFixed(2)} g • Gęstość: ×${df.toFixed(4)}${dSrc ? ` (${dSrc})` : ""} • Narzut startowy: +${ov.toFixed(2)} g${ovSrc ? ` (${ovSrc})` : ""} • AMS: +${amsW.toFixed(2)} g • Straty (${wPct.toFixed(2)}%): +${wG.toFixed(2)} g → Razem: ${tot.toFixed(2)} g`
+    : `Base slicer: ${base.toFixed(2)} g • Density: ×${df.toFixed(4)}${dSrc ? ` (${dSrc})` : ""} • Startup overhead: +${ov.toFixed(2)} g${ovSrc ? ` (${ovSrc})` : ""} • AMS: +${amsW.toFixed(2)} g • Waste (${wPct.toFixed(2)}%): +${wG.toFixed(2)} g → Total: ${tot.toFixed(2)} g`;
+}
+
 function printDetailsHtml(p) {
   const st = p.settings;
   const objs = Array.isArray(p.objects) ? p.objects : [];
-  if (!st && !objs.length) return "";
+  const acctSlots = (Array.isArray(p.slot_breakdown) ? p.slot_breakdown : []).filter(
+    (b) => b && b.accounting && typeof b.accounting === "object"
+  );
+  if (!st && !objs.length && !acctSlots.length) return "";
   const pl = isPlLang();
   const rows = [];
   if (st) rows.push(...slicerSettingsRows(st, p.slot_breakdown));
@@ -10979,8 +11014,16 @@ function printDetailsHtml(p) {
         .map((o) => `<span class="bd-chip">${esc(o.name || "#" + o.id)}${Number(o.grams) > 0 ? ` • ${Number(o.grams).toFixed(1)} g` : ""}</span>`)
         .join("")}${extraChip}</div></div>`
     : "";
-  return `<details class="print-details" style="margin-top:4px"><summary class="muted-line" style="cursor:pointer">⚙️ ${pl ? "Ustawienia druku i obiekty" : "Print settings & objects"}</summary>
-    <div class="btn-row wrap" style="gap:4px 14px;margin-top:4px">${rows.join("")}</div>${objHtml}</details>`;
+  const acctHtml = acctSlots.length
+    ? `<div style="margin-top:6px"><strong>🧮 ${pl ? "Rozbicie obliczeń filamentu" : "Filament accounting breakdown"}</strong><div style="display:flex;flex-direction:column;gap:3px;margin-top:3px;font-size:0.75rem">${acctSlots
+        .map((b) => `<div class="muted-line"><strong>${esc(b.slot_label || b.filament_type || "Slot")}:</strong> ${esc(formatAccountingBreakdownPc(b.accounting, pl))}</div>`)
+        .join("")}</div></div>`
+    : "";
+  const sumLabel = (st || objs.length)
+    ? (pl ? "⚙️ Ustawienia druku, obiekty i rozbicie" : "⚙️ Print settings, objects & breakdown")
+    : (pl ? "🧮 Rozbicie obliczeń filamentu" : "🧮 Filament accounting breakdown");
+  return `<details class="print-details" style="margin-top:4px"><summary class="muted-line" style="cursor:pointer">${sumLabel}</summary>
+    ${rows.length ? `<div class="btn-row wrap" style="gap:4px 14px;margin-top:4px">${rows.join("")}</div>` : ""}${objHtml}${acctHtml}</details>`;
 }
 
 window.toggleFavoritePrint = async (printId, fav) => {
@@ -12044,6 +12087,152 @@ window.applyArchivedSpoolsCalibration = async () => {
       await loadDashboard();
     } else {
       toast(pl ? "ℹ️ Brak szpul spełniających bezpieczne kryteria." : "ℹ️ No spools met safe criteria.");
+    }
+  } catch (err) {
+    toast("⚠️ " + (err.message || err), "error");
+  }
+};
+
+window.previewPcAccountingRepair = async (overrideWastePct = null, overrideResetEma = null) => {
+  const box = $("#pc-accounting-repair-box");
+  if (!box) return;
+  const pl = isPlLang();
+  const targetPct = overrideWastePct !== null
+    ? Math.max(0, Math.min(15, Number(overrideWastePct) || 0))
+    : Math.max(0, Math.min(15, Number($("#inp-pc-repair-target-pct")?.value ?? 2.0)));
+  const resetEma = overrideResetEma !== null
+    ? Boolean(overrideResetEma)
+    : Boolean($("#chk-pc-repair-reset-ema") ? $("#chk-pc-repair-reset-ema").checked : true);
+  box.classList.remove("hidden");
+  box.innerHTML = `<div class="muted-line">${pl ? "⏳ Analizowanie historii wydruków i szpul (Przed / Po)..." : "⏳ Analyzing print history & spools (Before / After)..."}</div>`;
+  try {
+    const res = await api(`/api/accounting/repair-preview?target_waste_pct=${encodeURIComponent(targetPct)}&reset_ema=${resetEma ? "true" : "false"}`);
+    const spools = Array.isArray(res.affected_spools) ? res.affected_spools : [];
+    const eb = res.ema_before || {};
+    const ea = res.ema_after || {};
+    const matKeysBefore = Object.entries(eb.material_waste_factors || {})
+      .map(([k, v]) => `${esc(k)} ${Number(v?.waste_pct ?? 0).toFixed(2)}%`)
+      .join(", ");
+
+    const controlsHtml = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid var(--border)">
+        <strong>🔧 ${pl ? "Podgląd naprawy zużycia (Przed → Po)" : "Over-Deduction Repair Preview (Before → After)"}</strong>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.76rem">
+            <span>${pl ? "Docelowe straty (%)" : "Target waste (%)"}:</span>
+            <input type="number" id="inp-pc-repair-target-pct" class="input" min="0" max="15" step="0.1" value="${Number(res.target_waste_pct ?? 2.0).toFixed(1)}" style="width:62px;padding:2px 6px" />
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.76rem;cursor:pointer">
+            <input type="checkbox" id="chk-pc-repair-reset-ema" ${res.reset_ema ? "checked" : ""} />
+            <span>${pl ? "Resetuj EMA" : "Reset EMA"}</span>
+          </label>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="previewPcAccountingRepair()">🔄 ${pl ? "Przelicz" : "Recalculate"}</button>
+        </div>
+      </div>`;
+
+    const emaRow = `
+      <div style="padding:7px 9px;border-radius:7px;background:var(--bg-elev);border:1px solid var(--border);margin-bottom:8px;font-size:0.77rem;line-height:1.45">
+        <strong>🧠 ${pl ? "Kalibracja EMA:" : "EMA Calibration:"}</strong><br/>
+        <span class="muted-line">${pl ? "Przed:" : "Before:"}</span> <strong>${Number(eb.waste_multiplier_pct ?? 0).toFixed(2)}%</strong>
+        (${Number(eb.calibration_samples || 0)} ${pl ? "kal." : "cal."}, ${pl ? "dryft" : "drift"} ${Number(eb.last_drift_g || 0) >= 0 ? "+" : ""}${Number(eb.last_drift_g || 0).toFixed(1)} g${matKeysBefore ? ` • ${matKeysBefore}` : ""})
+        → <span style="color:#4ade80"><strong>${pl ? "Po:" : "After:"} ${Number(ea.waste_multiplier_pct ?? 0).toFixed(2)}%</strong></span>
+        (${res.ema_needs_reset ? (pl ? "czysty start, 0 kalibracji" : "clean reset, 0 samples") : (pl ? "bez zmian" : "unchanged")})
+      </div>`;
+
+    if (!spools.length && !res.ema_needs_reset) {
+      box.innerHTML = `${controlsHtml}${emaRow}<div style="color:#4ade80;font-weight:600">✅ ${pl ? "Wszystkie aktywne szpule i ustawienia EMA są już czyste — brak zawyżeń do naprawy." : "All active spools & EMA settings are already clean — no over-deductions found."}</div>
+        <div class="btn-row" style="margin-top:8px"><button type="button" class="btn btn-ghost btn-sm" onclick="$('#pc-accounting-repair-box')?.classList.add('hidden')">${pl ? "Zamknij" : "Close"}</button></div>`;
+      return;
+    }
+
+    const tableRows = spools.map((sp) => {
+      const reasons = [];
+      if (Number(sp.density_saved_g || 0) > 0.05) reasons.push(`${pl ? "gęstość" : "density"} −${Number(sp.density_saved_g).toFixed(1)} g`);
+      if (Number(sp.waste_saved_g || 0) > 0.05) reasons.push(`${pl ? "straty %" : "waste %"} −${Number(sp.waste_saved_g).toFixed(1)} g`);
+      if (Number(sp.overhead_saved_g || 0) > 0.05) reasons.push(`${pl ? "narzut" : "overhead"} −${Number(sp.overhead_saved_g).toFixed(1)} g`);
+      if (Number(sp.ams_saved_g || 0) > 0.05) reasons.push(`AMS −${Number(sp.ams_saved_g).toFixed(1)} g`);
+      if (sp.color_after) reasons.push(`🎨 ${esc(sp.color_before || sp.hex || "#HEX")} → ${esc(sp.color_after)}`);
+      const theoNote = Number(sp.before_theoretical_remaining_g) < -0.1
+        ? ` <span class="muted-line" style="font-size:0.7rem">(${pl ? "teor." : "theor."} ${Number(sp.before_theoretical_remaining_g).toFixed(1)} g)</span>`
+        : "";
+      const recCell = Number(sp.recovered_g || 0) > 0.04
+        ? `<strong style="color:#4ade80">+${Number(sp.recovered_g).toFixed(1)} g</strong>`
+        : (sp.color_after ? `<strong style="color:#38bdf8">🎨 ${esc(sp.color_after)}</strong>` : `<span class="muted-line">0.0 g</span>`);
+      return `
+        <tr>
+          <td style="padding:6px 8px;border-bottom:1px solid var(--border)">
+            <span class="bd-dot" style="background:${esc(sp.hex || "#999")};display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle"></span>
+            <strong>#${Number(sp.spool_id)} ${esc(sp.name)}</strong>
+            <div class="muted-line" style="font-size:0.71rem">${Number(sp.prints_affected)} ${pl ? "wydruków" : "prints"}${reasons.length ? ` • ${reasons.join(" • ")}` : ""}</div>
+          </td>
+          <td style="padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap">
+            <div><strong style="color:#f87171">${Number(sp.before_remaining_g).toFixed(1)} g</strong> ${pl ? "pozostało" : "left"}${theoNote}</div>
+            <div class="muted-line" style="font-size:0.71rem">${pl ? "zużyto" : "used"}: ${Number(sp.before_weight_used_g).toFixed(1)} g</div>
+          </td>
+          <td style="padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap">
+            <div><strong style="color:#4ade80">${Number(sp.after_remaining_g).toFixed(1)} g</strong> ${pl ? "pozostało" : "left"}</div>
+            <div class="muted-line" style="font-size:0.71rem">${pl ? "zużyto" : "used"}: ${Number(sp.after_weight_used_g).toFixed(1)} g</div>
+          </td>
+          <td style="padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap;text-align:right">
+            ${recCell}
+          </td>
+        </tr>`;
+    }).join("");
+
+    const tableHtml = spools.length
+      ? `<div style="overflow-x:auto;margin-bottom:8px">
+          <table style="width:100%;border-collapse:collapse;font-size:0.77rem">
+            <thead>
+              <tr style="text-align:left;color:var(--muted);border-bottom:1px solid var(--border)">
+                <th style="padding:5px 8px">${pl ? "Szpula" : "Spool"}</th>
+                <th style="padding:5px 8px">${pl ? "Przed" : "Before"}</th>
+                <th style="padding:5px 8px">${pl ? "Po naprawie" : "After"}</th>
+                <th style="padding:5px 8px;text-align:right">${pl ? "Odzyskane" : "Recovered"}</th>
+              </tr>
+            </thead>
+            <tbody>${tableRows}</tbody>
+          </table>
+        </div>`
+      : `<div class="muted-line" style="margin-bottom:8px">${pl ? "Brak nadmiernie odliczonych szpul — zostanie zresetowana wyłącznie kalibracja EMA." : "No over-deducted spools — only EMA calibration will be reset."}</div>`;
+
+    box.innerHTML = `
+      ${controlsHtml}
+      ${emaRow}
+      ${tableHtml}
+      <div class="muted-line" style="margin-bottom:8px;font-size:0.74rem">
+        ${pl
+          ? `Łącznie do odzyskania: <strong style="color:#4ade80">+${Number(res.total_recovered_g || 0).toFixed(1)} g</strong> na <strong>${Number(res.affected_spools_count || 0)}</strong> szpulach (${Number(res.affected_prints_count || 0)} wydruków). Operacja jest w 100% bezpieczna i idempotentna.`
+          : `Total to recover: <strong style="color:#4ade80">+${Number(res.total_recovered_g || 0).toFixed(1)} g</strong> across <strong>${Number(res.affected_spools_count || 0)}</strong> spool(s) (${Number(res.affected_prints_count || 0)} prints). Safe & idempotent.`}
+      </div>
+      <div class="btn-row wrap">
+        <button type="button" id="btn-apply-pc-accounting-repair" class="btn btn-primary btn-sm" onclick="applyPcAccountingRepair()">✅ ${pl ? "Zastosuj naprawę" : "Apply Repair"}</button>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="$('#pc-accounting-repair-box')?.classList.add('hidden')">${pl ? "Anuluj" : "Cancel"}</button>
+      </div>`;
+  } catch (err) {
+    box.innerHTML = `<div style="color:#f87171">⚠️ ${esc(err.message || err)}</div>`;
+  }
+};
+
+window.applyPcAccountingRepair = async () => {
+  const pl = isPlLang();
+  const targetPct = Math.max(0, Math.min(15, Number($("#inp-pc-repair-target-pct")?.value ?? 2.0)));
+  const resetEma = Boolean($("#chk-pc-repair-reset-ema") ? $("#chk-pc-repair-reset-ema").checked : true);
+  try {
+    const res = await api("/api/accounting/repair-apply", {
+      method: "POST",
+      body: JSON.stringify({ target_waste_pct: targetPct, reset_ema: resetEma }),
+    });
+    if (res.applied) {
+      toast(
+        pl
+          ? `✅ Naprawiono ${Number(res.affected_spools_count || 0)} szpul (+${Number(res.total_recovered_g || 0).toFixed(1)} g odzyskane w ${Number(res.affected_prints_count || 0)} wydrukach)${res.ema_needs_reset ? ` • EMA → ${Number(res.target_waste_pct).toFixed(1)}%` : ""}!`
+          : `✅ Repaired ${Number(res.affected_spools_count || 0)} spool(s) (+${Number(res.total_recovered_g || 0).toFixed(1)} g recovered across ${Number(res.affected_prints_count || 0)} prints)${res.ema_needs_reset ? ` • EMA → ${Number(res.target_waste_pct).toFixed(1)}%` : ""}!`,
+        "success"
+      );
+      $("#pc-accounting-repair-box")?.classList.add("hidden");
+      await loadDashboard();
+    } else {
+      toast(pl ? "ℹ️ Brak zmian do zastosowania." : "ℹ️ Nothing to repair.");
     }
   } catch (err) {
     toast("⚠️ " + (err.message || err), "error");
@@ -15552,13 +15741,29 @@ window.reopenPrintInStudio = async (printId) => {
         body: JSON.stringify({ gross_weight_g: Number($("#weigh-gross").value), core_weight_g: Number($("#weigh-core").value) }),
       });
       closeModal("modal-weigh");
-      if (wRes?.waste_calibration?.updated) {
+      if (wRes?.waste_calibration?.updated || wRes?.material_waste_calibration?.updated) {
         const wc = wRes.waste_calibration;
+        const mwc = wRes.material_waste_calibration;
+        const parts = [];
+        if (wc?.updated) {
+          parts.push(
+            isPlLang()
+              ? `🎯 Skalibrowano straty: ${Number(wc.old_waste_pct).toFixed(2)}% → ${Number(wc.new_waste_pct).toFixed(2)}% (dryft ${wc.drift_g >= 0 ? "+" : ""}${Number(wc.drift_g).toFixed(1)} g / ${Math.round(wc.sample_grams)} g)`
+              : `🎯 Self-calibrated waste: ${Number(wc.old_waste_pct).toFixed(2)}% → ${Number(wc.new_waste_pct).toFixed(2)}% (drift ${wc.drift_g >= 0 ? "+" : ""}${Number(wc.drift_g).toFixed(1)} g / ${Math.round(wc.sample_grams)} g)`
+          );
+        }
+        if (mwc?.updated && mwc?.material_key) {
+          parts.push(`${mwc.material_key}: ${Number(mwc.old_waste_pct).toFixed(2)}% → ${Number(mwc.new_waste_pct).toFixed(2)}%`);
+        }
+        toast(parts.join(" • "), "success");
+      } else if (wRes?.waste_calibration?.reason === "outlier") {
+        const wc = wRes.waste_calibration;
+        const lim = Number(wc.outlier_limit_pct || 15);
         toast(
           isPlLang()
-            ? `🎯 Skalibrowano współczynnik strat: ${Number(wc.old_waste_pct).toFixed(1)}% → ${Number(wc.new_waste_pct).toFixed(1)}% (dryft ${wc.drift_g >= 0 ? "+" : ""}${Number(wc.drift_g).toFixed(1)} g / ${Math.round(wc.sample_grams)} g)`
-            : `🎯 Self-calibrated waste factor: ${Number(wc.old_waste_pct).toFixed(1)}% → ${Number(wc.new_waste_pct).toFixed(1)}% (drift ${wc.drift_g >= 0 ? "+" : ""}${Number(wc.drift_g).toFixed(1)} g / ${Math.round(wc.sample_grams)} g)`,
-          "success"
+            ? `⚠️ Waga szpuli zapisana, ale próbka została odrzucona przez filtr anomalii EMA (±${lim}%): dryft ${wc.drift_g >= 0 ? "+" : ""}${Number(wc.drift_g).toFixed(1)} g (${Number(wc.observed_extra_pct).toFixed(1)}% na ${Math.round(wc.sample_grams)} g).`
+            : `⚠️ Spool weight saved, but sample was skipped by EMA ±${lim}% outlier guard: drift ${wc.drift_g >= 0 ? "+" : ""}${Number(wc.drift_g).toFixed(1)} g (${Number(wc.observed_extra_pct).toFixed(1)}% over ${Math.round(wc.sample_grams)} g).`,
+          "warning"
         );
       }
       loadDashboard();

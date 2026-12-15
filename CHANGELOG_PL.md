@@ -4,6 +4,19 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [9.5.5] - 2026-12-15
+
+### Naprawiono (Precyzyjne liczenie filamentu v2 i auto-kalibracja EMA)
+- **Koniec z podwójną korektą gęstości (PLA Matte i tryb Cloud):** `compute_density_ratio_with_meta()` stosuje mnożnik `spool_density / slicer_density` wyłącznie wtedy, gdy rzeczywista gęstość slicera została odczytana z metadanych `.3mf` / G-code i różni się o `> 0.01 g/cm³` (koniec z domyślnym `1.24`, które zawyżało Bambu PLA Matte o `+6.45%` / ~65 g na kg).
+- **Koniec z dublowaniem narzutu startowego i odpadu AMS:** Dynamiczny narzut startowy (`G-code` + `M983`) zastępuje (a nie sumuje się ze) statycznym `per_print_overhead_g`, a `ams_change_waste_g` jest pomijane, gdy plik `.3mf` (`purge_grams > 0`) lub Bambu Cloud już zawierają płukanie i wieżę.
+- **Naprawa kalibracji EMA przy dobiciu do `0.0 g`:** Przechowywanie niesclampowanego `theoretical_remaining_g = label_weight - weight_used` i akceptacja ujemnego `expected_remaining_g` na PC i Androidzie — ważenie zawyżonej szpuli (`0.0 g` w apce vs np. `90 g` na wadze) poprawnie ściąga mnożnik strat EMA w dół, a przekroczenie progu `±15%` wyświetla czytelny komunikat w UI.
+- **Tryb Cloud i przejrzyste rozbicie wyliczeń (Debug Breakdown):** Dodano statusy trybu PC vs Cloud przy opcjach v2 oraz zapis pełnego rozbicia (`base_slicer_g`, `density_factor`, `startup_overhead_g`, `ams_waste_g`, `waste_factor_g`, `total_deducted_g`) widocznego w Historii na PC i w szczegółach wydruku na Androidzie.
+
+### Dodano (Przycisk naprawy Przed / Po, auto-dodawanie Bambu RFID offline na Androidzie i mapowanie kolorów Bambu)
+- **Przycisk naprawy Przed → Po (PC + Android):** Dodano `🔧 Napraw zawyżone szpule i EMA (Przed / Po)` (`GET /api/accounting/repair-preview`, `POST /api/accounting/repair-apply` oraz tryb offline na Androidzie z synchronizacją `repair_accounting` do PC) pozwalający odzyskać nadmiarowo odjęte gramy, naprawić stare nazwy kolorów `#HEX` i wyzerować skażone EMA bez konieczności ważenia szpul.
+- **Oficjalne nazwy kolorów Bambu na Androidzie i leczenie `#HEX`:** Dodano `resolveMobBambuRfidLine()` / `resolveMobBambuRfidColorName()` z pełną paletą Bambu Lab (koniec z zapisywaniem `#HEX` przy imporcie z Bambu Cloud na telefonie) oraz automatyczne leczenie starych nazw `#HEX` w `create_spool`, `_sync_rfid_slot`, `bambu_cloud.py` i narzędziu naprawy.
+- **Bezduplikatowe auto-dodawanie szpul Bambu RFID na Androidzie (gdy PC jest wyłączony):** Nieznane szpule Bambu Lab z RFID wykryte w AMS przy wyłączonym PC są automatycznie dodawane (zgodnie z ustawieniem `auto_create_rfid_spools`), łączone z istniejącymi ręcznymi szpulami Bambu bez tworzenia duplikatów, chronione przed wskrzeszaniem zarchiwizowanych RFID, ściśle oddzielone od nieznanych szpul bez RFID oraz bezkolizyjnie scalane z PC po jego włączeniu.
+
 ## [9.5.4] - 2026-12-14
 
 ### Dodano (Logi diagnostyczne i tryb debugowania — PC + Android)

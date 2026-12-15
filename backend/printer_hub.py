@@ -72,7 +72,9 @@ from .printer_presets import get_printer_preset_by_model
 from .gcode_analysis import (
     analyze_gcode_in_3mf,
     apply_filament_loss_factor,
+    build_filament_accounting_breakdown,
     compute_density_ratio,
+    compute_density_ratio_with_meta,
     compute_segmented_used_g,
     default_density_for_material,
     resolve_effective_waste_pct,
@@ -5135,6 +5137,43 @@ class PrinterHub:
                         return
             else:
                 spool_id = spool["id"]
+                existing_cname = str(spool["color_name"] or "").strip()
+                if not existing_cname or existing_cname.startswith("#"):
+                    mat_h, sub_h, _ = resolve_bambu_rfid_line(
+                        tray_info.get("tray_type") or str(spool["material"] or ""),
+                        tray_info.get("tray_sub_brands") or str(spool["subtype"] or ""),
+                        tray_info.get("tray_info_idx") or "",
+                    )
+                    cat_rows_h: list[tuple[str, str, str, str]] = []
+                    try:
+                        cur_cat_h = await conn.execute(
+                            "SELECT manufacturer, material, color_name, hex_color FROM color_catalog WHERE LOWER(manufacturer) LIKE '%bambu%'"
+                        )
+                        cat_rows_h = [
+                            (str(r["manufacturer"]), str(r["material"]), str(r["color_name"]), str(r["hex_color"]))
+                            for r in await cur_cat_h.fetchall()
+                        ]
+                    except Exception:
+                        cat_rows_h = []
+                    healed_cname = _guess_color_name(
+                        tray_info.get("rgba") or str(spool["rgba"] or ""),
+                        material=mat_h,
+                        subtype=sub_h,
+                        tray_info_idx=tray_info.get("tray_info_idx") or "",
+                        catalog_rows=cat_rows_h,
+                    )
+                    if healed_cname and not healed_cname.startswith("#"):
+                        await conn.execute(
+                            """
+                            UPDATE spools
+                            SET color_name = ?,
+                                subtype = CASE WHEN TRIM(COALESCE(subtype, '')) = '' THEN ? ELSE subtype END,
+                                updated_at = datetime('now')
+                            WHERE id = ?
+                            """,
+                            (healed_cname, sub_h, spool_id),
+                        )
+                        logger.info("Healed Bambu RFID spool #%d color_name: %s -> %s", spool_id, existing_cname or "(empty)", healed_cname)
 
             await conn.execute(
                 """
@@ -6741,18 +6780,38 @@ class PrinterHub:
                             conn, printer_id, hw_ams, hw_slot, s_est.filament_type, s_est.color_hex
                         )
 
-                    # Precision Filament Accounting v2: density ratio + per-material waste % + dynamic G-code overhead + AMS swap micro-waste
+                    # Precision Filament Accounting v2: real slicer density (never blind 1.24) + per-material waste % + dynamic G-code overhead + non-duplicating AMS swap waste
                     sp_keys = set(spool.keys()) if spool is not None else set()
                     sp_mat = str(spool["material"] or s_est.filament_type or "PLA") if spool is not None else str(s_est.filament_type or "PLA")
                     sp_sub = str(spool["subtype"] or "") if (spool is not None and "subtype" in sp_keys) else ""
                     sp_dens = float(spool["density_g_cm3"]) if (spool is not None and "density_g_cm3" in sp_keys and spool["density_g_cm3"] is not None) else None
                     tool_idx_acct = 0 if single_t0_acct else max(0, int(s_est.slot_id) - 1)
-                    slicer_dens = ga.slicer_density_for_tool(tool_idx_acct, s_est.filament_type or sp_mat) if ga is not None else default_density_for_material(s_est.filament_type or sp_mat, "")
-                    dens_ratio = (
-                        compute_density_ratio(sp_dens, sp_mat, sp_sub, slicer_dens, s_est.filament_type or sp_mat)
-                        if (use_density_corr and spool is not None)
-                        else 1.0
-                    )
+                    proj_slot_dens = parsed.slot_density.get(int(s_est.slot_id)) if isinstance(getattr(parsed, "slot_density", None), dict) else None
+                    if ga is not None:
+                        slicer_dens, slicer_dens_src = ga.resolve_slicer_density(tool_idx_acct, fallback_slot_density=proj_slot_dens)
+                    elif proj_slot_dens is not None and 0.6 <= float(proj_slot_dens) <= 3.0:
+                        slicer_dens, slicer_dens_src = float(proj_slot_dens), "3mf_project_settings"
+                    else:
+                        slicer_dens, slicer_dens_src = None, "unavailable"
+
+                    if use_density_corr and spool is not None:
+                        dens_ratio, dens_meta = compute_density_ratio_with_meta(
+                            sp_dens,
+                            sp_mat,
+                            sp_sub,
+                            slicer_density=slicer_dens,
+                            slicer_material=s_est.filament_type or sp_mat,
+                            slicer_density_source=slicer_dens_src,
+                        )
+                    else:
+                        dens_ratio = 1.0
+                        dens_meta = {
+                            "spool_density_g_cm3": round(sp_dens, 3) if sp_dens is not None else round(default_density_for_material(sp_mat, sp_sub), 3),
+                            "slicer_density_g_cm3": round(slicer_dens, 3) if slicer_dens is not None else None,
+                            "density_factor": 1.0,
+                            "density_source": "disabled" if not use_density_corr else "no_spool",
+                            "applied": False,
+                        }
                     eff_waste_pct, waste_src = resolve_effective_waste_pct(
                         waste_mult_pct, mat_waste_factors, sp_mat, sp_sub, use_per_material=use_per_mat_cal
                     )
@@ -6763,23 +6822,66 @@ class PrinterHub:
                     else:
                         slot_swaps = 0
 
+                    # Guard against double-counting flush/purge: Bambu Studio / OrcaSlicer `used_g` already
+                    # includes color-change flush (`FLUSH_START..END`) and prime tower (`WIPE_TOWER`).
+                    slicer_includes_flush = bool(
+                        float(getattr(parsed, "purge_grams", 0.0) or 0.0) > 0.05
+                        or (ga is not None and ga.waste_mm(tool_idx_acct, stop_layer) > 0.5)
+                    )
+                    eff_ams_swap_g = 0.0 if slicer_includes_flush else ams_change_waste_g
+                    ams_skip_reason = "slicer_already_includes_flush" if (slicer_includes_flush and slot_swaps > 0 and ams_change_waste_g > 0.0) else ""
+
                     slot_over_g = 0.0
                     if started_extruding and raw_sg > 0.0:
                         add_ov = (not overhead_added) and (eff_overhead_g > 0.0)
                         if add_ov:
                             slot_over_g = eff_overhead_g
                             overhead_added = True
-                        g = apply_filament_loss_factor(
+                        g, acct_breakdown = build_filament_accounting_breakdown(
                             raw_sg,
                             waste_multiplier_pct=eff_waste_pct,
-                            per_print_overhead_g=eff_overhead_g,
+                            waste_source=waste_src,
+                            startup_overhead_g=eff_overhead_g,
                             add_overhead=add_ov,
+                            overhead_source=str(overhead_meta.get("source", "static_fallback")),
+                            flow_cali_active=bool(overhead_meta.get("flow_cali_active", False)),
                             density_ratio=dens_ratio,
+                            density_meta=dens_meta,
                             ams_changes_count=slot_swaps,
-                            ams_change_waste_g=ams_change_waste_g,
+                            ams_change_waste_g=eff_ams_swap_g,
+                            ams_waste_skipped_reason=ams_skip_reason,
                         )
                     else:
-                        g = raw_sg
+                        g, acct_breakdown = build_filament_accounting_breakdown(
+                            raw_sg,
+                            waste_multiplier_pct=0.0,
+                            waste_source=waste_src,
+                            startup_overhead_g=0.0,
+                            add_overhead=False,
+                            overhead_source="none",
+                            flow_cali_active=False,
+                            density_ratio=1.0,
+                            density_meta=dens_meta,
+                            ams_changes_count=0,
+                            ams_change_waste_g=0.0,
+                            ams_waste_skipped_reason=ams_skip_reason,
+                        )
+                    logger.debug(
+                        "[Accounting/3MF] slot=%s:%s spool=#%s base=%.2fg dens=%.4f(%s) ov=%.2fg(%s) ams=%.2fg waste=%.2fg(%.2f%% %s) -> total=%.2fg",
+                        hw_ams,
+                        hw_slot,
+                        spool["id"] if spool else None,
+                        acct_breakdown["base_slicer_g"],
+                        acct_breakdown["density_factor"],
+                        acct_breakdown["density_source"],
+                        acct_breakdown["startup_overhead_g"],
+                        acct_breakdown["overhead_source"],
+                        acct_breakdown["ams_waste_g"],
+                        acct_breakdown["waste_factor_g"],
+                        acct_breakdown["waste_pct"],
+                        acct_breakdown["waste_source"],
+                        acct_breakdown["total_deducted_g"],
+                    )
                     slot_grams[s_est.slot_id] = g
 
                     cost_kg = (
@@ -6806,17 +6908,7 @@ class PrinterHub:
                             else ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
                             "filament_label": format_spool_filament_label(spool) if spool else "",
                             "cost_pln": c_pln,
-                            "accounting": {
-                                "raw_g": raw_sg,
-                                "density_ratio": dens_ratio,
-                                "waste_pct": round(eff_waste_pct, 2),
-                                "waste_source": waste_src,
-                                "overhead_g": round(slot_over_g, 2),
-                                "overhead_source": overhead_meta.get("source", "static_fallback"),
-                                "flow_cali_active": bool(overhead_meta.get("flow_cali_active", False)),
-                                "ams_swaps": slot_swaps,
-                                "ams_swap_waste_g": round(slot_swaps * ams_change_waste_g, 2),
-                            },
+                            "accounting": acct_breakdown,
                         }
                     )
 
@@ -7028,21 +7120,42 @@ class PrinterHub:
                     raw_single_g = round((used_mm * math.pi * ((diam_mm / 2.0) ** 2) / 1000.0) * eff_dens_s, 2)
                 else:
                     raw_single_g = round(fallback_g, 2)
-                eff_waste_single, _ = resolve_effective_waste_pct(
+                eff_waste_single, waste_src_single = resolve_effective_waste_pct(
                     waste_mult_pct, mat_waste_factors, mat_type, sp_sub_s, use_per_material=use_per_mat_cal
                 )
-                single_over_g = round(per_print_overhead_g + (m983_extra_g if (use_dynamic_overhead and sess.saw_flow_cali) else 0.0), 2)
+                # Static fallback when no G-code is available: NEVER sum per_print_overhead_g + m983_extra_g!
+                single_over_g = round(per_print_overhead_g, 2)
                 if raw_single_g > 0.0 and (eff_waste_single > 0.0 or single_over_g > 0.0 or (sess.live_ams_swaps > 0 and ams_change_waste_g > 0.0)):
-                    g_used = apply_filament_loss_factor(
+                    g_used, single_acct = build_filament_accounting_breakdown(
                         raw_single_g,
                         waste_multiplier_pct=eff_waste_single,
-                        per_print_overhead_g=single_over_g,
+                        waste_source=waste_src_single,
+                        startup_overhead_g=single_over_g,
                         add_overhead=True,
+                        overhead_source="static_fallback",
+                        flow_cali_active=bool(sess.saw_flow_cali),
+                        density_ratio=1.0,
+                        density_meta={
+                            "spool_density_g_cm3": round(sp_dens_s, 3) if sp_dens_s is not None else round(default_density_for_material(mat_type, sp_sub_s), 3),
+                            "slicer_density_g_cm3": None,
+                            "density_factor": 1.0,
+                            "density_source": "skipped_no_slicer_meta",
+                            "applied": False,
+                        },
                         ams_changes_count=int(sess.live_ams_swaps or 0),
                         ams_change_waste_g=ams_change_waste_g,
                     )
                 else:
-                    g_used = raw_single_g
+                    g_used, single_acct = build_filament_accounting_breakdown(
+                        raw_single_g,
+                        waste_multiplier_pct=0.0,
+                        waste_source=waste_src_single,
+                        startup_overhead_g=0.0,
+                        add_overhead=False,
+                        overhead_source="none",
+                        density_ratio=1.0,
+                        density_meta={"density_source": "skipped_no_slicer_meta", "density_factor": 1.0, "applied": False},
+                    )
                 if (
                     g_used <= 0.0
                     and outcome != "completed"
@@ -7054,6 +7167,7 @@ class PrinterHub:
                         g_used = round(tracked_g, 2)
                     elif per_print_overhead_g > 0.0:
                         g_used = round(per_print_overhead_g, 2)
+                    single_acct["total_deducted_g"] = g_used
 
                 if g_used > 0.0:
                     total_g = g_used
@@ -7126,6 +7240,7 @@ class PrinterHub:
                                 "spool_name": format_spool_display_name(part_sp),
                                 "filament_label": format_spool_filament_label(part_sp),
                                 "cost_pln": part_cost,
+                                "accounting": dict(single_acct, total_deducted_g=part_g),
                             }
                             for part_sp, part_g, part_cost in deduct_entries
                         ]
@@ -7144,6 +7259,7 @@ class PrinterHub:
                                 "spool_name": ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
                                 "filament_label": "",
                                 "cost_pln": total_cost,
+                                "accounting": single_acct,
                             }
                         ]
                     cur_claim_single = await conn.execute(

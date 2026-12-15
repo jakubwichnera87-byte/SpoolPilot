@@ -146,17 +146,49 @@ class GcodeAnalysis:
             row.get(tool, 0.0) for layer, row in self.waste_layer_tool.items() if stop_layer is None or layer <= stop_layer
         )
 
-    def slicer_density_for_tool(self, tool: int, fallback_material: str = "PLA") -> float:
-        """Return the slicer's assumed filament density (g/cm³) for `tool` (0-based), or material default."""
+    def resolve_slicer_density(
+        self,
+        tool: int,
+        fallback_slot_density: float | None = None,
+    ) -> tuple[float | None, str]:
+        """Return `(slicer_density_g_cm3, source)` ONLY when genuinely extracted from G-code / 3MF metadata.
+
+        Never blindly defaults to 1.24 g/cm³ (Generic PLA), preventing +6.45% double density correction on
+        Bambu PLA Matte and other filled filaments when no file metadata is present.
+        """
         t = int(tool or 0)
         if 0 <= t < len(self.slicer_densities):
             d = float(self.slicer_densities[t])
             if 0.6 <= d <= 3.0:
-                return d
-        if self.slicer_densities:
+                return d, "gcode_filament_density"
+        if len(self.slicer_densities) == 1:
             d0 = float(self.slicer_densities[0])
             if 0.6 <= d0 <= 3.0:
-                return d0
+                return d0, "gcode_filament_density"
+        if fallback_slot_density is not None:
+            try:
+                fd = float(fallback_slot_density)
+                if 0.6 <= fd <= 3.0:
+                    return fd, "3mf_project_settings"
+            except (TypeError, ValueError):
+                pass
+        # Fallback to explicit filament_settings_id / filament_type from G-code config block
+        raw_profiles = [x.strip().strip('"') for x in re.split(r"[;]", str(self.settings.get("filament_settings_id") or "")) if x.strip()]
+        raw_types = [x.strip().strip('"') for x in re.split(r"[;,]", str(self.settings.get("filament_type") or "")) if x.strip()]
+        prof_name = raw_profiles[t] if (0 <= t < len(raw_profiles)) else (raw_profiles[0] if len(raw_profiles) == 1 else "")
+        type_name = raw_types[t] if (0 <= t < len(raw_types)) else (raw_types[0] if len(raw_types) == 1 else "")
+        combo = f"{prof_name} {type_name}".upper().strip()
+        if combo:
+            for key, dens in _MATERIAL_DENSITY_TABLE:
+                if key in combo:
+                    return dens, "gcode_profile_name"
+        return None, "unavailable"
+
+    def slicer_density_for_tool(self, tool: int, fallback_material: str = "PLA") -> float:
+        """Return the slicer's assumed filament density (g/cm³) for `tool` (0-based), or material default (for mm->g math)."""
+        resolved, _src = self.resolve_slicer_density(tool)
+        if resolved is not None:
+            return resolved
         return default_density_for_material(fallback_material)
 
     def color_changes_up_to(self, stop_layer: int | None = None) -> list[dict[str, int]]:
@@ -184,9 +216,10 @@ class GcodeAnalysis:
     ) -> tuple[float, dict[str, Any]]:
         """Compute exact startup purge/prime overhead from pre-layer-1 G-code extrusion + M983 Flow Dynamics detection.
 
-        - When live MQTT observed PREPARE stages, `saw_flow_cali` (stg_cur == 8) overrides static M983 detection
-          so toggling Flow Dynamics Calibration in Bambu Studio's Send dialog is tracked accurately.
-        - Falls back cleanly to `fallback_overhead_g` if the G-code has no pre-layer-1 extrusion commands at all.
+        - Strictly mutually exclusive with static `fallback_overhead_g`: when dynamic pre-layer-1 G-code
+          is present, `pre_g + flow_g` REPLACES `fallback_overhead_g`.
+        - When no pre-layer-1 extrusion is present (`static_fallback`), falls back to `fallback_overhead_g`
+          alone without adding `m983_extra_g` on top (preventing 1.5 + 0.95 = 2.45 g double-counting).
         """
         import math as _math
 
@@ -212,14 +245,14 @@ class GcodeAnalysis:
                 "has_turbo_start": bool(self.has_turbo_start),
                 "overhead_g": eff_g,
             }
-        # No pre-layer-1 extrusion moves in G-code: fall back to static overhead (+ M983 if confirmed active)
-        eff_fb = round(max(0.0, min(50.0, fb + (flow_g if saw_flow_cali is True else 0.0))), 2)
+        # No pre-layer-1 extrusion moves in G-code: fall back cleanly to static overhead ONLY (never fb + m983!)
+        eff_fb = round(max(0.0, min(50.0, fb)), 2)
         return eff_fb, {
             "source": "static_fallback",
             "pre_layer1_mm": round(pre_mm, 1),
             "pre_layer1_g": round(pre_g, 2),
             "flow_cali_active": flow_cal_active,
-            "flow_cali_g": round(flow_g if saw_flow_cali is True else 0.0, 2),
+            "flow_cali_g": 0.0,
             "has_turbo_start": bool(self.has_turbo_start),
             "overhead_g": eff_fb,
         }
@@ -439,6 +472,72 @@ def normalize_material_cal_key(material: str, subtype: str = "") -> str:
     return (mat.split()[0] if mat else "PLA")[:20]
 
 
+def compute_density_ratio_with_meta(
+    spool_density: float | None,
+    spool_material: str,
+    spool_subtype: str = "",
+    slicer_density: float | None = None,
+    slicer_material: str = "",
+    *,
+    slicer_density_source: str = "",
+) -> tuple[float, dict[str, Any]]:
+    """Compute `(spool_density / slicer_density, meta)` ONLY when `slicer_density` was genuinely read from file metadata.
+
+    Rules to prevent double-counting (e.g. +6.45% phantom inflation on Bambu PLA Matte):
+    - If `slicer_density` is None or out of range (e.g. Cloud mode without G-code/3MF metadata):
+      return `1.0` (NEVER silently assume Generic PLA 1.24 g/cm³!) and log the skip reason.
+    - If `abs(spool_density - slicer_density) <= 0.01` g/cm³ (e.g. 1.32 vs 1.31–1.32 Bambu PLA Matte profile):
+      return `1.0` (zero correction).
+    """
+    sp_d = (
+        float(spool_density)
+        if (spool_density is not None and 0.6 <= float(spool_density) <= 3.0)
+        else default_density_for_material(spool_material, spool_subtype)
+    )
+    sl_d: float | None = None
+    if slicer_density is not None:
+        try:
+            cand = float(slicer_density)
+            if 0.6 <= cand <= 3.0:
+                sl_d = cand
+        except (TypeError, ValueError):
+            sl_d = None
+
+    if sl_d is None:
+        logger.debug(
+            "[Density] Skipped density correction (ratio=1.0) for %s %s (spool=%.3f g/cm³): no slicer_density metadata (source=%s)",
+            spool_material,
+            spool_subtype,
+            sp_d,
+            slicer_density_source or "unavailable",
+        )
+        return 1.0, {
+            "spool_density_g_cm3": round(sp_d, 3),
+            "slicer_density_g_cm3": None,
+            "density_factor": 1.0,
+            "density_source": slicer_density_source or "skipped_no_slicer_meta",
+            "applied": False,
+        }
+
+    if round(abs(sp_d - sl_d), 4) <= 0.01:
+        return 1.0, {
+            "spool_density_g_cm3": round(sp_d, 3),
+            "slicer_density_g_cm3": round(sl_d, 3),
+            "density_factor": 1.0,
+            "density_source": f"{slicer_density_source or 'slicer'}_matched",
+            "applied": False,
+        }
+
+    ratio = round(max(0.80, min(1.25, sp_d / sl_d)), 4)
+    return ratio, {
+        "spool_density_g_cm3": round(sp_d, 3),
+        "slicer_density_g_cm3": round(sl_d, 3),
+        "density_factor": ratio,
+        "density_source": slicer_density_source or "slicer_density",
+        "applied": True,
+    }
+
+
 def compute_density_ratio(
     spool_density: float | None,
     spool_material: str,
@@ -446,23 +545,15 @@ def compute_density_ratio(
     slicer_density: float | None = None,
     slicer_material: str = "",
 ) -> float:
-    """Compute `spool_density / slicer_density` ratio (clamped 0.80..1.25) to correct mass when spool density differs from slicer profile."""
-    sp_d = (
-        float(spool_density)
-        if (spool_density is not None and 0.6 <= float(spool_density) <= 3.0)
-        else default_density_for_material(spool_material, spool_subtype)
+    """Compute `spool_density / slicer_density` ratio (clamped 0.80..1.25) ONLY when `slicer_density` is explicitly known."""
+    ratio, _meta = compute_density_ratio_with_meta(
+        spool_density,
+        spool_material,
+        spool_subtype,
+        slicer_density=slicer_density,
+        slicer_material=slicer_material,
     )
-    sl_d = (
-        float(slicer_density)
-        if (slicer_density is not None and 0.6 <= float(slicer_density) <= 3.0)
-        else default_density_for_material(slicer_material or spool_material, "")
-    )
-    if sl_d <= 0.0:
-        return 1.0
-    ratio = sp_d / sl_d
-    if abs(ratio - 1.0) < 0.004:
-        return 1.0
-    return round(max(0.80, min(1.25, ratio)), 4)
+    return ratio
 
 
 def resolve_effective_waste_pct(
@@ -565,6 +656,67 @@ def apply_filament_loss_factor(
     return round(base * d_ratio * (1.0 + mult / 100.0) + over + swap_g, 2)
 
 
+def build_filament_accounting_breakdown(
+    raw_g: float,
+    *,
+    waste_multiplier_pct: float = 0.0,
+    waste_source: str = "global",
+    startup_overhead_g: float = 0.0,
+    add_overhead: bool = True,
+    overhead_source: str = "static_fallback",
+    flow_cali_active: bool = False,
+    density_ratio: float = 1.0,
+    density_meta: dict[str, Any] | None = None,
+    ams_changes_count: int = 0,
+    ams_change_waste_g: float = 0.0,
+    ams_waste_skipped_reason: str = "",
+) -> tuple[float, dict[str, Any]]:
+    """Compute deducted grams AND return a transparent audit breakdown for tooltips, history, and debug logs."""
+    base = max(0.0, float(raw_g or 0.0))
+    d_ratio = max(0.80, min(1.25, float(density_ratio if density_ratio is not None else 1.0)))
+    mult = max(0.0, min(25.0, float(waste_multiplier_pct or 0.0)))
+    over = max(0.0, min(50.0, float(startup_overhead_g or 0.0))) if add_overhead else 0.0
+    swaps_n = max(0, int(ams_changes_count or 0))
+    swap_g = round(max(0.0, min(3.0, float(ams_change_waste_g or 0.0))) * swaps_n, 2)
+    after_density = base * d_ratio
+    density_delta_g = round(after_density - base, 2)
+    waste_factor_g = round(after_density * (mult / 100.0), 2)
+    total_g = apply_filament_loss_factor(
+        base,
+        waste_multiplier_pct=mult,
+        per_print_overhead_g=over,
+        add_overhead=add_overhead,
+        density_ratio=d_ratio,
+        ams_changes_count=swaps_n,
+        ams_change_waste_g=ams_change_waste_g,
+    )
+    dm = density_meta or {}
+    breakdown = {
+        "base_slicer_g": round(base, 2),
+        "density_factor": round(d_ratio, 4),
+        "density_delta_g": density_delta_g,
+        "slicer_density_g_cm3": dm.get("slicer_density_g_cm3"),
+        "spool_density_g_cm3": dm.get("spool_density_g_cm3"),
+        "density_source": dm.get("density_source") or ("applied" if abs(d_ratio - 1.0) >= 0.004 else "skipped"),
+        "startup_overhead_g": round(over, 2),
+        "overhead_source": overhead_source if over > 0.0 else "none",
+        "flow_cali_active": bool(flow_cali_active),
+        "ams_swaps": swaps_n,
+        "ams_waste_g": swap_g,
+        "ams_waste_skipped_reason": ams_waste_skipped_reason,
+        "waste_pct": round(mult, 2),
+        "waste_source": waste_source,
+        "waste_factor_g": waste_factor_g,
+        "total_deducted_g": total_g,
+        # Backwards-compatible aliases
+        "raw_g": round(base, 2),
+        "density_ratio": round(d_ratio, 4),
+        "overhead_g": round(over, 2),
+        "ams_swap_waste_g": swap_g,
+    }
+    return total_g, breakdown
+
+
 def compute_drift_margin_g(grams_used_since_last_weigh: float) -> float:
     """Dynamic uncertainty margin growing with unweighed consumption: clamp(grams_since_weigh * 0.025, 5, 30)."""
     since = max(0.0, float(grams_used_since_last_weigh or 0.0))
@@ -607,12 +759,14 @@ def compute_self_calibrated_waste_pct(
     min_pct: float = 0.0,
     max_pct: float = 6.0,
 ) -> dict[str, Any]:
-    """Self-calibrate global `waste_multiplier_pct` on spool weigh-in using outlier-protected EMA smoothing.
+    """Self-calibrate `waste_multiplier_pct` on spool weigh-in using outlier-protected EMA smoothing.
 
-    Positive `drift_g = expected_remaining_g - measured_remaining_g` means the physical spool lost MORE
-    filament than tracked (we under-counted), nudging `waste_multiplier_pct` upward within `[min_pct, eff_max]`.
-    When the user manually configured a starting multiplier above `max_pct` (up to 15.0%), `eff_max` preserves
-    that ceiling instead of silently truncating it down to `max_pct` on zero-drift weigh-ins.
+    - `expected_remaining_g` MUST be the unclamped theoretical remaining (`label_weight - weight_used`),
+      which may be negative when over-deduction pushed display remaining to 0.0 g.
+    - Positive `drift_g = expected_remaining_g - measured_remaining_g` means the physical spool lost MORE
+      filament than tracked (we under-counted), nudging `waste_multiplier_pct` upward.
+    - Negative `drift_g` (physical spool has MORE filament left than tracked, e.g. 90 g actual vs 0 g or -20 g
+      theoretical) drives `waste_multiplier_pct` DOWNWARD toward `min_pct` (0.0%).
     """
     try:
         raw_cur = float(current_waste_pct if current_waste_pct is not None else 0.0)
@@ -635,8 +789,11 @@ def compute_self_calibrated_waste_pct(
             "drift_g": 0.0,
             "observed_extra_pct": 0.0,
             "sample_grams": 0.0,
+            "outlier_limit_pct": float(max_outlier_pct),
         }
-    if not (math.isfinite(raw_sample) and math.isfinite(exp_rem) and math.isfinite(meas_rem)) or exp_rem < 0.0 or meas_rem < 0.0:
+    # Allow negative unclamped theoretical expected_remaining_g (over-deducted spool at 0.0 g UI),
+    # while still rejecting non-finite numbers and negative physical measured weight.
+    if not (math.isfinite(raw_sample) and math.isfinite(exp_rem) and math.isfinite(meas_rem)) or meas_rem < 0.0:
         return {
             "updated": False,
             "reason": "invalid_input",
@@ -645,6 +802,7 @@ def compute_self_calibrated_waste_pct(
             "drift_g": 0.0,
             "observed_extra_pct": 0.0,
             "sample_grams": round(max(0.0, raw_sample), 1) if math.isfinite(raw_sample) else 0.0,
+            "outlier_limit_pct": float(max_outlier_pct),
         }
     sample_g = max(0.0, raw_sample)
     drift_g = exp_rem - meas_rem
@@ -657,6 +815,8 @@ def compute_self_calibrated_waste_pct(
             "drift_g": round(drift_g, 1),
             "observed_extra_pct": 0.0,
             "sample_grams": round(sample_g, 1),
+            "theoretical_expected_g": round(exp_rem, 1),
+            "outlier_limit_pct": float(max_outlier_pct),
         }
     observed_extra_pct = (drift_g / sample_g) * 100.0
     if abs(observed_extra_pct) > max_outlier_pct:
@@ -668,6 +828,8 @@ def compute_self_calibrated_waste_pct(
             "drift_g": round(drift_g, 1),
             "observed_extra_pct": round(observed_extra_pct, 2),
             "sample_grams": round(sample_g, 1),
+            "theoretical_expected_g": round(exp_rem, 1),
+            "outlier_limit_pct": float(max_outlier_pct),
         }
     implied_target = max(min_pct, min(eff_max, cur_pct + observed_extra_pct))
     new_pct = round(max(min_pct, min(eff_max, (1.0 - ema_alpha) * cur_pct + ema_alpha * implied_target)), 2)
@@ -679,6 +841,8 @@ def compute_self_calibrated_waste_pct(
         "drift_g": round(drift_g, 1),
         "observed_extra_pct": round(observed_extra_pct, 2),
         "sample_grams": round(sample_g, 1),
+        "theoretical_expected_g": round(exp_rem, 1),
+        "outlier_limit_pct": float(max_outlier_pct),
     }
 
 

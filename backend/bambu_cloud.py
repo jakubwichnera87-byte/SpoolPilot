@@ -41,7 +41,11 @@ from .db import (
     set_setting,
 )
 from .filament_catalog import resolve_bambu_rfid_color_name, resolve_bambu_rfid_line
-from .gcode_analysis import apply_filament_loss_factor
+from .gcode_analysis import (
+    apply_filament_loss_factor,
+    build_filament_accounting_breakdown,
+    resolve_effective_waste_pct,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -838,6 +842,16 @@ async def sync_cloud_tasks(
             avg_watts = max(0.0, _cloud_float_pref(settings, "printer_avg_watts", 95.0))
             waste_mult_pct = max(0.0, _cloud_float_pref(settings, "waste_multiplier_pct", 2.0))
             per_print_overhead_g = max(0.0, _cloud_float_pref(settings, "per_print_overhead_g", 1.5))
+            use_per_mat_cal = str(settings.get("per_material_calibration") or "true").strip().lower() == "true"
+            mat_waste_factors: dict[str, Any] = {}
+            _raw_mwf_c = settings.get("material_waste_factors_json") or ""
+            if _raw_mwf_c:
+                try:
+                    _pmwf = json.loads(_raw_mwf_c)
+                    if isinstance(_pmwf, dict):
+                        mat_waste_factors = _pmwf
+                except Exception:
+                    mat_waste_factors = {}
 
             uid = settings.get("bambu_cloud_uid") or ""
             if not uid:
@@ -1356,16 +1370,6 @@ async def sync_cloud_tasks(
                     for (ams_id, slot_id), info in aggregated.items():
                         planned_slot_g = round(info["raw_grams"], 2)
                         raw_scaled_g = round(info["raw_grams"] * scale, 2)
-                        if effective_deduct and raw_scaled_g > 0.0 and (waste_mult_pct > 0.0 or per_print_overhead_g > 0.0):
-                            grams = apply_filament_loss_factor(
-                                raw_scaled_g,
-                                waste_multiplier_pct=waste_mult_pct,
-                                per_print_overhead_g=per_print_overhead_g,
-                                add_overhead=not overhead_added,
-                            )
-                            overhead_added = True
-                        else:
-                            grams = raw_scaled_g
                         ftype = info["filament_type"]
                         fcol = info["rgba"]
                         if primary_type is None and ftype:
@@ -1411,6 +1415,58 @@ async def sync_cloud_tasks(
                             if spool is None:
                                 spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, ftype, fcol)
 
+                        sp_mat_c = (spool["material"] if spool else ftype) or "PLA"
+                        sp_sub_c = (spool["subtype"] if (spool and "subtype" in spool.keys()) else "") or ""
+                        eff_waste_c, waste_src_c = resolve_effective_waste_pct(
+                            waste_mult_pct, mat_waste_factors, sp_mat_c, sp_sub_c, use_per_material=use_per_mat_cal
+                        )
+                        if effective_deduct and raw_scaled_g > 0.0 and (eff_waste_c > 0.0 or per_print_overhead_g > 0.0):
+                            add_ov_c = not overhead_added
+                            grams, acct_c = build_filament_accounting_breakdown(
+                                raw_scaled_g,
+                                waste_multiplier_pct=eff_waste_c,
+                                waste_source=waste_src_c,
+                                startup_overhead_g=per_print_overhead_g,
+                                add_overhead=add_ov_c,
+                                overhead_source="cloud_static_fallback",
+                                density_ratio=1.0,
+                                density_meta={
+                                    "slicer_density_g_cm3": None,
+                                    "density_factor": 1.0,
+                                    "density_source": "skipped_cloud_no_gcode_meta",
+                                    "applied": False,
+                                },
+                                ams_changes_count=0,
+                                ams_change_waste_g=0.0,
+                                ams_waste_skipped_reason="cloud_weight_includes_flush",
+                            )
+                            overhead_added = True
+                        else:
+                            grams, acct_c = build_filament_accounting_breakdown(
+                                raw_scaled_g,
+                                waste_multiplier_pct=0.0,
+                                waste_source=waste_src_c,
+                                startup_overhead_g=0.0,
+                                add_overhead=False,
+                                overhead_source="none",
+                                density_ratio=1.0,
+                                density_meta={"density_factor": 1.0, "density_source": "skipped_cloud_no_gcode_meta", "applied": False},
+                                ams_waste_skipped_reason="cloud_weight_includes_flush",
+                            )
+                        logger.debug(
+                            "[Accounting/Cloud] task=%s slot=%s:%s spool=#%s base=%.2fg dens=1.0(cloud) ov=%.2fg waste=%.2fg(%.2f%% %s) -> total=%.2fg",
+                            tid_str,
+                            ams_id,
+                            slot_id,
+                            spool["id"] if spool else None,
+                            acct_c["base_slicer_g"],
+                            acct_c["startup_overhead_g"],
+                            acct_c["waste_factor_g"],
+                            acct_c["waste_pct"],
+                            acct_c["waste_source"],
+                            acct_c["total_deducted_g"],
+                        )
+
                         spool_cost_kg = (
                             float(spool["cost_per_kg"])
                             if (spool is not None and spool["cost_per_kg"] is not None)
@@ -1435,20 +1491,12 @@ async def sync_cloud_tasks(
                                 else (f"{ftype or 'PLA'} ({hex6(fcol)})"),
                                 "filament_label": format_spool_filament_label(spool) if spool else "",
                                 "cost_pln": slot_cost,
+                                "accounting": acct_c,
                             }
                         )
                 elif est_total > 0:
                     # External / Non-AMS fallback: check historical mobile hint FIRST, then printer.mounted_spool_id, External Slot 255/0, Slot 0/0!
                     raw_ext_g = round(est_total * scale, 2)
-                    if effective_deduct and raw_ext_g > 0.0 and (waste_mult_pct > 0.0 or per_print_overhead_g > 0.0):
-                        grams = apply_filament_loss_factor(
-                            raw_ext_g,
-                            waste_multiplier_pct=waste_mult_pct,
-                            per_print_overhead_g=per_print_overhead_g,
-                            add_overhead=True,
-                        )
-                    else:
-                        grams = raw_ext_g
                     spool = None
                     if effective_deduct or is_cancelled_cloud:
                         _task_h_ext = cloud_task_spool_hints.get(tid_str) or {}
@@ -1477,6 +1525,43 @@ async def sync_cloud_tasks(
                         if spool is None:
                             spool = await resolve_spool_for_slot(conn, task_printer_id, 0, 0, None, None)
 
+                    sp_mat_e = (spool["material"] if spool else "PLA") or "PLA"
+                    sp_sub_e = (spool["subtype"] if (spool and "subtype" in spool.keys()) else "") or ""
+                    eff_waste_e, waste_src_e = resolve_effective_waste_pct(
+                        waste_mult_pct, mat_waste_factors, sp_mat_e, sp_sub_e, use_per_material=use_per_mat_cal
+                    )
+                    if effective_deduct and raw_ext_g > 0.0 and (eff_waste_e > 0.0 or per_print_overhead_g > 0.0):
+                        grams, acct_e = build_filament_accounting_breakdown(
+                            raw_ext_g,
+                            waste_multiplier_pct=eff_waste_e,
+                            waste_source=waste_src_e,
+                            startup_overhead_g=per_print_overhead_g,
+                            add_overhead=True,
+                            overhead_source="cloud_static_fallback",
+                            density_ratio=1.0,
+                            density_meta={
+                                "slicer_density_g_cm3": None,
+                                "density_factor": 1.0,
+                                "density_source": "skipped_cloud_no_gcode_meta",
+                                "applied": False,
+                            },
+                            ams_changes_count=0,
+                            ams_change_waste_g=0.0,
+                            ams_waste_skipped_reason="cloud_weight_includes_flush",
+                        )
+                    else:
+                        grams, acct_e = build_filament_accounting_breakdown(
+                            raw_ext_g,
+                            waste_multiplier_pct=0.0,
+                            waste_source=waste_src_e,
+                            startup_overhead_g=0.0,
+                            add_overhead=False,
+                            overhead_source="none",
+                            density_ratio=1.0,
+                            density_meta={"density_factor": 1.0, "density_source": "skipped_cloud_no_gcode_meta", "applied": False},
+                            ams_waste_skipped_reason="cloud_weight_includes_flush",
+                        )
+
                     spool_cost_kg = (
                         float(spool["cost_per_kg"])
                         if (spool is not None and spool["cost_per_kg"] is not None)
@@ -1503,6 +1588,7 @@ async def sync_cloud_tasks(
                             else "Bambu Cloud Archive",
                             "filament_label": format_spool_filament_label(spool) if spool else "",
                             "cost_pln": slot_cost,
+                            "accounting": acct_e,
                         }
                     )
 
@@ -2425,20 +2511,49 @@ async def sync_cloud_filament_manager(
                     if best_rfid_cand is not None:
                         matched_by_local_id[sid] = best_rfid_cand[1]
                         claimed_cloud_ids.add(int(best_rfid_cand[1]["id"]))
-                        rfid_link_updates.append((best_rfid_cand[2], best_rfid_cand[2], sid))
+                        h_matched = best_rfid_cand[1]
+                        h_col_healed = str(h_matched.get("colorName") or "").strip()
+                        if not h_col_healed or h_col_healed.startswith("#"):
+                            h_rgba_m = normalize_rgba(h_matched.get("color") or sp["rgba"] or "#FFFFFF")
+                            h_type_m = str(h_matched.get("filamentType") or sp["material"] or "PLA").strip()
+                            h_name_m = str(h_matched.get("filamentName") or "").strip()
+                            h_sub_m = (
+                                re.sub(rf"^{re.escape(h_type_m)}\s*", "", h_name_m, flags=re.IGNORECASE).strip()
+                                if h_name_m
+                                else str(sp["subtype"] or "").strip()
+                            )
+                            h_col_healed = resolve_bambu_rfid_color_name(h_rgba_m, material=h_type_m, subtype=h_sub_m)
+                        rfid_link_updates.append((best_rfid_cand[2], best_rfid_cand[2], h_col_healed, sid))
 
                 if rfid_link_updates:
-                    for t_uuid, t_uid, sid_u in rfid_link_updates:
-                        await conn.execute(
-                            "UPDATE spools SET tray_uuid = ?, tag_uid = ?, is_rfid = 1 WHERE id = ?",
-                            (t_uuid, t_uid, sid_u),
-                        )
+                    for t_uuid, t_uid, healed_col, sid_u in rfid_link_updates:
+                        if healed_col and not healed_col.startswith("#"):
+                            await conn.execute(
+                                """
+                                UPDATE spools
+                                SET tray_uuid = ?,
+                                    tag_uid = ?,
+                                    is_rfid = 1,
+                                    color_name = CASE
+                                        WHEN TRIM(COALESCE(color_name, '')) = '' OR TRIM(color_name) LIKE '#%'
+                                        THEN ?
+                                        ELSE color_name
+                                    END
+                                WHERE id = ?
+                                """,
+                                (t_uuid, t_uid, healed_col, sid_u),
+                            )
+                        else:
+                            await conn.execute(
+                                "UPDATE spools SET tray_uuid = ?, tag_uid = ?, is_rfid = 1 WHERE id = ?",
+                                (t_uuid, t_uid, sid_u),
+                            )
                     await conn.commit()
 
                 # Bidirectional Import: Import NEW spools added in Bambu Handy / Bambu Studio Cloud
                 # (ONLY unclaimed cloud_spool_id NOT in tombstones and NOT duplicating any active local spool!)
                 active_spool_ids: set[int] = {int(sp["id"]) for sp in active_spools}
-                active_rfids: set[str] = {r_u for r_u, _, _ in rfid_link_updates}
+                active_rfids: set[str] = {r_u for r_u, _, _, _ in rfid_link_updates}
                 active_client_uuids: set[str] = set()
                 active_spoolman_ids: set[int] = set()
                 for sp in active_spools:

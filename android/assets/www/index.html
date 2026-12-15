@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>SpoolPilot v9.5.4 — Universal Mobile Companion</title>
+  <title>SpoolPilot v9.5.5 — Universal Mobile Companion</title>
   <style>
     :root {
       --bg: #0a0e13; --card: #121821; --elev: #18202c; --border: #222d3d; --border-hover: #324258;
@@ -2081,16 +2081,19 @@
           <details class="adv-details" id="st-prec-acct-details" style="margin-top:6px">
             <summary id="lbl-mob-prec-acct-sum">🧪 Precision Filament Accounting v2 (G-code, Density, AMS Swaps)</summary>
             <div class="adv-details-body" style="padding-top:6px">
+              <div id="mob-prec-mode-banner" style="font-size:0.72rem;padding:6px 8px;border-radius:8px;background:var(--elev);border:1px solid var(--border);margin-bottom:6px;line-height:1.35"></div>
               <div id="st-per-mat-badges" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px"></div>
               <div class="grid2" style="margin-bottom:4px">
                 <label class="muted"><span id="lbl-mob-m983-ov">Accounting: M983 Flow Cal (g)</span><input id="st-m983-overhead" type="number" min="0" max="5" step="0.05" value="0.95" class="inp" style="margin-bottom:4px" /></label>
                 <label class="muted"><span id="lbl-mob-man-purge">Idle Purge stg=24 (g)</span><input id="st-manual-purge-g" type="number" min="0" max="10" step="0.1" value="1.0" class="inp" style="margin-bottom:4px" /></label>
               </div>
-              <label class="muted" style="display:block;margin-bottom:4px"><span id="lbl-mob-ams-sw-g">AMS color-change waste (g/swap)</span><input id="st-ams-change-waste" type="number" min="0" max="3" step="0.02" value="0.10" class="inp" style="margin-bottom:4px" /></label>
-              <label class="chk-row" style="background:var(--elev)"><span id="lbl-mob-dyn-ov">⚡ Dynamic startup overhead from G-code + M983</span><input type="checkbox" id="st-dyn-gcode-overhead" checked /></label>
-              <label class="chk-row" style="background:var(--elev)"><span id="lbl-mob-trk-purge">🔄 Deduct manual Load/Purge outside print (stg_cur=24)</span><input type="checkbox" id="st-track-manual-purge" checked /></label>
-              <label class="chk-row" style="background:var(--elev)"><span id="lbl-mob-dens-corr">🧪 Spool-vs-slicer density correction (PLA Matte 1.32 vs 1.24)</span><input type="checkbox" id="st-use-density-corr" checked /></label>
-              <label class="chk-row" style="background:var(--elev)"><span id="lbl-mob-pmat-cal">📊 Per-material EMA self-calibration (0–6% clamp)</span><input type="checkbox" id="st-per-mat-cal" checked /></label>
+              <label class="muted" style="display:block;margin-bottom:4px"><span id="lbl-mob-ams-sw-g">AMS color-change waste (g/swap)</span> <span id="mob-v2-badge-ams" class="badge" style="font-size:0.62rem;vertical-align:middle"></span><input id="st-ams-change-waste" type="number" min="0" max="3" step="0.02" value="0.10" class="inp" style="margin-bottom:4px" /></label>
+              <label class="chk-row" style="background:var(--elev)"><span><span id="lbl-mob-dyn-ov">⚡ Dynamic startup overhead from G-code + M983</span> <span id="mob-v2-badge-dyn" class="badge" style="font-size:0.62rem;margin-left:4px"></span></span><input type="checkbox" id="st-dyn-gcode-overhead" checked /></label>
+              <label class="chk-row" style="background:var(--elev)"><span><span id="lbl-mob-trk-purge">🔄 Deduct manual Load/Purge outside print (stg_cur=24)</span> <span id="mob-v2-badge-purge" class="badge" style="font-size:0.62rem;margin-left:4px"></span></span><input type="checkbox" id="st-track-manual-purge" checked /></label>
+              <label class="chk-row" style="background:var(--elev)"><span><span id="lbl-mob-dens-corr">🧪 Spool-vs-slicer density correction (G-code metadata only)</span> <span id="mob-v2-badge-dens" class="badge" style="font-size:0.62rem;margin-left:4px"></span></span><input type="checkbox" id="st-use-density-corr" checked /></label>
+              <label class="chk-row" style="background:var(--elev)"><span><span id="lbl-mob-pmat-cal">📊 Per-material EMA self-calibration (0–6% clamp)</span> <span id="mob-v2-badge-pmat" class="badge" style="font-size:0.62rem;margin-left:4px"></span></span><input type="checkbox" id="st-per-mat-cal" checked /></label>
+              <button type="button" class="btn btn-p btn-sm" style="width:100%;margin-top:6px" id="btn-mob-repair-acct" onclick="previewMobAccountingRepair()">🔧 Repair Over-Deducted Spools &amp; EMA (Before / After)</button>
+              <div id="mob-repair-acct-box" class="hidden" style="margin-top:6px;padding:8px 10px;border-radius:8px;background:var(--elev);border:1px solid var(--border);font-size:0.74rem"></div>
               <button type="button" class="btn btn-sm" style="width:100%;margin-top:6px" id="btn-mob-arch-cal-prev" onclick="previewMobArchivedCalibration()">🔬 Preview Archived Spools Calibration (≥500 g)</button>
               <div id="mob-arch-cal-box" class="hidden" style="margin-top:6px;padding:7px 9px;border-radius:8px;background:var(--elev);border:1px solid var(--border);font-size:0.73rem"></div>
             </div>
@@ -2617,7 +2620,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.5.4",
+      getAppVersion: () => "9.5.5",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3210,12 +3213,36 @@
             continue;
           }
         }
-        const already = store.spools.some(s =>
+        const existingSp = store.spools.find(s =>
           Number(s.cloud_spool_id || 0) === cid ||
           (validRfid && (String(s.tray_uuid || "").toUpperCase() === validRfid || String(s.tag_uid || "").toUpperCase() === validRfid)) ||
           (s.client_uuid && hNote.includes(String(s.client_uuid).trim()))
         );
-        if (already) continue; // CRITICAL: NEVER overwrite remaining_g of already-tracked local spool!
+        if (existingSp) {
+          // CRITICAL: NEVER overwrite remaining_g of already-tracked local spool!
+          // Only enrich missing cloud_spool_id or heal a raw #HEX color_name on Bambu spools.
+          if (!existingSp.cloud_spool_id) {
+            existingSp.cloud_spool_id = cid;
+            if (Array.isArray(store.pending_ops)) {
+              const qCreate = store.pending_ops.find(op => op && op.kind === "spool_create" && Number(op.spool_id ?? op.client_temp_id) === Number(existingSp.id));
+              if (qCreate) {
+                qCreate.cloud_spool_id = cid;
+                if (qCreate.spool_data) qCreate.spool_data.cloud_spool_id = cid;
+                if (qCreate._payload) qCreate._payload.cloud_spool_id = cid;
+              }
+            }
+          }
+          const exCn = String(existingSp.color_name || "").trim();
+          const exIsBambu = String(existingSp.brand || "").toLowerCase().includes("bambu") || Boolean(existingSp.is_rfid || validRfid);
+          if (exIsBambu && (!exCn || exCn.startsWith("#")) && typeof resolveMobBambuRfidColorName === "function") {
+            const rawCloudCn = String(h.colorName || "").trim();
+            const resolvedExCn = (rawCloudCn && !rawCloudCn.startsWith("#"))
+              ? rawCloudCn
+              : resolveMobBambuRfidColorName(existingSp.rgba || existingSp.hex || h.color || "#FFFFFF", existingSp.material || h.filamentType || "PLA", existingSp.subtype || "", "");
+            if (resolvedExCn && !resolvedExCn.startsWith("#")) existingSp.color_name = resolvedExCn;
+          }
+          continue;
+        }
         // Safe 1-to-1 link for unlinked local non-RFID spool (prevents Handy <-> Android duplicates!)
         if (!validRfid && typeof rgbColorDist === "function" && typeof normalizeCloudFilamentTypeMob === "function" && typeof cloudVendorsCompatibleMob === "function") {
           const hTypeNorm = normalizeCloudFilamentTypeMob(h.filamentType || "PLA");
@@ -3240,7 +3267,16 @@
         const vendor = String(h.filamentVendor || "Bambu Lab").trim() || "Bambu Lab";
         const mat = String(h.filamentType || "PLA").trim() || "PLA";
         const escapedMat = mat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const subtypeStr = String(h.filamentName || "").replace(new RegExp("^" + escapedMat + "\\s*", "i"), "").trim();
         const hex = "#" + String(h.color || "FFFFFF").replace(/^#/, "").slice(0, 6).toUpperCase();
+        let resolvedColorName = String(h.colorName || "").trim();
+        if (!resolvedColorName || resolvedColorName.startsWith("#")) {
+          if ((vendor.toLowerCase().includes("bambu") || Boolean(validRfid)) && typeof resolveMobBambuRfidColorName === "function") {
+            resolvedColorName = resolveMobBambuRfidColorName(hex, mat, subtypeStr, "");
+          } else {
+            resolvedColorName = hex;
+          }
+        }
         const nextId = _nextMobTempId();
         const clientUuid = makeMobOpId();
         const newSpoolObj = {
@@ -3249,8 +3285,8 @@
           client_uuid: clientUuid,
           brand: vendor,
           material: mat,
-          subtype: String(h.filamentName || "").replace(new RegExp("^" + escapedMat + "\\s*", "i"), "").trim(),
-          color_name: String(h.colorName || hex),
+          subtype: subtypeStr,
+          color_name: resolvedColorName,
           hex,
           color_hex: hex,
           rgba: hex.slice(1) + "FF",
@@ -3958,7 +3994,7 @@
       box.scrollTop = box.scrollHeight;
     };
     function _buildMobDebugExportText() {
-      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.4";
+      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.5";
       const hdr = [
         "============================================================",
         `SpoolPilot Android Diagnostic Debug Log (v${ver} — Sanitized)`,
@@ -3985,7 +4021,7 @@
     };
     window.exportMobDebugLogs = function () {
       const txt = _buildMobDebugExportText();
-      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.4";
+      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.5";
       const fname = `SpoolPilot_Android_Debug_v${ver}_${new Date().toISOString().slice(0, 10)}.txt`;
       if (typeof Bridge !== "undefined" && typeof Bridge.saveTextToDownloads === "function") {
         Bridge.saveTextToDownloads(fname, txt, "text/plain");
@@ -4795,7 +4831,7 @@
           "maint_done", "maint_add", "maint_patch", "maint_del", "spool_delete", "spool_finish",
           "spool_refill", "spool_restore",
           "bookmark_add", "bookmark_del", "mount_spool", "clear_plate",
-          "print_quick_deduct", "print_fav", "print_manual", "print_del", "cloud_task_spool_map",
+          "print_quick_deduct", "print_fav", "print_manual", "print_del", "cloud_task_spool_map", "repair_accounting",
           "queue_add", "queue_patch", "queue_move", "queue_complete", "queue_clear", "queue_del"
         ]);
         const batchOps = [];
@@ -4905,6 +4941,13 @@
               (store.slots || []).forEach(sl => { if (Number(sl.spool_id) === tmpId) sl.spool_id = realId; });
               (store.drying_logs || []).forEach(l => { if (l && Number(l.spool_id) === tmpId) l.spool_id = realId; });
               (store.shopping_items || []).forEach(si => { if (si && Number(si.source_spool_id) === tmpId) si.source_spool_id = realId; });
+              (store.prints || []).forEach(p => {
+                if (!p) return;
+                if (Number(p.spool_id) === tmpId) p.spool_id = realId;
+                if (Array.isArray(p.slot_breakdown)) {
+                  p.slot_breakdown.forEach(bd => { if (bd && Number(bd.spool_id) === tmpId) bd.spool_id = realId; });
+                }
+              });
               if (store.printer && Number(store.printer.mounted_spool_id) === tmpId) {
                 store.printer.mounted_spool_id = realId;
               }
@@ -4916,6 +4959,17 @@
               });
             }
           });
+          // Deduplicate store.spools by id if a remapped temp spool collided with an already-synced real spool
+          if (Array.isArray(store.spools) && store.spools.length > 1) {
+            const seenIds = new Set();
+            store.spools = store.spools.filter(s => {
+              if (!s) return false;
+              const sid = Number(s.id);
+              if (seenIds.has(sid)) return false;
+              seenIds.add(sid);
+              return true;
+            });
+          }
         };
 
         let batchFailed = false;
@@ -9440,6 +9494,190 @@
       return out;
     }
 
+    const MOB_BAMBU_TRAY_IDX_TO_LINE = {
+      GFA00: ["PLA", "Basic", "PLA Basic"], GFA01: ["PLA", "Matte", "PLA Matte"], GFA02: ["PLA", "Metal", "PLA Metal"],
+      GFA05: ["PLA", "Silk", "PLA Silk"], GFA06: ["PLA", "Silk+", "PLA Silk+"], GFA07: ["PLA", "Marble", "PLA Marble"],
+      GFA08: ["PLA", "Sparkle", "PLA Sparkle"], GFA09: ["PLA", "Tough", "PLA Tough"], GFA10: ["PLA", "Tough+", "PLA Tough+"],
+      GFA11: ["PLA", "Aero", "PLA Aero"], GFA12: ["PLA", "Glow", "PLA Glow"], GFA13: ["PLA", "Dynamic", "PLA Dynamic"],
+      GFA15: ["PLA", "Galaxy", "PLA Galaxy"], GFA16: ["PLA", "Wood", "PLA Wood"], GFA17: ["PLA", "Translucent", "PLA Translucent"],
+      GFA18: ["PLA", "Lite", "PLA Lite"], GFA19: ["PLA", "Pure", "PLA Pure"], GFA50: ["PLA-CF", "", "PLA-CF"],
+      GFG00: ["PETG", "Basic", "PETG Basic"], GFG01: ["PETG", "Translucent", "PETG Translucent"],
+      GFG02: ["PETG", "HF", "PETG HF"], GFG03: ["PETG", "Matte", "PETG Matte"], GFG50: ["PETG-CF", "", "PETG-CF"],
+      GFB00: ["ABS", "", "ABS"], GFB01: ["ASA", "", "ASA"], GFB02: ["ASA-Aero", "", "ASA-Aero"],
+      GFB50: ["ABS-GF", "", "ABS-GF"], GFB51: ["ASA-CF", "", "ASA-CF"],
+      GFU00: ["TPU", "95A HF", "TPU 95A HF"], GFU01: ["TPU", "95A", "TPU 95A"], GFU02: ["TPU", "for AMS", "TPU for AMS"],
+      GFU03: ["TPU", "90A", "TPU 90A"], GFU04: ["TPU", "85A", "TPU 85A"],
+      GFC00: ["PC", "", "PC"], GFC01: ["PC", "FR", "PC FR"],
+      GFN03: ["PA-CF", "", "PA-CF"], GFN04: ["PAHT-CF", "", "PAHT-CF"], GFN05: ["PA6-CF", "", "PA6-CF"],
+      GFN06: ["PPA-CF", "", "PPA-CF"], GFN08: ["PA6-GF", "", "PA6-GF"],
+      GFT01: ["PET-CF", "", "PET-CF"], GFT02: ["PPS-CF", "", "PPS-CF"],
+      GFS02: ["Support", "for PLA", "Support for PLA"], GFS04: ["PVA", "", "PVA"], GFS05: ["Support", "for PLA/PETG", "Support for PLA/PETG"]
+    };
+
+    const MOB_BAMBU_RFID_EXACT_COLORS = {
+      "PLA BASIC|FFFFFF": "Jade White", "PLA BASIC|000000": "Black", "PLA BASIC|C12E1F": "Red",
+      "PLA BASIC|00AE42": "Bambu Green", "PLA BASIC|8E9089": "Gray", "PLA BASIC|D1D3D5": "Light Gray",
+      "PLA BASIC|545454": "Dark Gray", "PLA BASIC|0A2CA5": "Blue", "PLA BASIC|0056B8": "Cobalt Blue",
+      "PLA BASIC|0086D6": "Cyan", "PLA BASIC|EC008C": "Magenta", "PLA BASIC|F4EE2A": "Yellow",
+      "PLA BASIC|FEC600": "Sunflower Yellow", "PLA BASIC|FF6A13": "Orange", "PLA BASIC|FF9016": "Pumpkin Orange",
+      "PLA BASIC|E4BD68": "Gold", "PLA BASIC|A6A9AA": "Silver", "PLA BASIC|F55A74": "Pink",
+      "PLA BASIC|F5547C": "Hot Pink", "PLA BASIC|5E43B7": "Purple", "PLA BASIC|482960": "Indigo Purple",
+      "PLA BASIC|5B6579": "Blue Gray", "PLA BASIC|F7E6DE": "Beige", "PLA BASIC|9D432C": "Brown",
+      "PLA BASIC|6F5034": "Cocoa Brown", "PLA BASIC|847D48": "Bronze", "PLA BASIC|9D2235": "Maroon Red",
+      "PLA BASIC|3F8E43": "Mistletoe Green", "PLA BASIC|BECF00": "Bright Green", "PLA BASIC|00B1B7": "Turquoise",
+      "PLA MATTE|000000": "Charcoal", "PLA MATTE|1E293B": "Charcoal", "PLA MATTE|141414": "Cinder Black",
+      "PLA MATTE|FFFFFF": "Ivory White", "PLA MATTE|F8FAFC": "Ivory White", "PLA MATTE|9B9EA0": "Ash Gray",
+      "PLA MATTE|757575": "Nardo Gray", "PLA MATTE|CBC6B8": "Bone White", "PLA MATTE|E8DBB7": "Desert Tan",
+      "PLA MATTE|DE4343": "Scarlet Red", "PLA MATTE|BB3D43": "Dark Red", "PLA MATTE|A3D8E1": "Ice Blue",
+      "PLA MATTE|56B7E6": "Sky Blue", "PLA MATTE|0078BF": "Marine Blue", "PLA MATTE|042F56": "Dark Blue",
+      "PLA MATTE|E8AFCF": "Sakura Pink", "PLA MATTE|AE96D4": "Lilac Purple", "PLA MATTE|950051": "Plum",
+      "PLA MATTE|AE835B": "Latte Brown", "PLA MATTE|7D6556": "Dark Brown", "PLA MATTE|4D3324": "Dark Chocolate",
+      "PLA MATTE|B15533": "Terracotta", "PLA MATTE|F99963": "Mandarin Orange", "PLA MATTE|F7D959": "Lemon Yellow",
+      "PLA MATTE|61C680": "Grass Green", "PLA MATTE|98C93C": "Apple Green", "PLA MATTE|C2E189": "Apple Green",
+      "PLA MATTE|68724D": "Dark Green", "PLA MATTE|2D5A27": "Dark Green",
+      "PETG HF|000000": "Black", "PETG HF|111827": "Black", "PETG HF|FFFFFF": "White", "PETG HF|F1F5F9": "White",
+      "PETG HF|ADB1B2": "Gray", "PETG HF|64748B": "Gray", "PETG HF|262E30": "Dark Gray", "PETG HF|515151": "Dark Gray",
+      "PETG HF|24292F": "Charcoal", "PETG HF|BC0900": "Red", "PETG HF|DC2626": "Red",
+      "PETG HF|002E96": "Blue", "PETG HF|0056B8": "Blue", "PETG HF|1F79E5": "Lake Blue",
+      "PETG HF|00AE42": "Green", "PETG HF|39541A": "Forest Green", "PETG HF|6EE53C": "Lime Green",
+      "PETG HF|FFD00B": "Yellow", "PETG HF|F75403": "Orange", "PETG HF|F9DFB9": "Cream", "PETG HF|875718": "Peanut Brown",
+      "PETG BASIC|000000": "Black", "PETG BASIC|FFFFFF": "White", "PETG BASIC|8E9089": "Gray", "PETG BASIC|C12E1F": "Red",
+      "PETG TRANSLUCENT|FFFFFF": "Clear", "PETG TRANSLUCENT|F2F4F7": "Clear", "PETG-CF|000000": "Black",
+      "PLA SILK|FFFFFF": "White", "PLA SILK|000000": "Black", "PLA SILK+|FFFFFF": "White", "PLA SILK+|000000": "Black",
+      "PLA-CF|000000": "Black", "ABS|000000": "Black", "ABS|FFFFFF": "White",
+      "ASA|000000": "Black", "ASA|FFFFFF": "White", "PC|000000": "Black", "PC|FFFFFF": "White",
+      "PAHT-CF|000000": "Black", "TPU 95A HF|000000": "Black", "TPU 95A HF|FFFFFF": "White",
+      "TPU 95A|000000": "Black", "TPU 95A|FFFFFF": "White", "TPU FOR AMS|000000": "Black", "TPU FOR AMS|FFFFFF": "White",
+      "TPU 90A|000000": "Black", "TPU 90A|FFFFFF": "White", "TPU 85A|000000": "Black", "TPU 85A|FFFFFF": "White"
+    };
+
+    function _cleanMobRfid(val) {
+      const s = String(val || "").replace(/[\s-]+/g, "").trim().toUpperCase();
+      return (s.length >= 8 && !/^0+$/.test(s)) ? s : "";
+    }
+
+    function _cleanMobHex6(val) {
+      const raw = String(val || "").trim().replace(/^#/, "").toUpperCase().replace(/[^0-9A-F]/g, "");
+      if (raw.length >= 6) return raw.slice(0, 6);
+      if (raw.length === 3) return raw.split("").map(c => c + c).join("");
+      return "FFFFFF";
+    }
+
+    function _mobRgbDist6(h1, h2) {
+      const a = _cleanMobHex6(h1), b = _cleanMobHex6(h2);
+      return Math.hypot(
+        parseInt(a.slice(0, 2), 16) - parseInt(b.slice(0, 2), 16),
+        parseInt(a.slice(2, 4), 16) - parseInt(b.slice(2, 4), 16),
+        parseInt(a.slice(4, 6), 16) - parseInt(b.slice(4, 6), 16)
+      );
+    }
+
+    function resolveMobBambuRfidLine(trayType = "", traySub = "", trayInfoIdx = "") {
+      const idxUp = String(trayInfoIdx || "").trim().toUpperCase();
+      const rawType = String(trayType || "").trim();
+      const rawSub = String(traySub || "").trim();
+      const idxHit = MOB_BAMBU_TRAY_IDX_TO_LINE[idxUp] || null;
+      if (idxHit && (!rawSub || rawSub.toUpperCase() === rawType.toUpperCase())) {
+        return { material: idxHit[0], subtype: idxHit[1], canonical: idxHit[2] };
+      }
+      let mat = rawType || (idxHit ? idxHit[0] : "PLA");
+      let sub = rawSub;
+      if (sub) {
+        if (sub.toUpperCase() === mat.toUpperCase()) sub = "";
+        else if (sub.toUpperCase().startsWith(mat.toUpperCase() + " ")) sub = sub.slice(mat.length).trim();
+        else if (sub.toUpperCase().startsWith(mat.toUpperCase() + "-")) { mat = sub; sub = ""; }
+      }
+      if (!sub && idxHit && idxHit[0].toUpperCase() === mat.toUpperCase()) sub = idxHit[1];
+      const canonical = sub ? `${mat} ${sub}`.trim() : mat;
+      return { material: mat, subtype: sub, canonical };
+    }
+
+    function resolveMobBambuRfidColorName(rgbaOrHex, material = "", subtype = "", trayInfoIdx = "") {
+      const h = _cleanMobHex6(rgbaOrHex);
+      let mat = "", sub = "", canonical = "";
+      const altLines = [];
+      if (material || subtype || trayInfoIdx) {
+        const res = resolveMobBambuRfidLine(material, subtype, trayInfoIdx);
+        mat = res.material; sub = res.subtype; canonical = res.canonical;
+        const lineUp = canonical.toUpperCase();
+        altLines.push(lineUp);
+        if (lineUp.endsWith("+")) altLines.push(lineUp.slice(0, -1).trim());
+        if (lineUp === "TPU 95A") altLines.push("TPU 95A HF");
+      }
+      // 1. Exact official Bambu RFID HEX override
+      for (const ln of altLines) {
+        const hit = MOB_BAMBU_RFID_EXACT_COLORS[`${ln}|${h}`];
+        if (hit) return hit;
+      }
+      // Build combined Bambu catalog (PC-synced + built-in)
+      const bambuRows = [];
+      const seen = new Set();
+      const ingestRows = (arr) => {
+        if (!Array.isArray(arr)) return;
+        for (const r of arr) {
+          if (!r) continue;
+          const mfr = String(Array.isArray(r) ? r[0] : r.manufacturer || "").trim().toLowerCase();
+          if (!mfr.includes("bambu")) continue;
+          const ln = String(Array.isArray(r) ? r[1] : r.material || "").trim().toUpperCase();
+          const cname = String(Array.isArray(r) ? r[2] : r.color_name || "").trim();
+          const hx = _cleanMobHex6(Array.isArray(r) ? r[3] : (r.hex_color || r.hex));
+          if (!cname) continue;
+          const k = `${ln}|${cname.toLowerCase()}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          bambuRows.push({ ln, cname, hx });
+        }
+      };
+      ingestRows(store._catalogColors);
+      ingestRows(MOB_BUILTIN_COLOR_CATALOG);
+
+      // 2. Exact & nearest inside the same canonical Bambu line
+      const sameLine = bambuRows.filter(r => altLines.includes(r.ln));
+      for (const r of sameLine) {
+        if (r.hx === h) return r.cname;
+      }
+      const rv = parseInt(h.slice(0, 2), 16), gv = parseInt(h.slice(2, 4), 16), bv = parseInt(h.slice(4, 6), 16);
+      const isExtremeBw = (rv <= 24 && gv <= 24 && bv <= 24) || (rv >= 235 && gv >= 235 && bv >= 235);
+      const sameLineThresh = isExtremeBw ? 55.0 : 28.0;
+      if (sameLine.length) {
+        let bestName = "", bestD = 999;
+        for (const r of sameLine) {
+          const d = _mobRgbDist6(h, r.hx);
+          if (d < bestD) { bestD = d; bestName = r.cname; }
+        }
+        if (bestD <= sameLineThresh && bestName) return bestName;
+      }
+      // 3. Same base material
+      const matUp = mat.trim().toUpperCase();
+      if (matUp) {
+        const sameMat = bambuRows.filter(r => r.ln === matUp || r.ln.startsWith(matUp + " ") || r.ln.startsWith(matUp + "-"));
+        for (const r of sameMat) {
+          if (r.hx === h) return r.cname;
+        }
+        if (sameMat.length) {
+          let bestName = "", bestD = 999;
+          for (const r of sameMat) {
+            const d = _mobRgbDist6(h, r.hx);
+            if (d < bestD) { bestD = d; bestName = r.cname; }
+          }
+          if (bestD <= 22.0 && bestName) return bestName;
+        }
+      }
+      // 4. Exact & tight global Bambu fallback
+      if (h === "000000") return "Black";
+      if (h === "FFFFFF") return "White";
+      for (const r of bambuRows) {
+        if (r.hx === h) return r.cname;
+      }
+      let bestName = "", bestD = 999;
+      for (const r of bambuRows) {
+        const d = _mobRgbDist6(h, r.hx);
+        if (d < bestD) { bestD = d; bestName = r.cname; }
+      }
+      if (bestD <= 18.0 && bestName) return bestName;
+      return `#${h}`;
+    }
+
     function ensureMobLocalColorCatalogSync() {
       let merged = Array.isArray(store._catalogColors) ? store._catalogColors : [];
       const beforeLen = merged.length;
@@ -11432,6 +11670,52 @@
     }
 
     // --- Self-Learning Filament Waste Factor Calibration (100% parity with backend/gcode_analysis.py) ---
+    function normalizeMaterialCalKeyMob(material, subtype = "") {
+      const mat = String(material || "PLA").toUpperCase().trim();
+      const sub = String(subtype || "").toUpperCase().trim();
+      const combo = `${mat} ${sub}`.trim();
+      if (mat.includes("PLA")) {
+        if (combo.includes("MATTE")) return "PLA MATTE";
+        if (combo.includes("CF") || combo.includes("CARBON")) return "PLA-CF";
+        if (combo.includes("MARBLE")) return "PLA MARBLE";
+        if (combo.includes("SILK")) return "PLA SILK";
+        if (combo.includes("WOOD")) return "PLA WOOD";
+        if (combo.includes("AERO") || combo.includes("LW-PLA")) return "LW-PLA";
+        return "PLA";
+      }
+      if (mat.includes("PETG")) return (combo.includes("CF") || combo.includes("CARBON")) ? "PETG-CF" : "PETG";
+      if (mat.includes("TPU") || mat.includes("TPE")) return "TPU";
+      if (mat.includes("ASA")) return "ASA";
+      if (mat.includes("ABS")) return "ABS";
+      if (mat.includes("PA") || mat.includes("NYLON")) return (combo.includes("CF") || combo.includes("HT")) ? "PA-CF" : "PA";
+      if (mat === "PC" || mat.startsWith("PC ") || mat.startsWith("PC-")) return "PC";
+      if (mat.includes("PVA")) return "PVA";
+      return (mat.split(/\s+/)[0] || "PLA").slice(0, 20);
+    }
+
+    function resolveEffectiveWastePctMob(material, subtype = "") {
+      const st = store.settings || {};
+      const rawG = st.waste_multiplier_pct;
+      const gPct = (rawG === undefined || rawG === null || String(rawG).trim() === "")
+        ? 2.0 : Math.max(0, Math.min(25.0, Number(rawG) || 0));
+      const usePerMat = asMobBool(st.per_material_calibration, true);
+      const factors = (st.material_waste_factors && typeof st.material_waste_factors === "object") ? st.material_waste_factors : null;
+      if (!usePerMat || !factors) return { pct: gPct, source: "global" };
+      const mkey = normalizeMaterialCalKeyMob(material, subtype);
+      const ent = factors[mkey];
+      if (ent && typeof ent === "object" && Number(ent.samples || 0) >= 1 && ent.waste_pct != null && Number.isFinite(Number(ent.waste_pct))) {
+        return { pct: Math.max(0, Math.min(25.0, Number(ent.waste_pct))), source: mkey };
+      }
+      const baseKey = mkey.split(/\s+/)[0].split("-")[0];
+      if (baseKey && baseKey !== mkey) {
+        const bEnt = factors[baseKey];
+        if (bEnt && typeof bEnt === "object" && Number(bEnt.samples || 0) >= 1 && bEnt.waste_pct != null && Number.isFinite(Number(bEnt.waste_pct))) {
+          return { pct: Math.max(0, Math.min(25.0, Number(bEnt.waste_pct))), source: baseKey };
+        }
+      }
+      return { pct: gPct, source: "global" };
+    }
+
     function applyFilamentLossFactorMob(rawG, wastePct, overheadG, addOverhead = true) {
       const base = Math.max(0, Number(rawG || 0) || 0);
       const mult = Math.max(0, Math.min(25.0, Number(wastePct || 0) || 0));
@@ -11440,13 +11724,59 @@
       return Number((base * (1.0 + mult / 100.0) + over).toFixed(2));
     }
 
+    function buildMobCloudAccountingBreakdown(rawG, wastePct, wasteSource, overheadG, addOverhead = true) {
+      const base = Math.max(0, Number(rawG || 0) || 0);
+      const mult = Math.max(0, Math.min(25.0, Number(wastePct || 0) || 0));
+      const over = addOverhead ? Math.max(0, Math.min(50.0, Number(overheadG || 0) || 0)) : 0;
+      const wasteG = Number((base * (mult / 100.0)).toFixed(2));
+      const totalG = applyFilamentLossFactorMob(base, mult, over, addOverhead);
+      return {
+        total_g: totalG,
+        accounting: {
+          base_slicer_g: Number(base.toFixed(2)),
+          density_factor: 1.0,
+          density_delta_g: 0.0,
+          slicer_density_g_cm3: null,
+          density_source: "skipped_cloud_no_gcode_meta",
+          startup_overhead_g: Number(over.toFixed(2)),
+          overhead_source: over > 0 ? "cloud_static_fallback" : "none",
+          ams_swaps: 0,
+          ams_waste_g: 0.0,
+          ams_waste_skipped_reason: "cloud_weight_includes_flush",
+          waste_pct: Number(mult.toFixed(2)),
+          waste_source: wasteSource || "global",
+          waste_factor_g: wasteG,
+          total_deducted_g: totalG,
+          raw_g: Number(base.toFixed(2)),
+          density_ratio: 1.0,
+          overhead_g: Number(over.toFixed(2)),
+          ams_swap_waste_g: 0.0
+        }
+      };
+    }
+
     function computeSelfCalibratedWastePctMob(currentWastePct, expectedRemainingG, measuredRemainingG, gramsUsedSinceLastWeigh) {
       const minPct = 0.0, maxPct = 6.0, minSampleG = 150.0, maxOutlierPct = 15.0, emaAlpha = 0.30;
       const rawCur = Number(currentWastePct || 0) || 0;
       const effMax = Math.max(maxPct, Math.min(15.0, rawCur));
       const curPct = Math.max(minPct, Math.min(effMax, rawCur));
-      const sampleG = Math.max(0, Number(gramsUsedSinceLastWeigh || 0) || 0);
-      const driftG = Number(expectedRemainingG || 0) - Number(measuredRemainingG || 0);
+      const expRem = Number(expectedRemainingG);
+      const measRem = Number(measuredRemainingG);
+      const rawSample = Number(gramsUsedSinceLastWeigh || 0);
+      if (!Number.isFinite(expRem) || !Number.isFinite(measRem) || !Number.isFinite(rawSample) || measRem < 0) {
+        return {
+          updated: false,
+          reason: "invalid_input",
+          old_waste_pct: Number(curPct.toFixed(2)),
+          new_waste_pct: Number(curPct.toFixed(2)),
+          drift_g: 0,
+          observed_extra_pct: 0,
+          sample_grams: 0,
+          outlier_limit_pct: maxOutlierPct
+        };
+      }
+      const sampleG = Math.max(0, rawSample);
+      const driftG = expRem - measRem;
       if (sampleG < minSampleG) {
         return {
           updated: false,
@@ -11455,7 +11785,9 @@
           new_waste_pct: Number(curPct.toFixed(2)),
           drift_g: Number(driftG.toFixed(1)),
           observed_extra_pct: 0,
-          sample_grams: Number(sampleG.toFixed(1))
+          sample_grams: Number(sampleG.toFixed(1)),
+          theoretical_expected_g: Number(expRem.toFixed(1)),
+          outlier_limit_pct: maxOutlierPct
         };
       }
       const observedExtraPct = (driftG / sampleG) * 100.0;
@@ -11467,7 +11799,9 @@
           new_waste_pct: Number(curPct.toFixed(2)),
           drift_g: Number(driftG.toFixed(1)),
           observed_extra_pct: Number(observedExtraPct.toFixed(2)),
-          sample_grams: Number(sampleG.toFixed(1))
+          sample_grams: Number(sampleG.toFixed(1)),
+          theoretical_expected_g: Number(expRem.toFixed(1)),
+          outlier_limit_pct: maxOutlierPct
         };
       }
       const impliedTarget = Math.max(minPct, Math.min(effMax, curPct + observedExtraPct));
@@ -11479,19 +11813,104 @@
         new_waste_pct: newPct,
         drift_g: Number(driftG.toFixed(1)),
         observed_extra_pct: Number(observedExtraPct.toFixed(2)),
-        sample_grams: Number(sampleG.toFixed(1))
+        sample_grams: Number(sampleG.toFixed(1)),
+        theoretical_expected_g: Number(expRem.toFixed(1)),
+        outlier_limit_pct: maxOutlierPct
       };
     }
 
-    function applyWasteCalibrationToStore(wc) {
-      if (!wc || !wc.updated) return;
+    function updateMaterialWasteFactorsMob(material, subtype, expectedRemainingG, measuredRemainingG, gramsUsedSinceLastWeigh) {
       const st = store.settings || (store.settings = {});
-      st.waste_multiplier_pct = Number(wc.new_waste_pct);
-      st.waste_calibration_samples = Math.max(0, Math.round(Number(st.waste_calibration_samples || 0) || 0)) + 1;
-      st.waste_last_drift_g = Number(wc.drift_g || 0);
-      st.waste_last_calibrated_at = new Date().toISOString().replace("T", " ").slice(0, 19);
-      persist();
-      refreshMobWasteCalibrationUi();
+      if (!asMobBool(st.per_material_calibration, true)) return null;
+      const factors = (st.material_waste_factors && typeof st.material_waste_factors === "object")
+        ? { ...st.material_waste_factors }
+        : {};
+      const mkey = normalizeMaterialCalKeyMob(material, subtype);
+      const existing = (factors[mkey] && typeof factors[mkey] === "object") ? factors[mkey] : null;
+      const curPct = (existing && existing.waste_pct != null)
+        ? Number(existing.waste_pct)
+        : Number(st.waste_multiplier_pct ?? 2.0);
+      const cal = computeSelfCalibratedWastePctMob(curPct, expectedRemainingG, measuredRemainingG, gramsUsedSinceLastWeigh);
+      cal.material_key = mkey;
+      if (cal.updated) {
+        const prevSamples = Math.max(0, Number(existing?.samples || 0) || 0);
+        factors[mkey] = {
+          waste_pct: Number(cal.new_waste_pct),
+          samples: prevSamples + 1,
+          last_drift_g: Number(cal.drift_g || 0),
+          updated_at: new Date().toISOString().replace("T", " ").slice(0, 19)
+        };
+        st.material_waste_factors = factors;
+        persist();
+      }
+      return cal;
+    }
+
+    function applyWasteCalibrationToStore(wc, matWc = null) {
+      const st = store.settings || (store.settings = {});
+      let changed = false;
+      if (wc && wc.updated) {
+        st.waste_multiplier_pct = Number(wc.new_waste_pct);
+        st.waste_calibration_samples = Math.max(0, Math.round(Number(st.waste_calibration_samples || 0) || 0)) + 1;
+        st.waste_last_drift_g = Number(wc.drift_g || 0);
+        st.waste_last_calibrated_at = new Date().toISOString().replace("T", " ").slice(0, 19);
+        changed = true;
+      }
+      if (matWc && matWc.updated && matWc.material_key) {
+        const mf = (st.material_waste_factors && typeof st.material_waste_factors === "object") ? { ...st.material_waste_factors } : {};
+        mf[matWc.material_key] = {
+          waste_pct: Number(matWc.new_waste_pct),
+          samples: Math.max(1, Number(matWc.samples || (Number(mf[matWc.material_key]?.samples || 0) + 1))),
+          last_drift_g: Number(matWc.drift_g || 0),
+          updated_at: new Date().toISOString().replace("T", " ").slice(0, 19)
+        };
+        st.material_waste_factors = mf;
+        changed = true;
+      }
+      if (changed) {
+        persist();
+        refreshMobWasteCalibrationUi();
+      }
+    }
+
+    function refreshMobPrecisionModeBadges() {
+      const pl = isMobPl();
+      const hasPc = Boolean(
+        (store.lan_base_url && String(store.lan_base_url).trim())
+        || (store.tailscale_url && String(store.tailscale_url).trim())
+      );
+      const pcReachable = Boolean(hasPc && window._pcSyncOnline !== false && lastPcSyncOkMs > 0 && (Date.now() - lastPcSyncOkMs) < 15 * 60 * 1000);
+      const banner = document.getElementById("mob-prec-mode-banner");
+      if (banner) {
+        if (pcReachable) {
+          banner.style.borderColor = "rgba(74,222,128,0.45)";
+          banner.textContent = pl
+            ? "🟢 Połączono z PC SpoolPilot — pełna analiza G-code/.3mf aktywna (gęstość, dynamiczny narzut i stg=24 działają na PC)."
+            : "🟢 Connected to PC SpoolPilot — full G-code/.3mf analysis active (density, dynamic overhead & stg=24 run on PC).";
+        } else {
+          banner.style.borderColor = "rgba(250,204,21,0.45)";
+          banner.textContent = pl
+            ? "☁️ Tryb Cloud (bez PC) — opcje zależne od G-code (.3mf) bezpiecznie przechodzą na tryb domyślny (gęstość ×1.00, brak M983/AMS extra — zero zawyżania)."
+            : "☁️ Cloud mode (PC offline) — G-code-dependent v2 options safely degrade to fallback (density ×1.00, no extra M983/AMS waste — zero inflation).";
+        }
+      }
+      const setB = (id, active, text) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = text;
+        el.style.color = active ? "#4ade80" : "#fbbf24";
+        el.style.borderColor = active ? "rgba(74,222,128,0.4)" : "rgba(251,191,36,0.4)";
+      };
+      const pcReqTxt = pcReachable
+        ? (pl ? "🟢 Aktywne (PC)" : "🟢 Active (PC)")
+        : (pl ? "☁️ Nieaktywne w Cloud (wymaga PC)" : "☁️ Inactive in Cloud (needs PC)");
+      setB("mob-v2-badge-dyn", pcReachable, pcReqTxt);
+      setB("mob-v2-badge-purge", pcReachable, pcReqTxt);
+      setB("mob-v2-badge-dens", pcReachable, pcReqTxt);
+      setB("mob-v2-badge-ams", pcReachable, pcReachable
+        ? (pl ? "🟢 Tylko gdy slicer nie liczy płukania" : "🟢 Only if slicer omits flush")
+        : (pl ? "☁️ Pomijane w Cloud (waga zawiera płukanie)" : "☁️ Skipped in Cloud (flush included)"));
+      setB("mob-v2-badge-pmat", true, pl ? "🟢 Aktywne (Cloud + PC)" : "🟢 Active (Cloud + PC)");
     }
 
     function refreshMobWasteCalibrationUi() {
@@ -11553,6 +11972,15 @@
             : `🧠 Loss: ${wastePct.toFixed(1)}% (+${overheadG.toFixed(1)} g) • Waiting for ≥150 g sample`;
         }
       }
+      const mwfMobEl = document.getElementById("st-per-mat-badges");
+      if (mwfMobEl) {
+        const mwfObj = (st.material_waste_factors && typeof st.material_waste_factors === "object") ? st.material_waste_factors : {};
+        const ents = Object.entries(mwfObj).filter(([, v]) => v && typeof v === "object" && v.waste_pct != null);
+        mwfMobEl.innerHTML = ents.length
+          ? ents.map(([k, v]) => `<span class="badge">${escM(k)}: ${Number(v.waste_pct).toFixed(2)}%</span>`).join("")
+          : `<span class="muted" style="font-size:0.7rem">${pl ? "Per materiał: czeka na próbki" : "Per-material: waiting for samples"}</span>`;
+      }
+      refreshMobPrecisionModeBadges();
     }
 
     async function mobFinishSpool(spoolId) {
@@ -12094,6 +12522,399 @@
       }
     }
 
+    function computeLocalMobAccountingRepairPreview(targetWastePct = 2.0, resetEma = true) {
+      const cleanPct = Number(Math.max(0, Math.min(15, Number(targetWastePct ?? 2.0) || 0)).toFixed(2));
+      const st = store.settings || {};
+      const curGlobal = Number(Number(st.waste_multiplier_pct ?? 2.0).toFixed(2));
+      const perOv = Math.max(0, Number(st.per_print_overhead_g ?? 1.5) || 0);
+      const curSamples = Math.max(0, Math.round(Number(st.waste_calibration_samples || 0) || 0));
+      const curDrift = Number(Number(st.waste_last_drift_g || 0).toFixed(1));
+      const curMatFactors = (st.material_waste_factors && typeof st.material_waste_factors === "object") ? st.material_waste_factors : {};
+      const defCostKg = Number(st.default_cost_per_kg ?? 60) || 60;
+
+      const accById = new Map();
+      (store.spools || []).forEach((sp) => {
+        if (!sp || sp.archived) return;
+        const sid = Number(sp.id);
+        if (!Number.isFinite(sid)) return;
+        const lw = Math.max(50, Number(sp.label_weight || 1000));
+        const usedW = Number((Number(sp.weight_used || 0) || 0).toFixed(2));
+        const matU = String(sp.material || "PLA").toUpperCase();
+        const subU = String(sp.subtype || "").toUpperCase();
+        const spDens = (Number(sp.density_g_cm3) >= 0.6 && Number(sp.density_g_cm3) <= 3.0)
+          ? Number(sp.density_g_cm3)
+          : ((matU.includes("PLA") && subU.includes("MATTE")) ? 1.32 : (matU.includes("PETG") ? 1.27 : 1.24));
+        const rawBrand = String(sp.brand || "").trim();
+        const rawCname = String(sp.color_name || "").trim();
+        const isBambuSp = rawBrand.toLowerCase().includes("bambu") || Boolean(sp.is_rfid || _cleanMobRfid(sp.tray_uuid) || _cleanMobRfid(sp.tag_uid));
+        let colorAfter = "";
+        if (isBambuSp && (!rawCname || rawCname.startsWith("#")) && typeof resolveMobBambuRfidColorName === "function") {
+          const candCn = resolveMobBambuRfidColorName(sp.rgba || sp.hex || sp.color_hex || "#FFFFFF", sp.material || "PLA", sp.subtype || "", "");
+          if (candCn && !candCn.startsWith("#")) colorAfter = candCn;
+        }
+        accById.set(sid, {
+          spool_id: sid,
+          spoolRef: sp,
+          name: [sp.brand, sp.material, sp.subtype, sp.color_name].filter(Boolean).join(" ").trim() || `Spool #${sid}`,
+          material: sp.material || "PLA",
+          subtype: sp.subtype || "",
+          hex: sp.hex || sp.color_hex || "#999999",
+          label_weight: lw,
+          spool_density: spDens,
+          cost_per_kg: sp.cost_per_kg != null ? Number(sp.cost_per_kg) : defCostKg,
+          last_weighed_at: String(sp.last_weighed_at || "").trim(),
+          before_weight_used_g: usedW,
+          before_theoretical_remaining_g: Number((lw - usedW).toFixed(1)),
+          before_remaining_g: Number(Math.max(0, lw - usedW).toFixed(1)),
+          recovered_g: 0,
+          density_saved_g: 0,
+          waste_saved_g: 0,
+          overhead_saved_g: 0,
+          ams_saved_g: 0,
+          prints_affected: 0,
+          color_before: colorAfter ? rawCname : "",
+          color_after: colorAfter
+        });
+      });
+
+      const printPatches = [];
+      const affectedPrints = new Set();
+      (store.prints || []).forEach((pr, prIdx) => {
+        if (!pr || !pr.grams_deducted || !Array.isArray(pr.slot_breakdown) || !pr.slot_breakdown.length) return;
+        const prTs = String(pr.completed_at || pr.created_at || "").trim();
+        const prSrc = String(pr.source || "").toLowerCase();
+        const prPurge = Number(pr.purge_grams || 0) || 0;
+        const prPlanTot = Number(pr.planned_grams || 0) || 0;
+        let prChanged = false;
+        const newBds = pr.slot_breakdown.map((rawBd, idxBd) => {
+          if (!rawBd || typeof rawBd !== "object") return rawBd;
+          const bd = { ...rawBd };
+          const sid = Number(bd.spool_id || 0);
+          const oldG = Number((Number(bd.grams || 0) || 0).toFixed(2));
+          const spInfo = accById.get(sid);
+          if (!spInfo || oldG <= 0) return bd;
+          if (spInfo.last_weighed_at && prTs && prTs <= spInfo.last_weighed_at) return bd;
+
+          const ac = (bd.accounting && typeof bd.accounting === "object") ? bd.accounting : null;
+          let newG = oldG;
+          let newAcct = ac ? { ...ac } : null;
+          let dSave = 0, wSave = 0, ovSave = 0, amsSave = 0;
+
+          if (ac) {
+            const baseG = Number(ac.base_slicer_g ?? ac.raw_g ?? 0) || 0;
+            if (baseG > 0) {
+              const oldDens = Number(ac.density_factor ?? ac.density_ratio ?? 1) || 1;
+              const oldOv = Number(ac.startup_overhead_g ?? ac.overhead_g ?? 0) || 0;
+              const ovSrc = String(ac.overhead_source || "static_fallback");
+              const oldAms = Number(ac.ams_waste_g ?? ac.ams_swap_waste_g ?? 0) || 0;
+              const oldWpct = Number(ac.waste_pct ?? 0) || 0;
+              const dSrc = String(ac.density_source || "");
+              const slD = Number(ac.slicer_density_g_cm3);
+              const provenMismatch = Number.isFinite(slD) && slD >= 0.6 && slD <= 3.0
+                && (dSrc === "gcode_filament_density" || dSrc === "3mf_project_settings")
+                && Math.round(Math.abs(spInfo.spool_density - slD) * 10000) / 10000 > 0.01;
+              const newDens = provenMismatch ? oldDens : 1.0;
+              const newOv = (ovSrc === "static_fallback" && oldOv > perOv + 0.05) ? perOv : oldOv;
+              const flushInc = prPurge > 0.05 || prSrc === "cloud" || prSrc === "hybrid";
+              const newAms = flushInc ? 0 : oldAms;
+              const newWpct = oldWpct > 0 ? Math.min(oldWpct, cleanPct) : 0;
+              const candG = Number((baseG * newDens * (1 + newWpct / 100) + newOv + newAms).toFixed(2));
+              if (oldG > candG + 0.04) {
+                newG = candG;
+                dSave = Math.max(0, Number((baseG * (oldDens - newDens)).toFixed(2)));
+                wSave = Math.max(0, Number((baseG * oldDens * (oldWpct / 100) - baseG * newDens * (newWpct / 100)).toFixed(2)));
+                ovSave = Math.max(0, Number((oldOv - newOv).toFixed(2)));
+                amsSave = Math.max(0, Number((oldAms - newAms).toFixed(2)));
+                newAcct = {
+                  ...ac,
+                  base_slicer_g: Number(baseG.toFixed(2)),
+                  density_factor: newDens,
+                  density_ratio: newDens,
+                  density_source: provenMismatch ? dSrc : "repaired_no_slicer_mismatch",
+                  startup_overhead_g: Number(newOv.toFixed(2)),
+                  overhead_g: Number(newOv.toFixed(2)),
+                  ams_waste_g: Number(newAms.toFixed(2)),
+                  ams_swap_waste_g: Number(newAms.toFixed(2)),
+                  waste_pct: newWpct,
+                  waste_factor_g: Number((baseG * newDens * (newWpct / 100)).toFixed(2)),
+                  total_deducted_g: candG
+                };
+              }
+            }
+          } else {
+            let baseG = Number(bd.planned_grams || 0) || 0;
+            if (baseG <= 0 && pr.slot_breakdown.length === 1 && prPlanTot > 0) baseG = prPlanTot;
+            if (baseG > 0 && oldG > baseG) {
+              const cleanOv = idxBd === 0 ? perOv : 0;
+              const resB = buildMobCloudAccountingBreakdown(baseG, cleanPct, "repaired_clean", cleanOv, cleanOv > 0);
+              if (oldG > resB.total_g + 0.04) {
+                newG = resB.total_g;
+                newAcct = resB.accounting;
+                const excess = Number((oldG - resB.total_g).toFixed(2));
+                const estDensGap = spInfo.spool_density > 1.25 ? Number((baseG * Math.max(0, spInfo.spool_density / 1.24 - 1)).toFixed(2)) : 0;
+                if (estDensGap > 0.1 && excess >= estDensGap * 0.7) {
+                  dSave = Math.min(excess, estDensGap);
+                  wSave = Number(Math.max(0, excess - dSave).toFixed(2));
+                } else {
+                  wSave = excess;
+                }
+              }
+            }
+          }
+
+          if (newG < oldG - 0.04) {
+            const delta = Number((oldG - newG).toFixed(2));
+            bd.grams = newG;
+            bd.cost_pln = Number(((newG / 1000) * spInfo.cost_per_kg).toFixed(2));
+            if (newAcct) bd.accounting = newAcct;
+            spInfo.recovered_g = Number((spInfo.recovered_g + delta).toFixed(2));
+            spInfo.density_saved_g = Number((spInfo.density_saved_g + dSave).toFixed(2));
+            spInfo.waste_saved_g = Number((spInfo.waste_saved_g + wSave).toFixed(2));
+            spInfo.overhead_saved_g = Number((spInfo.overhead_saved_g + ovSave).toFixed(2));
+            spInfo.ams_saved_g = Number((spInfo.ams_saved_g + amsSave).toFixed(2));
+            spInfo.prints_affected += 1;
+            prChanged = true;
+          }
+          return bd;
+        });
+        if (prChanged) {
+          affectedPrints.add(prIdx);
+          const newTotG = Number(newBds.reduce((a, b) => a + (Number(b?.grams || 0) || 0), 0).toFixed(2));
+          const newTotCost = Number(newBds.reduce((a, b) => a + (Number(b?.cost_pln || 0) || 0), 0).toFixed(2));
+          printPatches.push({ prIdx, newBds, newTotG, newTotCost });
+        }
+      });
+
+      const affectedSpools = [];
+      let totalRec = 0;
+      accById.forEach((info) => {
+        if (info.recovered_g <= 0.04 && !info.color_after) return;
+        const afterUsed = Number(Math.max(0, info.before_weight_used_g - info.recovered_g).toFixed(2));
+        const actualRec = Number((info.before_weight_used_g - afterUsed).toFixed(2));
+        const afterTheo = Number((info.label_weight - afterUsed).toFixed(1));
+        const afterRem = Number(Math.max(0, afterTheo).toFixed(1));
+        totalRec = Number((totalRec + actualRec).toFixed(2));
+        affectedSpools.push({
+          ...info,
+          after_weight_used_g: afterUsed,
+          after_remaining_g: afterRem,
+          after_theoretical_remaining_g: afterTheo,
+          recovered_g: actualRec
+        });
+      });
+
+      const emaNeedsReset = Boolean(
+        resetEma && (Math.abs(curGlobal - cleanPct) > 0.005 || curSamples > 0 || Math.abs(curDrift) > 0.05 || Object.keys(curMatFactors).length > 0)
+      );
+      return {
+        ok: true,
+        local_only: true,
+        target_waste_pct: cleanPct,
+        reset_ema: Boolean(resetEma),
+        ema_needs_reset: emaNeedsReset,
+        ema_before: { waste_multiplier_pct: curGlobal, calibration_samples: curSamples, last_drift_g: curDrift, material_waste_factors: curMatFactors },
+        ema_after: {
+          waste_multiplier_pct: resetEma ? cleanPct : curGlobal,
+          calibration_samples: resetEma ? 0 : curSamples,
+          last_drift_g: resetEma ? 0.0 : curDrift,
+          material_waste_factors: resetEma ? {} : curMatFactors
+        },
+        affected_spools_count: affectedSpools.length,
+        affected_prints_count: affectedPrints.size,
+        total_recovered_g: totalRec,
+        affected_spools: affectedSpools,
+        _printPatches: printPatches
+      };
+    }
+
+    async function previewMobAccountingRepair(overrideWastePct = null, overrideResetEma = null) {
+      const pl = isMobPl();
+      const box = document.getElementById("mob-repair-acct-box");
+      if (!box) return;
+      const targetPct = overrideWastePct !== null
+        ? Math.max(0, Math.min(15, Number(overrideWastePct) || 0))
+        : Math.max(0, Math.min(15, Number(document.getElementById("inp-mob-repair-target-pct")?.value ?? 2.0)));
+      const resetEma = overrideResetEma !== null
+        ? Boolean(overrideResetEma)
+        : Boolean(document.getElementById("chk-mob-repair-reset-ema") ? document.getElementById("chk-mob-repair-reset-ema").checked : true);
+      box.classList.remove("hidden");
+      box.textContent = pl ? "⏳ Analizuję historię wydruków (Przed / Po)..." : "⏳ Analyzing print history (Before / After)...";
+
+      let d = null;
+      const r = await callPcIfReachable(
+        "GET",
+        `/api/accounting/repair-preview?target_waste_pct=${encodeURIComponent(targetPct)}&reset_ema=${resetEma ? "true" : "false"}`,
+        null,
+        { force: true }
+      );
+      if (r && r.ok && r.body) {
+        try { d = JSON.parse(r.body); } catch (_) { d = null; }
+      }
+      if (!d) {
+        d = computeLocalMobAccountingRepairPreview(targetPct, resetEma);
+      }
+
+      const spools = Array.isArray(d.affected_spools) ? d.affected_spools : [];
+      const eb = d.ema_before || {};
+      const ea = d.ema_after || {};
+      const modeTag = d.local_only
+        ? (pl ? "☁️ Podgląd lokalny (zsynchronizuje się z PC)" : "☁️ Local preview (syncs to PC when online)")
+        : (pl ? "🏠 Podgląd na żywo z PC SpoolPilot" : "🏠 Live preview from PC SpoolPilot");
+
+      const ctrlHtml = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+          <strong>🔧 ${pl ? "Porównanie Przed → Po" : "Before → After Comparison"}</strong>
+          <span class="muted" style="font-size:0.65rem">${escM(modeTag)}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+          <label class="muted" style="display:inline-flex;align-items:center;gap:4px;font-size:0.7rem">
+            <span>${pl ? "Straty (%)" : "Waste (%)"}:</span>
+            <input type="number" id="inp-mob-repair-target-pct" class="inp" min="0" max="15" step="0.1" value="${Number(d.target_waste_pct ?? 2.0).toFixed(1)}" style="width:58px;padding:3px 6px;margin:0" />
+          </label>
+          <label class="muted" style="display:inline-flex;align-items:center;gap:4px;font-size:0.7rem">
+            <input type="checkbox" id="chk-mob-repair-reset-ema" ${d.reset_ema ? "checked" : ""} />
+            <span>${pl ? "Reset EMA" : "Reset EMA"}</span>
+          </label>
+          <button type="button" class="btn btn-sm" style="padding:4px 8px" onclick="previewMobAccountingRepair()">🔄</button>
+        </div>`;
+
+      const emaHtml = `
+        <div style="padding:6px 8px;border-radius:7px;background:var(--card);border:1px solid var(--border);margin-bottom:6px;font-size:0.71rem;line-height:1.4">
+          <strong>🧠 EMA:</strong> ${pl ? "Przed" : "Before"} <strong>${Number(eb.waste_multiplier_pct ?? 0).toFixed(2)}%</strong> (${Number(eb.calibration_samples || 0)} ${pl ? "kal." : "cal."}) →
+          <strong style="color:#4ade80">${pl ? "Po" : "After"} ${Number(ea.waste_multiplier_pct ?? 0).toFixed(2)}%</strong>
+          ${d.ema_needs_reset ? (pl ? "(czysty start)" : "(clean reset)") : (pl ? "(bez zmian)" : "(unchanged)")}
+        </div>`;
+
+      if (!spools.length && !d.ema_needs_reset) {
+        box.innerHTML = `${ctrlHtml}${emaHtml}<div style="color:#4ade80;font-weight:700">✅ ${pl ? "Wszystko jest już czyste — brak zawyżeń do naprawy." : "Everything is already clean — nothing to repair."}</div>
+          <button type="button" class="btn btn-sm" style="width:100%;margin-top:6px" onclick="document.getElementById('mob-repair-acct-box')?.classList.add('hidden')">${pl ? "Zamknij" : "Close"}</button>`;
+        return;
+      }
+
+      const rowsHtml = spools.map((sp) => {
+        const reasons = [];
+        if (Number(sp.density_saved_g || 0) > 0.05) reasons.push(`${pl ? "gęst." : "dens"} −${Number(sp.density_saved_g).toFixed(1)}g`);
+        if (Number(sp.waste_saved_g || 0) > 0.05) reasons.push(`${pl ? "straty" : "waste"} −${Number(sp.waste_saved_g).toFixed(1)}g`);
+        if (Number(sp.overhead_saved_g || 0) > 0.05) reasons.push(`${pl ? "narzut" : "ov"} −${Number(sp.overhead_saved_g).toFixed(1)}g`);
+        if (Number(sp.ams_saved_g || 0) > 0.05) reasons.push(`AMS −${Number(sp.ams_saved_g).toFixed(1)}g`);
+        if (sp.color_after) reasons.push(`🎨 ${escM(sp.color_before || sp.hex || "#HEX")} → ${escM(sp.color_after)}`);
+        const badgeTxt = Number(sp.recovered_g || 0) > 0.04
+          ? `+${Number(sp.recovered_g).toFixed(1)} g`
+          : (sp.color_after ? `🎨 ${escM(sp.color_after)}` : "0.0 g");
+        return `
+          <div style="padding:6px 7px;border-radius:7px;background:var(--card);border:1px solid var(--border);margin-bottom:5px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+              <div style="min-width:0;font-weight:700;font-size:0.74rem;overflow-wrap:anywhere">
+                <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${escM(sp.hex || "#999")};margin-right:5px"></span>#${Number(sp.spool_id)} ${escM(sp.name)}
+              </div>
+              <span class="badge" style="color:#4ade80;border-color:rgba(74,222,128,0.4);flex-shrink:0">${badgeTxt}</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px;font-size:0.71rem">
+              <span>${pl ? "Przed:" : "Before:"} <strong style="color:#f87171">${Number(sp.before_remaining_g).toFixed(1)} g</strong> <span class="muted">(${Number(sp.before_weight_used_g).toFixed(0)}g)</span></span>
+              <span>${pl ? "Po:" : "After:"} <strong style="color:#4ade80">${Number(sp.after_remaining_g).toFixed(1)} g</strong> <span class="muted">(${Number(sp.after_weight_used_g).toFixed(0)}g)</span></span>
+            </div>
+            <div class="muted" style="font-size:0.66rem;margin-top:2px">${Number(sp.prints_affected)} ${pl ? "wydr." : "prints"}${reasons.length ? ` • ${reasons.join(" • ")}` : ""}</div>
+          </div>`;
+      }).join("");
+
+      box.innerHTML = `
+        ${ctrlHtml}
+        ${emaHtml}
+        ${rowsHtml}
+        <div class="muted" style="font-size:0.69rem;margin:4px 0 6px">
+          ${pl
+            ? `Łącznie odzyskasz <strong style="color:#4ade80">+${Number(d.total_recovered_g || 0).toFixed(1)} g</strong> (${Number(d.affected_spools_count || 0)} szpul, ${Number(d.affected_prints_count || 0)} wydruków).`
+            : `Total to recover: <strong style="color:#4ade80">+${Number(d.total_recovered_g || 0).toFixed(1)} g</strong> (${Number(d.affected_spools_count || 0)} spool(s), ${Number(d.affected_prints_count || 0)} prints).`}
+        </div>
+        <div class="grid2">
+          <button type="button" id="btn-apply-mob-repair-acct" class="btn btn-p btn-sm" onclick="applyMobAccountingRepair()">✅ ${pl ? "Zastosuj naprawę" : "Apply Repair"}</button>
+          <button type="button" class="btn btn-sm" onclick="document.getElementById('mob-repair-acct-box')?.classList.add('hidden')">${pl ? "Anuluj" : "Cancel"}</button>
+        </div>`;
+    }
+
+    async function applyMobAccountingRepair() {
+      const pl = isMobPl();
+      const targetPct = Math.max(0, Math.min(15, Number(document.getElementById("inp-mob-repair-target-pct")?.value ?? 2.0)));
+      const resetEma = Boolean(document.getElementById("chk-mob-repair-reset-ema") ? document.getElementById("chk-mob-repair-reset-ema").checked : true);
+
+      const r = await callPcIfReachable(
+        "POST",
+        "/api/accounting/repair-apply",
+        { target_waste_pct: targetPct, reset_ema: resetEma },
+        { force: true }
+      );
+      if (r && r.ok && r.body) {
+        try {
+          const d = JSON.parse(r.body);
+          if (d.applied) {
+            showMobToast(
+              pl
+                ? `✅ Naprawiono ${Number(d.affected_spools_count || 0)} szpul (+${Number(d.total_recovered_g || 0).toFixed(1)} g)!`
+                : `✅ Repaired ${Number(d.affected_spools_count || 0)} spool(s) (+${Number(d.total_recovered_g || 0).toFixed(1)} g)!`,
+              "ok"
+            );
+            document.getElementById("mob-repair-acct-box")?.classList.add("hidden");
+            pullSilentBundleFromPc(true);
+            return;
+          }
+          showMobToast(pl ? "ℹ️ Brak zmian do zastosowania." : "ℹ️ Nothing to repair.", "ok");
+          return;
+        } catch (_) {}
+      }
+
+      // Offline / Cloud-only local repair + queue idempotent sync op for PC
+      const localPrev = computeLocalMobAccountingRepairPreview(targetPct, resetEma);
+      if (!localPrev.affected_spools_count && !localPrev.ema_needs_reset) {
+        showMobToast(pl ? "ℹ️ Brak zmian do zastosowania." : "ℹ️ Nothing to repair.", "ok");
+        return;
+      }
+      (localPrev._printPatches || []).forEach((pt) => {
+        const pr = store.prints?.[pt.prIdx];
+        if (!pr) return;
+        pr.slot_breakdown = pt.newBds;
+        pr.filament_grams = pt.newTotG;
+        pr.cost_pln = pt.newTotCost;
+      });
+      (localPrev.affected_spools || []).forEach((spItem) => {
+        const sp = spItem.spoolRef;
+        if (!sp) return;
+        sp.weight_used = spItem.after_weight_used_g;
+        sp.theoretical_remaining_g = spItem.after_theoretical_remaining_g;
+        sp.remaining_g = spItem.after_remaining_g;
+        sp.remaining_grams = spItem.after_remaining_g;
+        sp.grams_used_since_last_weigh = Number(Math.max(0, Number(sp.grams_used_since_last_weigh || 0) - spItem.recovered_g).toFixed(2));
+        if (spItem.color_after) sp.color_name = spItem.color_after;
+        pushSpoolWeightToBambuCloud(sp, { force: true });
+      });
+      if (localPrev.ema_needs_reset) {
+        const st = store.settings || (store.settings = {});
+        st.waste_multiplier_pct = localPrev.target_waste_pct;
+        st.waste_calibration_samples = 0;
+        st.waste_last_drift_g = 0;
+        st.waste_last_calibrated_at = "";
+        st.material_waste_factors = {};
+      }
+      if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
+      store.pending_ops.push({
+        op_id: makeMobOpId(),
+        ts: new Date().toISOString(),
+        kind: "repair_accounting",
+        target_waste_pct: localPrev.target_waste_pct,
+        reset_ema: localPrev.reset_ema,
+        _ts: Date.now()
+      });
+      persist(true);
+      refreshMobWasteCalibrationUi();
+      renderAll();
+      document.getElementById("mob-repair-acct-box")?.classList.add("hidden");
+      showMobToast(
+        pl
+          ? `✅ Naprawiono lokalnie ${localPrev.affected_spools_count} szpul (+${localPrev.total_recovered_g.toFixed(1)} g) — zsynchronizuje się z PC!`
+          : `✅ Repaired ${localPrev.affected_spools_count} spool(s) locally (+${localPrev.total_recovered_g.toFixed(1)} g) — will sync to PC!`,
+        "ok"
+      );
+    }
+
     async function submitSpoolWeighForm() {
       const sp = (store.spools || []).find(s => Number(s.id) === Number(activeSpoolModalId));
       if (!sp) return;
@@ -12124,6 +12945,7 @@
       sp.label_weight = labelW;
       sp.core_weight = tare;
       sp.weight_used = Number(Math.max(0, labelW - net).toFixed(2));
+      sp.theoretical_remaining_g = Number((labelW - sp.weight_used).toFixed(1));
       sp.remaining_g = Number(net.toFixed(1));
       sp.remaining_grams = sp.remaining_g;
       sp.grams_used_since_last_weigh = 0;
@@ -12136,17 +12958,29 @@
         { gross_weight_g: gross, core_weight_g: tare }
       );
       let calNote = "";
+      let calSkipToast = "";
       let pcCalHandled = false;
       if (weighRes && weighRes.ok && weighRes.body) {
         pcCalHandled = true;
         try {
           const parsedW = JSON.parse(weighRes.body);
-          if (parsedW?.waste_calibration?.updated) {
-            const wc = parsedW.waste_calibration;
-            applyWasteCalibrationToStore(wc);
-            calNote = isMobPl()
-              ? ` • 🎯 Straty: ${Number(wc.old_waste_pct).toFixed(1)}% → ${Number(wc.new_waste_pct).toFixed(1)}%`
-              : ` • 🎯 Waste: ${Number(wc.old_waste_pct).toFixed(1)}% → ${Number(wc.new_waste_pct).toFixed(1)}%`;
+          const wc = parsedW?.waste_calibration;
+          const mwc = parsedW?.material_waste_calibration;
+          if (wc?.updated || mwc?.updated) {
+            applyWasteCalibrationToStore(wc, mwc);
+            if (wc?.updated) {
+              calNote = isMobPl()
+                ? ` • 🎯 Straty: ${Number(wc.old_waste_pct).toFixed(2)}% → ${Number(wc.new_waste_pct).toFixed(2)}%`
+                : ` • 🎯 Waste: ${Number(wc.old_waste_pct).toFixed(2)}% → ${Number(wc.new_waste_pct).toFixed(2)}%`;
+            }
+            if (mwc?.updated && mwc?.material_key) {
+              calNote += ` (${mwc.material_key}: ${Number(mwc.new_waste_pct).toFixed(2)}%)`;
+            }
+          } else if (wc?.reason === "outlier") {
+            const lim = Number(wc.outlier_limit_pct || 15);
+            calSkipToast = isMobPl()
+              ? `⚠️ Waga zapisana, ale próbka odrzucona przez filtr anomalii EMA (±${lim}%): dryft ${Number(wc.drift_g).toFixed(1)} g (${Number(wc.observed_extra_pct).toFixed(1)}% / ${Math.round(wc.sample_grams)} g).`
+              : `⚠️ Weight saved, but EMA skipped by ±${lim}% outlier guard: drift ${Number(wc.drift_g).toFixed(1)} g (${Number(wc.observed_extra_pct).toFixed(1)}% / ${Math.round(wc.sample_grams)} g).`;
           }
         } catch (_) {}
       }
@@ -12157,11 +12991,28 @@
           net,
           sinceWeighG
         );
-        if (localWc.updated) {
-          applyWasteCalibrationToStore(localWc);
-          calNote = isMobPl()
-            ? ` • 🎯 Straty: ${Number(localWc.old_waste_pct).toFixed(1)}% → ${Number(localWc.new_waste_pct).toFixed(1)}%`
-            : ` • 🎯 Waste: ${Number(localWc.old_waste_pct).toFixed(1)}% → ${Number(localWc.new_waste_pct).toFixed(1)}%`;
+        const localMatWc = updateMaterialWasteFactorsMob(
+          sp.material || "PLA",
+          sp.subtype || "",
+          expectedRawRemG,
+          net,
+          sinceWeighG
+        );
+        if (localWc.updated || localMatWc?.updated) {
+          applyWasteCalibrationToStore(localWc, localMatWc);
+          if (localWc.updated) {
+            calNote = isMobPl()
+              ? ` • 🎯 Straty: ${Number(localWc.old_waste_pct).toFixed(2)}% → ${Number(localWc.new_waste_pct).toFixed(2)}%`
+              : ` • 🎯 Waste: ${Number(localWc.old_waste_pct).toFixed(2)}% → ${Number(localWc.new_waste_pct).toFixed(2)}%`;
+          }
+          if (localMatWc?.updated && localMatWc?.material_key) {
+            calNote += ` (${localMatWc.material_key}: ${Number(localMatWc.new_waste_pct).toFixed(2)}%)`;
+          }
+        } else if (localWc.reason === "outlier") {
+          const lim = Number(localWc.outlier_limit_pct || 15);
+          calSkipToast = isMobPl()
+            ? `⚠️ Waga zapisana, ale próbka odrzucona przez filtr anomalii EMA (±${lim}%): dryft ${Number(localWc.drift_g).toFixed(1)} g (${Number(localWc.observed_extra_pct).toFixed(1)}% / ${Math.round(localWc.sample_grams)} g).`
+            : `⚠️ Weight saved, but EMA skipped by ±${lim}% outlier guard: drift ${Number(localWc.drift_g).toFixed(1)} g (${Number(localWc.observed_extra_pct).toFixed(1)}% / ${Math.round(localWc.sample_grams)} g).`;
         }
       }
       if (!weighRes || !weighRes.ok) {
@@ -12170,6 +13021,9 @@
       vibrateIfEnabled();
       closeSpoolSheet();
       renderAll();
+      if (calSkipToast) {
+        showMobToast(calSkipToast, "warn", { durationMs: 6500 });
+      }
       Bridge.notifyUser(
         isMobPl() ? "Zważono szpulę" : "Spool weighed",
         (isMobPl() ? `#${sp.id}: pozostało ${net.toFixed(1)} g netto (tara ${tare} g)` : `#${sp.id}: ${net.toFixed(1)} g net remaining (tare ${tare} g)`) + calNote
@@ -13682,23 +14536,40 @@
       const thumbSrc = p.thumbnail_url ? (String(p.thumbnail_url).startsWith("http") ? p.thumbnail_url : (base ? base + p.thumbnail_url : "")) : "";
       const imgUrl = photoSrc || thumbSrc;
 
+      const pl = isMobPl();
+      const fmtMobAcct = (ac) => {
+        if (!ac || typeof ac !== "object") return "";
+        const base = Number(ac.base_slicer_g ?? ac.raw_g ?? 0);
+        const df = Number(ac.density_factor ?? ac.density_ratio ?? 1);
+        const ov = Number(ac.startup_overhead_g ?? ac.overhead_g ?? 0);
+        const amsW = Number(ac.ams_waste_g ?? ac.ams_swap_waste_g ?? 0);
+        const wPct = Number(ac.waste_pct ?? 0);
+        const wG = Number(ac.waste_factor_g ?? Number(((base * df) * (wPct / 100)).toFixed(2)));
+        const tot = Number(ac.total_deducted_g ?? 0);
+        return pl
+          ? `🧮 Baza ${base.toFixed(1)} g × gęst. ${df.toFixed(3)} + straty ${wG.toFixed(2)} g (${wPct.toFixed(1)}%) + narzut ${ov.toFixed(2)} g + AMS ${amsW.toFixed(2)} g = ${tot.toFixed(2)} g`
+          : `🧮 Base ${base.toFixed(1)} g × dens ${df.toFixed(3)} + waste ${wG.toFixed(2)} g (${wPct.toFixed(1)}%) + overhead ${ov.toFixed(2)} g + AMS ${amsW.toFixed(2)} g = ${tot.toFixed(2)} g`;
+      };
       const slotsHtml = Array.isArray(p.slot_breakdown) && p.slot_breakdown.length
         ? p.slot_breakdown.map(sb => {
             const filLbl = formatMobBreakdownFilamentLabel(sb, p);
             const slotLbl = String(sb.slot_label || "AMS").trim();
+            const acctLine = sb.accounting ? fmtMobAcct(sb.accounting) : "";
             return `
           <div class="row" style="padding:6px 0;border-bottom:1px solid var(--border);align-items:flex-start;flex-wrap:wrap;gap:6px">
             <div style="display:flex;align-items:center;gap:7px;min-width:0;flex:1">
               <div class="ring" style="width:22px;height:22px;flex-shrink:0;${spoolRingStyle(sb.color || '#00ae42')}"></div>
-              <span style="font-size:0.8rem;line-height:1.3;overflow-wrap:anywhere"><strong>${escM(slotLbl)}</strong>: ${escM(filLbl || sb.filament_type || "")}</span>
+              <div style="min-width:0">
+                <span style="font-size:0.8rem;line-height:1.3;overflow-wrap:anywhere"><strong>${escM(slotLbl)}</strong>: ${escM(filLbl || sb.filament_type || "")}</span>
+                ${acctLine ? `<div class="muted" style="font-size:0.66rem;margin-top:2px;line-height:1.3;opacity:0.85">${escM(acctLine)}</div>` : ""}
+              </div>
             </div>
             <span class="muted" style="white-space:nowrap;flex-shrink:0"><strong style="color:#fff">${Number(sb.grams || 0).toFixed(1)} g</strong> (${Number(sb.cost_pln || 0).toFixed(2)} ${escM(cur)})</span>
           </div>`;
           }).join("")
-        : `<div class="muted">${isMobPl() ? "Jednokolorowy" : "Single-color"}: ${escM(p.filament_type || 'PLA')} • ${Number(p.filament_grams || 0).toFixed(1)} g</div>`;
+        : `<div class="muted">${pl ? "Jednokolorowy" : "Single-color"}: ${escM(p.filament_type || 'PLA')} • ${Number(p.filament_grams || 0).toFixed(1)} g</div>`;
 
       const rawMw = String(p.makerworld_url || "").split(/["'&<]/)[0].trim();
-      const pl = isMobPl();
       const stStr = String(p.status || "").toLowerCase();
       const stColor = stStr === "completed" ? "#4ade80" : ((stStr === "printing" || stStr === "finalizing") ? "#7dd3fc" : "#fca5a5");
       const stLabel = stStr === "completed"
@@ -14340,6 +15211,7 @@
       const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
       setChk("st-auto-backup", asMobBool(st.auto_daily_backup, true));
       setChk("st-debug-logging", isMobDebugEnabled());
+      if (typeof refreshMobPrecisionModeBadges === "function") refreshMobPrecisionModeBadges();
       setVal("st-csv-delim", st.csv_delimiter === "," ? "," : ";");
       setChk("st-auto-check-upd", asMobBool(st.auto_check_updates, true));
       setVal("st-cost-kg", st.default_cost_per_kg ?? 60);
@@ -19320,16 +20192,23 @@
                 const tUuid = isEmptyReport ? "" : String(rawInUuid !== null ? rawInUuid : (rfidSwapped ? "" : prevUuid)).trim().toUpperCase();
                 const tTag = isEmptyReport ? "" : String(rawInTag !== null ? rawInTag : (rfidSwapped ? "" : (prevT.tag_uid || ""))).trim().toUpperCase();
                 const tSub = isEmptyReport ? "" : String(tr.tray_sub_brands !== undefined ? tr.tray_sub_brands : (rfidSwapped ? "" : (prevT.sub || ""))).trim();
-                const hasRealRfid = Boolean((tUuid && !/^0+$/.test(tUuid)) || (tTag && !/^0+$/.test(tTag)));
+                const tInfoIdx = isEmptyReport ? "" : String(tr.tray_info_idx !== undefined ? tr.tray_info_idx : (rfidSwapped ? "" : (prevT.tray_info_idx || ""))).trim().toUpperCase();
+                const tWeightRaw = Number(tr.tray_weight);
+                const tWeight = isEmptyReport ? 1000 : (Number.isFinite(tWeightRaw) && tWeightRaw >= 50 ? tWeightRaw : (rfidSwapped ? 1000 : (Number(prevT.tray_weight) >= 50 ? Number(prevT.tray_weight) : 1000)));
+                const cleanUuid = _cleanMobRfid(tUuid);
+                const cleanTag = _cleanMobRfid(tTag);
+                const hasRealRfid = Boolean(cleanUuid || cleanTag);
                 const present = !isEmptyReport && (maskPres === true || Boolean(tType || hasRealRfid));
                 const tObj = {
                   type: tType,
                   sub: tSub,
+                  tray_info_idx: tInfoIdx,
+                  tray_weight: tWeight,
                   hex: /^[0-9a-fA-F]{6}$/.test(col6) ? ("#" + col6.toUpperCase()) : (isEmptyReport ? "" : (prevT.hex || "")),
                   rgba: /^[0-9a-fA-F]{6,8}$/.test(colRaw) ? colRaw.toUpperCase() : "",
                   remain: tr.remain !== undefined ? Number(tr.remain) : (isEmptyReport ? -1 : (rfidSwapped ? -1 : (prevT.remain ?? -1))),
-                  tray_uuid: hasRealRfid ? tUuid : "",
-                  tag_uid: hasRealRfid ? tTag : "",
+                  tray_uuid: cleanUuid,
+                  tag_uid: cleanTag,
                   present,
                 };
                 trays[String(tr.id)] = tObj;
@@ -19340,7 +20219,7 @@
             const unitSlots = uNum >= 128 ? 1 : 4;
             for (let sNum = 0; sNum < unitSlots; sNum++) {
               if (!seenSlots.has(sNum) && _slotMaskPresent(sNum) === false) {
-                const emptyObj = { type: "", sub: "", hex: "", rgba: "", remain: -1, tray_uuid: "", tag_uid: "", present: false };
+                const emptyObj = { type: "", sub: "", tray_info_idx: "", tray_weight: 1000, hex: "", rgba: "", remain: -1, tray_uuid: "", tag_uid: "", present: false };
                 trays[String(sNum)] = emptyObj;
                 _liveTrayList.push({ ams_id: uNum, slot_id: sNum, tray: emptyObj });
               }
@@ -19360,6 +20239,8 @@
           const extTray = {
             type: tType,
             sub: tSub,
+            tray_info_idx: "",
+            tray_weight: 1000,
             hex: /^[0-9a-fA-F]{6}$/.test(col6) ? ("#" + col6.toUpperCase()) : "",
             rgba: /^[0-9a-fA-F]{6,8}$/.test(colRawExt.replace("#", "")) ? colRawExt.replace("#", "").toUpperCase() : "",
             remain: _vtRaw.remain !== undefined ? Number(_vtRaw.remain) : (extMatChanged ? -1 : (prevExt.remain ?? -1)),
@@ -19399,9 +20280,11 @@
           live.amsMapping = null;
           live.useAms = null;
         }
-        // Auto-sync unlocked Android store.slots straight from Bambu ecosystem telemetry (Cloud MQTT)
-        if (_liveTrayList.length && Array.isArray(store.spools) && store.spools.length) {
+        // Auto-sync unlocked Android store.slots & Bambu RFID spools straight from Bambu ecosystem telemetry (Cloud MQTT)
+        if (_liveTrayList.length) {
+          if (!Array.isArray(store.spools)) store.spools = [];
           if (!Array.isArray(store.slots)) store.slots = [];
+          if (!Array.isArray(store.pending_ops)) store.pending_ops = [];
           const _hexRgb = (hx) => {
             const c = String(hx || "").replace("#", "").slice(0, 6);
             if (!/^[0-9a-fA-F]{6}$/.test(c)) return null;
@@ -19415,8 +20298,17 @@
           const _baseMat = (s) => String(s || "").trim().toUpperCase().split(/[\s\-_/]+/)[0] || "";
           const _effState = String(pr.gcode_state || live.state || "").toUpperCase();
           const _isIdle = !["RUNNING", "PAUSE", "PREPARE"].includes(_effState);
-          const activeSpools = store.spools.filter(s => !s.archived);
+          const activeSpools = store.spools.filter(s => s && !s.archived);
+          const archivedSpools = Array.isArray(store.archived_spools) ? store.archived_spools : [];
+          const pcOnlineNow = Boolean(
+            (lastActiveConnMode === "wifi_lan" || lastActiveConnMode === "tailscale") &&
+            window._pcSyncOnline !== false &&
+            lastPcSyncOkMs > 0 &&
+            (Date.now() - lastPcSyncOkMs) < 30 * 1000
+          );
           let slotsMutated = false;
+          let spoolsMutated = false;
+          let needPcRfidPull = false;
           _liveTrayList.sort((a, b) => Number(Boolean(a.tray.present)) - Number(Boolean(b.tray.present)));
           _liveTrayList.forEach(({ ams_id, slot_id, tray }) => {
             let sl = store.slots.find(x => Number(x.ams_id) === ams_id && Number(x.slot_id) === slot_id);
@@ -19428,14 +20320,235 @@
               }
               return;
             }
+            const tUuid = _cleanMobRfid(tray.tray_uuid);
+            const tTag = _cleanMobRfid(tray.tag_uid);
+            const trayHasRfid = Boolean(tUuid || tTag);
             let matched = null;
-            if (tray.tray_uuid || tray.tag_uid) {
-              matched = activeSpools.find(s =>
-                (tray.tray_uuid && String(s.tray_uuid || "").trim().toUpperCase() === tray.tray_uuid) ||
-                (tray.tag_uid && String(s.tag_uid || "").trim().toUpperCase() === tray.tag_uid)
-              ) || null;
-            }
-            if (!matched && tray.type) {
+
+            if (trayHasRfid) {
+              // 1. Exact RFID match against active spools
+              matched = activeSpools.find(s => {
+                const su = _cleanMobRfid(s.tray_uuid);
+                const st = _cleanMobRfid(s.tag_uid);
+                return Boolean((tUuid && (su === tUuid || st === tUuid)) || (tTag && (st === tTag || su === tTag)));
+              }) || null;
+
+              if (matched) {
+                // Heal legacy #HEX color_name on matched Bambu RFID spool
+                const exCn = String(matched.color_name || "").trim();
+                if ((!exCn || exCn.startsWith("#")) && (tray.type || tray.tray_info_idx || matched.material)) {
+                  const lineRes = resolveMobBambuRfidLine(tray.type || matched.material || "PLA", tray.sub || matched.subtype || "", tray.tray_info_idx || "");
+                  const healed = resolveMobBambuRfidColorName(tray.rgba || tray.hex || matched.rgba || matched.hex, lineRes.material, lineRes.subtype, tray.tray_info_idx || "");
+                  if (healed && !healed.startsWith("#")) {
+                    matched.color_name = healed;
+                    if (!matched.subtype && lineRes.subtype) matched.subtype = lineRes.subtype;
+                    spoolsMutated = true;
+                    const mid = Number(matched.id);
+                    const pendingCr = mid < 0 ? store.pending_ops.find(op => op && op.kind === "spool_create" && Number(op.spool_id ?? op.client_temp_id) === mid) : null;
+                    if (pendingCr && pendingCr.spool_data) {
+                      pendingCr.spool_data.color_name = healed;
+                      if (pendingCr._payload) pendingCr._payload.color_name = healed;
+                    } else if (mid > 0) {
+                      const alreadyUpd = store.pending_ops.some(op => op && op.kind === "spool_update" && Number(op.spool_id) === mid && op.spool_data?.color_name === healed);
+                      if (!alreadyUpd) {
+                        store.pending_ops.push({
+                          op_id: makeMobOpId(), ts: new Date().toISOString(), kind: "spool_update",
+                          spool_id: mid, spool_data: { color_name: healed }, _ts: Date.now()
+                        });
+                      }
+                    }
+                  }
+                }
+              } else {
+                // 2. Archived RFID guard: NEVER resurrect or duplicate an archived physical RFID spool!
+                const isArchivedRfid = archivedSpools.some(s => {
+                  if (!s) return false;
+                  const su = _cleanMobRfid(s.tray_uuid);
+                  const st = _cleanMobRfid(s.tag_uid);
+                  return Boolean((tUuid && (su === tUuid || st === tUuid)) || (tTag && (st === tTag || su === tTag)));
+                });
+                if (!isArchivedRfid && (tray.type || tray.tray_info_idx)) {
+                  const lineRes = resolveMobBambuRfidLine(tray.type || "", tray.sub || "", tray.tray_info_idx || "");
+                  const rMat = lineRes.material;
+                  const rSub = lineRes.subtype;
+                  const rHex = tray.hex || ("#" + _cleanMobHex6(tray.rgba || "FFFFFF"));
+                  const rRgba = (tray.rgba && /^[0-9A-F]{8}$/i.test(tray.rgba)) ? tray.rgba.toUpperCase() : (_cleanMobHex6(rHex) + "FF");
+                  const rColorName = resolveMobBambuRfidColorName(rRgba, rMat, rSub, tray.tray_info_idx || "");
+                  const rCnameLow = rColorName.trim().toLowerCase();
+                  const labelW = Math.max(50, Number(tray.tray_weight || 1000));
+
+                  // 3. Deduplication: link an existing unlinked manually-added Bambu Lab spool instead of creating a duplicate
+                  const occupiedElsewhere = new Set(
+                    store.slots
+                      .filter(x => x && x.spool_id != null && (Number(x.ams_id) !== ams_id || Number(x.slot_id) !== slot_id))
+                      .filter(x => {
+                        if (x.manual_lock) return true;
+                        const uObj = live.amsUnits && live.amsUnits[String(x.ams_id)];
+                        return Boolean(uObj && uObj.trays && uObj.trays[String(x.slot_id)] && uObj.trays[String(x.slot_id)].present);
+                      })
+                      .map(x => Number(x.spool_id))
+                  );
+                  let bestManual = null;
+                  let bestManualScore = null;
+                  const prevSlotSid = sl && sl.spool_id != null ? Number(sl.spool_id) : null;
+                  activeSpools.forEach(cand => {
+                    if (_cleanMobRfid(cand.tray_uuid) || _cleanMobRfid(cand.tag_uid)) return;
+                    const cid = Number(cand.id);
+                    if (occupiedElsewhere.has(cid)) return;
+                    const cBrand = String(cand.brand || "").trim().toLowerCase();
+                    if (cBrand && !cBrand.includes("bambu")) return;
+                    const cLw = Math.max(50, Number(cand.label_weight || 1000));
+                    if (Math.abs(cLw - labelW) > 150) return;
+                    const cLine = resolveMobBambuRfidLine(cand.material || "", cand.subtype || "", "");
+                    if (cLine.material.trim().toUpperCase() !== rMat.trim().toUpperCase()) return;
+                    const cSubN = cLine.subtype.trim().toLowerCase().replace(/\+$/, "");
+                    const rSubN = rSub.trim().toLowerCase().replace(/\+$/, "");
+                    if (cSubN && rSubN && cSubN !== rSubN) return;
+                    const exactSub = Boolean((cSubN && rSubN && cSubN === rSubN) || (!cSubN && !rSubN));
+                    const cdist = _rgbDist(cand.color_hex || cand.hex || cand.rgba, rHex);
+                    const cCnameLow = String(cand.color_name || "").trim().toLowerCase();
+                    const nameMatch = Boolean(cCnameLow && rCnameLow && !cCnameLow.startsWith("#") && !rCnameLow.startsWith("#") && cCnameLow === rCnameLow);
+                    let canonMatch = false;
+                    if (!nameMatch && rCnameLow && !rCnameLow.startsWith("#")) {
+                      const cRes = resolveMobBambuRfidColorName(cand.rgba || cand.hex || cand.color_hex || "", cLine.material, cLine.subtype || rSub, "").trim().toLowerCase();
+                      if (cRes && !cRes.startsWith("#")) canonMatch = (cRes === rCnameLow);
+                    }
+                    if (!(nameMatch || canonMatch || cdist <= 28.0)) return;
+                    const sc = (prevSlotSid === cid ? 0 : 10000) + (exactSub ? 0 : 1000) + ((nameMatch || canonMatch) ? 0 : 200) + cdist;
+                    if (bestManualScore === null || sc < bestManualScore) {
+                      bestManualScore = sc;
+                      bestManual = cand;
+                    }
+                  });
+
+                  if (bestManual) {
+                    bestManual.tray_uuid = tUuid || null;
+                    bestManual.tag_uid = tTag || null;
+                    bestManual.is_rfid = true;
+                    if (!String(bestManual.brand || "").trim()) bestManual.brand = "Bambu Lab";
+                    if (!String(bestManual.subtype || "").trim() && rSub) bestManual.subtype = rSub;
+                    const bCn = String(bestManual.color_name || "").trim();
+                    if ((!bCn || bCn.startsWith("#")) && rColorName && !rColorName.startsWith("#")) {
+                      bestManual.color_name = rColorName;
+                    }
+                    matched = bestManual;
+                    spoolsMutated = true;
+                    const bId = Number(bestManual.id);
+                    const patchFields = {
+                      tray_uuid: bestManual.tray_uuid,
+                      tag_uid: bestManual.tag_uid,
+                      is_rfid: true,
+                      brand: bestManual.brand,
+                      subtype: bestManual.subtype,
+                      color_name: bestManual.color_name
+                    };
+                    const pendingCr = bId < 0 ? store.pending_ops.find(op => op && op.kind === "spool_create" && Number(op.spool_id ?? op.client_temp_id) === bId) : null;
+                    if (pendingCr && pendingCr.spool_data) {
+                      Object.assign(pendingCr.spool_data, patchFields);
+                      if (pendingCr._payload) Object.assign(pendingCr._payload, patchFields);
+                    } else if (bId > 0) {
+                      const dupUpd = store.pending_ops.some(op => op && op.kind === "spool_update" && Number(op.spool_id) === bId && _cleanMobRfid(op.spool_data?.tray_uuid) === tUuid);
+                      if (!dupUpd) {
+                        store.pending_ops.push({
+                          op_id: makeMobOpId(), ts: new Date().toISOString(), kind: "spool_update",
+                          spool_id: bId, spool_data: patchFields, _ts: Date.now()
+                        });
+                      }
+                    }
+                  } else if (asMobBool(store.settings?.auto_create_rfid_spools, true)) {
+                    // 4. Truly unknown brand-new Bambu RFID spool
+                    if (pcOnlineNow) {
+                      // PC is online right now -> let PC's _sync_rfid_slot create the canonical positive-ID spool
+                      needPcRfidPull = true;
+                    } else {
+                      const primaryRfid = tUuid || tTag;
+                      const detClientUuid = `rfid-${primaryRfid.toLowerCase()}`;
+                      const alreadyQueued = store.pending_ops.some(op =>
+                        op && op.kind === "spool_create" && (
+                          String(op.client_uuid || "") === detClientUuid ||
+                          (tUuid && _cleanMobRfid(op.spool_data?.tray_uuid) === tUuid) ||
+                          (tTag && _cleanMobRfid(op.spool_data?.tag_uid) === tTag)
+                        )
+                      );
+                      if (!alreadyQueued) {
+                        const rawRem = Number(tray.remain ?? -1);
+                        const usedW = (Number.isFinite(rawRem) && rawRem > 0 && rawRem <= 100)
+                          ? Number(Math.max(0, ((100 - rawRem) / 100.0) * labelW).toFixed(1))
+                          : 0.0;
+                        const remG = Number(Math.max(0, labelW - usedW).toFixed(1));
+                        const tempId = _nextMobTempId();
+                        const newSp = {
+                          id: tempId,
+                          client_uuid: detClientUuid,
+                          brand: "Bambu Lab",
+                          material: rMat,
+                          subtype: rSub,
+                          color_name: rColorName,
+                          hex: rHex,
+                          color_hex: rHex,
+                          rgba: rRgba,
+                          label_weight: labelW,
+                          core_weight: 250,
+                          weight_used: usedW,
+                          remaining_g: remG,
+                          remaining_grams: remG,
+                          theoretical_remaining_g: Number((labelW - usedW).toFixed(1)),
+                          tray_uuid: tUuid || null,
+                          tag_uid: tTag || null,
+                          is_rfid: true,
+                          notes: "",
+                          archived: false
+                        };
+                        store.spools.push(newSp);
+                        activeSpools.push(newSp);
+                        matched = newSp;
+                        spoolsMutated = true;
+                        const createPayload = {
+                          brand: newSp.brand,
+                          material: newSp.material,
+                          subtype: newSp.subtype,
+                          color_name: newSp.color_name,
+                          color_hex: newSp.hex,
+                          rgba: newSp.rgba,
+                          label_weight: newSp.label_weight,
+                          core_weight: newSp.core_weight,
+                          weight_used: newSp.weight_used,
+                          remaining_grams: newSp.remaining_g,
+                          tray_uuid: newSp.tray_uuid,
+                          tag_uid: newSp.tag_uid,
+                          is_rfid: true,
+                          client_uuid: detClientUuid,
+                          _auto_rfid: true
+                        };
+                        store.pending_ops.push({
+                          op_id: makeMobOpId(),
+                          ts: new Date().toISOString(),
+                          kind: "spool_create",
+                          spool_id: tempId,
+                          client_temp_id: tempId,
+                          client_uuid: detClientUuid,
+                          spool_data: createPayload,
+                          _method: "POST",
+                          _path: "/api/spools",
+                          _payload: createPayload,
+                          _ts: Date.now()
+                        });
+                        if (typeof showMobToast === "function") {
+                          const plR = isMobPl();
+                          showMobToast(
+                            plR
+                              ? `🏷️ Auto-dodano szpulę Bambu RFID: ${rMat} ${rSub} ${rColorName}`.replace(/\s+/g, " ")
+                              : `🏷️ Auto-added Bambu RFID spool: ${rMat} ${rSub} ${rColorName}`.replace(/\s+/g, " "),
+                            "ok"
+                          );
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            } else if (tray.type) {
+              // Non-RFID / external spool: match against existing inventory ONLY (never auto-create fake generic spools!)
               const tMat = _baseMat(tray.type);
               const tSub = String(tray.sub || "").toLowerCase();
               const usedByOtherLocked = new Set(
@@ -19452,10 +20565,12 @@
                 const bHit = s.brand && tSub.includes(String(s.brand).toLowerCase()) ? 0 : 100;
                 const sSub = String(s.subtype || "").trim().toLowerCase();
                 const subPen = (sSub && tSub && tSub.includes(sSub)) ? 0 : (!sSub ? 30 : 80);
-                const score = bHit + subPen + d;
+                const rfidPen = (ams_id < 254 && (_cleanMobRfid(s.tray_uuid) || _cleanMobRfid(s.tag_uid))) ? 25 : 0;
+                const score = bHit + subPen + rfidPen + d;
                 if (score < bestScore) { bestScore = score; matched = s; }
               });
             }
+
             if (matched) {
               if (!sl) {
                 sl = { ams_id, slot_id, spool_id: null, manual_lock: false };
@@ -19470,16 +20585,22 @@
                 sl.spool_id = Number(matched.id);
                 slotsMutated = true;
               }
-            } else if (sl && sl.spool_id != null && tray.type) {
-              // Never leave a stale mismatched-material spool (e.g. PLA) on a tray Bambu explicitly reports as PETG!
+            } else if (sl && sl.spool_id != null && (tray.type || trayHasRfid)) {
+              // Never leave a stale mismatched-material or wrong-RFID spool on a live Bambu tray!
               const curSp = activeSpools.find(s => Number(s.id) === Number(sl.spool_id));
-              if (curSp && _baseMat(curSp.material) && _baseMat(tray.type) && _baseMat(curSp.material) !== _baseMat(tray.type)) {
+              const matMismatch = Boolean(curSp && _baseMat(curSp.material) && _baseMat(tray.type) && _baseMat(curSp.material) !== _baseMat(tray.type));
+              const rfidMismatch = Boolean(trayHasRfid && curSp && ((_cleanMobRfid(curSp.tray_uuid) && _cleanMobRfid(curSp.tray_uuid) !== tUuid) || (_cleanMobRfid(curSp.tag_uid) && _cleanMobRfid(curSp.tag_uid) !== tTag)));
+              if (matMismatch || rfidMismatch || _isIdle) {
                 sl.spool_id = null;
                 slotsMutated = true;
               }
             }
           });
-          if (slotsMutated) { persist(false); amsChanged = true; }
+          if (slotsMutated || spoolsMutated) { persist(spoolsMutated); amsChanged = true; }
+          if (needPcRfidPull && typeof pullSilentBundleFromPc === "function") {
+            clearTimeout(window._mobRfidPcPullTimer);
+            window._mobRfidPcPullTimer = setTimeout(() => { try { pullSilentBundleFromPc(false); } catch (_) {} }, 1800);
+          }
         }
 
         if (pr.ams && pr.ams.tray_now !== undefined && pr.ams.tray_now !== null && pr.ams.tray_now !== "") {
@@ -20152,12 +21273,15 @@
               if (!sp && (coords.amsId === 254 || coords.amsId === 255) && taskPrinter?.mounted_spool_id) {
                 sp = (store.spools || []).find(x => Number(x.id) === Number(taskPrinter.mounted_spool_id) && !x.archived) || null;
               }
-              const effW = (w > 0 && (wasteMultPct > 0 || perPrintOverheadG > 0))
-                ? applyFilamentLossFactorMob(w, wasteMultPct, perPrintOverheadG, !overheadAdded)
-                : Number(w.toFixed(2));
+              const ftype = String(d.targetFilamentType || d.filamentType || "").trim();
+              const resolvedW = resolveEffectiveWastePctMob(sp ? sp.material : (ftype || "PLA"), sp ? sp.subtype : "");
+              const effRes = (w > 0 && (resolvedW.pct > 0 || perPrintOverheadG > 0))
+                ? buildMobCloudAccountingBreakdown(w, resolvedW.pct, resolvedW.source, perPrintOverheadG, !overheadAdded)
+                : buildMobCloudAccountingBreakdown(w, 0, resolvedW.source, 0, false);
+              const effW = effRes.total_g;
               if (w > 0) overheadAdded = true;
               effTotalG = Number((effTotalG + effW).toFixed(2));
-              const ftype = String(d.targetFilamentType || d.filamentType || "").trim();
+              mobLog("DEBUG", "Accounting/Cloud", `task=${tid} slot=${coords.amsId}:${coords.slotId} spool=#${sp ? sp.id : "none"} base=${w.toFixed(2)}g dens=1.0(cloud) ov=${effRes.accounting.startup_overhead_g}g waste=${effRes.accounting.waste_factor_g}g(${resolvedW.pct}% ${resolvedW.source}) -> ${effW}g`);
               const rawHex = String(d.targetColor || d.sourceColor || "").replace(/^#/, "").slice(0, 6);
               const fhex = /^[0-9a-fA-F]{6}$/.test(rawHex) ? `#${rawHex.toUpperCase()}` : "#00AE42";
               const fallbackLabel = formatSlotDisplayTitle({ ams_id: coords.amsId, slot_id: coords.slotId });
@@ -20165,7 +21289,8 @@
                 sp.weight_used = Number((Number(sp.weight_used || 0) + effW).toFixed(2));
                 sp.grams_used_since_last_weigh = Number((Number(sp.grams_used_since_last_weigh || 0) + effW).toFixed(2));
                 const lw = Math.max(50, Number(sp.label_weight || 1000));
-                sp.remaining_g = Number(Math.max(0, lw - sp.weight_used).toFixed(1));
+                sp.theoretical_remaining_g = Number((lw - sp.weight_used).toFixed(1));
+                sp.remaining_g = Number(Math.max(0, sp.theoretical_remaining_g).toFixed(1));
                 sp.remaining_grams = sp.remaining_g;
                 deductedSpoolsMap.set(Number(sp.id), sp);
                 taskDeductedAny = true;
@@ -20178,7 +21303,8 @@
                   spool_id: sp.id,
                   spool_name: [sp.brand, spFilLbl].filter(Boolean).join(" ").trim(),
                   filament_label: spFilLbl,
-                  cost_pln: Number(((effW / 1000) * Number(sp.cost_per_kg ?? store.settings.default_cost_per_kg ?? 65)).toFixed(2))
+                  cost_pln: Number(((effW / 1000) * Number(sp.cost_per_kg ?? store.settings.default_cost_per_kg ?? 65)).toFixed(2)),
+                  accounting: effRes.accounting
                 });
               } else {
                 breakdown.push({
@@ -20187,16 +21313,13 @@
                   grams: Number(effW.toFixed(2)), planned_grams: Number(w.toFixed(1)),
                   filament_type: ftype || "PLA", color: fhex,
                   spool_id: null, spool_name: `${ftype || "PLA"} (${fhex})`,
-                  cost_pln: Number(((effW / 1000) * Number(store.settings.default_cost_per_kg ?? 60)).toFixed(2))
+                  cost_pln: Number(((effW / 1000) * Number(store.settings.default_cost_per_kg ?? 60)).toFixed(2)),
+                  accounting: effRes.accounting
                 });
               }
             });
             if (effTotalG > 0) grams = effTotalG;
           } else if (grams > 0) {
-            const effExtG = (wasteMultPct > 0 || perPrintOverheadG > 0)
-              ? applyFilamentLossFactorMob(grams, wasteMultPct, perPrintOverheadG, true)
-              : grams;
-            grams = effExtG;
             // External Non-AMS Fallback: deduct from matched printer's mounted_spool_id (or external slot 255/0)!
             let extSp = null;
             if (taskPrinter?.mounted_spool_id) {
@@ -20206,11 +21329,18 @@
               const extSl = effSlots.find(sl => Number(sl.ams_id) === 255 && sl.spool_id) || effSlots.find(sl => sl.spool_id);
               if (extSl) extSp = (store.spools || []).find(x => Number(x.id) === Number(extSl.spool_id) && !x.archived);
             }
+            const resolvedExtW = resolveEffectiveWastePctMob(extSp ? extSp.material : "PLA", extSp ? extSp.subtype : "");
+            const extRes = (resolvedExtW.pct > 0 || perPrintOverheadG > 0)
+              ? buildMobCloudAccountingBreakdown(grams, resolvedExtW.pct, resolvedExtW.source, perPrintOverheadG, true)
+              : buildMobCloudAccountingBreakdown(grams, 0, resolvedExtW.source, 0, false);
+            const effExtG = extRes.total_g;
+            grams = effExtG;
             if (extSp) {
               extSp.weight_used = Number((Number(extSp.weight_used || 0) + effExtG).toFixed(2));
               extSp.grams_used_since_last_weigh = Number((Number(extSp.grams_used_since_last_weigh || 0) + effExtG).toFixed(2));
               const lw = Math.max(50, Number(extSp.label_weight || 1000));
-              extSp.remaining_g = Number(Math.max(0, lw - extSp.weight_used).toFixed(1));
+              extSp.theoretical_remaining_g = Number((lw - extSp.weight_used).toFixed(1));
+              extSp.remaining_g = Number(Math.max(0, extSp.theoretical_remaining_g).toFixed(1));
               extSp.remaining_grams = extSp.remaining_g;
               deductedSpoolsMap.set(Number(extSp.id), extSp);
               taskDeductedAny = true;
@@ -20221,7 +21351,8 @@
                 spool_id: extSp.id,
                 spool_name: [extSp.brand, extFilLbl].filter(Boolean).join(" ").trim(),
                 filament_label: extFilLbl,
-                cost_pln: Number(((effExtG / 1000) * Number(extSp.cost_per_kg ?? store.settings.default_cost_per_kg ?? 65)).toFixed(2))
+                cost_pln: Number(((effExtG / 1000) * Number(extSp.cost_per_kg ?? store.settings.default_cost_per_kg ?? 65)).toFixed(2)),
+                accounting: extRes.accounting
               });
             }
           }
@@ -21223,12 +22354,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.4";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.5";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.4";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.5";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;
@@ -22111,9 +23242,11 @@
       setT("lbl-mob-ams-sw-g", pl ? "Odpad na zmianę koloru AMS (g/zmiana)" : "AMS color-change waste (g/swap)");
       setT("lbl-mob-dyn-ov", pl ? "⚡ Dynamiczny narzut z G-code + M983 (zero dublowania)" : "⚡ Dynamic startup overhead from G-code + M983");
       setT("lbl-mob-trk-purge", pl ? "🔄 Odejmuj ręczne Load/Purge poza drukiem (stg_cur=24)" : "🔄 Deduct manual Load/Purge outside print (stg_cur=24)");
-      setT("lbl-mob-dens-corr", pl ? "🧪 Korekta gęstości szpuli vs slicer (PLA Matte 1,32 vs 1,24)" : "🧪 Spool-vs-slicer density correction (PLA Matte 1.32 vs 1.24)");
+      setT("lbl-mob-dens-corr", pl ? "🧪 Korekta gęstości szpuli vs slicer (tylko gdy metadane G-code różnią się >0,01 g/cm³)" : "🧪 Spool-vs-slicer density correction (G-code metadata only, >0.01 g/cm³)");
       setT("lbl-mob-pmat-cal", pl ? "📊 Auto-kalibracja EMA per materiał (limit 0–6%)" : "📊 Per-material EMA self-calibration (0–6% clamp)");
+      setT("btn-mob-repair-acct", pl ? "🔧 Napraw zawyżone szpule i EMA (Przed / Po)" : "🔧 Repair Over-Deducted Spools & EMA (Before / After)");
       setT("btn-mob-arch-cal-prev", pl ? "🔬 Podgląd kalibracji z archiwum (≥500 g)" : "🔬 Preview Archived Spools Calibration (≥500 g)");
+      if (typeof refreshMobPrecisionModeBadges === "function") refreshMobPrecisionModeBadges();
       setT("mams-tab-finisher", pl ? "🥇 .3mf" : "🥇 .3mf");
       setT("mams-tab-refill", pl ? "⚡ Refill" : "⚡ Refill");
       setT("mams-tab-dryer", pl ? "🔥 Suszarka" : "🔥 Dryer");

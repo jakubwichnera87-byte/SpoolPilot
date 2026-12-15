@@ -249,8 +249,8 @@ def test_android_js_loss_factor_and_self_calibration_parity():
     m_cal = re.search(r"function computeSelfCalibratedWastePctMob\([^)]*\)\s*\{[\s\S]*?\n    \}", html)
     assert m_loss is not None, "applyFilamentLossFactorMob missing in Android index.html"
     assert m_cal is not None, "computeSelfCalibratedWastePctMob missing in Android index.html"
-    assert "applyFilamentLossFactorMob(w, wasteMultPct, perPrintOverheadG, !overheadAdded)" in html
-    assert "applyFilamentLossFactorMob(grams, wasteMultPct, perPrintOverheadG, true)" in html
+    assert "buildMobCloudAccountingBreakdown(w, resolvedW.pct, resolvedW.source, perPrintOverheadG, !overheadAdded)" in html
+    assert "buildMobCloudAccountingBreakdown(grams, resolvedExtW.pct, resolvedExtW.source, perPrintOverheadG, true)" in html
 
     js_probe = (
         m_loss.group(0)

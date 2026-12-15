@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SpoolPilot v9.5.4 — Universal 3D Printer &amp; Filament Command Center</title>
+  <title>SpoolPilot v9.5.5 — Universal 3D Printer &amp; Filament Command Center</title>
   <link rel="icon" type="image/png" href="/static/icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=9.5.4" />
+  <link rel="stylesheet" href="/static/styles.css?v=9.5.5" />
 </head>
 <body>
   <div class="app-shell">
@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-title-col">
-          <div class="brand-title">SpoolPilot <span class="version-pill">v9.5.4</span></div>
+          <div class="brand-title">SpoolPilot <span class="version-pill">v9.5.5</span></div>
           <span id="topbar-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
         </div>
       </div>
@@ -1271,6 +1271,7 @@
                       <strong style="font-size:0.84rem" data-i18n="set.prec_acct_hdr">🧪 Precision Filament Accounting Engine v2 (Zero Double-Counting)</strong>
                       <div id="lbl-per-mat-cal-badges" style="display:flex;gap:5px;flex-wrap:wrap"></div>
                     </div>
+                    <div id="pc-prec-mode-banner" class="muted-line" style="font-size:0.76rem;padding:5px 8px;border-radius:7px;background:var(--bg);border:1px solid var(--border);margin-bottom:7px"></div>
                     <div class="form-row three-col" style="margin-bottom:6px">
                       <label><span data-i18n="set.m983_overhead_lbl">M983 Flow Cal purge (g)</span>
                         <input type="number" min="0" max="5" step="any" id="inp-m983-overhead" class="input" value="0.95" />
@@ -1284,11 +1285,13 @@
                     </div>
                     <label class="checkbox-row"><input type="checkbox" id="chk-dynamic-gcode-overhead" checked /><span data-i18n="set.chk_dyn_overhead">⚡ Dynamic startup overhead from G-code pre-layer-1 + M983 (replaces flat 1.5 g — never double-counted)</span></label>
                     <label class="checkbox-row"><input type="checkbox" id="chk-track-manual-purge" checked /><span data-i18n="set.chk_manual_purge">🔄 Deduct manual Load / Purge outside prints (stg_cur=24)</span></label>
-                    <label class="checkbox-row"><input type="checkbox" id="chk-use-density-corr" checked /><span data-i18n="set.chk_density_corr">🧪 Spool-vs-slicer density correction (e.g. PLA Matte 1.32 vs Generic PLA 1.24 g/cm³)</span></label>
+                    <label class="checkbox-row"><input type="checkbox" id="chk-use-density-corr" checked /><span data-i18n="set.chk_density_corr">🧪 Spool-vs-slicer density correction (applies only when real G-code/3MF density differs by >0.01 g/cm³)</span></label>
                     <label class="checkbox-row"><input type="checkbox" id="chk-per-mat-cal" checked /><span data-i18n="set.chk_per_mat_cal">📊 Per-material EMA self-calibration (separate % for PLA / PLA Matte / PETG / TPU; 0–6% clamp)</span></label>
                     <div class="btn-row wrap" style="margin-top:8px">
+                      <button type="button" id="btn-preview-accounting-repair" class="btn btn-primary btn-sm" onclick="previewPcAccountingRepair()" data-i18n="set.btn_repair_accounting">🔧 Repair Over-Deducted Spools &amp; EMA (Before / After)</button>
                       <button type="button" id="btn-preview-archived-cal" class="btn btn-secondary btn-sm" onclick="previewArchivedSpoolsCalibration()" data-i18n="set.btn_preview_arch_cal">🔬 Preview Calibration from Archived Spools (≥500 g)</button>
                     </div>
+                    <div id="pc-accounting-repair-box" class="hidden" style="margin-top:8px;padding:10px 12px;border-radius:8px;background:var(--bg);border:1px solid var(--border);font-size:0.8rem"></div>
                     <div id="archived-cal-preview-box" class="hidden" style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--border);font-size:0.8rem"></div>
                   </div>
                   <label class="checkbox-row"><input type="checkbox" id="chk-auto-clear-plate" /><span><span data-i18n="set.chk_clear_plate">🧹 Auto-clear finished print banner once bed cools</span> (≤ <input type="number" min="20" max="80" step="1" id="inp-workshop-bed-cool-temp" style="width:58px;padding:2px 5px" class="input" value="35" /> °C)</span></label>
@@ -1424,7 +1427,7 @@
             <div class="card-header">
               <div>
                 <h2 data-i18n="set.dl_title">Windows Desktop &amp; Android Companion</h2>
-                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.5.4 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
+                <div class="muted-line" data-i18n="set.dl_sub">SpoolPilot v9.5.5 — native Windows desktop app &amp; Android Companion for Bambu Lab printers.</div>
               </div>
             </div>
             <div class="apps-download-grid">
@@ -1542,7 +1545,7 @@
                   <h2 data-i18n="updater.card_title">Updates &amp; Version</h2>
                   <span id="updater-set-alpha-badge" class="updater-alpha-badge hidden" data-i18n="updater.alpha_badge">🧪 Alpha</span>
                 </div>
-                <div class="muted-line" id="updater-settings-status">Current version: v9.5.4 • Ready to check GitHub Releases.</div>
+                <div class="muted-line" id="updater-settings-status">Current version: v9.5.5 • Ready to check GitHub Releases.</div>
                 <div class="muted-line hidden" id="updater-build-meta" style="font-size:0.78rem;margin-top:2px"></div>
               </div>
               <div class="btn-row wrap">
@@ -2086,9 +2089,9 @@
   </div>
 
   <div id="toast-container" class="toast-container"></div>
-  <script src="/static/i18n.js?v=9.5.4"></script>
-  <script src="/static/studio_guides_extra.js?v=9.5.4"></script>
-  <script src="/static/gcode_studio.js?v=9.5.4"></script>
-  <script src="/static/app.js?v=9.5.4"></script>
+  <script src="/static/i18n.js?v=9.5.5"></script>
+  <script src="/static/studio_guides_extra.js?v=9.5.5"></script>
+  <script src="/static/gcode_studio.js?v=9.5.5"></script>
+  <script src="/static/app.js?v=9.5.5"></script>
 </body>
 </html>

@@ -4,6 +4,19 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [9.5.5] - 2026-12-15
+
+### Fixed (Precision Filament Accounting v2 & EMA Calibration Accuracy)
+- **Eliminated Double Density Correction on PLA Matte / Cloud Mode:** `compute_density_ratio_with_meta()` now applies `spool_density / slicer_density` **only** when `slicer_density` was genuinely read from `.3mf` / G-code metadata and differs from the spool's density by `> 0.01 g/cm³` (never blindly defaulting to `1.24`, fixing `+6.45%` / ~65 g/kg over-deduction on Bambu PLA Matte and in Cloud mode).
+- **Eliminated Double Startup Overhead & AMS Flush Waste Counting:** Dynamic startup overhead (`G-code` + `M983`) now strictly replaces static `per_print_overhead_g` instead of summing (`1.5 + 0.95 = 2.45 g`), and `ams_change_waste_g` is skipped whenever slicer `.3mf` (`purge_grams > 0`) or Bambu Cloud already includes flush & prime tower.
+- **Fixed EMA Calibration Clamping at `0.0 g`:** Exposed unclamped `theoretical_remaining_g = label_weight - weight_used` and allowed negative `expected_remaining_g` in both PC and Android EMA calibrators so weighing an over-deducted spool (`0.0 g` shown vs e.g. `90 g` physical) cleanly pulls `waste_multiplier_pct` downward instead of being rejected, plus explicit `±15%` outlier-guard feedback in UI.
+- **Cloud-Mode Degradation & Debug Breakdown:** Added live PC vs Cloud status indicators inside Precision Filament Accounting v2 settings and standardized per-print Debug Breakdown (`base_slicer_g`, `density_factor`, `startup_overhead_g`, `ams_waste_g`, `waste_factor_g`, `total_deducted_g`) displayed in PC History and Android Print Details.
+
+### Added (1-Click Before / After Repair Tool, Android Offline Bambu RFID Auto-Add & Official Bambu Color Resolver)
+- **Before / After Over-Deduction & EMA Repair Button (PC + Android):** Added `🔧 Repair Over-Deducted Spools & EMA (Before / After)` (`GET /api/accounting/repair-preview`, `POST /api/accounting/repair-apply`, plus offline Android local preview/apply with `repair_accounting` PC sync) to safely recover over-deducted grams, heal legacy `#HEX` Bambu color names, and reset poisoned EMA without needing a scale (100% read-only preview and idempotent apply).
+- **Android Canonical Bambu Color Resolution & `#HEX` Healing:** Added `resolveMobBambuRfidLine()` / `resolveMobBambuRfidColorName()` mirroring the full Bambu Lab RFID color catalog on Android (fixing `#HEX` names on Bambu Cloud imports) and auto-healing legacy `#HEX` Bambu names across PC `create_spool`, `_sync_rfid_slot`, `bambu_cloud.py`, and the Repair tool.
+- **Zero-Duplicate Android Offline Bambu RFID Auto-Add:** Unknown Bambu Lab RFID spools loaded into AMS while the PC is off are now automatically added (respecting `auto_create_rfid_spools`), matched to existing manual Bambu spools without creating duplicates, protected against resurrecting archived RFID tags, kept strictly separate from unknown non-RFID spools, and reconciled cleanly with PC SQLite (including `prints.slot_breakdown` temp-ID remapping and server-side manual-spool/RFID race deduplication).
+
 ## [9.5.4] - 2026-12-14
 
 ### Added (Diagnostic & Debug Logging — PC + Android)
