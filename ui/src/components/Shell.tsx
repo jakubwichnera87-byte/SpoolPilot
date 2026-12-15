@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   Activity,
   Disc3,
@@ -11,12 +11,23 @@ import {
   Monitor,
   AlertTriangle,
   CheckCircle2,
+  Bell,
   X,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import type { TabId } from "../types/domain";
 import type { I18nKey } from "../i18n";
 import { apiClient } from "../platform/transport";
+import { Modal } from "./Modal";
+
+interface NotificationRow {
+  id: number;
+  title?: string;
+  body?: string;
+  severity?: string;
+  is_read?: number | boolean;
+  created_at?: string;
+}
 
 const NAV_ITEMS: Array<{ id: TabId; labelKey: I18nKey; icon: React.ComponentType<{ className?: string }> }> = [
   { id: "dashboard", labelKey: "nav.dashboard", icon: Activity },
@@ -40,13 +51,62 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   const dismissToast = useAppStore((s) => s.dismissToast);
   const addToast = useAppStore((s) => s.addToast);
 
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationRow[]>([]);
+  const [notifLoading, setNotifLoading] = useState(false);
+
   const printers = dashboard?.printers_list || [];
   const activePrinter = dashboard?.printer_config || printers.find((p) => p.is_active) || null;
+  const unreadNotifs = Number(dashboard?.unread_notifications || 0);
 
   const handleSwitchPrinter = async (printerId: number) => {
     try {
       await apiClient.request(`/api/printers/${printerId}/activate`, { method: "POST" });
       await refreshAll(false);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const openNotifications = async () => {
+    setNotifOpen(true);
+    if (transportMode === "android_standalone") return;
+    setNotifLoading(true);
+    try {
+      const res = await apiClient.request<{ items?: NotificationRow[] }>("/api/notifications");
+      setNotifications(res.items || []);
+    } catch {
+      setNotifications([]);
+    } finally {
+      setNotifLoading(false);
+    }
+  };
+
+  const markAllRead = async () => {
+    try {
+      await apiClient.request("/api/notifications/read-all", { method: "POST", body: {} });
+      await openNotifications();
+      await refreshAll(true);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const clearNotifications = async () => {
+    try {
+      await apiClient.request("/api/notifications", { method: "DELETE" });
+      setNotifications([]);
+      await refreshAll(true);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const sendTestNotif = async () => {
+    try {
+      await apiClient.request("/api/notifications/test", { method: "POST", body: {} });
+      await openNotifications();
+      await refreshAll(true);
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
     }
@@ -71,7 +131,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
           </div>
           <div className="min-w-0">
             <div className="font-bold tracking-tight text-base leading-tight">SpoolPilot</div>
-            <div className="text-[11px] font-mono text-slate-500 dark:text-cockpit-muted">v10.0 Cockpit</div>
+            <div className="text-[11px] font-mono text-slate-500 dark:text-cockpit-muted">v10.0 Alpha</div>
           </div>
         </div>
 
@@ -157,6 +217,23 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
               <span className="max-w-[95px] truncate">{modeBadge.label}</span>
             </span>
 
+            {transportMode !== "android_standalone" && (
+              <button
+                type="button"
+                data-testid="btn-notifications"
+                onClick={() => void openNotifications()}
+                aria-label={t("notif.title")}
+                className="relative p-2 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border transition-colors"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                {unreadNotifs > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-bambu-500 text-white text-[10px] font-bold flex items-center justify-center">
+                    {unreadNotifs > 9 ? "9+" : unreadNotifs}
+                  </span>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => void refreshAll(false)}
@@ -216,6 +293,62 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
           );
         })}
       </nav>
+
+      {/* Notifications Modal */}
+      <Modal open={notifOpen} title={t("notif.title")} onClose={() => setNotifOpen(false)} maxWidthClass="max-w-lg">
+        <div className="space-y-3" data-testid="modal-notifications">
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => void sendTestNotif()}
+              className="px-2.5 py-1 rounded-lg text-xs bg-bambu-500/15 text-bambu-400 font-semibold"
+            >
+              {t("notif.test")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void markAllRead()}
+              className="px-2.5 py-1 rounded-lg text-xs bg-slate-200 dark:bg-cockpit-card"
+            >
+              {t("notif.mark_read")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void clearNotifications()}
+              className="px-2.5 py-1 rounded-lg text-xs text-red-400 bg-red-500/10"
+            >
+              {t("notif.clear")}
+            </button>
+          </div>
+
+          {notifLoading ? (
+            <div className="py-6 text-center text-xs text-slate-400">{t("common.loading")}</div>
+          ) : notifications.length === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-400">{t("notif.empty")}</div>
+          ) : (
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {notifications.map((n) => (
+                <div
+                  key={n.id}
+                  className={`p-3 rounded-xl border text-xs space-y-1 ${
+                    n.is_read
+                      ? "bg-slate-50/50 dark:bg-cockpit-card/50 border-slate-200 dark:border-cockpit-border opacity-75"
+                      : "bg-white dark:bg-cockpit-card border-bambu-500/40"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">{n.title || "SpoolPilot"}</span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      {String(n.created_at || "").slice(0, 16)}
+                    </span>
+                  </div>
+                  {n.body && <p className="text-slate-500 dark:text-slate-300">{n.body}</p>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Modal>
 
       {/* Toasts */}
       {toasts.length > 0 && (

@@ -147,26 +147,38 @@ export const DashboardScreen: React.FC = () => {
       {/* Hero Live Telemetry Card */}
       <section className="rounded-2xl p-5 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-cockpit-muted">
-                {t("dash.live_telemetry")}
-              </span>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                  isPrinting
-                    ? "bg-bambu-500/20 text-bambu-400"
-                    : isPaused
-                      ? "bg-amber-500/20 text-amber-400"
-                      : "bg-slate-500/20 text-slate-400"
-                }`}
-              >
-                {isPrinting ? t("status.printing") : isPaused ? t("status.paused") : t("status.idle")}
-              </span>
+          <div className="flex items-center gap-3 min-w-0">
+            {live.cover_url && (
+              <img
+                src={live.cover_url}
+                alt=""
+                onError={(e) => {
+                  (e.currentTarget as HTMLImageElement).style.display = "none";
+                }}
+                className="w-12 h-12 rounded-xl object-cover bg-slate-900 border border-slate-200 dark:border-cockpit-border shrink-0"
+              />
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-cockpit-muted">
+                  {t("dash.live_telemetry")}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                    isPrinting
+                      ? "bg-bambu-500/20 text-bambu-400"
+                      : isPaused
+                        ? "bg-amber-500/20 text-amber-400"
+                        : "bg-slate-500/20 text-slate-400"
+                  }`}
+                >
+                  {isPrinting ? t("status.printing") : isPaused ? t("status.paused") : t("status.idle")}
+                </span>
+              </div>
+              <h1 className="text-lg md:text-xl font-bold truncate mt-1">
+                {live.subtask_name || dashboard?.printer_config?.name || t("status.idle")}
+              </h1>
             </div>
-            <h1 className="text-lg md:text-xl font-bold truncate mt-1">
-              {live.subtask_name || dashboard?.printer_config?.name || t("status.idle")}
-            </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -227,6 +239,25 @@ export const DashboardScreen: React.FC = () => {
             </button>
             <button
               type="button"
+              disabled={busyAction !== null}
+              onClick={() =>
+                void runPrinterPost(
+                  "/api/printer/bed-cooldown-watch",
+                  { arm: !live.bed_cooldown_watch },
+                  !live.bed_cooldown_watch ? t("dash.cooldown_armed") : t("dash.cooldown_watch"),
+                )
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border ${
+                live.bed_cooldown_watch
+                  ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
+                  : "bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border-slate-300 dark:border-cockpit-border"
+              }`}
+            >
+              <Thermometer className="w-3.5 h-3.5" />
+              {live.bed_cooldown_watch ? t("dash.cooldown_armed") : t("dash.cooldown_watch")}
+            </button>
+            <button
+              type="button"
               disabled={busyAction !== null || isPrinting}
               onClick={() => void runPrinterPost("/api/printer/clear-plate", {}, t("dash.clear_plate"))}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border disabled:opacity-40"
@@ -236,6 +267,33 @@ export const DashboardScreen: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* Speed level switcher during active prints */}
+        {isActiveJob && transportMode !== "android_standalone" && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-slate-400 font-semibold">{t("dash.speed")}:</span>
+            {[
+              { lvl: 1, label: t("dash.speed_silent") },
+              { lvl: 2, label: t("dash.speed_standard") },
+              { lvl: 3, label: t("dash.speed_sport") },
+              { lvl: 4, label: t("dash.speed_ludicrous") },
+            ].map((spOpt) => (
+              <button
+                key={spOpt.lvl}
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void runPrinterPost("/api/printer/speed", { level: spOpt.lvl }, spOpt.label)}
+                className={`px-2.5 py-1 rounded-lg font-medium border transition-colors ${
+                  live.speed_level === spOpt.lvl
+                    ? "bg-bambu-500 text-white border-bambu-500"
+                    : "bg-slate-100 dark:bg-cockpit-card border-slate-300 dark:border-cockpit-border hover:border-bambu-500/50"
+                }`}
+              >
+                {spOpt.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Progress bar */}
         <div className="space-y-1.5">

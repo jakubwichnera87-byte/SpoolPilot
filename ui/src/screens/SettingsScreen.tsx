@@ -79,8 +79,18 @@ export const SettingsScreen: React.FC = () => {
   const [logsOpen, setLogsOpen] = useState(false);
   const [debugLogs, setDebugLogs] = useState<DebugLogsResponse | null>(null);
 
-  // Updater status & backup file input
+  // Updater status, SQLite backups overview & Windows autostart
   const [updateMsg, setUpdateMsg] = useState<string>("");
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [backupsList, setBackupsList] = useState<
+    Array<{ name?: string; path?: string; size_mb?: number; mtime?: string }>
+  >([]);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [autostart, setAutostart] = useState<{ supported: boolean; enabled: boolean }>({
+    supported: false,
+    enabled: false,
+  });
   const backupInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -88,6 +98,19 @@ export const SettingsScreen: React.FC = () => {
     setTsUrl(pairing.tailscaleUrl || "");
     setPcToken(pairing.pairToken);
   }, [pairing.pcBaseUrl, pairing.tailscaleUrl, pairing.pairToken]);
+
+  const loadBackupsOverview = async () => {
+    if (transportMode === "android_standalone") return;
+    try {
+      const res = await apiClient.request<{
+        existing_backups?: Array<{ name?: string; path?: string; size_mb?: number; mtime?: string }>;
+        backups?: Array<{ name?: string; path?: string; size_mb?: number; mtime?: string }>;
+      }>("/api/backups/overview");
+      setBackupsList(res.existing_backups || res.backups || []);
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     if (transportMode === "pc_local") {
@@ -97,7 +120,17 @@ export const SettingsScreen: React.FC = () => {
         .catch(() => {
           // ignore
         });
+      apiClient
+        .request<{ supported?: boolean; enabled?: boolean }>("/api/desktop/autostart")
+        .then((r) => setAutostart({ supported: Boolean(r.supported), enabled: Boolean(r.enabled) }))
+        .catch(() => {
+          // ignore
+        });
     }
+    if (transportMode !== "android_standalone") {
+      void loadBackupsOverview();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transportMode]);
 
   const handleRotateQr = async () => {
@@ -325,6 +358,49 @@ export const SettingsScreen: React.FC = () => {
     }
   };
 
+  const handleRunBackupNow = async () => {
+    setBackupBusy(true);
+    try {
+      await apiClient.request("/api/backups/run", { method: "POST", body: {} });
+      addToast(t("common.saved"), "success");
+      await loadBackupsOverview();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRestoreBackup = async (backupPath: string) => {
+    if (!window.confirm(`${t("set.backup_restore_btn")}?`)) return;
+    setBackupBusy(true);
+    try {
+      await apiClient.request(`/api/backups/restore?path=${encodeURIComponent(backupPath)}`, {
+        method: "POST",
+        body: {},
+      });
+      addToast(t("common.saved"), "success");
+      await refreshAll(false);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleToggleAutostart = async (enabled: boolean) => {
+    try {
+      const res = await apiClient.request<{ supported?: boolean; enabled?: boolean }>("/api/desktop/autostart", {
+        method: "POST",
+        body: { enabled, minimized: true },
+      });
+      setAutostart({ supported: Boolean(res.supported), enabled: Boolean(res.enabled) });
+      addToast(t("common.saved"), "success");
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
   const handleCheckUpdates = async () => {
     try {
       const res = await apiClient.request<{
@@ -333,12 +409,33 @@ export const SettingsScreen: React.FC = () => {
         current_version?: string;
       }>("/api/updater/check?force=true");
       if (res.update_available) {
+        setUpdateAvailable(true);
         setUpdateMsg(`${t("set.updater_available")}: v${res.latest_version}`);
       } else {
+        setUpdateAvailable(false);
         setUpdateMsg(`${t("set.updater_uptodate")} (v${res.current_version || "10.0.1"})`);
       }
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleInstallWindowsUpdate = async () => {
+    setInstallingUpdate(true);
+    try {
+      const res = await apiClient.request<{ ok?: boolean; message?: string; error?: string }>(
+        "/api/updater/install-windows",
+        { method: "POST", body: {}, timeoutMs: 60000 },
+      );
+      if (res.ok === false) {
+        addToast(res.error || res.message || t("common.error"), "error");
+      } else {
+        addToast(res.message || t("common.saved"), "success");
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    } finally {
+      setInstallingUpdate(false);
     }
   };
 
@@ -892,6 +989,18 @@ export const SettingsScreen: React.FC = () => {
             {t("set.updater_check")}
           </button>
 
+          {transportMode !== "android_standalone" && (
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={() => void handleRunBackupNow()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-50 text-sky-400 border border-sky-500/30"
+            >
+              <HardDrive className="w-3.5 h-3.5" />
+              {t("set.backup_run_now")}
+            </button>
+          )}
+
           <label className="inline-flex items-center gap-2 text-xs ml-auto cursor-pointer">
             <input
               type="checkbox"
@@ -903,10 +1012,65 @@ export const SettingsScreen: React.FC = () => {
           </label>
         </div>
 
+        {transportMode === "pc_local" && autostart.supported && (
+          <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autostart.enabled}
+              onChange={(e) => void handleToggleAutostart(e.target.checked)}
+              className="accent-bambu-500"
+            />
+            {t("set.autostart_win")}
+          </label>
+        )}
+
         {updateMsg && (
-          <div className="text-xs font-mono text-bambu-400 flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4" />
-            {updateMsg}
+          <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-bambu-400">
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4" />
+              {updateMsg}
+            </span>
+            {updateAvailable && transportMode === "pc_local" && (
+              <button
+                type="button"
+                disabled={installingUpdate}
+                onClick={() => void handleInstallWindowsUpdate()}
+                className="px-3 py-1 rounded-lg bg-bambu-500 text-white font-sans font-semibold disabled:opacity-50"
+              >
+                {installingUpdate ? t("common.loading") : t("set.updater_install_now")}
+              </button>
+            )}
+          </div>
+        )}
+
+        {transportMode !== "android_standalone" && backupsList.length > 0 && (
+          <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-cockpit-border">
+            <div className="text-xs font-semibold text-slate-400">{t("set.backups_list")}</div>
+            <div className="space-y-1.5 max-h-44 overflow-y-auto">
+              {backupsList.slice(0, 8).map((bk, idx) => (
+                <div
+                  key={bk.path || bk.name || idx}
+                  className="p-2.5 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono font-semibold truncate">{bk.name || bk.path}</div>
+                    <div className="text-[11px] font-mono text-slate-400">
+                      {bk.size_mb ? `${bk.size_mb} MB` : ""} {bk.mtime ? `• ${bk.mtime}` : ""}
+                    </div>
+                  </div>
+                  {bk.path && (
+                    <button
+                      type="button"
+                      disabled={backupBusy}
+                      onClick={() => void handleRestoreBackup(bk.path!)}
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 font-semibold shrink-0"
+                    >
+                      {t("set.backup_restore_btn")}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </section>

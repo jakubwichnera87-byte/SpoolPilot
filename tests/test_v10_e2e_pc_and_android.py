@@ -134,6 +134,12 @@ def test_v10_e2e_pc_local_all_5_tabs_full_history_catalog_and_qr(live_pc_server)
         page.goto(base_url, settle_ms=700)
         page.wait_for("!!document.querySelector('[data-testid=\"screen-dashboard\"]')", timeout=12.0)
 
+        # 0. Top bar: Notification Center modal
+        page.eval("document.querySelector('[data-testid=\"btn-notifications\"]').click()")
+        page.wait_for("!!document.querySelector('[data-testid=\"modal-notifications\"]')", timeout=8.0)
+        page.eval("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
+        page.wait_for("!document.querySelector('[role=\"dialog\"]')")
+
         # 1. Spools tab: Verify FULL Filament & Color Catalog + Tare Presets inside Add Spool modal!
         page.eval("document.querySelector('[data-testid=\"nav-spools\"]').click()")
         page.wait_for("!!document.querySelector('[data-testid=\"screen-spools\"]')")
@@ -146,17 +152,26 @@ def test_v10_e2e_pc_local_all_5_tabs_full_history_catalog_and_qr(live_pc_server)
         # Click a catalog swatch and submit new spool
         page.eval("document.querySelector('[data-testid=\"catalog-color-swatch\"]').click()")
         page.eval("document.querySelector('[role=\"dialog\"] button[type=\"submit\"]').click()")
-        time.sleep(0.4)
+        page.wait_for("!!document.querySelector('[data-testid=\"btn-spool-stats\"]')", timeout=8.0)
+        # Open Spool Stats & Usage History modal on the created spool
+        page.eval("document.querySelector('[data-testid=\"btn-spool-stats\"]').click()")
+        page.wait_for("!!document.querySelector('[data-testid=\"modal-spool-stats\"]')", timeout=8.0)
+        page.eval("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
+        page.wait_for("!document.querySelector('[role=\"dialog\"]')")
         page.eval("document.querySelector('[data-testid=\"spools-sub-drying\"]').click()")
         page.eval("document.querySelector('[data-testid=\"spools-sub-shopping\"]').click()")
         page.eval("document.querySelector('[data-testid=\"spools-sub-inventory\"]').click()")
 
-        # 2. History tab: Verify ALL 35 prints load (including oldest Historical_Print_Item_001!)
+        # 2. History tab: Verify ALL 35 prints load + Add Manual Print modal opens cleanly
         page.eval("document.querySelector('[data-testid=\"nav-history\"]').click()")
         page.wait_for("!!document.querySelector('[data-testid=\"screen-history\"]')")
         page.wait_for("document.querySelectorAll('[data-testid=\"history-print-row\"]').length >= 35", timeout=10.0)
         has_oldest = page.eval("document.querySelector('[data-testid=\"screen-history\"]').innerText.includes('Historical_Print_Item_001')")
         assert has_oldest, "Oldest historical print #001 missing from PC History!"
+        page.eval("document.querySelector('[data-testid=\"btn-add-manual-print\"]').click()")
+        page.wait_for("!!document.querySelector('[role=\"dialog\"]')", timeout=5.0)
+        page.eval("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
+        page.wait_for("!document.querySelector('[role=\"dialog\"]')")
         page.eval("document.querySelector('[data-testid=\"history-sub-analytics\"]').click()")
         page.eval("document.querySelector('[data-testid=\"history-sub-service\"]').click()")
         page.eval("document.querySelector('[data-testid=\"history-sub-prints\"]').click()")

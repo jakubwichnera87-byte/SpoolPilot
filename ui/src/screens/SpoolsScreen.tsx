@@ -12,6 +12,8 @@ import {
   PackageCheck,
   Timer,
   Wrench,
+  BarChart3,
+  RotateCcw,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { apiClient, enqueuePendingOp } from "../platform/transport";
@@ -34,6 +36,16 @@ interface DuplicatePair {
   reason?: string;
   primary_name?: string;
   duplicate_name?: string;
+}
+
+interface SpoolUsageLogEntry {
+  id?: number;
+  event_type?: string;
+  delta_grams?: number;
+  remaining_after_g?: number;
+  note?: string;
+  print_title?: string;
+  created_at?: string;
 }
 
 export const SpoolsScreen: React.FC = () => {
@@ -66,6 +78,9 @@ export const SpoolsScreen: React.FC = () => {
   const [dryTarget, setDryTarget] = useState<Spool | null>(null);
   const [dryTemp, setDryTemp] = useState("55");
   const [dryMinutes, setDryMinutes] = useState("360");
+  const [statsSpool, setStatsSpool] = useState<Spool | null>(null);
+  const [spoolLogs, setSpoolLogs] = useState<SpoolUsageLogEntry[]>([]);
+  const [logsLoading, setLogsLoading] = useState(false);
   const [dupModalOpen, setDupModalOpen] = useState(false);
   const [dupPairs, setDupPairs] = useState<DuplicatePair[]>([]);
   const [shopModalOpen, setShopModalOpen] = useState(false);
@@ -218,8 +233,51 @@ export const SpoolsScreen: React.FC = () => {
       await apiClient.request(`/api/spools/${sp.id}/finish`, { method: "POST", body: {} });
       addToast(t("common.saved"), "success");
       await refreshAll(true);
+      if (showArchived) await refreshSpools(true);
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleUndoFinish = async (sp: Spool) => {
+    try {
+      await apiClient.request(`/api/spools/${sp.id}/undo-finish`, { method: "POST", body: {} });
+      addToast(t("common.saved"), "success");
+      await refreshAll(true);
+      await refreshSpools(true);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleSnoozeDrying = async (sp: Spool) => {
+    try {
+      await apiClient.request(`/api/spools/${sp.id}/snooze-drying`, {
+        method: "POST",
+        body: { days: 7, disable_permanently: false },
+      });
+      setDryTarget(null);
+      addToast(t("common.saved"), "success");
+      await refreshAll(true);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const openSpoolStats = async (sp: Spool) => {
+    setStatsSpool(sp);
+    setSpoolLogs([]);
+    if (transportMode === "android_standalone") return;
+    setLogsLoading(true);
+    try {
+      const res = await apiClient.request<SpoolUsageLogEntry[] | { items?: SpoolUsageLogEntry[] }>(
+        `/api/spools/${sp.id}/logs?limit=100`,
+      );
+      setSpoolLogs(Array.isArray(res) ? res : res.items || []);
+    } catch {
+      setSpoolLogs([]);
+    } finally {
+      setLogsLoading(false);
     }
   };
 
@@ -462,6 +520,16 @@ export const SpoolsScreen: React.FC = () => {
                               {t("spools.rfid_badge")}
                             </span>
                           )}
+                          {(sp.drying_status?.level === "due" || sp.drying_status?.level === "overdue") && (
+                            <span className="px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-400 text-[10px] font-bold">
+                              💧 {t("spools.drying_due")}
+                            </span>
+                          )}
+                          {sp.drying_status?.level === "soon" && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px] font-bold">
+                              {t("spools.drying_soon")}
+                            </span>
+                          )}
                           {Boolean(sp.archived) && (
                             <span className="px-1.5 py-0.5 rounded bg-slate-500/20 text-slate-400 text-[10px] font-bold">
                               {t("spools.archived_badge")}
@@ -517,7 +585,16 @@ export const SpoolsScreen: React.FC = () => {
                         <Flame className="w-3.5 h-3.5" />
                         {t("spools.dry")}
                       </button>
-                      {!sp.archived && (
+                      <button
+                        type="button"
+                        data-testid="btn-spool-stats"
+                        onClick={() => void openSpoolStats(sp)}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-sky-400 hover:bg-sky-500/10"
+                        title={t("spools.stats_logs")}
+                      >
+                        <BarChart3 className="w-3.5 h-3.5" />
+                      </button>
+                      {!sp.archived ? (
                         <button
                           type="button"
                           onClick={() => void handleFinishSpool(sp)}
@@ -525,6 +602,15 @@ export const SpoolsScreen: React.FC = () => {
                           title={t("spools.finish")}
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleUndoFinish(sp)}
+                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-emerald-400 hover:bg-emerald-500/15"
+                          title={t("spools.undo_finish")}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
                         </button>
                       )}
                       <button
@@ -971,6 +1057,15 @@ export const SpoolsScreen: React.FC = () => {
             </label>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
+            {dryTarget && transportMode !== "android_standalone" && (
+              <button
+                type="button"
+                onClick={() => void handleSnoozeDrying(dryTarget)}
+                className="px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-cockpit-card text-slate-400 mr-auto"
+              >
+                {t("spools.snooze_drying")}
+              </button>
+            )}
             <button type="button" onClick={() => void handleStartDryer("log")} className="px-3.5 py-2 rounded-xl text-xs font-medium bg-slate-200 dark:bg-cockpit-card">
               {t("spools.dryer_log_quick")}
             </button>
@@ -979,6 +1074,71 @@ export const SpoolsScreen: React.FC = () => {
             </button>
           </div>
         </div>
+      </Modal>
+
+      {/* Spool Stats & Usage History Modal */}
+      <Modal
+        open={statsSpool !== null}
+        title={`${t("spools.stats_logs")} — ${statsSpool?.color_name || ""}`}
+        onClose={() => setStatsSpool(null)}
+        maxWidthClass="max-w-xl"
+      >
+        {statsSpool && (
+          <div className="space-y-4" data-testid="modal-spool-stats">
+            <div className="grid grid-cols-3 gap-2.5 text-xs font-mono">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
+                <div className="text-slate-400">{t("spools.remaining")}</div>
+                <div className="text-base font-bold text-bambu-400 mt-0.5">{Math.round(statsSpool.remaining_g)} g</div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
+                <div className="text-slate-400">{t("spools.used")}</div>
+                <div className="text-base font-bold mt-0.5">{Math.round(statsSpool.weight_used || 0)} g</div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
+                <div className="text-slate-400">{t("spools.last_dried")}</div>
+                <div className="text-xs font-bold mt-1">
+                  {statsSpool.last_dried_at ? String(statsSpool.last_dried_at).slice(0, 10) : "—"}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                {t("spools.usage_history")}
+              </div>
+              {logsLoading ? (
+                <div className="py-6 text-center text-xs text-slate-400">{t("common.loading")}</div>
+              ) : spoolLogs.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-400">{t("spools.no_logs")}</div>
+              ) : (
+                <div className="divide-y divide-slate-200 dark:divide-cockpit-border max-h-64 overflow-y-auto">
+                  {spoolLogs.map((lg, idx) => (
+                    <div key={lg.id ?? idx} className="py-2 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-semibold truncate">
+                          {lg.print_title || lg.note || lg.event_type || "Event"}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-400">
+                          {String(lg.created_at || "").slice(0, 16)}
+                        </div>
+                      </div>
+                      <div className="font-mono text-right shrink-0">
+                        {typeof lg.delta_grams === "number" && (
+                          <div className={lg.delta_grams < 0 ? "text-amber-400" : "text-emerald-400"}>
+                            {lg.delta_grams > 0 ? `+${lg.delta_grams.toFixed(1)}` : lg.delta_grams.toFixed(1)} g
+                          </div>
+                        )}
+                        {typeof lg.remaining_after_g === "number" && (
+                          <div className="text-[10px] text-slate-400">→ {Math.round(lg.remaining_after_g)} g</div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </Modal>
 
       {/* Duplicates Modal */}
