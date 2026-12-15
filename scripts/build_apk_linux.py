@@ -388,7 +388,29 @@ def build_apk_linux(
                 desc="Step 2b (aapt2 link)",
             )
 
-            # Step 3: javac --release 11
+            # Step 3: Generate CI-only BuildFlags.java (WebView debugging is STRICTLY forbidden on release-signed APKs)
+            webview_debug_flag = str(os.environ.get("SPOOLPILOT_WEBVIEW_DEBUG", "")).strip().lower() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            )
+            if webview_debug_flag and keystore is not None:
+                raise RuntimeError(
+                    "SECURITY GUARD: SPOOLPILOT_WEBVIEW_DEBUG=1 is forbidden when signing with a production keystore!"
+                )
+            bf_dir = gen_dir / "app" / "bambuspool"
+            bf_dir.mkdir(parents=True, exist_ok=True)
+            (bf_dir / "BuildFlags.java").write_text(
+                "package app.bambuspool;\n"
+                "public final class BuildFlags {\n"
+                f"    public static final boolean WEBVIEW_DEBUG = {'true' if webview_debug_flag else 'false'};\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            print(f"Generated BuildFlags.java: WEBVIEW_DEBUG={webview_debug_flag}")
+
+            # Step 3b: javac --release 11
             java_files = sorted(
                 [str(p) for p in gen_dir.rglob("*.java")]
                 + [str(p) for p in (REPO_ROOT / "android" / "src").rglob("*.java")]

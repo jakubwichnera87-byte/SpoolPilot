@@ -239,6 +239,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
         extractIncomingIntent(getIntent());
 
+        if (BuildFlags.WEBVIEW_DEBUG) {
+            WebView.setWebContentsDebuggingEnabled(true);
+        }
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#0A0E13"));
         WebSettings ws = webView.getSettings();
@@ -1549,7 +1552,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "9.5.6";
+            return "10.0.0";
         }
 
         @JavascriptInterface

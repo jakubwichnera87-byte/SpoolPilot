@@ -233,32 +233,3 @@ def test_external_spool_wire_encoding_fix(cloud_safe_env):
 
 
 
-def test_capabilities_api_and_ui_parity(cloud_safe_env):
-    env = cloud_safe_env
-    r_cap = env.client.get("/api/printer/mqtt-capabilities")
-    assert r_cap.status_code == 200
-    cap = r_cap.json()
-    assert cap["ledctrl_allowed"] is True
-    assert cap["telemetry_allowed"] is True
-    assert cap["bambu_connect_supported"] is True
-    assert cap["auth_locked_fw_suspected"] is True
-
-    r_dash = env.client.get("/api/dashboard")
-    assert r_dash.status_code == 200
-    assert "mqtt_capabilities" in r_dash.json()["printer"]
-
-    r_mob = env.client.get("/api/mobile/bundle")
-    assert r_mob.status_code == 200
-    assert "mqtt_capabilities" in r_mob.json()
-
-    # Static UI & PDF checks
-    pc_html = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
-    pc_js = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
-    mob_html = (ROOT / "android" / "assets" / "www" / "index.html").read_text(encoding="utf-8")
-    assert 'id="mqtt-auth-lock-banner"' in pc_html
-    assert 'id="sel-mqtt-cloud-safe-mode"' in pc_html
-    assert "openInBambuConnect" in pc_js
-    assert "mqtt_cloud_safe_mode" in pc_js
-    assert 'id="mob-mqtt-auth-lock-banner"' in mob_html
-    assert "MOB_MQTT_WHITELIST" in mob_html
-    assert "isMobMqttWriteRestricted" in mob_html

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-APP_VERSION = "9.5.6"
+APP_VERSION = "10.0.0"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("

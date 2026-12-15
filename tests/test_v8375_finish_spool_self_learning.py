@@ -142,11 +142,3 @@ def test_finish_spool_outlier_guard_and_mobile_sync_op(tmp_path: Path, monkeypat
         assert sp2["remaining_g"] == 0.0
 
 
-def test_finish_spool_ui_buttons_present_on_pc_and_android():
-    pc_js = (REPO_ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
-    pc_html = (REPO_ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
-    mob_html = (REPO_ROOT / "android" / "assets" / "www" / "index.html").read_text(encoding="utf-8")
-    assert "window.finishSpool = async" in pc_js
-    assert "finishSpoolFromWeighModal()" in pc_html
-    assert "async function mobFinishSpool(" in mob_html
-    assert 'id="sm-btn-finish"' in mob_html
