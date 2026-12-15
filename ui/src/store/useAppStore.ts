@@ -113,6 +113,9 @@ interface AppState extends OfflineActions {
   refreshCatalogs: () => Promise<void>;
   autoSyncAmsSlots: (unlockSlots?: boolean) => Promise<boolean>;
   syncMobileBundleFromPc: () => Promise<boolean>;
+  pullCloudSessionFromPc: () => Promise<boolean>;
+  setStandaloneCloudSession: (session: CloudSessionSnapshot, importedPrinters?: PrinterConfig[]) => void;
+  clearStandaloneCloudSession: () => void;
   syncBambuCloudStandalone: () => Promise<boolean>;
   importFullCloudHistory: () => Promise<number>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -221,15 +224,37 @@ export const useAppStore = create<AppState>((set, get) => ({
       (nextPrCfg ? [nextPrCfg] : cur.dashboard?.printers_list ?? []);
 
     const incomingCloud = bundle.cloud ?? bundle.cloudSession ?? null;
-    const nextCloudSession: CloudSessionSnapshot | null = incomingCloud
+    const rawSettingsObj = (bundle.settings || {}) as Record<string, unknown>;
+    const legacySetToken = String(rawSettingsObj.bambu_cloud_token || "").trim();
+    const legacySetUid = String(rawSettingsObj.bambu_cloud_uid || "").trim();
+    const legacySetEmail = String(rawSettingsObj.bambu_cloud_email || "").trim();
+    const mergedCloudToken = String(
+      incomingCloud?.token || legacySetToken || cur.cloudSession?.token || "",
+    ).trim();
+    const mergedCloudUid = String(
+      incomingCloud?.uid || legacySetUid || cur.cloudSession?.uid || "",
+    ).trim();
+    const mergedCloudEmail = String(
+      incomingCloud?.email || legacySetEmail || cur.cloudSession?.email || "",
+    ).trim();
+    const mergedCloudRegion = String(
+      incomingCloud?.region || cur.cloudSession?.region || mergedSettings.bambu_cloud_region || "global",
+    ).trim();
+    const hasAnyCloud = Boolean(
+      incomingCloud || mergedCloudToken || mergedCloudEmail || cur.cloudSession,
+    );
+    const nextCloudSession: CloudSessionSnapshot | null = hasAnyCloud
       ? {
           authenticated: Boolean(
-            incomingCloud.authenticated || (incomingCloud.token && incomingCloud.uid) || incomingCloud.email,
+            incomingCloud?.authenticated ||
+              mergedCloudToken ||
+              (mergedCloudUid && mergedCloudEmail) ||
+              cur.cloudSession?.authenticated,
           ),
-          token: incomingCloud.token ?? cur.cloudSession?.token ?? "",
-          uid: incomingCloud.uid ?? cur.cloudSession?.uid ?? "",
-          email: incomingCloud.email ?? cur.cloudSession?.email ?? "",
-          region: incomingCloud.region ?? cur.cloudSession?.region ?? mergedSettings.bambu_cloud_region ?? "global",
+          token: mergedCloudToken,
+          uid: mergedCloudUid,
+          email: mergedCloudEmail,
+          region: mergedCloudRegion,
         }
       : cur.cloudSession;
 
@@ -414,15 +439,27 @@ export const useAppStore = create<AppState>((set, get) => ({
   boot: async () => {
     if (get().booted) return;
 
-    // 1. Reload pairing config (migrates v9 NativeBridge.loadState pairing keys automatically)
-    const pairing = apiClient.reloadPairingFromStorage();
-    set({ pairing });
+    // 1. Reload pairing config (migrates v9 NativeBridge.loadState + bs_mob pairing keys automatically)
+    let pairing = apiClient.reloadPairingFromStorage();
 
     // 2. Hydrate local snapshot (handles BOTH v10 snapshots AND legacy v9 Android store JSON!)
     const snap = loadLocalSnapshot<PersistedSnapshot>();
     if (snap) {
+      const snapLan = String(snap.lan_base_url || "").trim().replace(/\/+$/, "");
+      const snapRem = String(snap.remote_base_url || "").trim().replace(/\/+$/, "");
+      const snapTok = String(snap.pc_pair_token || "").trim();
+      if ((snapLan || snapRem) && (!pairing.pcBaseUrl || (!pairing.pairToken && snapTok))) {
+        apiClient.setPairing({
+          pcBaseUrl: pairing.pcBaseUrl || snapLan || snapRem,
+          tailscaleUrl: pairing.tailscaleUrl || (snapLan && snapRem && snapRem !== snapLan ? snapRem : ""),
+          pairToken: pairing.pairToken || snapTok,
+        });
+        pairing = apiClient.getPairing();
+      }
+      set({ pairing });
       get().hydrateFromBundle(snap, { persist: false, startMqtt: apiClient.isAndroidEnv() });
     } else {
+      set({ pairing });
       applyThemeAndLangToDom(DEFAULT_SETTINGS.ui_theme, DEFAULT_SETTINGS.language);
     }
 
@@ -708,6 +745,152 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  pullCloudSessionFromPc: async () => {
+    try {
+      const cs = await apiClient.request<CloudSessionSnapshot>("/api/mobile/cloud-session");
+      if (cs && (cs.token || cs.authenticated || cs.email)) {
+        const cur = get();
+        const isAuthed = Boolean(cs.authenticated || cs.token || cs.email);
+        const tok = String(cs.token || cur.cloudSession?.token || "").trim();
+        const uid = String(cs.uid || cur.cloudSession?.uid || "").trim();
+        const email = String(cs.email || cur.cloudSession?.email || "").trim();
+        const region = String(cs.region || cur.cloudSession?.region || cur.settings.bambu_cloud_region || "global").trim();
+        const nextCs: CloudSessionSnapshot = {
+          authenticated: isAuthed,
+          token: tok,
+          uid,
+          email,
+          region,
+        };
+        set((s) => ({
+          cloudSession: nextCs,
+          dashboard: s.dashboard
+            ? {
+                ...s.dashboard,
+                cloud: {
+                  ...s.dashboard.cloud,
+                  authenticated: isAuthed,
+                  email,
+                  uid,
+                  region,
+                },
+              }
+            : s.dashboard,
+        }));
+        get().persistSnapshot();
+        if (apiClient.isAndroidEnv()) {
+          maybeStartAndroidMqtt(get().dashboard?.printer_config ?? null, nextCs);
+        }
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  },
+
+  setStandaloneCloudSession: (session: CloudSessionSnapshot, importedPrinters?: PrinterConfig[]) => {
+    const cur = get();
+    const existingList = cur.dashboard?.printers_list || [];
+    let nextList = existingList;
+    if (Array.isArray(importedPrinters) && importedPrinters.length > 0) {
+      const bySn = new Map<string, PrinterConfig>();
+      for (const p of existingList) {
+        if (p.serial_number) bySn.set(p.serial_number.toUpperCase(), p);
+      }
+      for (const p of importedPrinters) {
+        if (!p.serial_number) continue;
+        const key = p.serial_number.toUpperCase();
+        const prev = bySn.get(key);
+        bySn.set(key, prev ? { ...prev, ...p, id: prev.id, is_active: prev.is_active || p.is_active } : p);
+      }
+      nextList = Array.from(bySn.values());
+      if (nextList.length > 0 && !nextList.some((p) => p.is_active)) {
+        nextList[0] = { ...nextList[0]!, is_active: true };
+      }
+    }
+    const nextPrCfg =
+      nextList.find((p) => p.is_active) || nextList[0] || cur.dashboard?.printer_config || null;
+    const isAuthed = Boolean(session.authenticated || session.token || session.email);
+    const email = String(session.email || "").trim();
+    const uid = String(session.uid || "").trim();
+    const region = String(session.region || cur.settings.bambu_cloud_region || "global").trim();
+    const normalizedSession: CloudSessionSnapshot = {
+      authenticated: isAuthed,
+      token: String(session.token || "").trim(),
+      uid,
+      email,
+      region,
+    };
+    const baseDash: DashboardPayload = cur.dashboard || {
+      has_configured_printer: Boolean(nextPrCfg),
+      archived_spools_count: cur.archivedSpools.length,
+      printer: cur.live,
+      active_print_filament: cur.live.active_print_filament ?? null,
+      printer_config: nextPrCfg,
+      printers_list: nextList,
+      slots: cur.slots,
+      spools: cur.spools,
+      stats: computeStatsFromPrints(cur.prints, cur.spools, nextPrCfg),
+      cloud: {
+        authenticated: isAuthed,
+        email,
+        uid,
+        region,
+      },
+      settings: { ...cur.settings, bambu_cloud_region: region },
+      recent_prints: cur.prints.slice(0, 20),
+    };
+    set({
+      cloudSession: normalizedSession,
+      settings: { ...cur.settings, bambu_cloud_region: region },
+      dashboard: {
+        ...baseDash,
+        has_configured_printer: Boolean(nextPrCfg),
+        printer_config: nextPrCfg,
+        printers_list: nextList,
+        cloud: {
+          ...baseDash.cloud,
+          authenticated: isAuthed,
+          email,
+          uid,
+          region,
+        },
+      },
+    });
+    get().persistSnapshot();
+    if (apiClient.isAndroidEnv()) {
+      maybeStartAndroidMqtt(nextPrCfg, normalizedSession);
+    }
+  },
+
+  clearStandaloneCloudSession: () => {
+    const region = String(get().settings.bambu_cloud_region || "global").trim();
+    const emptyCloud: CloudSessionSnapshot = {
+      authenticated: false,
+      token: "",
+      uid: "",
+      email: "",
+      region,
+    };
+    set((s) => ({
+      cloudSession: emptyCloud,
+      dashboard: s.dashboard
+        ? {
+            ...s.dashboard,
+            cloud: {
+              ...s.dashboard.cloud,
+              authenticated: false,
+              email: "",
+              uid: "",
+              region,
+            },
+          }
+        : s.dashboard,
+    }));
+    get().persistSnapshot();
+  },
+
   syncMobileBundleFromPc: async () => {
     try {
       const lang = get().settings.language === "pl" ? "pl" : "en";
@@ -716,6 +899,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       );
       if (bundle && typeof bundle === "object") {
         get().hydrateFromBundle(bundle, { persist: true, startMqtt: apiClient.isAndroidEnv() });
+        await get().pullCloudSessionFromPc();
         return true;
       }
       return false;
@@ -882,6 +1066,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setPairingAndConnect: async (cfg: PairingConfig) => {
     apiClient.setPairing(cfg);
     set({ pairing: apiClient.getPairing() });
+    get().persistSnapshot();
     try {
       await apiClient.request<{ ok: boolean }>("/api/health");
       await get().refreshAll(false);
@@ -893,6 +1078,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return true;
     } catch (err) {
       set({ transportMode: apiClient.getMode() });
+      get().persistSnapshot();
       get().addToast(err instanceof Error ? err.message : "Cannot reach PC server", "error");
       return false;
     }
@@ -938,6 +1124,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (res.bundle && typeof res.bundle === "object") {
           get().hydrateFromBundle(res.bundle, { persist: true, startMqtt: apiClient.isAndroidEnv() });
         }
+        await get().pullCloudSessionFromPc();
         await get().refreshAll(true);
         await get().refreshPrints();
 

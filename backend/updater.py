@@ -133,6 +133,7 @@ def extract_build_sha(raw_release: dict[str, Any]) -> str:
             r"Build\s+SHA[*:\s`]+([0-9a-fA-F]{7,40})\b",
             r"commit(?:_sha)?[*:\s=`]+([0-9a-fA-F]{7,40})\b",
             r"\bsha\s*[:=][*\s`]*([0-9a-fA-F]{7,40})\b",
+            r"\(([0-9a-fA-F]{7,12})\)",
         ):
             m = re.search(pat, text, flags=re.IGNORECASE)
             if m:
@@ -410,6 +411,8 @@ def _extract_release_assets(
             "windows_exe": windows_exe,
             "android_apk": android_apk,
         },
+        "apk_download_url": str(android_apk["url"]) if android_apk else "",
+        "exe_download_url": str(windows_exe["url"]) if windows_exe else "",
         "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
     }
 

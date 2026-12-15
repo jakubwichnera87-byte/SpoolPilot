@@ -536,6 +536,8 @@ async def patch_settings(payload: dict[str, Any], request: Request):
     try:
         for k, val_str in validated_updates:
             await set_setting(conn, k, val_str)
+            if k == "update_channel":
+                await set_setting(conn, "update_channel_set_by_user", "true")
         await conn.commit()
     finally:
         await conn.close()
@@ -557,10 +559,16 @@ async def api_updater_check(force: bool = False, channel: str | None = None):
     try:
         auto_chk = (await get_setting(conn, "auto_check_updates", "true") or "true").lower() == "true"
         db_channel = await get_setting(conn, "update_channel", "stable")
+        user_explicit_ch = (await get_setting(conn, "update_channel_set_by_user", "false") or "false").lower() == "true"
     finally:
         await conn.close()
-    active_channel = normalize_channel(channel if channel is not None else db_channel)
     build_info = get_installed_build_info(_get_app_version())
+    if channel is not None:
+        active_channel = normalize_channel(channel)
+    elif build_info["channel"] == "alpha" and not user_explicit_ch:
+        active_channel = "alpha"
+    else:
+        active_channel = normalize_channel(db_channel)
     if not force and not auto_chk:
         return {
             "ok": True,
@@ -593,14 +601,16 @@ async def api_updater_status():
     conn = await get_db()
     try:
         db_channel = await get_setting(conn, "update_channel", "stable")
+        user_explicit_ch = (await get_setting(conn, "update_channel_set_by_user", "false") or "false").lower() == "true"
     finally:
         await conn.close()
     build_info = get_installed_build_info(_get_app_version())
+    eff_channel = "alpha" if (build_info["channel"] == "alpha" and not user_explicit_ch) else normalize_channel(db_channel)
     data_dir_hash = hashlib.sha256(os.path.normcase(str(get_data_dir().resolve())).encode("utf-8")).hexdigest()[:16]
     return {
         "ok": True,
         "current_version": _get_app_version(),
-        "update_channel": normalize_channel(db_channel),
+        "update_channel": eff_channel,
         "installed_channel": build_info["channel"],
         "installed_sha": build_info["commit_sha"],
         "data_dir_hash": data_dir_hash,
@@ -649,9 +659,12 @@ async def api_updater_install_windows(request: Request, payload: UpdaterInstallR
     else:
         conn = await get_db()
         try:
-            active_channel = normalize_channel(await get_setting(conn, "update_channel", "stable"))
+            db_ch = await get_setting(conn, "update_channel", "stable")
+            user_explicit_ch = (await get_setting(conn, "update_channel_set_by_user", "false") or "false").lower() == "true"
         finally:
             await conn.close()
+        build_info = get_installed_build_info(_get_app_version())
+        active_channel = "alpha" if (build_info["channel"] == "alpha" and not user_explicit_ch) else normalize_channel(db_ch)
     p_state = str(hub.state.get("gcode_state") or "IDLE")
     # Never accept an arbitrary unverified HTTP download_url override that bypasses SHA-256 digest checks
     res = await install_windows_update(

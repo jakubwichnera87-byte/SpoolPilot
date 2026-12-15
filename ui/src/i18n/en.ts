@@ -420,6 +420,10 @@ export const en = {
   "set.diag_summary_issue": "Connection issue detected — check highlighted step below.",
   "set.support_package_zip": "Download Support Package (.zip)",
   "set.support_package_desc": "Sanitized diagnostic bundle (logs, DB health, RAM/CPU, connection report — secrets redacted).",
+  "set.pair_sync_now": "Sync Data & Cloud Login from PC",
+  "set.pair_copy_token": "Copy Token",
+  "set.updater_channel": "Update Channel",
+  "set.updater_switch_stable": "Switch to Stable",
 } as const;
 
 export type I18nKey = keyof typeof en;

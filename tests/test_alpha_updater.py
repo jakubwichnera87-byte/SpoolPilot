@@ -263,3 +263,61 @@ def test_p1_ci_workflow_ks_args_and_p2_build_tools_sort_and_installer_iss(tmp_pa
     assert "english.LaunchNow=Launch SpoolPilot v{#AppVersion} now" in iss_text
     assert "polish.LaunchNow=Uruchom aplikację SpoolPilot v{#AppVersion} teraz" in iss_text
 
+
+def test_installed_alpha_defaults_to_alpha_channel_no_false_update(isolated_env, monkeypatch):
+    """Regression: installed Alpha .exe on a v9 Stable DB must default to alpha channel and report up-to-date when SHA matches."""
+    _, _, main_mod, updater = isolated_env
+
+    monkeypatch.setattr(
+        "backend.routers.settings.get_installed_build_info",
+        lambda _ver: {
+            "version": "10.0.1",
+            "channel": "alpha",
+            "commit_sha": "890fcae",
+            "built_at": "2026-12-15T12:55:00Z",
+        },
+    )
+
+    seen_channels: list[str] = []
+
+    async def _fake_check_for_updates(**kwargs):
+        seen_channels.append(str(kwargs.get("channel")))
+        return updater._extract_release_assets(
+            {
+                "tag_name": "alpha-latest",
+                "name": "SpoolPilot Alpha (890fcae)",
+                "prerelease": True,
+                "published_at": "2026-12-15T12:56:00Z",
+                "body": "- **Build SHA:** `890fcae`\n",
+                "assets": [
+                    {
+                        "name": "SpoolPilot_Setup_alpha.exe",
+                        "browser_download_url": "https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/alpha-latest/SpoolPilot_Setup_alpha.exe",
+                        "size": 12345678,
+                    },
+                    {
+                        "name": "SpoolPilot-alpha.apk",
+                        "browser_download_url": "https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/alpha-latest/SpoolPilot-alpha.apk",
+                        "size": 300000,
+                    },
+                ],
+            },
+            current_version=str(kwargs["current_version"]),
+            channel=str(kwargs["channel"]),
+            installed_sha=str(kwargs["installed_sha"]),
+            installed_built_at=str(kwargs["installed_built_at"]),
+            installed_channel=str(kwargs["installed_channel"]),
+        )
+
+    monkeypatch.setattr("backend.routers.settings.check_for_updates", _fake_check_for_updates)
+
+    with TestClient(main_mod.app) as client:
+        r = client.get("/api/updater/check?force=true")
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert seen_channels == ["alpha"]
+        assert data["update_channel"] == "alpha"
+        assert data["update_available"] is False
+        assert data["apk_download_url"].endswith("SpoolPilot-alpha.apk")
+
+

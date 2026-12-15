@@ -32,6 +32,19 @@ import { PrinterBindModal } from "../components/settings/PrinterBindModal";
 import { RepairAccountingModal } from "../components/settings/RepairAccountingModal";
 import { DebugLogsModal } from "../components/settings/DebugLogsModal";
 import { ConnectionDiagnosticModal } from "../components/settings/ConnectionDiagnosticModal";
+import {
+  standaloneCloudLogin,
+  standaloneCloudVerify,
+  standaloneFetchCloudProfileAndPrinters,
+} from "../standalone/bambuCloudAuth";
+import {
+  evaluateReleaseUpdate,
+  getInstalledClientBuild,
+  normalizeUpdateChannel,
+  shasMatch,
+  type GitHubReleasePayload,
+  type UpdateChannel,
+} from "../standalone/updaterCheck";
 import type { Language, PrinterConfig, ThemeMode } from "../types/domain";
 
 interface PairInfoResponse {
@@ -47,6 +60,7 @@ export const SettingsScreen: React.FC = () => {
   const t = useAppStore((s) => s.t);
   const settings = useAppStore((s) => s.settings);
   const dashboard = useAppStore((s) => s.dashboard);
+  const cloudSession = useAppStore((s) => s.cloudSession);
   const transportMode = useAppStore((s) => s.transportMode);
   const pairing = useAppStore((s) => s.pairing);
   const qrScannerOpen = useAppStore((s) => s.qrScannerOpen);
@@ -55,6 +69,10 @@ export const SettingsScreen: React.FC = () => {
   const updateSettings = useAppStore((s) => s.updateSettings);
   const setPairingAndConnect = useAppStore((s) => s.setPairingAndConnect);
   const claimQrPairing = useAppStore((s) => s.claimQrPairing);
+  const syncMobileBundleFromPc = useAppStore((s) => s.syncMobileBundleFromPc);
+  const syncBambuCloudStandalone = useAppStore((s) => s.syncBambuCloudStandalone);
+  const setStandaloneCloudSession = useAppStore((s) => s.setStandaloneCloudSession);
+  const clearStandaloneCloudSession = useAppStore((s) => s.clearStandaloneCloudSession);
   const importFullCloudHistory = useAppStore((s) => s.importFullCloudHistory);
   const hydrateFromBundle = useAppStore((s) => s.hydrateFromBundle);
   const disconnectPc = useAppStore((s) => s.disconnectPc);
@@ -83,10 +101,19 @@ export const SettingsScreen: React.FC = () => {
   const [pcUrl, setPcUrl] = useState(pairing.pcBaseUrl);
   const [tsUrl, setTsUrl] = useState(pairing.tailscaleUrl || "");
   const [pcToken, setPcToken] = useState(pairing.pairToken);
+  const [pastePairUri, setPastePairUri] = useState("");
   const [pairInfo, setPairInfo] = useState<PairInfoResponse | null>(null);
+  const [pairInfoLoading, setPairInfoLoading] = useState(false);
   const [rotatingPair, setRotatingPair] = useState(false);
+  const [syncingPcBundle, setSyncingPcBundle] = useState(false);
 
   // Updater status, SQLite backups overview & Windows autostart
+  const clientBuild = getInstalledClientBuild();
+  const [updateChannel, setUpdateChannel] = useState<UpdateChannel>(
+    clientBuild.channel === "alpha" ? "alpha" : normalizeUpdateChannel(settings.update_channel),
+  );
+  const [installedBuildSha, setInstalledBuildSha] = useState<string>(clientBuild.sha);
+  const [installedChannel, setInstalledChannel] = useState<UpdateChannel>(clientBuild.channel);
   const [updateMsg, setUpdateMsg] = useState<string>("");
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [updateApkUrl, setUpdateApkUrl] = useState<string>("");
@@ -114,6 +141,18 @@ export const SettingsScreen: React.FC = () => {
     setTsUrl(pairing.tailscaleUrl || "");
     setPcToken(pairing.pairToken);
   }, [pairing.pcBaseUrl, pairing.tailscaleUrl, pairing.pairToken]);
+
+  const loadPairInfo = async () => {
+    setPairInfoLoading(true);
+    try {
+      const res = await apiClient.request<PairInfoResponse>("/api/mobile/pair-info");
+      setPairInfo(res);
+    } catch {
+      // ignore
+    } finally {
+      setPairInfoLoading(false);
+    }
+  };
 
   const loadBackupsOverview = async () => {
     if (transportMode === "android_standalone") return;
@@ -146,15 +185,24 @@ export const SettingsScreen: React.FC = () => {
 
   useEffect(() => {
     if (transportMode === "pc_local") {
+      void loadPairInfo();
       apiClient
-        .request<PairInfoResponse>("/api/mobile/pair-info")
-        .then(setPairInfo)
+        .request<{ supported?: boolean; enabled?: boolean }>("/api/desktop/autostart")
+        .then((r) => setAutostart({ supported: Boolean(r.supported), enabled: Boolean(r.enabled) }))
         .catch(() => {
           // ignore
         });
       apiClient
-        .request<{ supported?: boolean; enabled?: boolean }>("/api/desktop/autostart")
-        .then((r) => setAutostart({ supported: Boolean(r.supported), enabled: Boolean(r.enabled) }))
+        .request<{
+          update_channel?: string;
+          installed_channel?: string;
+          installed_sha?: string;
+        }>("/api/updater/status")
+        .then((r) => {
+          if (r.installed_channel) setInstalledChannel(normalizeUpdateChannel(r.installed_channel));
+          if (r.installed_sha) setInstalledBuildSha(String(r.installed_sha));
+          if (r.update_channel) setUpdateChannel(normalizeUpdateChannel(r.update_channel));
+        })
         .catch(() => {
           // ignore
         });
@@ -192,9 +240,58 @@ export const SettingsScreen: React.FC = () => {
     }
   };
 
+  const handleCopyPairToken = async () => {
+    const tok = String(pairInfo?.token || "").trim();
+    if (!tok) return;
+    try {
+      await navigator.clipboard.writeText(tok);
+      addToast(t("gcode.copied"), "success");
+    } catch {
+      addToast(tok, "info");
+    }
+  };
+
+  const handleSyncPcBundleNow = async () => {
+    setSyncingPcBundle(true);
+    try {
+      const ok = await syncMobileBundleFromPc();
+      await refreshAll(true);
+      addToast(ok ? t("set.pair_success") : t("common.error"), ok ? "success" : "error");
+    } finally {
+      setSyncingPcBundle(false);
+    }
+  };
+
   const handleCloudLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      if (transportMode === "android_standalone") {
+        const res = await standaloneCloudLogin(cloudEmail.trim(), cloudPass, cloudRegion);
+        if (res.status === "verify_code" || res.status === "tfa") {
+          setVerifyNeeded(true);
+          setVerifyMode(res.status === "tfa" ? "tfa" : "email");
+          setTfaKey(String(res.tfaKey || ""));
+          addToast(res.message || "Enter verification code sent to email", "info");
+          return;
+        }
+        if (res.status === "ok" && res.accessToken) {
+          const { cloudSession: cs, printers: bound } = await standaloneFetchCloudProfileAndPrinters(
+            res.accessToken,
+            cloudEmail.trim(),
+            cloudRegion,
+          );
+          setStandaloneCloudSession(cs, bound);
+          setCloudPass("");
+          setVerifyNeeded(false);
+          setTfaKey("");
+          addToast(t("common.saved"), "success");
+          void syncBambuCloudStandalone();
+          return;
+        }
+        addToast(res.message || t("common.error"), "error");
+        return;
+      }
+
       const res = await apiClient.request<{
         ok?: boolean;
         status?: string;
@@ -220,6 +317,7 @@ export const SettingsScreen: React.FC = () => {
         setTfaKey("");
         addToast(t("common.saved"), "success");
         await refreshAll(false);
+        if (apiClient.isAndroidEnv()) void syncMobileBundleFromPc();
       }
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
@@ -229,6 +327,33 @@ export const SettingsScreen: React.FC = () => {
   const handleCloudVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      if (transportMode === "android_standalone") {
+        const res = await standaloneCloudVerify({
+          email: cloudEmail.trim(),
+          code: verifyCode.trim(),
+          region: cloudRegion,
+          mode: verifyMode,
+          tfaKey,
+        });
+        if (res.status === "ok" && res.accessToken) {
+          const { cloudSession: cs, printers: bound } = await standaloneFetchCloudProfileAndPrinters(
+            res.accessToken,
+            cloudEmail.trim(),
+            cloudRegion,
+          );
+          setStandaloneCloudSession(cs, bound);
+          setVerifyNeeded(false);
+          setVerifyCode("");
+          setTfaKey("");
+          setCloudPass("");
+          addToast(t("common.saved"), "success");
+          void syncBambuCloudStandalone();
+          return;
+        }
+        addToast(res.message || t("common.error"), "error");
+        return;
+      }
+
       const res = await apiClient.request<{
         ok?: boolean;
         status?: string;
@@ -254,6 +379,7 @@ export const SettingsScreen: React.FC = () => {
       setCloudPass("");
       addToast(t("common.saved"), "success");
       await refreshAll(false);
+      if (apiClient.isAndroidEnv()) void syncMobileBundleFromPc();
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
     }
@@ -263,6 +389,20 @@ export const SettingsScreen: React.FC = () => {
     e.preventDefault();
     if (!manualCloudToken.trim()) return;
     try {
+      if (transportMode === "android_standalone") {
+        const { cloudSession: cs, printers: bound } = await standaloneFetchCloudProfileAndPrinters(
+          manualCloudToken.trim(),
+          cloudEmail.trim(),
+          cloudRegion,
+        );
+        setStandaloneCloudSession(cs, bound);
+        setManualCloudToken("");
+        setShowManualToken(false);
+        addToast(t("common.saved"), "success");
+        void syncBambuCloudStandalone();
+        return;
+      }
+
       await apiClient.request("/api/cloud/token", {
         method: "POST",
         body: {
@@ -275,6 +415,7 @@ export const SettingsScreen: React.FC = () => {
       setShowManualToken(false);
       addToast(t("common.saved"), "success");
       await refreshAll(false);
+      if (apiClient.isAndroidEnv()) void syncMobileBundleFromPc();
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
     }
@@ -313,7 +454,13 @@ export const SettingsScreen: React.FC = () => {
 
   const handleCloudLogout = async () => {
     try {
+      if (transportMode === "android_standalone") {
+        clearStandaloneCloudSession();
+        addToast(t("common.saved"), "info");
+        return;
+      }
       await apiClient.request("/api/cloud/logout", { method: "POST", body: {} });
+      clearStandaloneCloudSession();
       addToast(t("common.saved"), "info");
       await refreshAll(false);
     } catch (err) {
@@ -323,6 +470,11 @@ export const SettingsScreen: React.FC = () => {
 
   const handleCloudSync = async () => {
     try {
+      if (transportMode === "android_standalone") {
+        const ok = await syncBambuCloudStandalone();
+        addToast(ok ? t("common.saved") : t("common.error"), ok ? "success" : "info");
+        return;
+      }
       await apiClient.request("/api/cloud/sync", { method: "POST", body: {} });
       addToast(t("common.saved"), "success");
       await refreshAll(false);
@@ -333,6 +485,21 @@ export const SettingsScreen: React.FC = () => {
 
   const handleImportFleet = async () => {
     try {
+      if (transportMode === "android_standalone") {
+        const tok = String(cloudSession?.token || "").trim();
+        if (!tok) {
+          addToast("Sign in to Bambu Cloud first.", "error");
+          return;
+        }
+        const { cloudSession: cs, printers: bound } = await standaloneFetchCloudProfileAndPrinters(
+          tok,
+          cloudSession?.email || "",
+          cloudSession?.region || cloudRegion,
+        );
+        setStandaloneCloudSession(cs, bound);
+        addToast(t("common.saved"), "success");
+        return;
+      }
       await apiClient.request("/api/printers/sync-cloud", { method: "POST", body: {} });
       addToast(t("common.saved"), "success");
       await refreshAll(false);
@@ -465,40 +632,79 @@ export const SettingsScreen: React.FC = () => {
 
   const handleCheckUpdates = async () => {
     try {
+      const targetChannel: UpdateChannel = updateChannel;
       if (transportMode === "android_standalone") {
-        const res = await apiClient.requestAbsolute<{
-          tag_name?: string;
-          assets?: Array<{ name?: string; browser_download_url?: string }>;
-        }>("https://api.github.com/repos/jakubwichnera87-byte/SpoolPilot/releases/tags/alpha-latest", {
+        const apiUrl =
+          targetChannel === "alpha"
+            ? "https://api.github.com/repos/jakubwichnera87-byte/SpoolPilot/releases/tags/alpha-latest"
+            : "https://api.github.com/repos/jakubwichnera87-byte/SpoolPilot/releases/latest";
+        const rel = await apiClient.requestAbsolute<GitHubReleasePayload>(apiUrl, {
           method: "GET",
           timeoutMs: 12000,
         });
-        const apkAsset = (res.assets || []).find((a) => String(a.name || "").toLowerCase().endsWith(".apk"));
-        if (apkAsset?.browser_download_url) {
-          setUpdateAvailable(true);
-          setUpdateApkUrl(apkAsset.browser_download_url);
-          setUpdateMsg(`${t("set.updater_available")}: ${res.tag_name || "alpha-latest"}`);
+        const ev = evaluateReleaseUpdate({
+          channel: targetChannel,
+          installedVersion: clientBuild.version,
+          installedSha: clientBuild.sha,
+          installedChannel: clientBuild.channel,
+          release: rel,
+        });
+        setUpdateAvailable(ev.updateAvailable);
+        setUpdateApkUrl(ev.apkUrl);
+        if (ev.updateAvailable) {
+          const verTag = ev.channel === "alpha" && ev.releaseSha ? `alpha (${ev.releaseSha})` : `v${ev.latestVersion}`;
+          setUpdateMsg(`${t("set.updater_available")}: ${verTag}`);
+        } else if (ev.switchToStable) {
+          setUpdateMsg(`${t("set.updater_uptodate")} (v${ev.installedVersion}-alpha${ev.installedSha ? ` • ${ev.installedSha}` : ""})`);
         } else {
-          setUpdateAvailable(false);
-          setUpdateMsg(`${t("set.updater_uptodate")} (v10.0.1)`);
+          const curTag = ev.installedSha ? `v${ev.installedVersion} • ${ev.installedSha}` : `v${ev.installedVersion}`;
+          setUpdateMsg(`${t("set.updater_uptodate")} (${curTag})`);
         }
         return;
       }
+
       const res = await apiClient.request<{
         update_available?: boolean;
+        switch_to_stable_available?: boolean;
         latest_version?: string;
         current_version?: string;
+        build_sha?: string;
+        installed_sha?: string;
+        installed_channel?: string;
+        update_channel?: string;
         apk_download_url?: string;
-        download_url?: string;
-      }>("/api/updater/check?force=true");
-      if (res.update_available) {
-        setUpdateAvailable(true);
-        setUpdateApkUrl(String(res.apk_download_url || ""));
-        setUpdateMsg(`${t("set.updater_available")}: v${res.latest_version}`);
+        assets?: { android_apk?: { url?: string } | null };
+      }>(`/api/updater/check?force=true&channel=${encodeURIComponent(targetChannel)}`);
+
+      const apkUrl = String(res.apk_download_url || res.assets?.android_apk?.url || "");
+      const relSha = String(res.build_sha || "").trim();
+      const curVer = String(res.current_version || clientBuild.version || "10.0.1");
+
+      // On Android Paired, compare the PHONE's installed APK SHA/version against the GitHub release (not the PC's!)
+      let isUpdateAvail = Boolean(res.update_available);
+      let isSwitchStable = Boolean(res.switch_to_stable_available);
+      let shownSha = String(res.installed_sha || installedBuildSha || "");
+
+      if (isAndroidNativeEnv() && targetChannel === "alpha" && clientBuild.sha && relSha) {
+        isUpdateAvail = !shasMatch(clientBuild.sha, relSha);
+        isSwitchStable = false;
+        shownSha = clientBuild.sha;
+      } else if (isSwitchStable && targetChannel === "stable") {
+        // Never falsely claim an older Stable release (v9.5.6) is a "new update" for an Alpha install
+        isUpdateAvail = false;
+      }
+
+      setUpdateAvailable(isUpdateAvail);
+      setUpdateApkUrl(apkUrl);
+      if (isUpdateAvail) {
+        const label =
+          targetChannel === "alpha" && relSha
+            ? `alpha (${relSha})`
+            : `v${res.latest_version || curVer}`;
+        setUpdateMsg(`${t("set.updater_available")}: ${label}`);
       } else {
-        setUpdateAvailable(false);
-        setUpdateApkUrl("");
-        setUpdateMsg(`${t("set.updater_uptodate")} (v${res.current_version || "10.0.1"})`);
+        const suffix = shownSha ? `v${curVer} • ${shownSha}` : `v${curVer}`;
+        setUpdateMsg(`${t("set.updater_uptodate")} (${suffix})`);
       }
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
@@ -510,7 +716,7 @@ export const SettingsScreen: React.FC = () => {
     try {
       const res = await apiClient.request<{ ok?: boolean; message?: string; error?: string }>(
         "/api/updater/install-windows",
-        { method: "POST", body: {}, timeoutMs: 60000 },
+        { method: "POST", body: { channel: updateChannel }, timeoutMs: 60000 },
       );
       if (res.ok === false) {
         addToast(res.error || res.message || t("common.error"), "error");
@@ -660,36 +866,34 @@ export const SettingsScreen: React.FC = () => {
               </div>
             </form>
 
-            {transportMode !== "android_standalone" && (
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setShowManualToken((v) => !v)}
-                  className="inline-flex items-center gap-1.5 text-xs text-sky-400 hover:underline"
-                >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  {t("set.cloud_token_toggle")}
-                </button>
-                {showManualToken && (
-                  <form onSubmit={(e) => void handleCloudTokenSave(e)} className="mt-2 flex flex-wrap gap-2 text-xs">
-                    <input
-                      type="password"
-                      required
-                      placeholder={t("set.cloud_token_placeholder")}
-                      value={manualCloudToken}
-                      onChange={(e) => setManualCloudToken(e.target.value)}
-                      className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border font-mono"
-                    />
-                    <button
-                      type="submit"
-                      className="px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-white font-semibold"
-                    >
-                      {t("set.cloud_token_save")}
-                    </button>
-                  </form>
-                )}
-              </div>
-            )}
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowManualToken((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-xs text-sky-400 hover:underline"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                {t("set.cloud_token_toggle")}
+              </button>
+              {showManualToken && (
+                <form onSubmit={(e) => void handleCloudTokenSave(e)} className="mt-2 flex flex-wrap gap-2 text-xs">
+                  <input
+                    type="password"
+                    required
+                    placeholder={t("set.cloud_token_placeholder")}
+                    value={manualCloudToken}
+                    onChange={(e) => setManualCloudToken(e.target.value)}
+                    className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border font-mono"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-white font-semibold"
+                  >
+                    {t("set.cloud_token_save")}
+                  </button>
+                </form>
+              )}
+            </div>
           </div>
         )}
 
@@ -800,43 +1004,75 @@ export const SettingsScreen: React.FC = () => {
           )}
         </div>
 
-        {transportMode === "pc_local" && pairInfo ? (
-          <div className="flex flex-col sm:flex-row items-center gap-5">
-            {pairInfo.qr_data_uri && (
-              <img
-                data-testid="pc-pair-qr-img"
-                src={pairInfo.qr_data_uri}
-                alt="Mobile Pair QR"
-                className="w-40 h-40 rounded-xl bg-white p-2 border border-slate-300 shrink-0"
-              />
-            )}
-            <div className="space-y-2 text-xs flex-1">
-              <p className="text-slate-400">{t("set.pair_qr_hint")}</p>
-              {pairInfo.lan_url && <div className="font-mono">LAN: {pairInfo.lan_url}</div>}
-              {pairInfo.tailscale_url && <div className="font-mono">Tailscale: {pairInfo.tailscale_url}</div>}
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  data-testid="btn-copy-pair-link"
-                  onClick={() => void handleCopyPairLink()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border font-semibold"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  {t("set.pair_copy_link")}
-                </button>
-                <button
-                  type="button"
-                  data-testid="btn-rotate-pair-qr"
-                  disabled={rotatingPair}
-                  onClick={() => void handleRotateQr()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-50 text-sky-400 font-semibold"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${rotatingPair ? "animate-spin" : ""}`} />
-                  {t("set.pair_rotate")}
-                </button>
+        {transportMode === "pc_local" ? (
+          pairInfo ? (
+            <div className="flex flex-col sm:flex-row items-center gap-5">
+              {pairInfo.qr_data_uri && (
+                <img
+                  data-testid="pc-pair-qr-img"
+                  src={pairInfo.qr_data_uri}
+                  alt="Mobile Pair QR"
+                  className="w-40 h-40 rounded-xl bg-white p-2 border border-slate-300 shrink-0"
+                />
+              )}
+              <div className="space-y-2 text-xs flex-1 min-w-0">
+                <p className="text-slate-400">{t("set.pair_qr_hint")}</p>
+                {pairInfo.lan_url && <div className="font-mono break-all">LAN: {pairInfo.lan_url}</div>}
+                {pairInfo.tailscale_url && (
+                  <div className="font-mono break-all">Tailscale: {pairInfo.tailscale_url}</div>
+                )}
+                {pairInfo.token && (
+                  <div className="font-mono text-[11px] text-slate-400 break-all">
+                    {t("set.pair_token")}: <span className="text-slate-200">{pairInfo.token}</span>
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    data-testid="btn-copy-pair-link"
+                    onClick={() => void handleCopyPairLink()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border font-semibold"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {t("set.pair_copy_link")}
+                  </button>
+                  {pairInfo.token && (
+                    <button
+                      type="button"
+                      data-testid="btn-copy-pair-token"
+                      onClick={() => void handleCopyPairToken()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border font-semibold"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      {t("set.pair_copy_token")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="btn-rotate-pair-qr"
+                    disabled={rotatingPair}
+                    onClick={() => void handleRotateQr()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-50 text-sky-400 font-semibold"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${rotatingPair ? "animate-spin" : ""}`} />
+                    {t("set.pair_rotate")}
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center gap-3 text-xs text-slate-400">
+              <span>{pairInfoLoading ? t("common.loading") : t("set.pair_qr_hint")}</span>
+              <button
+                type="button"
+                onClick={() => void loadPairInfo()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 text-sky-400 font-semibold"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {t("common.refresh")}
+              </button>
+            </div>
+          )
         ) : (
           <div className="space-y-3 text-sm">
             <div className="flex flex-wrap gap-2">
@@ -848,6 +1084,40 @@ export const SettingsScreen: React.FC = () => {
               >
                 <QrCode className="w-4 h-4" />
                 {t("set.pair_scan_qr")}
+              </button>
+              {transportMode === "android_paired" && (
+                <button
+                  type="button"
+                  data-testid="btn-sync-pc-bundle"
+                  disabled={syncingPcBundle}
+                  onClick={() => void handleSyncPcBundleNow()}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-50 text-emerald-400 border border-emerald-500/30 text-xs font-semibold"
+                >
+                  <RefreshCw className={`w-4 h-4 ${syncingPcBundle ? "animate-spin" : ""}`} />
+                  {t("set.pair_sync_now")}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <input
+                data-testid="input-pair-paste-uri"
+                placeholder={t("set.pair_qr_paste_placeholder")}
+                value={pastePairUri}
+                onChange={(e) => setPastePairUri(e.target.value)}
+                className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border font-mono text-xs"
+              />
+              <button
+                type="button"
+                data-testid="btn-pair-claim-link"
+                disabled={!pastePairUri.trim()}
+                onClick={async () => {
+                  const ok = await claimQrPairing(pastePairUri.trim());
+                  if (ok) setPastePairUri("");
+                }}
+                className="px-3.5 py-2 rounded-xl bg-bambu-500/15 hover:bg-bambu-500/25 disabled:opacity-40 text-bambu-400 border border-bambu-500/30 text-xs font-semibold"
+              >
+                {t("set.pair_qr_claim_btn")}
               </button>
             </div>
 
@@ -1282,14 +1552,41 @@ export const SettingsScreen: React.FC = () => {
             {t("set.debug_view")}
           </button>
 
+          <select
+            aria-label={t("set.updater_channel")}
+            data-testid="select-update-channel"
+            value={updateChannel}
+            onChange={(e) => {
+              const ch = normalizeUpdateChannel(e.target.value);
+              setUpdateChannel(ch);
+              setUpdateMsg("");
+              setUpdateAvailable(false);
+              if (transportMode !== "android_standalone") {
+                void updateSettings({ update_channel: ch });
+              }
+            }}
+            className="px-2.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+          >
+            <option value="alpha">Alpha (alpha-latest)</option>
+            <option value="stable">Stable</option>
+          </select>
+
           <button
             type="button"
+            data-testid="btn-check-updates"
             onClick={() => void handleCheckUpdates()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400 border border-bambu-500/30"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             {t("set.updater_check")}
           </button>
+
+          {(installedBuildSha || installedChannel === "alpha") && (
+            <span className="text-[11px] font-mono text-slate-400">
+              v{clientBuild.version}-{installedChannel}
+              {installedBuildSha ? ` (${installedBuildSha})` : ""}
+            </span>
+          )}
 
           {transportMode !== "android_standalone" && (
             <button

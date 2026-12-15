@@ -422,4 +422,8 @@ export const pl: Record<I18nKey, string> = {
   "set.diag_summary_issue": "Wykryto problem z połączeniem — sprawdź podświetlony krok poniżej.",
   "set.support_package_zip": "Pobierz pakiet diagnostyczny (.zip)",
   "set.support_package_desc": "Oczyszczony pakiet wsparcia (logi, stan bazy, RAM/CPU, diagnostyka — bez haseł i tokenów).",
+  "set.pair_sync_now": "Pobierz dane i logowanie Cloud z PC",
+  "set.pair_copy_token": "Kopiuj token",
+  "set.updater_channel": "Kanał aktualizacji",
+  "set.updater_switch_stable": "Przełącz na Stable",
 };

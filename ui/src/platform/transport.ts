@@ -23,20 +23,52 @@ function cleanBaseUrl(raw: unknown): string {
   return String(raw || "").trim().replace(/\/+$/, "");
 }
 
+function parseJsonObjectSafe(raw: string | null | undefined): Record<string, unknown> | null {
+  if (!raw || !raw.trim().startsWith("{")) return null;
+  try {
+    const obj = JSON.parse(raw) as unknown;
+    if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+      return obj as Record<string, unknown>;
+    }
+  } catch {
+    // ignore malformed JSON
+  }
+  return null;
+}
+
 function tryReadNativeStateObject(): Record<string, unknown> | null {
   try {
     const nb = getNativeBridge();
     if (nb && typeof nb.loadState === "function") {
-      const raw = nb.loadState();
-      if (raw && raw.trim().startsWith("{")) {
-        const obj = JSON.parse(raw) as unknown;
-        if (obj && typeof obj === "object") {
-          return obj as Record<string, unknown>;
-        }
-      }
+      return parseJsonObjectSafe(nb.loadState());
     }
   } catch {
     // ignore malformed native state
+  }
+  return null;
+}
+
+function tryReadLegacyBsMobObject(): Record<string, unknown> | null {
+  try {
+    return parseJsonObjectSafe(localStorage.getItem("bs_mob"));
+  } catch {
+    return null;
+  }
+}
+
+function extractPairingFromStateObj(obj: Record<string, unknown> | null): PairingConfig | null {
+  if (!obj) return null;
+  const lanUrl = cleanBaseUrl(obj.lan_base_url || obj.pc_base_url || obj.lan_url);
+  const tsUrl = cleanBaseUrl(obj.remote_base_url || obj.tailscale_url || obj.remote_url);
+  const tok = String(
+    obj.pc_pair_token || obj.mobile_pair_token || obj.pair_token || "",
+  ).trim();
+  if (lanUrl || tsUrl) {
+    return {
+      pcBaseUrl: lanUrl || tsUrl,
+      tailscaleUrl: lanUrl && tsUrl && tsUrl !== lanUrl ? tsUrl : "",
+      pairToken: tok,
+    };
   }
   return null;
 }
@@ -55,23 +87,20 @@ export function loadPairingConfig(): PairingConfig {
     }
 
     // 1. Migrate legacy v9 pairing keys stored inside NativeBridge.loadState() JSON
-    const nativeObj = tryReadNativeStateObject();
-    if (nativeObj) {
-      const lanUrl = cleanBaseUrl(nativeObj.lan_base_url || nativeObj.pc_base_url);
-      const tsUrl = cleanBaseUrl(nativeObj.remote_base_url || nativeObj.tailscale_url);
-      const tok = String(
-        nativeObj.pc_pair_token || nativeObj.mobile_pair_token || nativeObj.pair_token || "",
-      ).trim();
-      if (lanUrl || tsUrl) {
-        return {
-          pcBaseUrl: lanUrl || tsUrl,
-          tailscaleUrl: lanUrl && tsUrl && tsUrl !== lanUrl ? tsUrl : "",
-          pairToken: tok,
-        };
-      }
+    const fromNative = extractPairingFromStateObj(tryReadNativeStateObject());
+    if (fromNative) {
+      savePairingConfig(fromNative);
+      return fromNative;
     }
 
-    // 2. Migrate legacy v9 localStorage keys seamlessly if present
+    // 2. Migrate legacy v9 pairing keys stored in localStorage("bs_mob")
+    const fromBsMob = extractPairingFromStateObj(tryReadLegacyBsMobObject());
+    if (fromBsMob) {
+      savePairingConfig(fromBsMob);
+      return fromBsMob;
+    }
+
+    // 3. Migrate legacy individual localStorage keys seamlessly if present
     const legUrl = cleanBaseUrl(
       localStorage.getItem("sp_pc_url") || localStorage.getItem("mob_pc_url") || "",
     );
@@ -84,11 +113,13 @@ export function loadPairingConfig(): PairingConfig {
       ""
     ).trim();
     if (legUrl || legTs) {
-      return {
+      const migrated: PairingConfig = {
         pcBaseUrl: legUrl || legTs,
         tailscaleUrl: legUrl && legTs && legTs !== legUrl ? legTs : "",
         pairToken: legTok,
       };
+      savePairingConfig(migrated);
+      return migrated;
     }
   } catch {
     // ignore storage errors
@@ -158,17 +189,52 @@ export function saveLocalSnapshot(data: unknown): void {
   }
 }
 
+function scoreSnapshotRichness(obj: Record<string, unknown> | null): number {
+  if (!obj) return -1;
+  let score = 0;
+  const cloud = (obj.cloud || obj.cloudSession) as Record<string, unknown> | undefined;
+  if (cloud && String(cloud.token || "").trim()) score += 50;
+  if (cloud && (cloud.authenticated || cloud.email || cloud.uid)) score += 20;
+  if (String(obj.lan_base_url || obj.remote_base_url || "").trim()) score += 40;
+  if (String(obj.pc_pair_token || "").trim()) score += 25;
+  if (Array.isArray(obj.spools) && obj.spools.length > 0) score += 30 + Math.min(20, obj.spools.length);
+  if (Array.isArray(obj.prints) && obj.prints.length > 0) score += 20 + Math.min(20, obj.prints.length);
+  if (obj.printer || obj.printer_config) score += 10;
+  return score;
+}
+
 export function loadLocalSnapshot<T>(): T | null {
   try {
-    const nb = getNativeBridge();
-    if (nb && typeof nb.loadState === "function") {
-      const nativeRaw = nb.loadState();
-      if (nativeRaw && nativeRaw.trim().startsWith("{")) {
-        return JSON.parse(nativeRaw) as T;
+    const candidates: Array<Record<string, unknown> | null> = [
+      tryReadNativeStateObject(),
+      parseJsonObjectSafe(localStorage.getItem(SNAPSHOT_STORAGE_KEY)),
+      tryReadLegacyBsMobObject(),
+    ];
+    let best: Record<string, unknown> | null = null;
+    let bestScore = -1;
+    for (const c of candidates) {
+      const sc = scoreSnapshotRichness(c);
+      if (sc > bestScore) {
+        best = c;
+        bestScore = sc;
       }
     }
-    const raw = localStorage.getItem(SNAPSHOT_STORAGE_KEY);
-    if (raw) return JSON.parse(raw) as T;
+    if (best) {
+      // Backfill any missing cloud credentials or pairing keys from secondary legacy sources (e.g. bs_mob)
+      for (const other of candidates) {
+        if (!other || other === best) continue;
+        if (!best.lan_base_url && other.lan_base_url) best.lan_base_url = other.lan_base_url;
+        if (!best.remote_base_url && other.remote_base_url) best.remote_base_url = other.remote_base_url;
+        if (!best.pc_pair_token && other.pc_pair_token) best.pc_pair_token = other.pc_pair_token;
+        const bestCloud = (best.cloud || best.cloudSession) as Record<string, unknown> | undefined;
+        const otherCloud = (other.cloud || other.cloudSession) as Record<string, unknown> | undefined;
+        if (otherCloud && String(otherCloud.token || "").trim() && !(bestCloud && String(bestCloud.token || "").trim())) {
+          best.cloud = { ...(bestCloud || {}), ...otherCloud };
+          best.cloudSession = { ...(bestCloud || {}), ...otherCloud };
+        }
+      }
+      return best as T;
+    }
   } catch {
     // ignore
   }
