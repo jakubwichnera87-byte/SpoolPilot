@@ -4,6 +4,18 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [10.0.0] - 2026-12-15
+
+### Zmieniono (Kompletna Przebudowa Architektury — Czysty Ekosystem Bambu Lab)
+- **Jeden nowoczesny frontend (`React 19 + TypeScript strict + Vite 6 + Tailwind CSS v3.4 + Zustand`):** Zastąpiono ~2,0 MB starego monolitu JS/HTML jedną, ściśle typowaną bazą kodu kompilowaną na **PC (`frontend/dist/`)** oraz **Androida jako klasyczny non-ESM IIFE single-file (`android/assets/www/index.html`)** — eliminując błędy `file://` CORS i regresje typu `ReferenceError`.
+- **5 czystych zakładek głównych (bez ukrytego menu „Więcej”):** **Pulpit**, **Szpule** (Magazyn / Suszenie / Zakupy), **Historia** (Wydruki z rozbiciem zużycia / Analityka z taryfą G12 / Serwis), **G-code** (czysty kreator G-code na PC i sparowanym Androidzie; czytelny komunikat wymagający PC w trybie offline) oraz **Ustawienia**.
+- **Synchroniczny mostek Android Java→JS:** Rejestracja wszystkich callbacków `window.*` synchronicznie przed `createRoot(...)` z kolejką FIFO na wczesne zdarzenia z natywnego shella.
+- **Modularny backend FastAPI (`backend/core.py` + 10 routerów w `backend/routers/`):** Podział 13 305-linijkowego monolitu na czyste routery domenowe z zachowaniem 100% wstecznej kompatybilności bazy SQLite z v9.
+- **Wspólne Golden Test Fixtures (`tests/fixtures/*.json`):** Identyczne przypadki testowe uruchamiane jednocześnie w `pytest` (Python) i `vitest` (TypeScript) — gwarantują zgodność kolorów Bambu, bezduplikatowego RFID, Precision Accounting v2, EMA, gramów z Bambu Cloud oraz naprawy Przed/Po.
+- **Natywne testy E2E w GitHub Actions (`.github/workflows/e2e-native.yml`):** Automatyczna weryfikacja na prawdziwym `SpoolPilot.exe` WebView2 (port CDP `9222`) oraz prawdziwym Emulatorze Androida API 34 (flaga CI-only `SPOOLPILOT_WEBVIEW_DEBUG=1` twardo blokowana na kluczach release, port CDP `9223`, test przycisku Wstecz i brak crashy w `logcat`).
+- **Usunięty balast:** Trwale wycięto Wyszukiwarkę modeli 3D / 3D Picks / Bibliotekę, RPG/XP, Smart Plugi, skaner AI/kamerę, Spoolmana/Google Drive/WebDAV oraz zewnętrzne webhooki.
+- **Przewodnik rozwoju AI w repozytorium:** Zaszyto `AGENTS.md` oraz `docs/AI_DEV_PROMPT.md` z gotowym promptem startowym do kolejnych czatów.
+
 ## [9.5.6] - 2026-12-15
 
 ### Naprawiono (Krytyczny hotfix Android — start sparowanej apki, Więcej/More, Ustawienia i statystyki)

@@ -63,16 +63,6 @@ M18
 """
 
 
-def test_empty_filament_tuned_cards_removed_from_catalog_and_offline_js():
-    assert "Filamenty (Tuned)" not in gs_router.CATEGORIES_ORDER
-    assert all(p.category != "Filamenty (Tuned)" for p in eng.PRESETS)
-    assert len(eng.PRESETS) == 71
-    assert set(eng.PRESET_BY_ID.keys()) == {p.id for p in eng.PRESETS}
-
-    offline = (ROOT / "android" / "assets" / "www" / "gcode_studio_offline.js").read_text(encoding="utf-8")
-    assert '"Filamenty (Tuned)"' not in offline
-    assert '"exclusive_groups"' in offline
-    assert '"conflict_rules"' in offline
 
 
 def test_disable_flow_cal_2026_nested_m622_preserves_m109_and_balance(tmp_path: Path):
@@ -180,11 +170,3 @@ def test_3mf_ultra_start_order_and_auto_eject_blocks_present_print(tmp_path: Pat
     assert any("Prezentacja] Pominięto — konflikt z Auto-Eject" in ln for ln in logs)
 
 
-def test_pc_and_android_ui_have_live_conflict_banners_and_mutex_toggle():
-    pc_js = (ROOT / "frontend" / "gcode_studio.js").read_text(encoding="utf-8")
-    mob_js = (ROOT / "android" / "assets" / "www" / "gcode_studio_mobile.js").read_text(encoding="utf-8")
-    assert "detectPcPresetConflicts" in pc_js
-    assert 'id="gs-conflict-banner"' in pc_js
-    assert "exclusive_groups" in pc_js
-    assert 'id="mob-gs-conflict-banner"' in mob_js
-    assert "exclusive_groups" in mob_js

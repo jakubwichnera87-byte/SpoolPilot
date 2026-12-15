@@ -1,0 +1,969 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  Plus,
+  Search,
+  Scale,
+  Edit3,
+  Flame,
+  CheckCircle2,
+  Trash2,
+  GitMerge,
+  ShoppingCart,
+  PackageCheck,
+  Timer,
+  Wrench,
+} from "lucide-react";
+import { useAppStore } from "../store/useAppStore";
+import { apiClient, enqueuePendingOp } from "../platform/transport";
+import { Modal } from "../components/Modal";
+import type { Spool } from "../types/domain";
+
+type SpoolsSubTab = "inventory" | "drying" | "shopping";
+
+function swatchHex(rgba?: string | null): string {
+  const clean = String(rgba || "").replace(/^#/, "");
+  return clean.length >= 6 ? `#${clean.slice(0, 6)}` : "#00AE42";
+}
+
+interface DuplicatePair {
+  primary_id?: number;
+  duplicate_id?: number;
+  keep_id?: number;
+  drop_id?: number;
+  reason?: string;
+  primary_name?: string;
+  duplicate_name?: string;
+}
+
+export const SpoolsScreen: React.FC = () => {
+  const t = useAppStore((s) => s.t);
+  const spools = useAppStore((s) => s.spools);
+  const archivedSpools = useAppStore((s) => s.archivedSpools);
+  const dashboard = useAppStore((s) => s.dashboard);
+  const shoppingItems = useAppStore((s) => s.shoppingItems);
+  const dryingLogs = useAppStore((s) => s.dryingLogs);
+  const transportMode = useAppStore((s) => s.transportMode);
+  const refreshAll = useAppStore((s) => s.refreshAll);
+  const refreshSpools = useAppStore((s) => s.refreshSpools);
+  const refreshShopping = useAppStore((s) => s.refreshShopping);
+  const refreshDryingLogs = useAppStore((s) => s.refreshDryingLogs);
+  const addToast = useAppStore((s) => s.addToast);
+  const setTab = useAppStore((s) => s.setTab);
+
+  const [subTab, setSubTab] = useState<SpoolsSubTab>("inventory");
+  const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+
+  // Modals
+  const [editSpool, setEditSpool] = useState<Partial<Spool> | null>(null);
+  const [isNewSpool, setIsNewSpool] = useState(false);
+  const [weighTarget, setWeighTarget] = useState<Spool | null>(null);
+  const [grossWeight, setGrossWeight] = useState("");
+  const [dryTarget, setDryTarget] = useState<Spool | null>(null);
+  const [dryTemp, setDryTemp] = useState("55");
+  const [dryMinutes, setDryMinutes] = useState("360");
+  const [dupModalOpen, setDupModalOpen] = useState(false);
+  const [dupPairs, setDupPairs] = useState<DuplicatePair[]>([]);
+  const [shopModalOpen, setShopModalOpen] = useState(false);
+  const [newShop, setNewShop] = useState({
+    brand: "Bambu Lab",
+    material: "PLA",
+    subtype: "Basic",
+    color_name: "",
+    rgba: "#00AE42",
+    quantity: 1,
+    estimated_price_pln: 80,
+    is_refill: true,
+  });
+
+  useEffect(() => {
+    if (showArchived) void refreshSpools(true);
+  }, [showArchived, refreshSpools]);
+
+  useEffect(() => {
+    if (subTab === "drying") void refreshDryingLogs();
+    if (subTab === "shopping") void refreshShopping();
+  }, [subTab, refreshDryingLogs, refreshShopping]);
+
+  const displayedSpools = useMemo(() => {
+    const base = showArchived ? [...spools, ...archivedSpools] : spools;
+    const q = search.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter((s) =>
+      `${s.brand} ${s.material} ${s.subtype} ${s.color_name} ${s.notes || ""}`.toLowerCase().includes(q),
+    );
+  }, [spools, archivedSpools, showArchived, search]);
+
+  const openAddSpool = () => {
+    setIsNewSpool(true);
+    setEditSpool({
+      brand: "Bambu Lab",
+      material: "PLA",
+      subtype: "Basic",
+      color_name: "Bambu Green",
+      rgba: "00AE42FF",
+      label_weight: 1000,
+      core_weight: 250,
+      cost_per_kg: 80,
+      density_g_cm3: 1.24,
+      flow_ratio: null,
+      pa_k: null,
+      notes: "",
+    });
+  };
+
+  const openEditSpool = (sp: Spool) => {
+    setIsNewSpool(false);
+    setEditSpool({ ...sp });
+  };
+
+  const handleSaveSpool = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editSpool) return;
+    const rgbaClean = String(editSpool.rgba || "00AE42").replace(/^#/, "").toUpperCase();
+    const rgbaFull = rgbaClean.length === 6 ? rgbaClean + "FF" : rgbaClean;
+
+    const payload = {
+      brand: String(editSpool.brand || "Bambu Lab").trim(),
+      material: String(editSpool.material || "PLA").trim(),
+      subtype: String(editSpool.subtype || "").trim(),
+      color_name: String(editSpool.color_name || "Custom").trim(),
+      rgba: rgbaFull,
+      label_weight: Number(editSpool.label_weight || 1000),
+      core_weight: Number(editSpool.core_weight ?? 250),
+      cost_per_kg: Number(editSpool.cost_per_kg || 60),
+      density_g_cm3: editSpool.density_g_cm3 ? Number(editSpool.density_g_cm3) : null,
+      flow_ratio: editSpool.flow_ratio ? Number(editSpool.flow_ratio) : null,
+      pa_k: editSpool.pa_k ? Number(editSpool.pa_k) : null,
+      notes: String(editSpool.notes || ""),
+    };
+
+    try {
+      if (transportMode === "android_standalone") {
+        enqueuePendingOp(isNewSpool ? "spool_create" : "spool_update", {
+          ...payload,
+          ...(isNewSpool ? {} : { spool_id: editSpool.id }),
+        });
+        setEditSpool(null);
+        addToast(t("common.saved"), "success");
+        return;
+      }
+
+      if (isNewSpool) {
+        await apiClient.request("/api/spools", { method: "POST", body: payload });
+      } else if (editSpool.id) {
+        await apiClient.request(`/api/spools/${editSpool.id}`, { method: "PATCH", body: payload });
+      }
+      setEditSpool(null);
+      addToast(t("common.saved"), "success");
+      await refreshAll(true);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleWeighSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!weighTarget) return;
+    const gross = Number(grossWeight);
+    if (!Number.isFinite(gross) || gross < 0) return;
+
+    try {
+      if (transportMode === "android_standalone") {
+        enqueuePendingOp("spool_weigh", { spool_id: weighTarget.id, gross_weight_g: gross });
+        setWeighTarget(null);
+        setGrossWeight("");
+        addToast(t("common.saved"), "success");
+        return;
+      }
+
+      const res = await apiClient.request<{
+        calibration?: { updated?: boolean; reason?: string; new_waste_pct?: number };
+      }>(`/api/spools/${weighTarget.id}/weigh`, {
+        method: "POST",
+        body: { gross_weight_g: gross },
+      });
+
+      setWeighTarget(null);
+      setGrossWeight("");
+      if (res.calibration?.updated) {
+        addToast(`${t("spools.ema_calibrated")}: ${res.calibration.new_waste_pct}%`, "success");
+      } else if (res.calibration?.reason === "outlier") {
+        addToast(t("spools.ema_outlier"), "info");
+      } else {
+        addToast(t("common.saved"), "success");
+      }
+      await refreshAll(true);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleFinishSpool = async (sp: Spool) => {
+    if (!window.confirm(`${t("spools.finish")}: ${sp.color_name}?`)) return;
+    try {
+      if (transportMode === "android_standalone") {
+        enqueuePendingOp("spool_finish", { spool_id: sp.id });
+        addToast(t("common.saved"), "success");
+        return;
+      }
+      await apiClient.request(`/api/spools/${sp.id}/finish`, { method: "POST", body: {} });
+      addToast(t("common.saved"), "success");
+      await refreshAll(true);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleDeleteSpool = async (sp: Spool) => {
+    if (!window.confirm(`${t("spools.delete")}: ${sp.color_name}?`)) return;
+    try {
+      await apiClient.request(`/api/spools/${sp.id}`, { method: "DELETE" });
+      addToast(t("common.saved"), "success");
+      await refreshAll(true);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleStartDryer = async (mode: "start" | "log") => {
+    if (!dryTarget) return;
+    const temp = Number(dryTemp || 55);
+    const mins = Number(dryMinutes || 360);
+    try {
+      if (mode === "start") {
+        await apiClient.request(`/api/spools/${dryTarget.id}/dryer/start`, {
+          method: "POST",
+          body: { temp_c: temp, target_minutes: mins },
+        });
+      } else {
+        await apiClient.request(`/api/spools/${dryTarget.id}/dry`, {
+          method: "POST",
+          body: { temp_c: temp, duration_minutes: mins },
+        });
+      }
+      setDryTarget(null);
+      addToast(t("common.saved"), "success");
+      await refreshAll(true);
+      await refreshDryingLogs();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleStopDryer = async (sp: Spool) => {
+    try {
+      await apiClient.request(`/api/spools/${sp.id}/dryer/stop`, { method: "POST", body: {} });
+      addToast(t("common.saved"), "success");
+      await refreshAll(true);
+      await refreshDryingLogs();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const openDuplicatesModal = async () => {
+    setDupModalOpen(true);
+    try {
+      const res = await apiClient.request<{ duplicates?: DuplicatePair[]; pairs?: DuplicatePair[] }>("/api/spools/duplicates");
+      setDupPairs(res.duplicates || res.pairs || []);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleMergePair = async (pair: DuplicatePair) => {
+    const keepId = pair.keep_id ?? pair.primary_id;
+    const dropId = pair.drop_id ?? pair.duplicate_id;
+    if (!keepId || !dropId) return;
+    try {
+      await apiClient.request("/api/spools/merge", {
+        method: "POST",
+        body: { keep_spool_id: keepId, merge_spool_id: dropId },
+      });
+      addToast(t("common.saved"), "success");
+      await refreshAll(true);
+      await openDuplicatesModal();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleAddShoppingItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const hx = newShop.rgba.replace(/^#/, "").toUpperCase();
+      await apiClient.request("/api/shopping-list", {
+        method: "POST",
+        body: {
+          ...newShop,
+          rgba: hx.length === 6 ? hx + "FF" : hx,
+        },
+      });
+      setShopModalOpen(false);
+      addToast(t("common.saved"), "success");
+      await refreshShopping();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const handleShopToStock = async (itemId: number) => {
+    try {
+      await apiClient.request(`/api/shopping-list/${itemId}/to-stock`, { method: "POST", body: {} });
+      addToast(t("common.saved"), "success");
+      await refreshShopping();
+      await refreshAll(true);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    }
+  };
+
+  const activeDryerSpools = spools.filter((s) => Boolean(s.dryer_active));
+  const forecast = dashboard?.filament_shopping_list;
+
+  return (
+    <div className="space-y-5" data-testid="screen-spools">
+      {/* Sub-navigation bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex p-1 rounded-xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border">
+          {(
+            [
+              { id: "inventory", label: t("spools.sub_inventory") },
+              { id: "drying", label: t("spools.sub_drying") },
+              { id: "shopping", label: t("spools.sub_shopping") },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              data-testid={`spools-sub-${item.id}`}
+              onClick={() => setSubTab(item.id)}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                subTab === item.id
+                  ? "bg-bambu-500 text-white"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {subTab === "inventory" && (
+            <>
+              <button
+                type="button"
+                onClick={() => void openDuplicatesModal()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border hover:border-bambu-500/50"
+              >
+                <GitMerge className="w-3.5 h-3.5" />
+                {t("spools.check_duplicates")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("settings")}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border hover:border-bambu-500/50"
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                {t("spools.repair_accounting")}
+              </button>
+              <button
+                type="button"
+                data-testid="btn-add-spool"
+                onClick={openAddSpool}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-bambu-500 hover:bg-bambu-600 text-white"
+              >
+                <Plus className="w-4 h-4" />
+                {t("spools.add_spool")}
+              </button>
+            </>
+          )}
+          {subTab === "shopping" && (
+            <button
+              type="button"
+              onClick={() => setShopModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-bambu-500 hover:bg-bambu-600 text-white"
+            >
+              <Plus className="w-4 h-4" />
+              {t("spools.shop_add")}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* INVENTORY SUBTAB */}
+      {subTab === "inventory" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t("spools.search_placeholder")}
+                className="w-full pl-9 pr-3 py-2 rounded-xl text-sm bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border focus:outline-none focus:border-bambu-500"
+              />
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showArchived}
+                onChange={(e) => setShowArchived(e.target.checked)}
+                className="rounded accent-bambu-500"
+              />
+              {t("spools.show_archived")}
+            </label>
+          </div>
+
+          {displayedSpools.length === 0 ? (
+            <div className="rounded-2xl p-10 text-center bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-sm text-slate-400">
+              {t("spools.empty_state")}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {displayedSpools.map((sp) => {
+                const hex = swatchHex(sp.rgba);
+                const pct = sp.label_weight > 0 ? Math.max(0, Math.min(100, (sp.remaining_g / sp.label_weight) * 100)) : 0;
+                return (
+                  <div
+                    key={sp.id}
+                    className={`rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border flex flex-col justify-between gap-3 ${
+                      sp.archived ? "opacity-65" : ""
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className="w-10 h-10 rounded-full border-2 border-white/20 shrink-0 shadow"
+                            style={{ backgroundColor: hex }}
+                          />
+                          <div className="min-w-0">
+                            <div className="font-bold text-sm truncate">{sp.color_name}</div>
+                            <div className="text-xs text-slate-500 dark:text-cockpit-muted truncate">
+                              {sp.brand} • {sp.material} {sp.subtype}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {Boolean(sp.is_rfid) && (
+                            <span className="px-1.5 py-0.5 rounded bg-bambu-500/15 text-bambu-400 text-[10px] font-bold">
+                              {t("spools.rfid_badge")}
+                            </span>
+                          )}
+                          {Boolean(sp.archived) && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-500/20 text-slate-400 text-[10px] font-bold">
+                              {t("spools.archived_badge")}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-xs font-mono tabular-nums">
+                          <span>
+                            {t("spools.remaining")}: <strong>{Math.round(sp.remaining_g)} g</strong>
+                          </span>
+                          <span className="text-slate-400">{Math.round(pct)}%</span>
+                        </div>
+                        <div className="h-2 rounded-full bg-slate-200 dark:bg-cockpit-card overflow-hidden">
+                          <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: hex }} />
+                        </div>
+                        <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-mono text-slate-400">
+                          <span>#{sp.id}</span>
+                          {sp.density_g_cm3 ? <span>{sp.density_g_cm3} g/cm³</span> : null}
+                          {sp.flow_ratio ? <span>FR {sp.flow_ratio}</span> : null}
+                          {sp.pa_k ? <span>K {sp.pa_k}</span> : null}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200 dark:border-cockpit-border">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setWeighTarget(sp);
+                          setGrossWeight(String(Math.round((sp.remaining_g || 0) + (sp.core_weight || 250))));
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400"
+                      >
+                        <Scale className="w-3.5 h-3.5" />
+                        {t("spools.weigh")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditSpool(sp)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        {t("spools.edit")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDryTarget(sp)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-orange-500/15 hover:bg-orange-500/25 text-orange-400"
+                      >
+                        <Flame className="w-3.5 h-3.5" />
+                        {t("spools.dry")}
+                      </button>
+                      {!sp.archived && (
+                        <button
+                          type="button"
+                          onClick={() => void handleFinishSpool(sp)}
+                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-emerald-400 hover:bg-emerald-500/10"
+                          title={t("spools.finish")}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteSpool(sp)}
+                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-red-400 hover:bg-red-500/10 ml-auto"
+                        title={t("spools.delete")}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* DRYING SUBTAB */}
+      {subTab === "drying" && (
+        <div className="space-y-4">
+          {activeDryerSpools.length > 0 && (
+            <div className="rounded-2xl p-4 bg-orange-500/10 border border-orange-500/30 space-y-3">
+              <div className="flex items-center gap-2 font-bold text-sm text-orange-400">
+                <Timer className="w-4 h-4" />
+                {t("spools.dryer_active")}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {activeDryerSpools.map((sp) => (
+                  <div
+                    key={sp.id}
+                    className="rounded-xl p-3 bg-white/80 dark:bg-cockpit-panel border border-orange-500/30 flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="font-semibold text-sm">{sp.color_name} ({sp.material})</div>
+                      <div className="text-xs font-mono text-orange-400">
+                        {sp.dryer_active?.temp_c ?? 55}°C • {sp.dryer_active?.remaining_minutes ?? 0} min
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleStopDryer(sp)}
+                      className="px-3 py-1.5 rounded-lg bg-orange-500 text-white text-xs font-semibold"
+                    >
+                      {t("spools.dryer_stop")}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
+            <h3 className="font-bold text-sm">{t("spools.drying_history")}</h3>
+            {dryingLogs.length === 0 ? (
+              <div className="text-xs text-slate-400 py-4 text-center">No drying logs yet.</div>
+            ) : (
+              <div className="divide-y divide-slate-200 dark:divide-cockpit-border">
+                {dryingLogs.slice(0, 30).map((log) => (
+                  <div key={log.id} className="py-2.5 flex items-center justify-between text-xs">
+                    <div>
+                      <span className="font-semibold">{log.spool_name || `Spool #${log.spool_id}`}</span>
+                      <span className="text-slate-400 ml-2 font-mono">
+                        {log.temp_c}°C • {log.duration_minutes} min
+                      </span>
+                    </div>
+                    <span className="font-mono text-slate-400">{String(log.dried_at || "").slice(0, 16)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SHOPPING SUBTAB */}
+      {subTab === "shopping" && (
+        <div className="space-y-4">
+          {forecast && forecast.items && forecast.items.length > 0 && (
+            <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-sm flex items-center gap-2">
+                  <ShoppingCart className="w-4 h-4 text-bambu-500" />
+                  {t("spools.shop_forecast")}
+                </h3>
+                <span className="text-xs font-mono text-slate-400">
+                  ~{Math.round(forecast.estimated_total_pln || 0)} PLN
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {forecast.items.map((it, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-5 h-5 rounded-full shrink-0"
+                        style={{ backgroundColor: swatchHex(it.rgba) }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold truncate">
+                          {it.material} {it.subtype} — {it.color_name}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-400">
+                          {Math.round(it.remaining_g)} g •{" "}
+                          {it.recommended_format === "refill" ? t("spools.shop_refill") : t("spools.shop_with_spool")}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                        it.urgency === "order_now"
+                          ? "bg-red-500/20 text-red-400"
+                          : "bg-amber-500/20 text-amber-400"
+                      }`}
+                    >
+                      {it.urgency === "order_now" ? t("spools.shop_order_now") : t("spools.shop_order_soon")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
+            <h3 className="font-bold text-sm">{t("spools.shop_manual")}</h3>
+            {shoppingItems.length === 0 ? (
+              <div className="text-xs text-slate-400 py-6 text-center">Shopping list is empty.</div>
+            ) : (
+              <div className="space-y-2">
+                {shoppingItems.map((it) => (
+                  <div
+                    key={it.id}
+                    className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="w-5 h-5 rounded-full shrink-0"
+                        style={{ backgroundColor: swatchHex(it.rgba) }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold truncate">
+                          {it.brand} {it.material} {it.subtype} — {it.color_name} (×{it.quantity})
+                        </div>
+                        <div className="text-xs text-slate-400 font-mono">
+                          {it.is_refill ? t("spools.shop_refill") : t("spools.shop_with_spool")} •{" "}
+                          {Math.round(it.estimated_price_pln || 0)} PLN
+                        </div>
+                      </div>
+                    </div>
+                    {!it.bought && (
+                      <button
+                        type="button"
+                        onClick={() => void handleShopToStock(it.id)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400 text-xs font-semibold shrink-0"
+                      >
+                        <PackageCheck className="w-3.5 h-3.5" />
+                        {t("spools.shop_to_stock")}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Spool Modal */}
+      <Modal
+        open={editSpool !== null}
+        title={isNewSpool ? t("spools.add_spool") : `${t("spools.edit")} #${editSpool?.id ?? ""}`}
+        onClose={() => setEditSpool(null)}
+      >
+        {editSpool && (
+          <form onSubmit={(e) => void handleSaveSpool(e)} className="space-y-3 text-sm">
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400">{t("spools.brand")}</span>
+                <input
+                  required
+                  value={editSpool.brand || ""}
+                  onChange={(e) => setEditSpool({ ...editSpool, brand: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400">{t("spools.material")}</span>
+                <input
+                  required
+                  value={editSpool.material || ""}
+                  onChange={(e) => setEditSpool({ ...editSpool, material: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400">{t("spools.subtype")}</span>
+                <input
+                  value={editSpool.subtype || ""}
+                  onChange={(e) => setEditSpool({ ...editSpool, subtype: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400">{t("spools.color_name")}</span>
+                <input
+                  required
+                  value={editSpool.color_name || ""}
+                  onChange={(e) => setEditSpool({ ...editSpool, color_name: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400">{t("spools.color_hex")}</span>
+                <input
+                  type="color"
+                  value={swatchHex(editSpool.rgba)}
+                  onChange={(e) => setEditSpool({ ...editSpool, rgba: e.target.value.replace("#", "") + "FF" })}
+                  className="w-full h-10 rounded-xl bg-transparent cursor-pointer"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400">{t("spools.cost_per_kg")}</span>
+                <input
+                  type="number"
+                  step="0.5"
+                  value={editSpool.cost_per_kg ?? 60}
+                  onChange={(e) => setEditSpool({ ...editSpool, cost_per_kg: Number(e.target.value) })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400">{t("spools.label_weight")}</span>
+                <input
+                  type="number"
+                  value={editSpool.label_weight ?? 1000}
+                  onChange={(e) => setEditSpool({ ...editSpool, label_weight: Number(e.target.value) })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400">{t("spools.core_weight")}</span>
+                <input
+                  type="number"
+                  value={editSpool.core_weight ?? 250}
+                  onChange={(e) => setEditSpool({ ...editSpool, core_weight: Number(e.target.value) })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400">{t("spools.density")}</span>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={editSpool.density_g_cm3 ?? ""}
+                  onChange={(e) => setEditSpool({ ...editSpool, density_g_cm3: e.target.value ? Number(e.target.value) : null })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs text-slate-400">{t("spools.flow_ratio")}</span>
+                <input
+                  type="number"
+                  step="0.001"
+                  value={editSpool.flow_ratio ?? ""}
+                  onChange={(e) => setEditSpool({ ...editSpool, flow_ratio: e.target.value ? Number(e.target.value) : null })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                />
+              </label>
+              <label className="space-y-1 col-span-2">
+                <span className="text-xs text-slate-400">{t("spools.pa_k")}</span>
+                <input
+                  type="number"
+                  step="0.001"
+                  value={editSpool.pa_k ?? ""}
+                  onChange={(e) => setEditSpool({ ...editSpool, pa_k: e.target.value ? Number(e.target.value) : null })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-3">
+              <button type="button" onClick={() => setEditSpool(null)} className="px-4 py-2 rounded-xl text-xs font-medium bg-slate-200 dark:bg-cockpit-card">
+                {t("common.cancel")}
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
+                {t("common.save")}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Weigh Spool Modal */}
+      <Modal
+        open={weighTarget !== null}
+        title={`${t("spools.weigh")} — ${weighTarget?.color_name || ""}`}
+        onClose={() => setWeighTarget(null)}
+      >
+        {weighTarget && (
+          <form onSubmit={(e) => void handleWeighSubmit(e)} className="space-y-4">
+            <label className="block space-y-1">
+              <span className="text-xs text-slate-400">{t("spools.gross_weight")}</span>
+              <input
+                type="number"
+                step="0.1"
+                required
+                value={grossWeight}
+                onChange={(e) => setGrossWeight(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl text-base font-mono bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              />
+            </label>
+            <div className="p-3 rounded-xl bg-bambu-500/10 border border-bambu-500/30 text-xs font-mono flex justify-between">
+              <span>{t("spools.net_remaining_preview")}</span>
+              <strong className="text-bambu-400">
+                {Math.max(0, Math.round((Number(grossWeight || 0) - Number(weighTarget.core_weight ?? 250)) * 10) / 10)} g
+              </strong>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setWeighTarget(null)} className="px-4 py-2 rounded-xl text-xs bg-slate-200 dark:bg-cockpit-card">
+                {t("common.cancel")}
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
+                {t("common.save")}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Dry Spool Modal */}
+      <Modal
+        open={dryTarget !== null}
+        title={`${t("spools.dry")} — ${dryTarget?.color_name || ""}`}
+        onClose={() => setDryTarget(null)}
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1">
+              <span className="text-xs text-slate-400">{t("spools.dryer_temp")}</span>
+              <input
+                type="number"
+                value={dryTemp}
+                onChange={(e) => setDryTemp(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs text-slate-400">{t("spools.dryer_duration")}</span>
+              <input
+                type="number"
+                value={dryMinutes}
+                onChange={(e) => setDryMinutes(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={() => void handleStartDryer("log")} className="px-3.5 py-2 rounded-xl text-xs font-medium bg-slate-200 dark:bg-cockpit-card">
+              {t("spools.dryer_log_quick")}
+            </button>
+            <button type="button" onClick={() => void handleStartDryer("start")} className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-orange-500 text-white">
+              {t("spools.dryer_start")}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Duplicates Modal */}
+      <Modal open={dupModalOpen} title={t("spools.duplicates_title")} onClose={() => setDupModalOpen(false)}>
+        {dupPairs.length === 0 ? (
+          <div className="text-sm text-slate-400 text-center py-6">{t("spools.duplicates_none")}</div>
+        ) : (
+          <div className="space-y-2.5">
+            {dupPairs.map((pair, idx) => (
+              <div
+                key={idx}
+                className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex items-center justify-between gap-2"
+              >
+                <div className="text-xs">
+                  <div className="font-semibold">
+                    #{pair.keep_id ?? pair.primary_id} ⇄ #{pair.drop_id ?? pair.duplicate_id}
+                  </div>
+                  <div className="text-slate-400">{pair.reason || "Duplicate pair"}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleMergePair(pair)}
+                  className="px-3 py-1.5 rounded-lg bg-bambu-500 text-white text-xs font-semibold"
+                >
+                  {t("spools.merge_now")}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
+
+      {/* Add Shopping Item Modal */}
+      <Modal open={shopModalOpen} title={t("spools.shop_add")} onClose={() => setShopModalOpen(false)}>
+        <form onSubmit={(e) => void handleAddShoppingItem(e)} className="space-y-3 text-sm">
+          <div className="grid grid-cols-2 gap-3">
+            <input
+              placeholder={t("spools.brand")}
+              value={newShop.brand}
+              onChange={(e) => setNewShop({ ...newShop, brand: e.target.value })}
+              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+            />
+            <input
+              placeholder={t("spools.material")}
+              value={newShop.material}
+              onChange={(e) => setNewShop({ ...newShop, material: e.target.value })}
+              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+            />
+            <input
+              required
+              placeholder={t("spools.color_name")}
+              value={newShop.color_name}
+              onChange={(e) => setNewShop({ ...newShop, color_name: e.target.value })}
+              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+            />
+            <input
+              type="color"
+              value={newShop.rgba}
+              onChange={(e) => setNewShop({ ...newShop, rgba: e.target.value })}
+              className="h-10 w-full rounded-xl"
+            />
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={newShop.is_refill}
+              onChange={(e) => setNewShop({ ...newShop, is_refill: e.target.checked })}
+            />
+            {t("spools.shop_refill")}
+          </label>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setShopModalOpen(false)} className="px-4 py-2 rounded-xl text-xs bg-slate-200 dark:bg-cockpit-card">
+              {t("common.cancel")}
+            </button>
+            <button type="submit" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
+              {t("common.save")}
+            </button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

@@ -326,22 +326,3 @@ async def test_cancelled_print_without_3mf_deducts_used_so_far_and_increments_dr
 # ---------------------------------------------------------------------------
 
 
-def test_pc_and_android_ui_contracts_for_risk_and_calibration():
-    pc_html = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
-    pc_js = (ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
-    pc_i18n = (ROOT / "frontend" / "i18n.js").read_text(encoding="utf-8")
-    mob_html = (ROOT / "android" / "assets" / "www" / "index.html").read_text(encoding="utf-8")
-
-    # Workshop Settings inputs
-    for el_id in ("inp-per-print-overhead", "inp-waste-mult-pct", "chk-auto-cal-waste", "lbl-waste-cal-status"):
-        assert el_id in pc_html
-        assert el_id in pc_js
-
-    # i18n keys present in both PL and EN
-    for key in ("set.overhead_lbl", "set.waste_mult_lbl", "set.waste_cal_lbl", "set.chk_auto_cal_waste"):
-        assert pc_i18n.count(f'"{key}":') >= 2
-
-    # 3-state live badges + calibration feedback in both PC and Android
-    assert "runout_risk" in pc_js and "waste_calibration" in pc_js
-    assert "runout_risk" in mob_html and "waste_calibration" in mob_html
-    assert "risk_warnings" in pc_js

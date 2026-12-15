@@ -44,52 +44,21 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "ui/package-lock.json"
+
+      - name: Frontend Hard Gates — TypeScript strict, ESLint, Vitest & Dual Vite Build
+        working-directory: ui
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build:all
 
       - name: Python syntax check
         run: |
-          python -m py_compile run_server.py desktop_app.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py scripts/build_apk_linux.py
-
-      - name: Validate JS bundles (PC Frontend + Android WebView)
-        run: |
-          node --check frontend/app.js
-          node --check frontend/i18n.js
-          node --check frontend/studio_guides_extra.js
-          node --check frontend/gcode_studio.js
-          node --check android/assets/www/gcode_studio_offline.js
-          node --check android/assets/www/gcode_studio_mobile.js
-          python - << 'EOF'
-          import os, re, subprocess, tempfile
-          from pathlib import Path
-          html = Path("android/assets/www/index.html").read_text(encoding="utf-8")
-          scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S | re.I)
-          assert scripts, "No <script> block found in Android index.html"
-          with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
-              tf.write("\n;\n".join(scripts))
-              tmp_js = tf.name
-          try:
-              subprocess.run(["node", "--check", tmp_js], check=True)
-          finally:
-              if os.path.exists(tmp_js):
-                  os.unlink(tmp_js)
-          print("Android inline JS validated cleanly!")
-          EOF
-
-      - name: Static Zero-Polish-Leak EN Gate
-        run: |
-          if [ -f "scripts/qa_browser_audit.py" ]; then
-            python scripts/qa_browser_audit.py --static-only
-          else
-            python - << 'EOF'
-          import re
-          from pathlib import Path
-          html = Path("frontend/index.html").read_text(encoding="utf-8")
-          # Exclude language option label "Polski"
-          cleaned = html.replace("Polski", "")
-          diacritics = re.findall(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]", cleaned)
-          print(f"Static EN check (frontend/index.html): diacritics={len(diacritics)}")
-          assert len(diacritics) == 0, f"Polish diacritic leak in frontend/index.html: {diacritics[:10]}"
-          EOF
-          fi
+          python -m py_compile run_server.py desktop_app.py backend/*.py backend/routers/*.py backend/drivers/*.py backend/gcode_studio/*.py scripts/build_apk_linux.py
 
       - name: Run Full Pytest Suite (isolated temp SPOOLPILOT_DATA_DIR)
         env:
@@ -108,6 +77,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "ui/package-lock.json"
+
+      - name: Build PC Frontend into frontend/dist/
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build:pc
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v6
@@ -218,6 +200,19 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow "qrcode[pil]" python-multipart paho-mqtt
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "ui/package-lock.json"
+
+      - name: Build Android WebView Bundle
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build:android
 
       - name: Set up Java 21
         uses: actions/setup-java@v5

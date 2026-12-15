@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v9.5.6)"
+        description: "Release tag (e.g. v10.0.0)"
         required: true
         type: string
 
@@ -38,15 +38,31 @@ jobs:
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "Resolved Stable Release: tag=${TAG}, version=${VER}"
 
-      - name: Security Gate — Verify zero tracked secrets, DBs, keystores, or agent metadata
+      - name: Security Gate — Verify zero tracked secrets, DBs, keystores, or node_modules
         run: |
           set -e
-          FORBIDDEN=$(git ls-files | grep -E '(\.db$|\.sqlite|\.keystore$|\.jks$|seed_bundle\.json$|^data/|^\.agents/)' || true)
+          FORBIDDEN=$(git ls-files | grep -E '(\.db$|\.sqlite|\.keystore$|\.jks$|seed_bundle\.json$|^data/|^\.agents/|^ui/node_modules/)' || true)
           if [ -n "$FORBIDDEN" ]; then
-            echo "::error::Forbidden database, keystore, seed_bundle.json, or .agents/ file detected in git index!"
+            echo "::error::Forbidden database, keystore, seed_bundle.json, .agents/, or node_modules detected in git index!"
             echo "$FORBIDDEN"
             exit 1
           fi
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "ui/package-lock.json"
+
+      - name: Frontend Hard Gates — TypeScript strict, ESLint, Vitest & Dual Vite Build
+        working-directory: ui
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build:all
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v6
@@ -58,18 +74,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v6
-        with:
-          node-version: "22"
-
       - name: Python syntax & release version parity check
         env:
           REL_VER: ${{ steps.meta.outputs.version }}
         run: |
-          python -m py_compile run_server.py desktop_app.py backend/*.py backend/drivers/*.py backend/gcode_studio/*.py scripts/build_apk_linux.py
+          python -m py_compile run_server.py desktop_app.py backend/*.py backend/routers/*.py backend/drivers/*.py backend/gcode_studio/*.py scripts/build_apk_linux.py
           python - << 'EOF'
-          import json, os, re
+          import os, re
           from pathlib import Path
           from backend.main import app
           ver = os.environ["REL_VER"]
@@ -80,47 +91,18 @@ jobs:
           assert man_m and man_m.group(1) == ver, f"AndroidManifest.xml mismatch: {man_m}"
           iss_m = re.search(r'#define\s+AppVersion\s+"([^"]+)"', Path("installer.iss").read_text(encoding="utf-8"))
           assert iss_m and iss_m.group(1) == ver, f"installer.iss mismatch: {iss_m}"
-          print(f"Release version parity verified for v{ver}!")
+          and_html = Path("android/assets/www/index.html").read_text(encoding="utf-8")
+          assert 'type="module"' not in and_html, "ESM type=module detected in Android WebView bundle!"
+          print(f"Release version parity & non-ESM check verified for v{ver}!")
           EOF
 
-      - name: Validate JS bundles (PC Frontend + Android WebView)
-        run: |
-          node --check frontend/app.js
-          node --check frontend/i18n.js
-          node --check frontend/studio_guides_extra.js
-          node --check frontend/gcode_studio.js
-          node --check android/assets/www/gcode_studio_offline.js
-          node --check android/assets/www/gcode_studio_mobile.js
-          python - << 'EOF'
-          import os, re, subprocess, tempfile
-          from pathlib import Path
-          html = Path("android/assets/www/index.html").read_text(encoding="utf-8")
-          scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, flags=re.S | re.I)
-          assert scripts, "No <script> block found in Android index.html"
-          with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
-              tf.write("\n;\n".join(scripts))
-              tmp_js = tf.name
-          try:
-              subprocess.run(["node", "--check", tmp_js], check=True)
-          finally:
-              if os.path.exists(tmp_js):
-                  os.unlink(tmp_js)
-          print("Android inline JS validated cleanly!")
-          EOF
-
-      - name: Static Zero-Polish-Leak EN Gate
-        run: |
-          python scripts/qa_browser_audit.py --static-only
-
-      - name: Run Full Pytest Suite (isolated temp SPOOLPILOT_DATA_DIR)
+      - name: Run Full Pytest & Chromium E2E Suite
         env:
           PYTHONPATH: .
           SPOOLPILOT_DATA_DIR: /tmp/spoolpilot_stable_pytest_data
           BAMBUSPOOL_DATA_DIR: /tmp/spoolpilot_stable_pytest_data
         run: |
           python -m pytest tests/ -v
-
-
 
   build-windows-exe:
     name: Build Windows Stable Installer (.exe)
@@ -129,6 +111,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "ui/package-lock.json"
+
+      - name: Build PC Frontend into frontend/dist/
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build:pc
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v6
@@ -139,7 +134,6 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-
 
       - name: Download Android Stable APK Artifact into dist/
         uses: actions/download-artifact@v7
@@ -230,6 +224,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "ui/package-lock.json"
+
+      - name: Build Android WebView Bundle
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build:android
+
       - name: Set up Python 3.12
         uses: actions/setup-python@v6
         with:
@@ -256,22 +263,16 @@ jobs:
           set -eo pipefail
           trap 'rm -f /tmp/spoolpilot-stable.keystore' EXIT
           KS_ARGS=()
-          # A stable APK MUST be signed with the permanent release key: a throw-away key makes Android refuse the
-          # update ("app not installed") and forces users to uninstall. No secret -> no release.
           if [ -z "${ANDROID_KEYSTORE_B64:-}" ] || [ -z "${ANDROID_KEYSTORE_PASS:-}" ]; then
             echo "::error::ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASS secrets are missing — refusing to sign a stable APK with a temporary key."
             exit 1
           fi
-          if [ -n "${ANDROID_KEYSTORE_B64:-}" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/spoolpilot-stable.keystore
-            chmod 600 /tmp/spoolpilot-stable.keystore
-            KS_ARGS+=(--keystore /tmp/spoolpilot-stable.keystore)
-            if [ -n "${ANDROID_KEYSTORE_PASS:-}" ]; then
-              KS_ARGS+=(--ks-pass "$ANDROID_KEYSTORE_PASS")
-            fi
-            if [ -n "${ANDROID_KEY_ALIAS:-}" ]; then
-              KS_ARGS+=(--key-alias "$ANDROID_KEY_ALIAS")
-            fi
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/spoolpilot-stable.keystore
+          chmod 600 /tmp/spoolpilot-stable.keystore
+          KS_ARGS+=(--keystore /tmp/spoolpilot-stable.keystore)
+          KS_ARGS+=(--ks-pass "$ANDROID_KEYSTORE_PASS")
+          if [ -n "${ANDROID_KEY_ALIAS:-}" ]; then
+            KS_ARGS+=(--key-alias "$ANDROID_KEY_ALIAS")
           fi
           TAG="${{ needs.verify-stable.outputs.tag }}"
           python scripts/build_apk_linux.py --output "dist/SpoolPilot-${TAG}.apk" "${KS_ARGS[@]}"
@@ -318,8 +319,6 @@ jobs:
           from pathlib import Path
           tag = os.environ["TAG"]
           sha = os.environ["GITHUB_SHA"][:7]
-          # Hand-written notes for this tag win (docs/releases/<tag>.md); otherwise list the commits since the
-          # previous tag instead of a stale hard-coded "highlights" block.
           custom = Path("docs/releases") / f"{tag}.md"
           downloads = (
               "\n\n### Downloads\n"

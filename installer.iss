@@ -1,6 +1,6 @@
 ; Inno Setup Script for SpoolPilot — Focused Bambu Lab Command Center (PL + EN)
 #ifndef AppVersion
-  #define AppVersion "9.5.6"
+  #define AppVersion "10.0.0"
 #endif
 #ifndef OutputBaseFilename
   #define OutputBaseFilename "SpoolPilot_Setup_v" + AppVersion

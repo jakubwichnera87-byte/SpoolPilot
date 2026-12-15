@@ -34,14 +34,24 @@ hiddenimports_list = [
     'clr_loader',
     'bottle',
     'proxy_tools',
+    'backend.core',
     'backend.burn_rate',
     'backend.filament_catalog',
     'backend.net_utils',
-    'backend.rpg_catalog',
-    'backend.categories_catalog',
     'backend.printer_presets',
     'backend.updater',
-    'backend.preflight_and_spoolman',
+    'backend.debug_logger',
+    'backend.routers',
+    'backend.routers.dashboard',
+    'backend.routers.spools',
+    'backend.routers.slots',
+    'backend.routers.prints',
+    'backend.routers.accounting',
+    'backend.routers.maintenance',
+    'backend.routers.shopping',
+    'backend.routers.sync',
+    'backend.routers.settings',
+    'backend.routers.debug',
     'backend.drivers',
     'backend.drivers.base',
     'backend.drivers.filament_math',
@@ -69,8 +79,8 @@ if os.path.isfile(_build_info_path):
     datas_list.append((_build_info_path, '.'))
 
 import re as _re
-_main_py_txt = open(os.path.join(ROOT_DIR, 'backend', 'main.py'), encoding='utf-8').read()
-_ver_m = _re.search(r'version="([^"]+)"', _main_py_txt)
+_core_py_txt = open(os.path.join(ROOT_DIR, 'backend', 'core.py'), encoding='utf-8').read()
+_ver_m = _re.search(r'APP_VERSION\s*=\s*"([^"]+)"', _core_py_txt)
 _cur_ver = _ver_m.group(1) if _ver_m else ''
 _dist_dir = os.path.join(ROOT_DIR, 'dist')
 _apk_candidates = []

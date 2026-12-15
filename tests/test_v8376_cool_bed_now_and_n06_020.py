@@ -79,11 +79,3 @@ def test_cool_bed_now_heaters_off_fan_on_stop_and_printing_guard(tmp_path: Path,
 
 
 
-def test_cool_bed_now_buttons_present_in_pc_and_android_ui():
-    pc_html = (REPO_ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
-    pc_js = (REPO_ROOT / "frontend" / "app.js").read_text(encoding="utf-8")
-    mob_html = (REPO_ROOT / "android" / "assets" / "www" / "index.html").read_text(encoding="utf-8")
-    assert 'id="btn-cool-bed-now"' in pc_html
-    assert "/api/printer/cool-bed-now" in pc_js
-    assert 'id="btn-mob-cool-now"' in mob_html
-    assert "async function mobCoolBedNow()" in mob_html

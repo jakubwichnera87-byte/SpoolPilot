@@ -116,7 +116,6 @@ sys.path.insert(0, str(repo_root))
 import backend.main as main_mod
 from backend.db import init_db
 from backend.main import _build_mobile_standalone_bundle
-from backend.recommendation_engine import build_offline_curated_recommendations
 
 main_mod.DEFAULT_BAMBUDDY_DATA_DIR = Path(os.environ["SPOOLPILOT_DATA_DIR"]) / "_isolated_no_bambuddy"
 
@@ -152,28 +151,8 @@ async def export_seed():
     bundle["prints"] = []
     bundle["spools"] = []
     bundle["slots"] = []
-    bundle["orders"] = []
-    bundle["queue"] = []
-    bundle["library"] = []
     bundle["maintenance"] = []
-    bundle["bookmarks"] = []
-    bundle["saved_models"] = []
     bundle["lan_base_url"] = ""
-    def_cost = float((bundle.get("settings") or {}).get("default_cost_per_kg") or 60.0)
-    clean_off = build_offline_curated_recommendations(
-        spools=[],
-        prints=[],
-        orders=[],
-        motogodziny=0.0,
-        preferred_themes_csv="",
-        dismissed_keys=set(),
-        default_cost_kg=def_cost,
-        lang="en",
-    )
-    bundle["gamification"] = clean_off["gamification"]
-    bundle["taste_profile"] = clean_off["taste_profile"]
-    bundle["curated_ideas"] = clean_off["smart_blueprints"]
-    bundle["smart_blueprints"] = clean_off["smart_blueprints"]
     bundle["filament_shopping_list"] = {
         "items": [],
         "order_now_count": 0,
@@ -205,7 +184,7 @@ async def export_seed():
     print(
         f"Exported sanitized seed_bundle.json "
         f"({len(bundle['spools'])} spools, {len(bundle['prints'])} prints, "
-        f"{len(bundle['smart_blueprints'])} blueprints, {len(bundle['catalog_colors'])} colors)"
+        f"{len(bundle['catalog_colors'])} colors)"
     )
 
 asyncio.run(export_seed())
@@ -294,6 +273,9 @@ def _verify_apk_integrity_and_privacy(apk_path: Path) -> None:
         assert "assets/www/seed_bundle.json" in names, "assets/www/seed_bundle.json missing!"
 
         raw_html = zf.read("assets/www/index.html").decode("utf-8")
+        assert 'type="module"' not in raw_html, (
+            "CRITICAL: ESM <script type=\"module\"> found in packaged Android assets/www/index.html (causes file:// CORS blank screen)!"
+        )
         assert f'"{expected_ver}"' in raw_html, (
             f"Expected MOB_APP_VERSION '{expected_ver}' in packaged assets/www/index.html!"
         )
@@ -406,7 +388,29 @@ def build_apk_linux(
                 desc="Step 2b (aapt2 link)",
             )
 
-            # Step 3: javac --release 11
+            # Step 3: Generate CI-only BuildFlags.java (WebView debugging is STRICTLY forbidden on release-signed APKs)
+            webview_debug_flag = str(os.environ.get("SPOOLPILOT_WEBVIEW_DEBUG", "")).strip().lower() in (
+                "1",
+                "true",
+                "yes",
+                "on",
+            )
+            if webview_debug_flag and keystore is not None:
+                raise RuntimeError(
+                    "SECURITY GUARD: SPOOLPILOT_WEBVIEW_DEBUG=1 is forbidden when signing with a production keystore!"
+                )
+            bf_dir = gen_dir / "app" / "bambuspool"
+            bf_dir.mkdir(parents=True, exist_ok=True)
+            (bf_dir / "BuildFlags.java").write_text(
+                "package app.bambuspool;\n"
+                "public final class BuildFlags {\n"
+                f"    public static final boolean WEBVIEW_DEBUG = {'true' if webview_debug_flag else 'false'};\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            print(f"Generated BuildFlags.java: WEBVIEW_DEBUG={webview_debug_flag}")
+
+            # Step 3b: javac --release 11
             java_files = sorted(
                 [str(p) for p in gen_dir.rglob("*.java")]
                 + [str(p) for p in (REPO_ROOT / "android" / "src").rglob("*.java")]

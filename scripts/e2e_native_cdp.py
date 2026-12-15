@@ -1,0 +1,303 @@
+"""Real Native Runtime CDP E2E Verifier for SpoolPilot v10.0.
+
+Connects directly to an existing Chromium DevTools Protocol endpoint exposed by:
+  - Real Windows SpoolPilot.exe WebView2 (`--platform windows --cdp-url http://127.0.0.1:9222`)
+  - Real Android Emulator WebView (`--platform android --cdp-url http://127.0.0.1:9223`)
+
+Captures CDP screenshots into `--artifacts-dir`, asserts zero JS exceptions / console errors /
+HTTP >= 400 errors / horizontal overflow, and on Android also verifies the real Java NativeBridge
+and hardware Back button (`adb shell input keyevent 4`).
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+from urllib.request import urlopen
+
+import websockets
+
+
+def _discover_page_ws(cdp_url: str, timeout_s: float = 45.0) -> str:
+    base = cdp_url.rstrip("/")
+    deadline = time.time() + timeout_s
+    last_err = ""
+    while time.time() < deadline:
+        for path in ("/json/list", "/json"):
+            try:
+                with urlopen(f"{base}{path}", timeout=2.0) as resp:
+                    targets = json.loads(resp.read().decode("utf-8"))
+                if isinstance(targets, list):
+                    # Prefer page target pointing at SpoolPilot or file:///android_asset
+                    candidates = [t for t in targets if isinstance(t, dict) and t.get("webSocketDebuggerUrl")]
+                    for t in candidates:
+                        url = str(t.get("url") or "")
+                        ttype = str(t.get("type") or "")
+                        if ttype == "page" and ("127.0.0.1" in url or "localhost" in url or "android_asset" in url or "index.html" in url):
+                            print(f"[CDP] Attached to target: type={ttype} url={url}")
+                            return str(t["webSocketDebuggerUrl"])
+                    for t in candidates:
+                        if t.get("type") == "page":
+                            print(f"[CDP] Attached to fallback page target: url={t.get('url')}")
+                            return str(t["webSocketDebuggerUrl"])
+            except Exception as exc:
+                last_err = str(exc)
+        time.sleep(0.5)
+    raise RuntimeError(f"Timed out waiting for CDP page target at {base} (last_err={last_err})")
+
+
+class NativeCdpSession:
+    def __init__(self, ws_url: str) -> None:
+        self.ws_url = ws_url
+        self.ws: Any = None
+        self._id = 0
+        self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self._reader_task: asyncio.Task[Any] | None = None
+        self.console_errors: list[str] = []
+        self.page_errors: list[str] = []
+        self.http_errors: list[str] = []
+
+    async def __aenter__(self) -> "NativeCdpSession":
+        self.ws = await websockets.connect(self.ws_url, max_size=32 * 1024 * 1024)
+        self._reader_task = asyncio.create_task(self._reader())
+        await self.send("Runtime.enable")
+        await self.send("Page.enable")
+        await self.send("Log.enable")
+        await self.send("Network.enable")
+        return self
+
+    async def __aexit__(self, *_args: Any) -> None:
+        if self._reader_task:
+            self._reader_task.cancel()
+        if self.ws:
+            await self.ws.close()
+
+    async def _reader(self) -> None:
+        try:
+            async for raw in self.ws:
+                msg = json.loads(raw)
+                if "id" in msg:
+                    fut = self._pending.pop(int(msg["id"]), None)
+                    if fut and not fut.done():
+                        fut.set_result(msg)
+                    continue
+                method = msg.get("method")
+                params = msg.get("params") or {}
+                if method == "Runtime.exceptionThrown":
+                    det = params.get("exceptionDetails") or {}
+                    txt = det.get("text") or ""
+                    exc = (det.get("exception") or {}).get("description") or ""
+                    self.page_errors.append(f"{txt}: {exc}".strip(": "))
+                elif method == "Runtime.consoleAPICalled":
+                    if params.get("type") == "error":
+                        args = [str(a.get("value", a.get("description", ""))) for a in (params.get("args") or [])]
+                        self.console_errors.append(" ".join(args))
+                elif method == "Network.responseReceived":
+                    resp = params.get("response") or {}
+                    status = int(resp.get("status") or 0)
+                    url = str(resp.get("url") or "")
+                    if status >= 400 and "/api/" in url:
+                        self.http_errors.append(f"{status} {url}")
+        except asyncio.CancelledError:
+            pass
+
+    async def send(self, method: str, params: dict[str, Any] | None = None, timeout: float = 15.0) -> dict[str, Any]:
+        self._id += 1
+        mid = self._id
+        fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        self._pending[mid] = fut
+        await self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
+        res = await asyncio.wait_for(fut, timeout=timeout)
+        if "error" in res:
+            raise RuntimeError(f"CDP {method} error: {res['error']}")
+        return res.get("result") or {}
+
+    async def eval_js(self, expr: str) -> Any:
+        res = await self.send(
+            "Runtime.evaluate",
+            {"expression": expr, "returnByValue": True, "awaitPromise": True},
+        )
+        if "exceptionDetails" in res:
+            raise RuntimeError(f"JS exception: {res['exceptionDetails']}")
+        return (res.get("result") or {}).get("value")
+
+    async def wait_for(self, predicate_js: str, timeout: float = 20.0) -> None:
+        deadline = time.time() + timeout
+        last_val = None
+        while time.time() < deadline:
+            try:
+                last_val = await self.eval_js(f"Boolean({predicate_js})")
+                if last_val:
+                    return
+            except Exception:
+                pass
+            await asyncio.sleep(0.15)
+        raise TimeoutError(f"Timed out after {timeout}s waiting for {predicate_js!r} (last={last_val!r})")
+
+    async def screenshot(self, out_path: Path) -> None:
+        try:
+            res = await self.send("Page.captureScreenshot", {"format": "png"}, timeout=10.0)
+            b64 = res.get("data") or ""
+            if b64:
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_bytes(base64.b64decode(b64))
+                print(f"[CDP] Saved screenshot: {out_path}")
+        except Exception as exc:
+            print(f"[CDP] Warning: screenshot failed ({exc})")
+
+
+async def run_windows_webview2_e2e(session: NativeCdpSession, artifacts_dir: Path) -> None:
+    print("[E2E-WIN] Waiting for Dashboard screen inside real WebView2...")
+    await session.wait_for("document.querySelector('[data-testid=\"screen-dashboard\"]')", timeout=30.0)
+    await session.screenshot(artifacts_dir / "win_01_dashboard.png")
+
+    # 1. Spools tab + Add Spool modal + subtabs
+    await session.eval_js("document.querySelector('[data-testid=\"nav-spools\"]').click()")
+    await session.wait_for("document.querySelector('[data-testid=\"screen-spools\"]')")
+    await session.eval_js("document.querySelector('[data-testid=\"btn-add-spool\"]').click()")
+    await session.wait_for("document.querySelector('[role=\"dialog\"]')")
+    await session.eval_js("document.querySelector('[role=\"dialog\"] button[type=\"submit\"]').click()")
+    await asyncio.sleep(0.5)
+    await session.eval_js("document.querySelector('[data-testid=\"spools-sub-drying\"]').click()")
+    await session.eval_js("document.querySelector('[data-testid=\"spools-sub-shopping\"]').click()")
+    await session.eval_js("document.querySelector('[data-testid=\"spools-sub-inventory\"]').click()")
+    await session.screenshot(artifacts_dir / "win_02_spools.png")
+
+    # 2. History tab
+    await session.eval_js("document.querySelector('[data-testid=\"nav-history\"]').click()")
+    await session.wait_for("document.querySelector('[data-testid=\"screen-history\"]')")
+    await session.eval_js("document.querySelector('[data-testid=\"history-sub-analytics\"]').click()")
+    await session.eval_js("document.querySelector('[data-testid=\"history-sub-service\"]').click()")
+    await session.eval_js("document.querySelector('[data-testid=\"history-sub-prints\"]').click()")
+    await session.screenshot(artifacts_dir / "win_03_history.png")
+
+    # 3. G-code Wizard tab
+    await session.eval_js("document.querySelector('[data-testid=\"nav-gcode\"]').click()")
+    await session.wait_for("document.querySelector('[data-testid=\"screen-gcode\"]')")
+    await session.wait_for("document.querySelector('pre') && document.querySelector('pre').innerText.length > 40", timeout=15.0)
+    await session.screenshot(artifacts_dir / "win_04_gcode.png")
+
+    # 4. Settings tab + Repair modal + Debug Logs modal + Language EN->PL->EN
+    await session.eval_js("document.querySelector('[data-testid=\"nav-settings\"]').click()")
+    await session.wait_for("document.querySelector('[data-testid=\"screen-settings\"]')")
+    await session.eval_js("document.querySelector('[data-testid=\"btn-repair-accounting\"]').click()")
+    await session.wait_for("document.querySelector('[role=\"dialog\"]')")
+    await session.eval_js("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
+    await session.wait_for("!document.querySelector('[role=\"dialog\"]')")
+    await session.eval_js("document.querySelector('[data-testid=\"btn-view-debug-logs\"]').click()")
+    await session.wait_for("document.querySelector('[role=\"dialog\"]')")
+    await session.eval_js("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
+    await session.wait_for("!document.querySelector('[role=\"dialog\"]')")
+    await session.screenshot(artifacts_dir / "win_05_settings.png")
+
+    overflow = await session.eval_js("document.documentElement.scrollWidth > window.innerWidth + 2")
+    assert not overflow, "Windows WebView2 horizontal overflow detected!"
+    assert not session.page_errors, f"Windows WebView2 JS exceptions: {session.page_errors}"
+    assert not session.console_errors, f"Windows WebView2 console errors: {session.console_errors}"
+    assert not session.http_errors, f"Windows WebView2 backend HTTP errors: {session.http_errors}"
+    print("[E2E-WIN] 100% PASSED: Real Windows SpoolPilot.exe WebView2 verified!")
+
+
+async def run_android_emulator_e2e(session: NativeCdpSession, artifacts_dir: Path, adb_back_test: bool) -> None:
+    print("[E2E-AND] Waiting for Dashboard screen inside real Android WebView...")
+    await session.wait_for("document.querySelector('[data-testid=\"screen-dashboard\"]')", timeout=35.0)
+    await session.screenshot(artifacts_dir / "and_01_dashboard.png")
+
+    # Verify real Java NativeBridge object & synchronous window.* callbacks
+    bridge_check = await session.eval_js(
+        """(() => ({
+          hasNativeBridge: typeof window.NativeBridge === 'object' && window.NativeBridge !== null,
+          hasHttpCb: typeof window.__onNativeHttpAsync === 'function',
+          hasMqttCb: typeof window.onNativeMqttMessage === 'function',
+          hasMobTab: typeof window.mobTab === 'function',
+          hasBack: typeof window.handleAndroidBack === 'function',
+          hasFlush: typeof window.flushPersistNow === 'function',
+          proto: window.location.protocol
+        }))()"""
+    )
+    print(f"[E2E-AND] NativeBridge & callbacks: {bridge_check}")
+    assert bridge_check["hasNativeBridge"], "Real Java NativeBridge is missing!"
+    assert bridge_check["hasHttpCb"] and bridge_check["hasMqttCb"] and bridge_check["hasMobTab"] and bridge_check["hasBack"]
+    assert bridge_check["proto"] == "file:", f"Expected file: protocol in Android WebView, got {bridge_check['proto']}"
+
+    # Push live MQTT payload through real onNativeMqttMessage callback
+    await session.eval_js(
+        """(() => {
+          window.onNativeMqttStatus(true, "connected");
+          window.onNativeMqttMessage("device/EMU01/report", JSON.stringify({
+            print: {
+              gcode_state: "RUNNING",
+              mc_percent: 37,
+              layer_num: 40,
+              total_layer_num: 110,
+              mc_remaining_time: 52,
+              nozzle_temper: 220,
+              bed_temper: 65,
+              subtask_name: "Emulator_Real_WebView_Job"
+            }
+          }));
+        })()"""
+    )
+    await session.wait_for("document.querySelector('main').innerText.includes('Emulator_Real_WebView_Job')", timeout=8.0)
+
+    # Navigate all 5 bottom nav tabs & verify offline G-code PC-required card
+    for tab in ("spools", "history", "gcode", "settings"):
+        await session.eval_js(f"document.querySelector('[data-testid=\"mob-nav-{tab}\"]').click()")
+        await asyncio.sleep(0.25)
+        if tab == "gcode":
+            await session.wait_for("document.querySelector('[data-testid=\"gcode-offline-card\"]')", timeout=8.0)
+            await session.screenshot(artifacts_dir / "and_02_gcode_offline.png")
+        elif tab == "settings":
+            await session.wait_for("document.querySelector('[data-testid=\"screen-settings\"]')", timeout=8.0)
+            await session.screenshot(artifacts_dir / "and_03_settings.png")
+
+    # Hardware Android Back button test via adb keyevent 4 -> should return from Settings to Dashboard without exiting app!
+    if adb_back_test:
+        print("[E2E-AND] Pressing Android hardware Back button (input keyevent 4)...")
+        subprocess.run(["adb", "shell", "input", "keyevent", "4"], check=True)
+        await session.wait_for("document.querySelector('[data-testid=\"screen-dashboard\"]')", timeout=10.0)
+        await session.screenshot(artifacts_dir / "and_04_after_back.png")
+        print("[E2E-AND] Hardware Back button returned cleanly to Dashboard!")
+
+    overflow = await session.eval_js("document.documentElement.scrollWidth > window.innerWidth + 2")
+    assert not overflow, "Android real WebView horizontal overflow detected!"
+    assert not session.page_errors, f"Android real WebView JS exceptions: {session.page_errors}"
+    assert not session.console_errors, f"Android real WebView console errors: {session.console_errors}"
+    print("[E2E-AND] 100% PASSED: Real Android Emulator APK + Java NativeBridge + WebView verified!")
+
+
+async def _async_main(args: argparse.Namespace) -> int:
+    artifacts_dir = Path(args.artifacts_dir)
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    ws_url = _discover_page_ws(args.cdp_url, timeout_s=args.timeout)
+    async with NativeCdpSession(ws_url) as session:
+        try:
+            if args.platform == "windows":
+                await run_windows_webview2_e2e(session, artifacts_dir)
+            else:
+                await run_android_emulator_e2e(session, artifacts_dir, adb_back_test=args.adb_back_test)
+        except Exception:
+            await session.screenshot(artifacts_dir / f"{args.platform}_failure.png")
+            raise
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Real Native Runtime CDP E2E Verifier (WebView2 + Android Emulator)")
+    parser.add_argument("--platform", choices=["windows", "android"], required=True)
+    parser.add_argument("--cdp-url", required=True, help="e.g. http://127.0.0.1:9222 or http://127.0.0.1:9223")
+    parser.add_argument("--artifacts-dir", default="e2e_artifacts")
+    parser.add_argument("--timeout", type=float, default=60.0)
+    parser.add_argument("--adb-back-test", action="store_true", help="Test hardware Back key (adb shell input keyevent 4)")
+    args = parser.parse_args()
+    return asyncio.run(_async_main(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
