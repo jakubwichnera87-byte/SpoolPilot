@@ -22,6 +22,7 @@ import { apiClient } from "../platform/transport";
 import { getNativeBridge } from "../platform/androidBridge";
 import { Modal } from "../components/Modal";
 import { QrScannerModal } from "../components/QrScannerModal";
+import { buildLocalRepairPreview, type HistoricalPrintUsageInput } from "../standalone/repairLocal";
 import type { Language, RepairPreviewResponse, ThemeMode } from "../types/domain";
 
 interface PairInfoResponse {
@@ -42,6 +43,9 @@ export const SettingsScreen: React.FC = () => {
   const t = useAppStore((s) => s.t);
   const settings = useAppStore((s) => s.settings);
   const dashboard = useAppStore((s) => s.dashboard);
+  const spools = useAppStore((s) => s.spools);
+  const prints = useAppStore((s) => s.prints);
+  const catalogColors = useAppStore((s) => s.catalogColors);
   const transportMode = useAppStore((s) => s.transportMode);
   const pairing = useAppStore((s) => s.pairing);
   const qrScannerOpen = useAppStore((s) => s.qrScannerOpen);
@@ -51,6 +55,7 @@ export const SettingsScreen: React.FC = () => {
   const setPairingAndConnect = useAppStore((s) => s.setPairingAndConnect);
   const claimQrPairing = useAppStore((s) => s.claimQrPairing);
   const importFullCloudHistory = useAppStore((s) => s.importFullCloudHistory);
+  const applyLocalRepair = useAppStore((s) => s.applyLocalRepair);
   const hydrateFromBundle = useAppStore((s) => s.hydrateFromBundle);
   const disconnectPc = useAppStore((s) => s.disconnectPc);
   const refreshAll = useAppStore((s) => s.refreshAll);
@@ -236,6 +241,46 @@ export const SettingsScreen: React.FC = () => {
     setRepairOpen(true);
     setRepairBusy(true);
     try {
+      if (transportMode === "android_standalone") {
+        const printsBySpoolId: Record<number, HistoricalPrintUsageInput[]> = {};
+        const wastePct = Number(settings.filament_waste_pct ?? 2.0);
+        const overheadG = Number(settings.per_print_overhead_g ?? 1.5);
+        for (const p of prints) {
+          if (Array.isArray(p.slot_breakdown) && p.slot_breakdown.length > 0) {
+            for (const sb of p.slot_breakdown) {
+              const sid = Number(sb.spool_id || 0);
+              if (!sid) continue;
+              const oldG = Math.max(0, Number(sb.grams || 0));
+              const baseG = Math.max(0, Number(sb.breakdown?.base_slicer_g ?? sb.raw_grams ?? oldG));
+              if (oldG <= 0 && baseG <= 0) continue;
+              if (!printsBySpoolId[sid]) printsBySpoolId[sid] = [];
+              printsBySpoolId[sid].push({
+                id: p.id,
+                base_slicer_g: baseG,
+                old_deducted_g: oldG,
+                overhead_g: overheadG,
+                waste_pct: wastePct,
+              });
+            }
+          } else if (p.spool_id) {
+            const sid = Number(p.spool_id);
+            const oldG = Math.max(0, Number(p.filament_grams || 0));
+            if (sid > 0 && oldG > 0) {
+              if (!printsBySpoolId[sid]) printsBySpoolId[sid] = [];
+              printsBySpoolId[sid].push({
+                id: p.id,
+                base_slicer_g: oldG,
+                old_deducted_g: oldG,
+                overhead_g: overheadG,
+                waste_pct: wastePct,
+              });
+            }
+          }
+        }
+        const localRes = buildLocalRepairPreview(spools, printsBySpoolId, catalogColors);
+        setRepairPreview(localRes);
+        return;
+      }
       const res = await apiClient.request<RepairPreviewResponse>("/api/accounting/repair-preview");
       setRepairPreview(res);
     } catch (err) {
@@ -248,6 +293,14 @@ export const SettingsScreen: React.FC = () => {
   const applyRepair = async () => {
     setRepairBusy(true);
     try {
+      if (transportMode === "android_standalone") {
+        if (repairPreview) {
+          applyLocalRepair(repairPreview);
+        }
+        addToast(t("common.saved"), "success");
+        setRepairOpen(false);
+        return;
+      }
       await apiClient.request("/api/accounting/repair-apply", { method: "POST", body: {} });
       addToast(t("common.saved"), "success");
       setRepairOpen(false);

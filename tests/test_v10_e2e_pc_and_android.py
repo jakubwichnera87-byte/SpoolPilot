@@ -176,10 +176,14 @@ def test_v10_e2e_pc_local_all_5_tabs_full_history_catalog_and_qr(live_pc_server)
         page.eval("document.querySelector('[data-testid=\"history-sub-service\"]').click()")
         page.eval("document.querySelector('[data-testid=\"history-sub-prints\"]').click()")
 
-        # 3. G-code Wizard tab: verifies live generated Start/End G-code
+        # 3. G-code Wizard tab: verifies live generated Start/End G-code, M1006 melodies & .3mf file patcher
         page.eval("document.querySelector('[data-testid=\"nav-gcode\"]').click()")
         page.wait_for("!!document.querySelector('[data-testid=\"screen-gcode\"]')")
         page.wait_for("!!document.querySelector('pre') && document.querySelector('pre').innerText.length > 40", timeout=12.0)
+        melody_count = page.eval("document.querySelectorAll('[data-testid=\"select-start-melody\"] option').length")
+        assert melody_count >= 5, f"Expected M1006 melody options from catalog, got {melody_count}"
+        assert page.eval("!!document.querySelector('[data-testid=\"gcode-patch-file-card\"]')"), "Missing .3mf/.gcode patcher card"
+        assert page.eval("!!document.querySelector('[data-testid=\"btn-gcode-save-slicer\"]')"), "Missing Save to Slicer button on PC"
 
         # 4. Settings tab: PC QR code visible, Repair modal, Debug Logs modal, Language EN -> PL -> EN, Theme Dark -> Light -> Dark
         page.eval("document.querySelector('[data-testid=\"nav-settings\"]').click()")
@@ -274,7 +278,7 @@ def test_v10_e2e_android_offline_file_protocol_bridge_and_qr_modal():
         )
         page.wait_for("document.querySelector('main').innerText.includes('Offline_Stand_Test')", timeout=5.0)
 
-        # Navigate all 5 bottom nav tabs, verify offline G-code PC-required card & QR Scanner Modal on Settings
+        # Navigate all 5 bottom nav tabs, verify offline G-code PC-required card, QR Scanner Modal & offline Repair on Settings
         for tab in ("spools", "history", "gcode", "settings", "dashboard"):
             page.eval(f"document.querySelector('[data-testid=\"mob-nav-{tab}\"]').click()")
             time.sleep(0.15)
@@ -288,6 +292,11 @@ def test_v10_e2e_android_offline_file_protocol_bridge_and_qr_modal():
                 closed = page.eval("window.handleAndroidBack()")
                 assert closed is True
                 page.wait_for("!document.querySelector('[data-testid=\"qr-scanner-modal\"]')", timeout=5.0)
+                # Offline Before/After Repair modal must work locally without calling PC API
+                page.eval("document.querySelector('[data-testid=\"btn-repair-accounting\"]').click()")
+                page.wait_for("!!document.querySelector('[role=\"dialog\"]')", timeout=5.0)
+                page.eval("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
+                page.wait_for("!document.querySelector('[role=\"dialog\"]')", timeout=5.0)
 
         # Verify mobTab() widget shortcut callback works
         page.eval("window.mobTab('spools')")

@@ -2,8 +2,8 @@
  * Standalone Android Bambu Cloud running-task grams & per-slot breakdown engine.
  * Verified against `tests/fixtures/cloud_tasks_grams.json`.
  */
-import type { ActivePrintFilament, SlotView, Spool } from "../types/domain";
-import { classifyRunoutRisk } from "./accountingLocal";
+import type { ActivePrintFilament, PrintJob, SlotView, Spool } from "../types/domain";
+import { buildFilamentAccountingBreakdown, classifyRunoutRisk } from "./accountingLocal";
 
 export interface CloudAmsMappingItem {
   ams?: number;
@@ -131,3 +131,142 @@ export function computeStandaloneActiveSpoolInfo(params: {
     source: "android_cloud_standalone",
   };
 }
+
+export function findRunningCloudTask(
+  tasks: CloudTaskPayload[],
+  subtaskName?: string,
+): CloudTaskPayload | null {
+  if (!Array.isArray(tasks) || tasks.length === 0) return null;
+  // Bambu Cloud status=1 is actively running/printing
+  const running = tasks.find((t) => Number(t.status) === 1);
+  if (running) return running;
+  const sub = String(subtaskName || "").trim().toLowerCase();
+  if (sub) {
+    const byTitle = tasks.find((t) => {
+      const tt = String(t.title || "").trim().toLowerCase();
+      return tt && (tt === sub || tt.includes(sub) || sub.includes(tt));
+    });
+    if (byTitle) return byTitle;
+  }
+  return null;
+}
+
+export function reconcileFinishedCloudTasksOffline(params: {
+  tasks: CloudTaskPayload[];
+  existingPrints: PrintJob[];
+  spools: Spool[];
+  slots: SlotView[];
+  deletedCloudTaskIds?: string[];
+  wasteMultiplierPct?: number;
+  perPrintOverheadG?: number;
+}): {
+  newPrints: PrintJob[];
+  updatedSpools: Spool[];
+  deductedCount: number;
+} {
+  const {
+    tasks,
+    existingPrints,
+    spools,
+    slots,
+    deletedCloudTaskIds = [],
+    wasteMultiplierPct = 2.0,
+    perPrintOverheadG = 1.5,
+  } = params;
+
+  const knownIds = new Set<string>(deletedCloudTaskIds.map((x) => String(x)));
+  let maxKnownNumericId = 0;
+  for (const p of existingPrints) {
+    if (p.cloud_task_id) {
+      const s = String(p.cloud_task_id);
+      knownIds.add(s);
+      const n = Number(s);
+      if (Number.isFinite(n) && n > maxKnownNumericId) maxKnownNumericId = n;
+    }
+  }
+
+  // Only deduct tasks newer than our latest known cloud_task_id (prevents retroactively re-deducting old history)
+  if (maxKnownNumericId === 0) {
+    return { newPrints: [], updatedSpools: spools, deductedCount: 0 };
+  }
+
+  const nextSpools = spools.map((s) => ({ ...s }));
+  const newPrints: PrintJob[] = [];
+  let deductedCount = 0;
+  let nextTempPrintId = -Math.floor(Date.now() % 1000000);
+
+  for (const task of tasks) {
+    const tid = String(task.id ?? "").trim();
+    if (!tid || knownIds.has(tid)) continue;
+    const tidNum = Number(tid);
+    if (Number.isFinite(tidNum) && tidNum <= maxKnownNumericId) continue;
+
+    // status=2 (completed), status=3 (failed/cancelled)
+    const stNum = Number(task.status);
+    if (stNum !== 2 && stNum !== 3) continue;
+
+    const { totalJobG, perSlotGrams } = extractCloudTaskSlotGrams(task);
+    if (totalJobG <= 0) continue;
+
+    const slotEntries = Object.entries(perSlotGrams);
+    const breakdownList: NonNullable<PrintJob["slot_breakdown"]> = [];
+    let totalDeductedForJob = 0;
+
+    for (const [slotKey, rawG] of slotEntries) {
+      const [amsStr, slotStr] = slotKey.split(":");
+      const amsId = Number(amsStr);
+      const slotId = Number(slotStr);
+      const sl = slots.find((x) => x.ams_id === amsId && x.slot_id === slotId);
+      const spId = sl?.spool?.id ?? sl?.spool_id ?? null;
+      const spIdx = spId != null ? nextSpools.findIndex((s) => s.id === spId) : -1;
+
+      const { total_g, breakdown } = buildFilamentAccountingBreakdown(rawG, {
+        waste_multiplier_pct: wasteMultiplierPct,
+        startup_overhead_g: perPrintOverheadG,
+        add_overhead: breakdownList.length === 0,
+        density_ratio: 1.0, // Cloud mode: never blindly assume 1.24
+      });
+
+      totalDeductedForJob += total_g;
+      if (spIdx >= 0 && nextSpools[spIdx]) {
+        const sp = nextSpools[spIdx]!;
+        const newUsed = Math.round(((sp.weight_used || 0) + total_g) * 10) / 10;
+        const theoretical = Math.round(((sp.label_weight || 1000) - newUsed) * 10) / 10;
+        nextSpools[spIdx] = {
+          ...sp,
+          weight_used: newUsed,
+          theoretical_remaining_g: theoretical,
+          remaining_g: Math.max(0, theoretical),
+        };
+        deductedCount += 1;
+      }
+
+      breakdownList.push({
+        ams_id: amsId,
+        slot_id: slotId,
+        slot_label: sl?.title || slotKey,
+        spool_id: spId,
+        spool_name: spIdx >= 0 ? nextSpools[spIdx]!.color_name : undefined,
+        grams: total_g,
+        raw_grams: rawG,
+        breakdown,
+      });
+    }
+
+    newPrints.push({
+      id: nextTempPrintId--,
+      cloud_task_id: tid,
+      title: String(task.title || `Cloud Print #${tid}`),
+      status: stNum === 2 ? "completed" : "failed",
+      filament_grams: Math.round((totalDeductedForJob || totalJobG) * 10) / 10,
+      duration_seconds: Math.max(0, Math.round(Number(task.costTime || 0))),
+      completed_at: new Date().toISOString().replace("T", " ").slice(0, 19),
+      cover_url: task.cover || null,
+      slot_breakdown: breakdownList,
+    });
+    knownIds.add(tid);
+  }
+
+  return { newPrints, updatedSpools: nextSpools, deductedCount };
+}
+

@@ -1,0 +1,109 @@
+import { describe, expect, it } from "vitest";
+import { findRunningCloudTask, reconcileFinishedCloudTasksOffline } from "../cloudSync";
+import type { PrintJob, SlotView, Spool } from "../../types/domain";
+
+function makeSpool(overrides: Partial<Spool> = {}): Spool {
+  return {
+    id: 10,
+    brand: "Bambu Lab",
+    material: "PLA",
+    subtype: "Matte",
+    color_name: "Ash Gray",
+    rgba: "9B9EA0FF",
+    label_weight: 1000,
+    core_weight: 250,
+    weight_used: 200,
+    remaining_g: 800,
+    theoretical_remaining_g: 800,
+    cost_per_kg: 99,
+    is_rfid: true,
+    archived: false,
+    ...overrides,
+  };
+}
+
+function makeSlot(spool: Spool): SlotView {
+  return {
+    ams_id: 0,
+    slot_id: 0,
+    title: "AMS A1",
+    spool_id: spool.id,
+    spool,
+  };
+}
+
+describe("standalone cloudSync offline helpers", () => {
+  it("finds actively running task by status=1 or falls back to subtaskName match", () => {
+    const tasks = [
+      { id: 101, title: "Old_Bench", status: 2, weight: 15 },
+      { id: 102, title: "Gyro_Spinner", status: 1, weight: 48.5 },
+    ];
+    expect(findRunningCloudTask(tasks)?.id).toBe(102);
+
+    const noStatusOne = [
+      { id: 101, title: "Old_Bench", status: 2, weight: 15 },
+      { id: 103, title: "My_Bracket_v2", status: 0, weight: 22 },
+    ];
+    expect(findRunningCloudTask(noStatusOne, "My_Bracket")?.id).toBe(103);
+    expect(findRunningCloudTask(noStatusOne, "Unrelated_Model")).toBeNull();
+  });
+
+  it("reconciles only newer finished tasks with density_ratio=1.0 and skips known/deleted/old tasks", () => {
+    const spool = makeSpool({ id: 10, label_weight: 1000, weight_used: 200, remaining_g: 800 });
+    const slots = [makeSlot(spool)];
+    const existingPrints: PrintJob[] = [
+      {
+        id: 1,
+        cloud_task_id: "5000",
+        title: "Already_Imported",
+        status: "completed",
+        filament_grams: 30,
+        duration_seconds: 1200,
+      },
+    ];
+
+    const tasks = [
+      // Older than maxKnownNumericId=5000 -> must NOT be deducted
+      { id: 4999, title: "Very_Old_Print", status: 2, weight: 100, amsDetailMapping: [{ amsId: 0, slotId: 0, weight: 100 }] },
+      // Already imported -> must NOT be double deducted
+      { id: 5000, title: "Already_Imported", status: 2, weight: 30, amsDetailMapping: [{ amsId: 0, slotId: 0, weight: 30 }] },
+      // Deleted by user -> must NOT come back
+      { id: 5001, title: "Deleted_By_User", status: 2, weight: 40, amsDetailMapping: [{ amsId: 0, slotId: 0, weight: 40 }] },
+      // Still running -> must NOT be finalized yet
+      { id: 5003, title: "Still_Running", status: 1, weight: 50, amsDetailMapping: [{ amsId: 0, slotId: 0, weight: 50 }] },
+      // Brand new completed task -> MUST be added and deducted cleanly (50g + 2% = 51g + 1.5g overhead = 52.5g)
+      { id: 5002, title: "New_Offline_Print", status: 2, weight: 50, costTime: 3600, amsDetailMapping: [{ amsId: 0, slotId: 0, weight: 50 }] },
+    ];
+
+    const res = reconcileFinishedCloudTasksOffline({
+      tasks,
+      existingPrints,
+      spools: [spool],
+      slots,
+      deletedCloudTaskIds: ["5001"],
+      wasteMultiplierPct: 2.0,
+      perPrintOverheadG: 1.5,
+    });
+
+    expect(res.deductedCount).toBe(1);
+    expect(res.newPrints).toHaveLength(1);
+    expect(res.newPrints[0]!.cloud_task_id).toBe("5002");
+    expect(res.newPrints[0]!.filament_grams).toBeCloseTo(52.5, 1);
+    expect(res.newPrints[0]!.slot_breakdown?.[0]?.breakdown?.density_factor).toBe(1.0);
+    expect(res.updatedSpools[0]!.weight_used).toBeCloseTo(252.5, 1);
+    expect(res.updatedSpools[0]!.remaining_g).toBeCloseTo(747.5, 1);
+  });
+
+  it("refuses retroactive deduction when existingPrints has no known numeric cloud_task_id", () => {
+    const spool = makeSpool();
+    const res = reconcileFinishedCloudTasksOffline({
+      tasks: [{ id: 5002, title: "Old_Cloud_Task", status: 2, weight: 50, amsDetailMapping: [{ amsId: 0, slotId: 0, weight: 50 }] }],
+      existingPrints: [],
+      spools: [spool],
+      slots: [makeSlot(spool)],
+    });
+    expect(res.deductedCount).toBe(0);
+    expect(res.newPrints).toHaveLength(0);
+    expect(res.updatedSpools[0]!.remaining_g).toBe(800);
+  });
+});

@@ -9,6 +9,7 @@ import type {
   MaintenanceItem,
   PrintJob,
   PrinterConfig,
+  RepairPreviewResponse,
   ShoppingItem,
   SlotView,
   Spool,
@@ -35,7 +36,13 @@ import {
 } from "../platform/transport";
 import { parseBambuMqttPayload } from "../standalone/mqttEngine";
 import { matchOrCreateBambuRfidSpool } from "../standalone/rfidAutoAdd";
-import { computeStandaloneActiveSpoolInfo, type CloudTaskPayload } from "../standalone/cloudSync";
+import { computeSelfCalibratedWastePct, type EmaCalibrationResult } from "../standalone/accountingLocal";
+import {
+  computeStandaloneActiveSpoolInfo,
+  findRunningCloudTask,
+  reconcileFinishedCloudTasksOffline,
+  type CloudTaskPayload,
+} from "../standalone/cloudSync";
 
 export interface ToastMessage {
   id: string;
@@ -216,7 +223,13 @@ interface AppState {
   refreshCatalogs: () => Promise<void>;
   autoSyncAmsSlots: (unlockSlots?: boolean) => Promise<boolean>;
   syncMobileBundleFromPc: () => Promise<boolean>;
+  syncBambuCloudStandalone: () => Promise<boolean>;
   importFullCloudHistory: () => Promise<number>;
+  applyLocalSpoolCreate: (draft: Omit<Spool, "id" | "remaining_g" | "weight_used" | "is_rfid" | "archived">) => Spool;
+  applyLocalSpoolUpdate: (spoolId: number, patch: Partial<Spool>) => void;
+  applyLocalSpoolWeigh: (spoolId: number, grossWeightG: number) => EmaCalibrationResult | null;
+  applyLocalSpoolFinish: (spoolId: number) => void;
+  applyLocalRepair: (preview: RepairPreviewResponse) => void;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   setPairingAndConnect: (cfg: PairingConfig) => Promise<boolean>;
   claimQrPairing: (rawQrOrUrl: string) => Promise<boolean>;
@@ -782,10 +795,12 @@ export const useAppStore = create<AppState>((set, get) => ({
             }
           }
 
+          const prevState = String(st.live.gcode_state || "").toUpperCase();
           const nextLive: LivePrinterState = { ...st.live, ...parsed.livePatch };
+          const nextState = String(nextLive.gcode_state || "").toUpperCase();
           if (
             st.transportMode === "android_standalone" &&
-            (nextLive.gcode_state === "RUNNING" || nextLive.gcode_state === "PAUSE")
+            (nextState === "RUNNING" || nextState === "PAUSE")
           ) {
             const activeInfo = computeStandaloneActiveSpoolInfo({
               task: st.lastCloudTask,
@@ -804,6 +819,17 @@ export const useAppStore = create<AppState>((set, get) => ({
             live: nextLive,
             ...(spoolsChanged ? { spools: curSpools, slots: curSlots, pendingOpsCount: loadPendingOps().length } : {}),
           });
+
+          // Automatically pull Bambu Cloud running/finished task grams when PC is powered off!
+          if (st.transportMode === "android_standalone" && st.cloudSession?.token) {
+            if (prevState !== "RUNNING" && nextState === "RUNNING") {
+              set({ lastCloudTask: null });
+              setTimeout(() => void get().syncBambuCloudStandalone(), 6000);
+              setTimeout(() => void get().syncBambuCloudStandalone(), 22000);
+            } else if (prevState === "RUNNING" && (nextState === "FINISH" || nextState === "FAILED")) {
+              setTimeout(() => void get().syncBambuCloudStandalone(), 8000);
+            }
+          }
         } catch {
           // ignore malformed MQTT frame
         }
@@ -937,6 +963,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           transportMode: "android_standalone",
           pendingOpsCount: loadPendingOps().length,
         });
+        if (get().cloudSession?.token) {
+          void get().syncBambuCloudStandalone();
+        }
         return;
       }
 
@@ -1123,6 +1152,223 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch {
       return false;
     }
+  },
+
+  syncBambuCloudStandalone: async () => {
+    const st = get();
+    const token = String(st.cloudSession?.token || "").trim();
+    if (!token) return false;
+    const region = String(st.cloudSession?.region || st.settings.bambu_cloud_region || "global").toLowerCase();
+    const host = region === "china" || region === "cn" ? "https://api.bambulab.cn" : "https://api.bambulab.com";
+    try {
+      const res = await apiClient.requestAbsolute<{ hits?: CloudTaskPayload[]; tasks?: CloudTaskPayload[] }>(
+        `${host}/v1/user-service/my/tasks?limit=15`,
+        { method: "GET", bearerToken: token, timeoutMs: 12000 },
+      );
+      const tasks = Array.isArray(res.hits) ? res.hits : Array.isArray(res.tasks) ? res.tasks : [];
+      if (tasks.length === 0) return false;
+
+      const cur = get();
+      const runningTask = findRunningCloudTask(tasks, cur.live.subtask_name);
+      const nextLive: LivePrinterState = { ...cur.live };
+      if (runningTask) {
+        if (runningTask.cover) nextLive.cover_url = runningTask.cover;
+        const activeTray = cur.live.active_tray;
+        const activeAmsId =
+          typeof activeTray === "number" ? (activeTray >= 254 ? 255 : Math.floor(activeTray / 4)) : null;
+        const activeSlotId =
+          typeof activeTray === "number" ? (activeTray >= 254 ? 0 : activeTray % 4) : null;
+        const activeInfo = computeStandaloneActiveSpoolInfo({
+          task: runningTask,
+          progressPct: cur.live.progress_pct,
+          activeAmsId,
+          activeSlotId,
+          slots: cur.slots,
+          spools: cur.spools,
+        });
+        if (activeInfo) nextLive.active_print_filament = activeInfo;
+      }
+
+      const reconciled = reconcileFinishedCloudTasksOffline({
+        tasks,
+        existingPrints: cur.prints,
+        spools: cur.spools,
+        slots: cur.slots,
+        wasteMultiplierPct: cur.settings.waste_multiplier_pct,
+        perPrintOverheadG: cur.settings.per_print_overhead_g,
+      });
+
+      const nextPrints =
+        reconciled.newPrints.length > 0 ? [...reconciled.newPrints, ...cur.prints] : cur.prints;
+      const nextSpools = reconciled.deductedCount > 0 ? reconciled.updatedSpools : cur.spools;
+      const nextSlots =
+        reconciled.deductedCount > 0 ? hydrateSlotSpools(cur.slots, nextSpools) : cur.slots;
+
+      set({
+        lastCloudTask: runningTask ?? cur.lastCloudTask,
+        live: nextLive,
+        prints: nextPrints,
+        totalPrintsCount: Math.max(cur.totalPrintsCount, nextPrints.length),
+        spools: nextSpools,
+        slots: nextSlots,
+      });
+      get().persistSnapshot();
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  applyLocalSpoolCreate: (draft) => {
+    const tempId = -Math.floor(Date.now() % 1000000);
+    const labelW = Math.max(1, Number(draft.label_weight || 1000));
+    const created: Spool = {
+      id: tempId,
+      ...draft,
+      weight_used: 0,
+      remaining_g: labelW,
+      theoretical_remaining_g: labelW,
+      is_rfid: false,
+      archived: false,
+    };
+    enqueuePendingOp("spool_create", { ...draft, client_temp_id: tempId });
+    set((s) => ({
+      spools: [created, ...s.spools],
+      pendingOpsCount: loadPendingOps().length,
+    }));
+    get().persistSnapshot();
+    return created;
+  },
+
+  applyLocalSpoolUpdate: (spoolId, patch) => {
+    enqueuePendingOp("spool_update", { spool_id: spoolId, ...patch });
+    set((s) => {
+      const nextSpools = s.spools.map((sp) => {
+        if (sp.id !== spoolId) return sp;
+        const merged = { ...sp, ...patch };
+        const labelW = Number(merged.label_weight || sp.label_weight || 1000);
+        const used = Number(merged.weight_used || 0);
+        const theoretical = Math.round((labelW - used) * 10) / 10;
+        return { ...merged, theoretical_remaining_g: theoretical, remaining_g: Math.max(0, theoretical) };
+      });
+      return {
+        spools: nextSpools,
+        slots: hydrateSlotSpools(s.slots, nextSpools),
+        pendingOpsCount: loadPendingOps().length,
+      };
+    });
+    get().persistSnapshot();
+  },
+
+  applyLocalSpoolWeigh: (spoolId, grossWeightG) => {
+    const st = get();
+    const target = st.spools.find((sp) => sp.id === spoolId);
+    if (!target) return null;
+
+    const core = Number(target.core_weight ?? 250);
+    const measuredRem = Math.max(0, Math.round((grossWeightG - core) * 10) / 10);
+    const labelW = Math.max(1, Number(target.label_weight || 1000));
+    const prevTheoretical =
+      typeof target.theoretical_remaining_g === "number"
+        ? target.theoretical_remaining_g
+        : Math.round((labelW - Number(target.weight_used || 0)) * 10) / 10;
+    const sampleGrams = Math.max(0, Number(target.weight_used || 0));
+
+    let calRes: EmaCalibrationResult | null = null;
+    let nextSettings = st.settings;
+    if (st.settings.auto_calibrate_waste_factor !== false) {
+      calRes = computeSelfCalibratedWastePct(
+        st.settings.waste_multiplier_pct,
+        prevTheoretical,
+        measuredRem,
+        sampleGrams,
+      );
+      if (calRes.updated) {
+        nextSettings = {
+          ...st.settings,
+          waste_multiplier_pct: calRes.new_waste_pct,
+          waste_calibration_samples: Number(st.settings.waste_calibration_samples || 0) + 1,
+          waste_last_drift_g: calRes.drift_g,
+          waste_last_calibrated_at: new Date().toISOString().slice(0, 19),
+        };
+      }
+    }
+
+    const newUsed = Math.max(0, Math.round((labelW - measuredRem) * 10) / 10);
+    enqueuePendingOp("spool_weigh", { spool_id: spoolId, gross_weight_g: grossWeightG });
+    set((s) => {
+      const nextSpools = s.spools.map((sp) =>
+        sp.id === spoolId
+          ? {
+              ...sp,
+              weight_used: newUsed,
+              remaining_g: measuredRem,
+              theoretical_remaining_g: measuredRem,
+            }
+          : sp,
+      );
+      return {
+        spools: nextSpools,
+        slots: hydrateSlotSpools(s.slots, nextSpools),
+        settings: nextSettings,
+        pendingOpsCount: loadPendingOps().length,
+      };
+    });
+    get().persistSnapshot();
+    return calRes;
+  },
+
+  applyLocalSpoolFinish: (spoolId) => {
+    enqueuePendingOp("spool_finish", { spool_id: spoolId });
+    set((s) => {
+      const target = s.spools.find((sp) => sp.id === spoolId);
+      if (!target) return { pendingOpsCount: loadPendingOps().length };
+      const archivedItem: Spool = {
+        ...target,
+        archived: true,
+        remaining_g: 0,
+        weight_used: target.label_weight,
+      };
+      const nextSpools = s.spools.filter((sp) => sp.id !== spoolId);
+      return {
+        spools: nextSpools,
+        archivedSpools: [archivedItem, ...s.archivedSpools],
+        slots: hydrateSlotSpools(s.slots, nextSpools),
+        pendingOpsCount: loadPendingOps().length,
+      };
+    });
+    get().persistSnapshot();
+  },
+
+  applyLocalRepair: (preview) => {
+    const byId = new Map(preview.affected_spools.map((item) => [item.spool_id, item]));
+    if (byId.size === 0) return;
+    enqueuePendingOp("repair_accounting", {
+      affected_spool_ids: Array.from(byId.keys()),
+      total_recovered_g: preview.total_recovered_g,
+    });
+    set((s) => {
+      const nextSpools = s.spools.map((sp) => {
+        const fix = byId.get(sp.id);
+        if (!fix) return sp;
+        const newRem = fix.new_remaining_g ?? fix.after_remaining_g ?? sp.remaining_g;
+        const newUsed = fix.new_weight_used_g ?? Math.max(0, Math.round((sp.label_weight - newRem) * 10) / 10);
+        const newColor = fix.new_color_name || fix.color_after || sp.color_name;
+        return {
+          ...sp,
+          color_name: newColor,
+          weight_used: newUsed,
+          remaining_g: newRem,
+          theoretical_remaining_g: newRem,
+        };
+      });
+      return {
+        spools: nextSpools,
+        slots: hydrateSlotSpools(s.slots, nextSpools),
+        pendingOpsCount: loadPendingOps().length,
+      };
+    });
+    get().persistSnapshot();
   },
 
   importFullCloudHistory: async () => {

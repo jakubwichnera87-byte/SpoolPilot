@@ -16,7 +16,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
-import { apiClient, enqueuePendingOp } from "../platform/transport";
+import { apiClient } from "../platform/transport";
 import { Modal } from "../components/Modal";
 import { FilamentCatalogPicker } from "../components/FilamentCatalogPicker";
 import type { Spool } from "../types/domain";
@@ -63,6 +63,10 @@ export const SpoolsScreen: React.FC = () => {
   const refreshShopping = useAppStore((s) => s.refreshShopping);
   const refreshDryingLogs = useAppStore((s) => s.refreshDryingLogs);
   const refreshCatalogs = useAppStore((s) => s.refreshCatalogs);
+  const applyLocalSpoolCreate = useAppStore((s) => s.applyLocalSpoolCreate);
+  const applyLocalSpoolUpdate = useAppStore((s) => s.applyLocalSpoolUpdate);
+  const applyLocalSpoolWeigh = useAppStore((s) => s.applyLocalSpoolWeigh);
+  const applyLocalSpoolFinish = useAppStore((s) => s.applyLocalSpoolFinish);
   const addToast = useAppStore((s) => s.addToast);
   const setTab = useAppStore((s) => s.setTab);
 
@@ -163,10 +167,11 @@ export const SpoolsScreen: React.FC = () => {
 
     try {
       if (transportMode === "android_standalone") {
-        enqueuePendingOp(isNewSpool ? "spool_create" : "spool_update", {
-          ...payload,
-          ...(isNewSpool ? {} : { spool_id: editSpool.id }),
-        });
+        if (isNewSpool) {
+          applyLocalSpoolCreate(payload);
+        } else if (editSpool.id) {
+          applyLocalSpoolUpdate(editSpool.id, payload);
+        }
         setEditSpool(null);
         addToast(t("common.saved"), "success");
         return;
@@ -193,10 +198,16 @@ export const SpoolsScreen: React.FC = () => {
 
     try {
       if (transportMode === "android_standalone") {
-        enqueuePendingOp("spool_weigh", { spool_id: weighTarget.id, gross_weight_g: gross });
+        const cal = applyLocalSpoolWeigh(weighTarget.id, gross);
         setWeighTarget(null);
         setGrossWeight("");
-        addToast(t("common.saved"), "success");
+        if (cal?.updated) {
+          addToast(`${t("spools.ema_calibrated")}: ${cal.new_waste_pct}%`, "success");
+        } else if (cal?.reason === "outlier") {
+          addToast(t("spools.ema_outlier"), "info");
+        } else {
+          addToast(t("common.saved"), "success");
+        }
         return;
       }
 
@@ -226,7 +237,7 @@ export const SpoolsScreen: React.FC = () => {
     if (!window.confirm(`${t("spools.finish")}: ${sp.color_name}?`)) return;
     try {
       if (transportMode === "android_standalone") {
-        enqueuePendingOp("spool_finish", { spool_id: sp.id });
+        applyLocalSpoolFinish(sp.id);
         addToast(t("common.saved"), "success");
         return;
       }
