@@ -1,0 +1,127 @@
+{
+  "density_cases": [
+    {
+      "name": "cloud_without_slicer_metadata_skips_density",
+      "spool_density": 1.32,
+      "spool_material": "PLA",
+      "spool_subtype": "Matte",
+      "slicer_density": null,
+      "slicer_material": "",
+      "slicer_density_source": "",
+      "expected_ratio": 1.0,
+      "expected_applied": false,
+      "expected_source": "skipped_no_slicer_meta"
+    },
+    {
+      "name": "matched_pla_matte_profile_no_double_density",
+      "spool_density": 1.32,
+      "spool_material": "PLA",
+      "spool_subtype": "Matte",
+      "slicer_density": 1.32,
+      "slicer_material": "PLA",
+      "slicer_density_source": "gcode_metadata",
+      "expected_ratio": 1.0,
+      "expected_applied": false,
+      "expected_source": "gcode_metadata_matched"
+    },
+    {
+      "name": "real_density_mismatch_applies_ratio",
+      "spool_density": 1.32,
+      "spool_material": "PLA",
+      "spool_subtype": "Matte",
+      "slicer_density": 1.24,
+      "slicer_material": "PLA",
+      "slicer_density_source": "gcode_metadata",
+      "expected_ratio": 1.0645,
+      "expected_applied": true,
+      "expected_source": "gcode_metadata"
+    }
+  ],
+  "breakdown_cases": [
+    {
+      "name": "cloud_static_fallback_no_density",
+      "raw_g": 100.0,
+      "waste_multiplier_pct": 2.0,
+      "startup_overhead_g": 1.5,
+      "add_overhead": true,
+      "overhead_source": "static_fallback",
+      "flow_cali_active": false,
+      "density_ratio": 1.0,
+      "ams_changes_count": 0,
+      "ams_change_waste_g": 0.1,
+      "expected_total_g": 103.5,
+      "expected_waste_factor_g": 2.0,
+      "expected_ams_waste_g": 0.0
+    },
+    {
+      "name": "dynamic_m983_replaces_static_overhead",
+      "raw_g": 100.0,
+      "waste_multiplier_pct": 2.0,
+      "startup_overhead_g": 0.95,
+      "add_overhead": true,
+      "overhead_source": "dynamic_m983",
+      "flow_cali_active": true,
+      "density_ratio": 1.0,
+      "ams_changes_count": 4,
+      "ams_change_waste_g": 0.1,
+      "expected_total_g": 103.35,
+      "expected_waste_factor_g": 2.0,
+      "expected_ams_waste_g": 0.4
+    },
+    {
+      "name": "density_mismatch_plus_dynamic_m983",
+      "raw_g": 100.0,
+      "waste_multiplier_pct": 2.0,
+      "startup_overhead_g": 0.95,
+      "add_overhead": true,
+      "overhead_source": "dynamic_m983",
+      "flow_cali_active": false,
+      "density_ratio": 1.0645,
+      "ams_changes_count": 0,
+      "ams_change_waste_g": 0.1,
+      "expected_total_g": 109.53,
+      "expected_waste_factor_g": 2.13,
+      "expected_ams_waste_g": 0.0
+    }
+  ],
+  "ema_cases": [
+    {
+      "name": "unclamped_negative_theoretical_drives_ema_down",
+      "current_waste_pct": 3.2,
+      "expected_remaining_g": -30.0,
+      "measured_remaining_g": 90.0,
+      "grams_used_since_last_weigh": 1000.0,
+      "expected_updated": true,
+      "expected_reason": "calibrated",
+      "expected_new_waste_pct": 2.24,
+      "expected_drift_g": -120.0
+    },
+    {
+      "name": "zero_expected_90g_actual_drives_ema_down",
+      "current_waste_pct": 3.2,
+      "expected_remaining_g": 0.0,
+      "measured_remaining_g": 90.0,
+      "grams_used_since_last_weigh": 1000.0,
+      "expected_updated": true,
+      "expected_reason": "calibrated",
+      "expected_new_waste_pct": 2.24,
+      "expected_drift_g": -90.0
+    },
+    {
+      "name": "huge_outlier_rejected_by_guard",
+      "current_waste_pct": 2.0,
+      "expected_remaining_g": 500.0,
+      "measured_remaining_g": 100.0,
+      "grams_used_since_last_weigh": 500.0,
+      "expected_updated": false,
+      "expected_reason": "outlier",
+      "expected_new_waste_pct": 2.0,
+      "expected_drift_g": 400.0
+    }
+  ],
+  "runout_risk_cases": [
+    { "after_print_raw_g": 120.0, "drift_margin_g": 15.0, "expected_level": "safe", "expected_shortfall_g": 0.0 },
+    { "after_print_raw_g": 8.0, "drift_margin_g": 15.0, "expected_level": "risk", "expected_shortfall_g": 0.0 },
+    { "after_print_raw_g": -25.0, "drift_margin_g": 15.0, "expected_level": "shortage", "expected_shortfall_g": 25.0 }
+  ]
+}

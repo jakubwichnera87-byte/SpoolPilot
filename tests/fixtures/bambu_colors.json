@@ -1,0 +1,18 @@
+{
+  "color_cases": [
+    { "rgba": "9B9EA0FF", "material": "PLA", "subtype": "Matte", "tray_info_idx": "GFA01", "expected_name": "Ash Gray" },
+    { "rgba": "F7D959FF", "material": "PLA", "subtype": "Matte", "tray_info_idx": "GFA01", "expected_name": "Lemon Yellow" },
+    { "rgba": "00AE42FF", "material": "PLA", "subtype": "Basic", "tray_info_idx": "GFA00", "expected_name": "Bambu Green" },
+    { "rgba": "C12E1FFF", "material": "PLA", "subtype": "Basic", "tray_info_idx": "GFA00", "expected_name": "Red" },
+    { "rgba": "000000FF", "material": "PETG", "subtype": "HF", "tray_info_idx": "GFG02", "expected_name": "Black" },
+    { "rgba": "161616FF", "material": "PLA", "subtype": "Basic", "tray_info_idx": "GFA00", "expected_name": "Black" },
+    { "rgba": "E8DBB7FF", "material": "PLA", "subtype": "Matte", "tray_info_idx": "GFA01", "expected_name": "Desert Tan" },
+    { "rgba": "123456FF", "material": "PLA", "subtype": "Basic", "tray_info_idx": "GFA00", "expected_name": "Dark Blue" }
+  ],
+  "line_cases": [
+    { "tray_type": "PLA", "tray_sub_brands": "PLA Matte", "tray_info_idx": "GFA01", "expected_material": "PLA", "expected_subtype": "Matte", "expected_label": "PLA Matte" },
+    { "tray_type": "PLA", "tray_sub_brands": "", "tray_info_idx": "GFA00", "expected_material": "PLA", "expected_subtype": "Basic", "expected_label": "PLA Basic" },
+    { "tray_type": "PETG", "tray_sub_brands": "PETG HF", "tray_info_idx": "GFG02", "expected_material": "PETG", "expected_subtype": "HF", "expected_label": "PETG HF" },
+    { "tray_type": "PETG", "tray_sub_brands": "", "tray_info_idx": "GFG00", "expected_material": "PETG", "expected_subtype": "Basic", "expected_label": "PETG Basic" }
+  ]
+}

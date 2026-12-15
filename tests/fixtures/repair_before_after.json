@@ -1,0 +1,24 @@
+{
+  "spool_overdeduction_case": {
+    "spool": {
+      "id": 4,
+      "brand": "Bambu Lab",
+      "material": "PLA",
+      "subtype": "Matte",
+      "color_name": "#9B9EA0",
+      "rgba": "9B9EA0FF",
+      "label_weight": 1000.0,
+      "weight_used": 1015.0,
+      "density_g_cm3": 1.32,
+      "is_rfid": true
+    },
+    "expected_repaired_color_name": "Ash Gray",
+    "prints": [
+      { "id": 101, "base_slicer_g": 300.0, "old_deducted_g": 335.0, "overhead_g": 1.5, "waste_pct": 2.0 },
+      { "id": 102, "base_slicer_g": 600.0, "old_deducted_g": 665.0, "overhead_g": 1.5, "waste_pct": 2.0 }
+    ],
+    "expected_old_sum_g": 1000.0,
+    "expected_new_sum_g": 921.0,
+    "expected_saved_g": 79.0
+  }
+}
