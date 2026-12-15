@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -eo pipefail
+
+mkdir -p e2e_artifacts_android
+adb logcat -c
+adb install -r dist/SpoolPilot-e2e-debug.apk
+adb shell am start -n app.bambuspool/.MainActivity
+
+# Wait for app process PID and WebView DevTools abstract unix socket
+PID=""
+SOCKET_NAME=""
+for i in $(seq 1 45); do
+  PID=$(adb shell pidof -s app.bambuspool | tr -d '\r\n' || true)
+  if [ -n "$PID" ]; then
+    if adb shell cat /proc/net/unix | grep -q "webview_devtools_remote_${PID}"; then
+      SOCKET_NAME="webview_devtools_remote_${PID}"
+      break
+    fi
+  fi
+  sleep 1
+done
+
+if [ -z "$SOCKET_NAME" ]; then
+  echo "::error::Could not find webview_devtools_remote socket for app.bambuspool (PID=${PID})"
+  adb shell cat /proc/net/unix | grep -i devtools || true
+  adb logcat -d > e2e_artifacts_android/logcat.txt || true
+  adb exec-out screencap -p > e2e_artifacts_android/emulator_screen.png || true
+  exit 1
+fi
+
+echo "Found app.bambuspool PID=${PID} (${SOCKET_NAME}), forwarding to tcp:9223..."
+adb forward tcp:9223 "localabstract:${SOCKET_NAME}"
+
+set +e
+python scripts/e2e_native_cdp.py \
+  --platform android \
+  --cdp-url http://127.0.0.1:9223 \
+  --artifacts-dir e2e_artifacts_android \
+  --adb-back-test \
+  --timeout 60
+E2E_RC=$?
+set -e
+
+adb logcat -d > e2e_artifacts_android/logcat.txt || true
+adb exec-out screencap -p > e2e_artifacts_android/emulator_screen.png || true
+
+if grep -E "FATAL EXCEPTION|AndroidRuntime: FATAL" e2e_artifacts_android/logcat.txt; then
+  echo "::error::Android FATAL EXCEPTION detected in logcat!"
+  exit 1
+fi
+
+exit "$E2E_RC"

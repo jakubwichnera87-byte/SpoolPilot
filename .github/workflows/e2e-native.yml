@@ -59,12 +59,13 @@ jobs:
 
           $env:SPOOLPILOT_DATA_DIR = $tmpData
           $env:SPOOLPILOT_NO_AUTO_CONNECT = "1"
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
+          $env:WEBVIEW2_USER_DATA_FOLDER = (Join-Path $tmpData "webview2_data")
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222 --remote-allow-origins=*"
 
           $proc = Start-Process -FilePath "dist\SpoolPilot\SpoolPilot.exe" -PassThru
           try {
-            Start-Sleep -Seconds 5
-            python scripts/e2e_native_cdp.py --platform windows --cdp-url http://127.0.0.1:9222 --artifacts-dir "$artDir" --timeout 60
+            Start-Sleep -Seconds 6
+            python scripts/e2e_native_cdp.py --platform windows --cdp-url http://127.0.0.1:9222 --artifacts-dir "$artDir" --timeout 75
             if ($LASTEXITCODE -ne 0) {
               throw "Windows WebView2 native E2E failed with exit code $LASTEXITCODE"
             }
@@ -72,9 +73,13 @@ jobs:
             if ($proc -and -not $proc.HasExited) {
               Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
             }
-            $logFile = Join-Path $tmpData "spoolpilot.log"
-            if (Test-Path $logFile) {
-              Copy-Item $logFile (Join-Path $artDir "backend_spoolpilot.log") -Force
+            $logsDir = Join-Path $tmpData "logs"
+            if (Test-Path $logsDir) {
+              Get-ChildItem -Path $logsDir -Filter "*.log" | ForEach-Object {
+                Copy-Item $_.FullName (Join-Path $artDir $_.Name) -Force
+                Write-Host "=== $($_.Name) ==="
+                Get-Content $_.FullName -Tail 80
+              }
             }
           }
 
@@ -146,50 +151,7 @@ jobs:
           target: default
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: |
-            set -eo pipefail
-            mkdir -p e2e_artifacts_android
-            adb logcat -c
-            adb install -r dist/SpoolPilot-e2e-debug.apk
-            adb shell am start -n app.bambuspool/.MainActivity
-
-            # Wait for app process PID and WebView DevTools abstract socket
-            PID=""
-            for i in $(seq 1 40); do
-              PID=$(adb shell pidof -s app.bambuspool | tr -d '\r\n' || true)
-              if [ -n "$PID" ]; then
-                if adb shell cat /proc/net/unix | grep -q "webview_devtools_remote_${PID}"; then
-                  break
-                fi
-              fi
-              sleep 1
-            done
-            if [ -z "$PID" ]; then
-              echo "::error::app.bambuspool failed to start!"
-              adb logcat -d > e2e_artifacts_android/logcat.txt
-              exit 1
-            fi
-            echo "Found app.bambuspool PID=${PID}, forwarding WebView DevTools to tcp:9223..."
-            adb forward tcp:9223 "localabstract:webview_devtools_remote_${PID}"
-
-            set +e
-            python scripts/e2e_native_cdp.py \
-              --platform android \
-              --cdp-url http://127.0.0.1:9223 \
-              --artifacts-dir e2e_artifacts_android \
-              --adb-back-test \
-              --timeout 60
-            E2E_RC=$?
-            set -e
-
-            adb logcat -d > e2e_artifacts_android/logcat.txt
-            adb exec-out screencap -p > e2e_artifacts_android/emulator_screen.png || true
-
-            if grep -E "FATAL EXCEPTION|AndroidRuntime: FATAL" e2e_artifacts_android/logcat.txt; then
-              echo "::error::Android FATAL EXCEPTION detected in logcat!"
-              exit 1
-            fi
-            exit $E2E_RC
+          script: bash scripts/run_android_emulator_e2e.sh
 
       - name: Upload Android Emulator Logcat & Screenshots on Failure
         if: failure()
