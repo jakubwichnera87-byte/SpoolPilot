@@ -136,3 +136,24 @@ def test_golden_mqtt_and_cloud_fixtures_schema():
 
     rfid_fx = _load("rfid_dedupe_scenarios.json")
     assert len(rfid_fx["scenarios"]) == 3
+
+
+def test_golden_ams_backup_runout_parity():
+    from backend.services.ams_backup import evaluate_ams_backup_coverage
+
+    fx = _load("ams_backup_runout.json")
+    for case in fx["cases"]:
+        res = evaluate_ams_backup_coverage(
+            active_spool=case["active_spool"],
+            active_ams_id=case["active_ams_id"],
+            active_slot_id=case["active_slot_id"],
+            slots=case["slots"],
+            after_print_g=case["after_print_g"],
+            drift_margin_g=case["drift_margin_g"],
+        )
+        assert res["backup_covered"] is case["expected_backup_covered"], case["name"]
+        assert len(res["backup_spools"]) == case["expected_backup_count"], case["name"]
+        first_slot = res["backup_spools"][0]["slot_label"] if res["backup_spools"] else None
+        assert first_slot == case["expected_first_backup_slot"], case["name"]
+        assert abs(float(res["pooled_after_print_g"]) - float(case["expected_pooled_after_print_g"])) < 0.05, case["name"]
+

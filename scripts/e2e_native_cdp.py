@@ -217,12 +217,19 @@ async def run_windows_webview2_e2e(session: NativeCdpSession, artifacts_dir: Pat
     assert await session.eval_js("!!document.querySelector('[data-testid=\"chk-quiet-hours\"]')"), "Missing Quiet Hours toggle!"
     assert await session.eval_js("!!document.querySelector('[data-testid=\"btn-pei-wash-reset\"]')"), "Missing PEI Wash Reset button!"
 
+    await session.eval_js("document.querySelector('[data-testid=\"btn-connection-diagnostic\"]').click()")
+    await session.wait_for("document.querySelector('[data-testid=\"modal-connection-diagnostic\"]')", timeout=8.0)
+    await session.wait_for("document.querySelector('[data-testid=\"diag-step-printer_config\"]')", timeout=10.0)
+    await session.eval_js("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
+    await session.wait_for("!document.querySelector('[role=\"dialog\"]')", timeout=8.0)
+
     await session.eval_js("document.querySelector('[data-testid=\"btn-repair-accounting\"]').click()")
     await session.wait_for("document.querySelector('[role=\"dialog\"]')")
     await session.eval_js("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
     await session.wait_for("!document.querySelector('[role=\"dialog\"]')")
     await session.eval_js("document.querySelector('[data-testid=\"btn-view-debug-logs\"]').click()")
     await session.wait_for("document.querySelector('[role=\"dialog\"]')")
+    assert await session.eval_js("!!document.querySelector('[data-testid=\"btn-download-support-package\"]')"), "Missing Support Package ZIP button!"
     await session.eval_js("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
     await session.wait_for("!document.querySelector('[role=\"dialog\"]')")
     await session.screenshot(artifacts_dir / "win_05_settings.png")
@@ -331,6 +338,11 @@ async def run_android_emulator_e2e(session: NativeCdpSession, artifacts_dir: Pat
             await session.wait_for("!document.querySelector('[data-testid=\"modal-printer-bind\"]')", timeout=8.0)
             await session.wait_for("document.querySelector('main').innerText.includes('Android A1 Mini')", timeout=8.0)
             assert await session.eval_js("!!document.querySelector('[data-testid=\"chk-quiet-hours\"]')"), "Missing Quiet Hours toggle on Android!"
+            await session.eval_js("document.querySelector('[data-testid=\"btn-connection-diagnostic\"]').click()")
+            await session.wait_for("document.querySelector('[data-testid=\"modal-connection-diagnostic\"]')", timeout=8.0)
+            await session.wait_for("document.querySelector('[data-testid=\"diag-step-printer_config\"]')", timeout=8.0)
+            await session.eval_js("document.querySelector('[role=\"dialog\"] button[aria-label=\"Close\"]').click()")
+            await session.wait_for("!document.querySelector('[role=\"dialog\"]')", timeout=8.0)
             await session.eval_js("document.querySelector('[data-testid=\"btn-android-test-notif\"]').click()")
             await asyncio.sleep(0.2)
             await session.eval_js("document.querySelector('[data-testid=\"btn-android-lockbar-stop\"]').click()")

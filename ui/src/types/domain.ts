@@ -148,6 +148,9 @@ export interface ActivePrintFilament {
   risk_level?: "safe" | "risk" | "shortage" | "unknown";
   runout_risk?: "safe" | "risk" | "shortage" | "unknown";
   shortfall_g?: number;
+  backup_covered?: boolean;
+  pooled_after_print_g?: number | null;
+  backup_spools?: AmsBackupSpoolCandidate[];
   finish_epoch?: number | null;
   skipped_objects_count?: number;
   skipped_object_names?: string[];
@@ -156,6 +159,33 @@ export interface ActivePrintFilament {
   upcoming_color_changes?: ColorChangeEvent[];
   source?: string;
   per_slot_grams?: Record<string, number>;
+}
+
+export interface AmsBackupSpoolCandidate {
+  slot_label: string;
+  ams_id: number;
+  slot_id: number;
+  spool_id: number;
+  spool_label: string;
+  remaining_g: number;
+  hex?: string;
+}
+
+export interface ConnectionDiagnosticStep {
+  id: string;
+  label: string;
+  status: "ok" | "warn" | "fail" | "skip";
+  detail: string;
+  latency_ms?: number | null;
+}
+
+export interface ConnectionDiagnosticReport {
+  ok: boolean;
+  summary: string;
+  recommendation?: string;
+  mode?: string;
+  checked_at?: string;
+  steps: ConnectionDiagnosticStep[];
 }
 
 export interface LivePrinterState {

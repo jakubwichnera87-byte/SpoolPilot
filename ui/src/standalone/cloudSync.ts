@@ -4,6 +4,7 @@
  */
 import type { ActivePrintFilament, PrintJob, SlotView, Spool } from "../types/domain";
 import { buildFilamentAccountingBreakdown, classifyRunoutRisk } from "./accountingLocal";
+import { evaluateAmsBackupCoverage } from "./amsBackup";
 
 export interface CloudAmsMappingItem {
   ams?: number;
@@ -103,9 +104,29 @@ export function computeStandaloneActiveSpoolInfo(params: {
   const remainingNeededG = hasEstimate ? Math.round((slotJobG - usedSoFarG) * 10) / 10 : 0;
   const nowRemainingG = Math.max(0, Math.round((beforeG - usedSoFarG) * 10) / 10);
   const afterPrintRawG = hasEstimate ? Math.round((beforeG - remainingNeededG) * 10) / 10 : beforeG;
+  const driftMargin = params.driftMarginG ?? 10.0;
   const risk = hasEstimate
-    ? classifyRunoutRisk(afterPrintRawG, params.driftMarginG ?? 10.0)
+    ? classifyRunoutRisk(afterPrintRawG, driftMargin)
     : { level: "unknown" as const, shortfall_g: 0 };
+
+  const hydratedSlots = slots.map((sl) => ({
+    ...sl,
+    spool:
+      sl.spool ||
+      (sl.spool_id ? spools.find((sp) => sp.id === sl.spool_id) || null : null),
+  }));
+  const backupInfo = evaluateAmsBackupCoverage({
+    active_spool: spool,
+    active_ams_id: activeAmsId,
+    active_slot_id: activeSlotId,
+    slots: hydratedSlots,
+    after_print_g: hasEstimate ? afterPrintRawG : null,
+    drift_margin_g: driftMargin,
+  });
+  const effectiveRisk =
+    backupInfo.backup_covered && (risk.level === "shortage" || risk.level === "risk")
+      ? ("safe" as const)
+      : risk.level;
 
   return {
     active: true,
@@ -125,8 +146,12 @@ export function computeStandaloneActiveSpoolInfo(params: {
     remaining_needed_g: remainingNeededG,
     after_print_g: afterPrintRawG,
     has_usage_estimate: hasEstimate,
-    risk_level: risk.level,
+    risk_level: effectiveRisk,
+    runout_risk: effectiveRisk,
     shortfall_g: risk.shortfall_g,
+    backup_covered: backupInfo.backup_covered,
+    pooled_after_print_g: backupInfo.pooled_after_print_g,
+    backup_spools: backupInfo.backup_spools,
     per_slot_grams: perSlotGrams,
     source: "android_cloud_standalone",
   };

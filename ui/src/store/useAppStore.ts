@@ -1,29 +1,24 @@
 import { create } from "zustand";
 import type {
-  ActivePrintFilament,
   AppSettings,
   CatalogColorEntry,
   DashboardPayload,
   DryingLog,
-  Language,
   LivePrinterState,
   MaintenanceItem,
   PrintJob,
   PrinterConfig,
-  RepairPreviewResponse,
   ShoppingItem,
   SlotView,
   Spool,
   SpoolTareEntry,
   TabId,
-  ThemeMode,
   TransportMode,
 } from "../types/domain";
 import { translate, type I18nKey } from "../i18n";
 import {
   attachAndroidBridgeHandler,
   getNativeBridge,
-  mapLegacyTabName,
   parseQrPairingUri,
   type BufferedNativeEvent,
 } from "../platform/androidBridge";
@@ -35,151 +30,43 @@ import {
   saveLocalSnapshot,
   type PairingConfig,
 } from "../platform/transport";
-import { parseBambuMqttPayload } from "../standalone/mqttEngine";
-import { matchOrCreateBambuRfidSpool } from "../standalone/rfidAutoAdd";
-import { computeSelfCalibratedWastePct, type EmaCalibrationResult } from "../standalone/accountingLocal";
 import {
   computeStandaloneActiveSpoolInfo,
   findRunningCloudTask,
   reconcileFinishedCloudTasksOffline,
   type CloudTaskPayload,
 } from "../standalone/cloudSync";
+import {
+  DEFAULT_LIVE,
+  DEFAULT_SETTINGS,
+  applyThemeAndLangToDom,
+  computeStatsFromPrints,
+  getActivePrinterFromList,
+  hydrateSlotSpools,
+  loadBundledAndroidCatalogColors,
+  maybeStartAndroidMqtt,
+  mergeRecentPrintsIntoFull,
+  normalizeActivePrintFilament,
+  normalizeLiveState,
+  splitAndDedupeSpools,
+  type CloudSessionSnapshot,
+  type PairClaimResponse,
+  type PersistedSnapshot,
+  type ToastMessage,
+} from "./storeHelpers";
+import { createOfflineSlice, type OfflineActions } from "./offlineSlice";
+import { processNativeEvent } from "./nativeEventHandler";
 
-export interface ToastMessage {
-  id: string;
-  kind: "success" | "error" | "info";
-  text: string;
-}
-
-export interface CloudSessionSnapshot {
-  authenticated?: boolean;
-  token?: string;
-  uid?: string;
-  email?: string;
-  region?: string;
-}
-
-const DEFAULT_SETTINGS: AppSettings = {
-  language: "en",
-  ui_theme: "dark",
-  currency: "PLN",
-  default_cost_per_kg: 60,
-  energy_cost_per_kwh: 1.15,
-  energy_night_rate_kwh: 0.75,
-  energy_night_tariff_enabled: false,
-  energy_night_start: "22:00",
-  energy_night_end: "06:00",
-  energy_g12_midday_enabled: false,
-  energy_g12_midday_start: "13:00",
-  energy_g12_midday_end: "15:00",
-  energy_g12_weekend_enabled: false,
-  printer_avg_watts: 95,
-  low_spool_threshold_g: 100,
-  notify_low_spool: true,
-  per_print_overhead_g: 1.5,
-  dynamic_gcode_overhead: true,
-  m983_flow_cal_overhead_g: 0.95,
-  track_manual_load_purge: true,
-  manual_load_purge_g: 1.0,
-  use_density_correction: true,
-  per_material_calibration: true,
-  ams_change_waste_g: 0.1,
-  waste_multiplier_pct: 2.0,
-  auto_calibrate_waste_factor: true,
-  waste_calibration_samples: 0,
-  waste_last_calibrated_at: "",
-  waste_last_drift_g: 0,
-  auto_create_rfid_spools: true,
-  voice_tts_enabled: false,
-  notify_print_finish: true,
-  notify_print_failed: true,
-  notify_bed_cooled: true,
-  bed_cooled_temp_c: 35,
-  notify_drying_reminder: true,
-  notify_maintenance_due: true,
-  dry_days_pa_tpu: 3,
-  dry_days_petg_abs: 7,
-  dry_days_pla: 30,
-  pei_wash_interval_prints: 15,
-  prints_since_pei_wash: 0,
-  maintenance_warn_before_hours: 5,
-  bambu_cloud_region: "global",
-  cloud_sync_enabled: true,
-  cloud_sync_interval_sec: 60,
-  backup_auto_enabled: true,
-  backup_interval_hours: 24,
-  last_backup_at: "",
-  debug_logging: false,
-  start_with_windows: true,
-  close_to_tray: true,
-  extra_reusable_spools: 0,
-  reorder_lead_days: 5,
+export {
+  getActivePrinterFromList,
+  maybeStartAndroidMqtt,
+  normalizeActivePrintFilament,
+  normalizeLiveState,
+  type CloudSessionSnapshot,
+  type ToastMessage,
 };
 
-const DEFAULT_LIVE: LivePrinterState = {
-  online: false,
-  gcode_state: "IDLE",
-  subtask_name: "",
-  progress_pct: 0,
-  current_layer: 0,
-  total_layers: 0,
-  remaining_minutes: 0,
-  nozzle_temp: 0,
-  nozzle_target: 0,
-  bed_temp: 0,
-  bed_target: 0,
-  active_tray: null,
-  active_print_filament: null,
-};
-
-/**
- * Unified persisted snapshot schema compatible with BOTH v10 UI and legacy v9 / Java
- * (`MainActivity.java`, `PrintProgressService.java`, `PrinterAppWidget.java`).
- */
-interface PersistedSnapshot {
-  // v10 keys
-  dashboard?: DashboardPayload | null;
-  spools?: Spool[];
-  archivedSpools?: Spool[];
-  prints?: PrintJob[];
-  totalPrintsCount?: number;
-  maintenance?: MaintenanceItem[];
-  shoppingItems?: ShoppingItem[];
-  dryingLogs?: DryingLog[];
-  settings?: Partial<AppSettings>;
-  cloudSession?: CloudSessionSnapshot | null;
-
-  // v9 / Java NativeBridge / mobile bundle top-level keys
-  archived_spools?: Spool[];
-  slots?: SlotView[];
-  maintenance_items?: MaintenanceItem[];
-  shopping_items?: ShoppingItem[];
-  drying_logs?: DryingLog[];
-  printer?: (PrinterConfig & Partial<LivePrinterState>) | null;
-  printer_config?: PrinterConfig | null;
-  printers_list?: PrinterConfig[];
-  cloud?: CloudSessionSnapshot | null;
-  lan_base_url?: string;
-  remote_base_url?: string;
-  tailscale_url?: string;
-  pc_pair_token?: string;
-  mobile_pair_token?: string;
-  has_configured_printer?: boolean;
-  active_print_filament?: LivePrinterState["active_print_filament"];
-  catalog_colors?: CatalogColorEntry[];
-  spool_tares?: SpoolTareEntry[];
-  deleted_cloud_task_ids?: string[];
-}
-
-interface PairClaimResponse {
-  ok?: boolean;
-  paired?: boolean;
-  lan_base_url?: string;
-  remote_base_url?: string;
-  bundle?: PersistedSnapshot;
-}
-
-interface AppState {
+interface AppState extends OfflineActions {
   booted: boolean;
   loading: boolean;
   syncing: boolean;
@@ -228,19 +115,6 @@ interface AppState {
   syncMobileBundleFromPc: () => Promise<boolean>;
   syncBambuCloudStandalone: () => Promise<boolean>;
   importFullCloudHistory: () => Promise<number>;
-  applyLocalSpoolCreate: (draft: Omit<Spool, "id" | "remaining_g" | "weight_used" | "is_rfid" | "archived">) => Spool;
-  applyLocalSpoolUpdate: (spoolId: number, patch: Partial<Spool>) => void;
-  applyLocalSpoolWeigh: (spoolId: number, grossWeightG: number) => EmaCalibrationResult | null;
-  applyLocalSpoolFinish: (spoolId: number) => void;
-  applyLocalSlotAssign: (amsId: number, slotId: number, spoolId: number | null) => void;
-  applyLocalDryerStart: (spoolId: number, durationHours: number, tempC: number) => void;
-  applyLocalDryerStop: (spoolId: number, complete?: boolean) => void;
-  applyLocalRecordDrying: (spoolId: number, durationHours: number, tempC: number) => void;
-  applyLocalDrySnooze: (spoolId: number, days: number) => void;
-  applyLocalDeletePrint: (printId: number) => void;
-  applyLocalPerformMaint: (maintId: number) => void;
-  applyLocalRepair: (preview: RepairPreviewResponse) => void;
-  applyLocalPrinterSave: (printer: Partial<PrinterConfig> & { serial_number: string }) => void;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   setPairingAndConnect: (cfg: PairingConfig) => Promise<boolean>;
   claimQrPairing: (rawQrOrUrl: string) => Promise<boolean>;
@@ -255,278 +129,6 @@ const emittedCloudHintKeys = new Set<string>();
 let wsRef: WebSocket | null = null;
 let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
-
-function applyThemeAndLangToDom(theme: ThemeMode, lang: Language): void {
-  if (typeof document === "undefined") return;
-  document.documentElement.lang = lang;
-  if (theme === "light") {
-    document.documentElement.classList.remove("dark");
-  } else {
-    document.documentElement.classList.add("dark");
-  }
-}
-
-function splitAndDedupeSpools(
-  primarySpools?: Spool[],
-  extraArchived?: Spool[],
-): { active: Spool[]; archived: Spool[] } {
-  const byId = new Map<number, Spool>();
-  for (const sp of [...(extraArchived || []), ...(primarySpools || [])]) {
-    if (sp && typeof sp.id === "number") {
-      byId.set(sp.id, sp);
-    }
-  }
-  const active: Spool[] = [];
-  const archived: Spool[] = [];
-  for (const sp of byId.values()) {
-    if (sp.archived) archived.push(sp);
-    else active.push(sp);
-  }
-  active.sort((a, b) => a.id - b.id);
-  archived.sort((a, b) => b.id - a.id);
-  return { active, archived };
-}
-
-function hydrateSlotSpools(slots: SlotView[], spools: Spool[]): SlotView[] {
-  const byId = new Map<number, Spool>();
-  for (const sp of spools) {
-    byId.set(sp.id, sp);
-  }
-  return slots.map((sl) => {
-    const sid = sl.spool?.id ?? sl.spool_id ?? null;
-    const matched = sid != null ? byId.get(sid) ?? sl.spool ?? null : sl.spool ?? null;
-    return {
-      ...sl,
-      spool_id: sid,
-      spool: matched,
-    };
-  });
-}
-
-function mergeRecentPrintsIntoFull(existing: PrintJob[], recent: PrintJob[]): PrintJob[] {
-  if (!recent.length) return existing;
-  if (!existing.length) return recent;
-  const byId = new Map<number, PrintJob>();
-  for (const p of existing) byId.set(p.id, p);
-  for (const p of recent) byId.set(p.id, p);
-  return Array.from(byId.values()).sort((a, b) => {
-    const ta = String(a.completed_at || a.started_at || a.created_at || "");
-    const tb = String(b.completed_at || b.started_at || b.created_at || "");
-    if (tb !== ta) return tb.localeCompare(ta);
-    return b.id - a.id;
-  });
-}
-
-function computeStatsFromPrints(prints: PrintJob[], activeSpools: Spool[], prCfg: PrinterConfig | null) {
-  let completed = 0;
-  let failed = 0;
-  let totalGrams = 0;
-  let totalCost = 0;
-  let totalEnergy = 0;
-  let totalKwh = 0;
-  let totalSec = 0;
-  for (const p of prints) {
-    const st = String(p.status || "").toLowerCase();
-    if (st.includes("fail") || st.includes("cancel")) failed += 1;
-    else if (st.includes("complete") || st.includes("finish") || st === "success") completed += 1;
-    totalGrams += Number(p.filament_grams || 0);
-    totalCost += Number(p.cost_pln || 0);
-    totalEnergy += Number(p.energy_cost_pln ?? p.energy_pln ?? 0);
-    totalKwh += Number(p.energy_kwh || 0);
-    totalSec += Number(p.duration_seconds || 0);
-  }
-  const totalHours = totalSec / 3600;
-  const totalRem = activeSpools.reduce((acc, s) => acc + Math.max(0, Number(s.remaining_g || 0)), 0);
-  return {
-    total_prints: prints.length,
-    completed_prints: completed,
-    failed_prints: failed,
-    total_grams: Math.round(totalGrams * 10) / 10,
-    total_cost_pln: Math.round(totalCost * 100) / 100,
-    total_energy_pln: Math.round(totalEnergy * 100) / 100,
-    total_energy_kwh: Math.round(totalKwh * 100) / 100,
-    combined_cost_pln: Math.round((totalCost + totalEnergy) * 100) / 100,
-    total_hours: Math.round(totalHours * 10) / 10,
-    motogodziny: Number(prCfg?.total_print_hours ?? totalHours),
-    active_spools_count: activeSpools.length,
-    total_remaining_grams: Math.round(totalRem * 10) / 10,
-  };
-}
-
-export function normalizeActivePrintFilament(
-  raw: ActivePrintFilament | null | undefined,
-): ActivePrintFilament | null {
-  if (!raw || typeof raw !== "object") return null;
-  const spoolName = String(raw.spool_name || raw.spool_label || "").trim();
-  const slotLabel = String(raw.active_slot_label || raw.slot_label || "").trim();
-  const colorHex = String(raw.spool_color_hex || raw.hex || "#00AE42").trim();
-  const beforeG = raw.before_print_g ?? raw.spool_before_g ?? raw.remaining_now_g;
-  const nowG = raw.now_remaining_g ?? raw.spool_live_g ?? raw.remaining_now_g;
-  const afterG = raw.after_print_g ?? raw.spool_after_g;
-  const totalJobG = raw.total_job_g ?? raw.estimated_total_g ?? 0;
-  const hasUsage =
-    raw.has_usage_estimate !== undefined
-      ? Boolean(raw.has_usage_estimate)
-      : Number(totalJobG || 0) > 0 || Number(raw.used_so_far_g || 0) > 0;
-  const risk = raw.risk_level ?? raw.runout_risk ?? "unknown";
-  return {
-    ...raw,
-    spool_name: spoolName,
-    spool_label: spoolName,
-    active_slot_label: slotLabel,
-    slot_label: slotLabel,
-    spool_color_hex: colorHex,
-    hex: colorHex,
-    before_print_g: beforeG,
-    spool_before_g: beforeG,
-    now_remaining_g: nowG,
-    spool_live_g: nowG,
-    after_print_g: afterG,
-    spool_after_g: afterG,
-    total_job_g: totalJobG,
-    estimated_total_g: totalJobG,
-    has_usage_estimate: hasUsage,
-    risk_level: risk,
-    runout_risk: risk,
-  };
-}
-
-export function normalizeLiveState(
-  base: LivePrinterState,
-  incoming: Partial<LivePrinterState> | null | undefined,
-  explicitActiveFilament?: ActivePrintFilament | null,
-): LivePrinterState {
-  const merged = { ...base, ...(incoming || {}) };
-  const isOnline = Boolean(
-    incoming?.online ??
-      incoming?.printer_online ??
-      incoming?.connected ??
-      incoming?.mqtt_connected ??
-      incoming?.broker_connected ??
-      incoming?.cloud_mqtt_connected ??
-      incoming?.lan_connected ??
-      base.online,
-  );
-  const lightState = Boolean(
-    incoming?.chamber_light ?? incoming?.light_on ?? base.chamber_light ?? base.light_on ?? false,
-  );
-  const cooldownArmed = Boolean(
-    incoming?.bed_cooldown_waiting ??
-      incoming?.bed_cooldown_watch ??
-      incoming?.bed_cooldown_armed ??
-      base.bed_cooldown_waiting ??
-      base.bed_cooldown_watch ??
-      false,
-  );
-  const rawFil =
-    explicitActiveFilament !== undefined
-      ? explicitActiveFilament
-      : incoming?.active_print_filament !== undefined
-        ? incoming.active_print_filament
-        : base.active_print_filament;
-  return {
-    ...merged,
-    online: isOnline,
-    printer_online: isOnline,
-    mqtt_connected: Boolean(
-      incoming?.mqtt_connected ??
-        incoming?.broker_connected ??
-        incoming?.cloud_mqtt_connected ??
-        incoming?.lan_connected ??
-        base.mqtt_connected,
-    ),
-    light_on: lightState,
-    chamber_light: lightState,
-    bed_cooldown_watch: cooldownArmed,
-    bed_cooldown_waiting: cooldownArmed,
-    bed_cooldown_armed: cooldownArmed,
-    active_print_filament: normalizeActivePrintFilament(rawFil),
-  };
-}
-
-export function maybeStartAndroidMqtt(
-  printerCfg: PrinterConfig | null | undefined,
-  cloud: CloudSessionSnapshot | null | undefined,
-): void {
-  const nb = getNativeBridge();
-  if (!nb || typeof nb.startMqtt !== "function") return;
-  const serial = String(printerCfg?.serial_number || "").trim();
-  if (!serial) return;
-  const token = String(cloud?.token || "").trim();
-  const uid = String(cloud?.uid || "").trim();
-  const region = String(cloud?.region || "global").trim().toLowerCase();
-  if (token && uid) {
-    const host = region === "china" || region === "cn" ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
-    try {
-      nb.startMqtt(host, 8883, `u_${uid}`, token, serial, "cloud");
-      return;
-    } catch {
-      // ignore bridge errors
-    }
-  }
-  const ip = String(printerCfg?.ip_address || "").trim();
-  const accessCode = String(printerCfg?.access_code || "").trim();
-  if (ip && accessCode) {
-    try {
-      nb.startMqtt(ip, 8883, "bblp", accessCode, serial, "lan");
-    } catch {
-      // ignore bridge errors
-    }
-  }
-}
-
-function loadBundledAndroidCatalogColors(): CatalogColorEntry[] {
-  try {
-    const nb = getNativeBridge();
-    if (nb && typeof nb.loadBundledColorCatalog === "function") {
-      const raw = nb.loadBundledColorCatalog();
-      if (raw && raw.trim().startsWith("[")) {
-        const parsed = JSON.parse(raw) as unknown;
-        if (Array.isArray(parsed)) return parsed as CatalogColorEntry[];
-      }
-    }
-  } catch {
-    // ignore malformed bundled catalog
-  }
-  return [];
-}
-
-function hexToRgbTuple(hex?: string | null): [number, number, number] | null {
-  const c = String(hex || "").replace(/^#/, "").trim();
-  if (c.length < 6) return null;
-  const r = parseInt(c.slice(0, 2), 16);
-  const g = parseInt(c.slice(2, 4), 16);
-  const b = parseInt(c.slice(4, 6), 16);
-  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null;
-  return [r, g, b];
-}
-
-function findBestNonRfidSpoolMatch(
-  spools: Spool[],
-  occupiedSpoolIds: Set<number>,
-  trayType: string,
-  trayColor: string,
-): Spool | null {
-  const matTarget = String(trayType || "").trim().toUpperCase().split(/[\s-]/)[0] || "";
-  const trayRgb = hexToRgbTuple(trayColor);
-  if (!matTarget || !trayRgb) return null;
-
-  let best: Spool | null = null;
-  let bestDist = 65; // close RGB tolerance to prevent false auto-assignments
-  for (const sp of spools) {
-    if (sp.archived || occupiedSpoolIds.has(sp.id)) continue;
-    const spMat = String(sp.material || "").trim().toUpperCase().split(/[\s-]/)[0] || "";
-    if (spMat !== matTarget) continue;
-    const spRgb = hexToRgbTuple(sp.rgba);
-    if (!spRgb) continue;
-    const dist = Math.hypot(spRgb[0] - trayRgb[0], spRgb[1] - trayRgb[1], spRgb[2] - trayRgb[2]);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = sp;
-    }
-  }
-  return best;
-}
 
 export const useAppStore = create<AppState>((set, get) => ({
   booted: false,
@@ -806,271 +408,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   handleNativeEvent: (ev: BufferedNativeEvent) => {
-    const st = get();
-    switch (ev.type) {
-      case "mob_tab": {
-        set({ activeTab: mapLegacyTabName(ev.tab) });
-        break;
-      }
-      case "open_qr_scanner": {
-        set({ activeTab: "settings", qrScannerOpen: true });
-        break;
-      }
-      case "flush_persist": {
-        st.persistSnapshot();
-        break;
-      }
-      case "mqtt_status": {
-        set((s) => ({
-          live: { ...s.live, mqtt_connected: ev.connected, online: ev.connected || s.live.online },
-        }));
-        break;
-      }
-      case "cloud_auth_failed": {
-        set((s) => ({
-          live: { ...s.live, cloud_session_expired: true, cloud_session_error: ev.reason },
-        }));
-        break;
-      }
-      case "mqtt_message": {
-        try {
-          const json = JSON.parse(ev.payload) as unknown;
-          const parsed = parseBambuMqttPayload(json);
-          if (!parsed) return;
-
-          const curSpools = [...st.spools];
-          const curSlots = [...st.slots];
-          let spoolsChanged = false;
-
-          const assignSpoolToSlot = (targetIdx: number, spoolObj: Spool) => {
-            if (targetIdx < 0 || !curSlots[targetIdx]) return;
-            // Release this spool from any other slot first so a spool is never duplicated across two slots
-            for (let j = 0; j < curSlots.length; j++) {
-              if (j !== targetIdx && (curSlots[j]?.spool_id === spoolObj.id || curSlots[j]?.spool?.id === spoolObj.id)) {
-                curSlots[j] = { ...curSlots[j]!, spool: null, spool_id: null };
-                spoolsChanged = true;
-              }
-            }
-            if (curSlots[targetIdx]!.spool_id !== spoolObj.id || curSlots[targetIdx]!.spool?.id !== spoolObj.id) {
-              curSlots[targetIdx] = {
-                ...curSlots[targetIdx]!,
-                spool: spoolObj,
-                spool_id: spoolObj.id,
-                manual_lock: false,
-              };
-              spoolsChanged = true;
-            }
-          };
-
-          if (parsed.trays.length > 0) {
-            const occupiedSpoolIds = new Set<number>();
-            for (const sl of curSlots) {
-              const sid = sl.spool?.id ?? sl.spool_id;
-              if (typeof sid === "number") occupiedSpoolIds.add(sid);
-            }
-
-            // Pass 1: RFID trays (exact tag_uid / tray_uuid / manual-to-RFID auto-bind / auto-create)
-            for (const tr of parsed.trays) {
-              if (!tr.is_rfid) continue;
-              const slotIdx = curSlots.findIndex((sl) => sl.ams_id === tr.ams_id && sl.slot_id === tr.slot_id);
-              if (slotIdx >= 0 && curSlots[slotIdx]?.manual_lock) continue;
-
-              const existingSlotSpoolId =
-                slotIdx >= 0 ? curSlots[slotIdx]?.spool?.id ?? curSlots[slotIdx]?.spool_id ?? null : null;
-              const decision = matchOrCreateBambuRfidSpool(curSpools, existingSlotSpoolId, tr);
-
-              if (decision.action === "create_new" && st.settings.auto_create_rfid_spools !== false) {
-                const tempId = -Math.floor((Date.now() % 1000000) + slotIdx + 1);
-                const created: Spool = { id: tempId, ...decision.draft };
-                curSpools.unshift(created);
-                enqueuePendingOp("spool_create", {
-                  client_temp_id: tempId,
-                  spool_data: { ...decision.draft, _auto_rfid: true },
-                });
-                enqueuePendingOp("slot", {
-                  ams_id: tr.ams_id,
-                  slot_id: tr.slot_id,
-                  spool_id: tempId,
-                });
-                spoolsChanged = true;
-                occupiedSpoolIds.add(tempId);
-                assignSpoolToSlot(slotIdx, created);
-              } else if (decision.action === "bind_existing") {
-                const spIdx = curSpools.findIndex((sp) => sp.id === decision.spool_id);
-                if (spIdx >= 0 && curSpools[spIdx]) {
-                  const updated: Spool = {
-                    ...curSpools[spIdx]!,
-                    tag_uid: decision.tag_uid,
-                    color_name: decision.color_name,
-                    is_rfid: true,
-                  };
-                  curSpools[spIdx] = updated;
-                  spoolsChanged = true;
-                  occupiedSpoolIds.add(updated.id);
-                  assignSpoolToSlot(slotIdx, updated);
-                }
-              } else if (decision.action === "match_existing") {
-                const matched = curSpools.find((sp) => sp.id === decision.spool_id);
-                if (matched) {
-                  occupiedSpoolIds.add(matched.id);
-                  assignSpoolToSlot(slotIdx, matched);
-                }
-              }
-            }
-
-            // Pass 2: Non-RFID trays (3rd-party filaments configured in Bambu Studio/Handy -> auto-match by material + color)
-            for (const tr of parsed.trays) {
-              if (tr.is_rfid) continue;
-              const slotIdx = curSlots.findIndex((sl) => sl.ams_id === tr.ams_id && sl.slot_id === tr.slot_id);
-              if (slotIdx < 0 || curSlots[slotIdx]?.manual_lock || curSlots[slotIdx]?.spool) continue;
-              const matched = findBestNonRfidSpoolMatch(curSpools, occupiedSpoolIds, tr.tray_type, tr.tray_color);
-              if (matched) {
-                occupiedSpoolIds.add(matched.id);
-                assignSpoolToSlot(slotIdx, matched);
-              }
-            }
-          }
-
-          const prevState = String(st.live.gcode_state || "").toUpperCase();
-          const nextLive: LivePrinterState = { ...st.live, ...parsed.livePatch };
-          const nextState = String(nextLive.gcode_state || "").toUpperCase();
-          if (
-            st.transportMode === "android_standalone" &&
-            (nextState === "RUNNING" || nextState === "PAUSE")
-          ) {
-            const activeInfo = computeStandaloneActiveSpoolInfo({
-              task: st.lastCloudTask,
-              progressPct: nextLive.progress_pct,
-              activeAmsId: parsed.activeAmsId,
-              activeSlotId: parsed.activeSlotId,
-              slots: curSlots,
-              spools: curSpools,
-            });
-            if (activeInfo) {
-              nextLive.active_print_filament = activeInfo;
-            }
-          }
-
-          set({
-            live: nextLive,
-            ...(spoolsChanged ? { spools: curSpools, slots: curSlots, pendingOpsCount: loadPendingOps().length } : {}),
-          });
-
-          // Native Android alerts (print finished/failed, filament runout shortage, bed cooldown reached)
-          if (st.transportMode === "android_standalone") {
-            const nb = getNativeBridge();
-            const notifyLocal = (title: string, body: string) => {
-              try {
-                if (nb && typeof nb.notifyUser === "function") {
-                  nb.notifyUser(title, body);
-                }
-                if (nb && typeof nb.vibrateShort === "function") {
-                  nb.vibrateShort();
-                }
-              } catch {
-                // ignore notification errors
-              }
-              if (st.settings.voice_tts_enabled && typeof window !== "undefined" && "speechSynthesis" in window) {
-                try {
-                  const u = new SpeechSynthesisUtterance(`${title}. ${body}`);
-                  u.lang = st.settings.language === "pl" ? "pl-PL" : "en-US";
-                  window.speechSynthesis.speak(u);
-                } catch {
-                  // ignore TTS errors
-                }
-              }
-            };
-
-            const jobTitle = nextLive.subtask_name || st.dashboard?.printer_config?.name || "3D Print";
-            if (prevState === "RUNNING" && nextState === "FINISH") {
-              set((cur) => ({ live: { ...cur.live, plate_needs_clearing: true } }));
-              notifyLocal(st.t("notif.print_finished_title"), jobTitle);
-            } else if (prevState === "RUNNING" && nextState === "FAILED") {
-              notifyLocal(st.t("notif.print_failed_title"), jobTitle);
-            }
-
-            if (
-              nextState === "RUNNING" &&
-              nextLive.active_print_filament?.risk_level === "shortage" &&
-              st.live.active_print_filament?.risk_level !== "shortage"
-            ) {
-              const spName = nextLive.active_print_filament.spool_name || "";
-              const deficit = Math.round(
-                nextLive.active_print_filament.shortfall_g ??
-                  Math.abs(nextLive.active_print_filament.after_print_g ?? 0),
-              );
-              notifyLocal(
-                st.t("notif.runout_title"),
-                `${spName ? `${spName} — ` : ""}${st.t("notif.runout_body")} (-${deficit} g)`,
-              );
-            }
-
-            const coolTarget = Number(st.settings.bed_cooled_temp_c || 39);
-            if (
-              st.live.bed_cooldown_armed &&
-              nextLive.bed_temp > 0 &&
-              nextLive.bed_temp <= coolTarget &&
-              nextState !== "RUNNING"
-            ) {
-              set((cur) => ({ live: { ...cur.live, bed_cooldown_armed: false } }));
-              notifyLocal(
-                st.t("dash.cooldown_watch"),
-                `${Math.round(nextLive.bed_temp)}°C ≤ ${coolTarget}°C`,
-              );
-            }
-
-            // Automatically pull Bambu Cloud running/finished task grams when PC is powered off!
-            if (st.cloudSession?.token) {
-              if (prevState !== "RUNNING" && nextState === "RUNNING") {
-                set({ lastCloudTask: null });
-                setTimeout(() => void get().syncBambuCloudStandalone(), 6000);
-                setTimeout(() => void get().syncBambuCloudStandalone(), 22000);
-              } else if (prevState === "RUNNING" && (nextState === "FINISH" || nextState === "FAILED")) {
-                setTimeout(() => void get().syncBambuCloudStandalone(), 8000);
-              }
-            }
-          }
-        } catch {
-          // ignore malformed MQTT frame
-        }
-        break;
-      }
-      case "qr_scanned": {
-        void st.claimQrPairing(ev.raw);
-        break;
-      }
-      case "wifi_auto_sync": {
-        void st.refreshAll(true);
-        break;
-      }
-      case "lock_bar_status": {
-        st.addToast(
-          ev.active ? st.t("set.android_lockbar_preview") : st.t("set.android_lockbar_stop"),
-          ev.active ? "success" : "info",
-        );
-        break;
-      }
-      case "export_result": {
-        st.addToast(ev.ok ? ev.detail || "Backup exported" : ev.detail || "Export failed", ev.ok ? "success" : "error");
-        break;
-      }
-      case "backup_restored": {
-        try {
-          const parsed = JSON.parse(ev.json) as PersistedSnapshot;
-          if (parsed && (Array.isArray(parsed.spools) || Array.isArray(parsed.prints))) {
-            st.hydrateFromBundle(parsed, { persist: true, startMqtt: true });
-            st.addToast("Backup restored", "success");
-          } else {
-            st.addToast("Invalid backup JSON", "error");
-          }
-        } catch {
-          st.addToast("Invalid backup JSON", "error");
-        }
-        break;
-      }
-      default:
-        break;
-    }
+    processNativeEvent(ev, set, get);
   },
 
   boot: async () => {
@@ -1488,367 +826,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  applyLocalSpoolCreate: (draft) => {
-    const tempId = -Math.floor(Date.now() % 1000000);
-    const labelW = Math.max(1, Number(draft.label_weight || 1000));
-    const created: Spool = {
-      id: tempId,
-      ...draft,
-      weight_used: 0,
-      remaining_g: labelW,
-      theoretical_remaining_g: labelW,
-      is_rfid: false,
-      archived: false,
-    };
-    enqueuePendingOp("spool_create", {
-      client_temp_id: tempId,
-      spool_data: { ...draft },
-    });
-    set((s) => ({
-      spools: [created, ...s.spools],
-      pendingOpsCount: loadPendingOps().length,
-    }));
-    get().persistSnapshot();
-    return created;
-  },
-
-  applyLocalSpoolUpdate: (spoolId, patch) => {
-    enqueuePendingOp("spool_update", {
-      spool_id: spoolId,
-      spool_data: { ...patch },
-    });
-    set((s) => {
-      const nextSpools = s.spools.map((sp) => {
-        if (sp.id !== spoolId) return sp;
-        const merged = { ...sp, ...patch };
-        const labelW = Number(merged.label_weight || sp.label_weight || 1000);
-        const used = Number(merged.weight_used || 0);
-        const theoretical = Math.round((labelW - used) * 10) / 10;
-        return { ...merged, theoretical_remaining_g: theoretical, remaining_g: Math.max(0, theoretical) };
-      });
-      return {
-        spools: nextSpools,
-        slots: hydrateSlotSpools(s.slots, nextSpools),
-        pendingOpsCount: loadPendingOps().length,
-      };
-    });
-    get().persistSnapshot();
-  },
-
-  applyLocalSpoolWeigh: (spoolId, grossWeightG) => {
-    const st = get();
-    const target = st.spools.find((sp) => sp.id === spoolId);
-    if (!target) return null;
-
-    const core = Number(target.core_weight ?? 250);
-    const measuredRem = Math.max(0, Math.round((grossWeightG - core) * 10) / 10);
-    const labelW = Math.max(1, Number(target.label_weight || 1000));
-    const prevTheoretical =
-      typeof target.theoretical_remaining_g === "number"
-        ? target.theoretical_remaining_g
-        : Math.round((labelW - Number(target.weight_used || 0)) * 10) / 10;
-    const sampleGrams = Math.max(0, Number(target.weight_used || 0));
-
-    let calRes: EmaCalibrationResult | null = null;
-    let nextSettings = st.settings;
-    if (st.settings.auto_calibrate_waste_factor !== false) {
-      calRes = computeSelfCalibratedWastePct(
-        st.settings.waste_multiplier_pct,
-        prevTheoretical,
-        measuredRem,
-        sampleGrams,
-      );
-      if (calRes.updated) {
-        nextSettings = {
-          ...st.settings,
-          waste_multiplier_pct: calRes.new_waste_pct,
-          waste_calibration_samples: Number(st.settings.waste_calibration_samples || 0) + 1,
-          waste_last_drift_g: calRes.drift_g,
-          waste_last_calibrated_at: new Date().toISOString().slice(0, 19),
-        };
-      }
-    }
-
-    const newUsed = Math.max(0, Math.round((labelW - measuredRem) * 10) / 10);
-    enqueuePendingOp("spool_weigh", { spool_id: spoolId, gross_weight_g: grossWeightG });
-    set((s) => {
-      const nextSpools = s.spools.map((sp) =>
-        sp.id === spoolId
-          ? {
-              ...sp,
-              weight_used: newUsed,
-              remaining_g: measuredRem,
-              theoretical_remaining_g: measuredRem,
-            }
-          : sp,
-      );
-      return {
-        spools: nextSpools,
-        slots: hydrateSlotSpools(s.slots, nextSpools),
-        settings: nextSettings,
-        pendingOpsCount: loadPendingOps().length,
-      };
-    });
-    get().persistSnapshot();
-    return calRes;
-  },
-
-  applyLocalSpoolFinish: (spoolId) => {
-    enqueuePendingOp("spool_finish", { spool_id: spoolId });
-    set((s) => {
-      const target = s.spools.find((sp) => sp.id === spoolId);
-      if (!target) return { pendingOpsCount: loadPendingOps().length };
-      const archivedItem: Spool = {
-        ...target,
-        archived: true,
-        remaining_g: 0,
-        weight_used: target.label_weight,
-      };
-      const nextSpools = s.spools.filter((sp) => sp.id !== spoolId);
-      return {
-        spools: nextSpools,
-        archivedSpools: [archivedItem, ...s.archivedSpools],
-        slots: hydrateSlotSpools(s.slots, nextSpools),
-        pendingOpsCount: loadPendingOps().length,
-      };
-    });
-    get().persistSnapshot();
-  },
-
-  applyLocalSlotAssign: (amsId, slotId, spoolId) => {
-    enqueuePendingOp("slot", {
-      ams_id: amsId,
-      slot_id: slotId,
-      spool_id: spoolId ?? 0,
-    });
-    set((s) => {
-      const chosen = spoolId ? s.spools.find((sp) => sp.id === spoolId) || null : null;
-      const nextSlots = s.slots.map((sl) => {
-        if (sl.ams_id === amsId && sl.slot_id === slotId) {
-          return { ...sl, spool_id: chosen ? chosen.id : null, spool: chosen };
-        }
-        if (chosen && (sl.spool_id === chosen.id || sl.spool?.id === chosen.id)) {
-          return { ...sl, spool_id: null, spool: null };
-        }
-        return sl;
-      });
-      return {
-        slots: nextSlots,
-        pendingOpsCount: loadPendingOps().length,
-      };
-    });
-    get().persistSnapshot();
-  },
-
-  applyLocalDryerStart: (spoolId, durationHours, tempC) => {
-    const nowIso = new Date().toISOString();
-    enqueuePendingOp("dryer_start", {
-      spool_id: spoolId,
-      duration_hours: durationHours,
-      target_temp_c: Math.round(tempC),
-      started_at: nowIso,
-    });
-    set((s) => {
-      const nextSpools = s.spools.map((sp) =>
-        sp.id === spoolId
-          ? {
-              ...sp,
-              dryer_active: {
-                started_at: nowIso,
-                target_minutes: Math.round(durationHours * 60),
-                temp_c: Math.round(tempC),
-                remaining_minutes: Math.round(durationHours * 60),
-              },
-            }
-          : sp,
-      );
-      return {
-        spools: nextSpools,
-        slots: hydrateSlotSpools(s.slots, nextSpools),
-        pendingOpsCount: loadPendingOps().length,
-      };
-    });
-    get().persistSnapshot();
-  },
-
-  applyLocalDryerStop: (spoolId, complete = true) => {
-    const nowIso = new Date().toISOString();
-    enqueuePendingOp("dryer_stop", {
-      spool_id: spoolId,
-      complete,
-    });
-    set((s) => {
-      const spObj = s.spools.find((x) => x.id === spoolId);
-      const nextSpools = s.spools.map((sp) =>
-        sp.id === spoolId
-          ? {
-              ...sp,
-              dryer_active: null,
-              last_dried_at: complete ? nowIso : sp.last_dried_at,
-            }
-          : sp,
-      );
-      const nextLogs: DryingLog[] =
-        complete && spObj
-          ? [
-              {
-                id: -Math.floor(Date.now() % 1000000),
-                spool_id: spoolId,
-                spool_name: `${spObj.brand} ${spObj.material} ${spObj.color_name}`.trim(),
-                duration_minutes: Math.round(spObj.dryer_active?.target_minutes || 240),
-                temp_c: spObj.dryer_active?.temp_c || 55,
-                dried_at: nowIso,
-                notes: "Offline Android",
-              },
-              ...s.dryingLogs,
-            ]
-          : s.dryingLogs;
-      return {
-        spools: nextSpools,
-        slots: hydrateSlotSpools(s.slots, nextSpools),
-        dryingLogs: nextLogs,
-        pendingOpsCount: loadPendingOps().length,
-      };
-    });
-    get().persistSnapshot();
-  },
-
-  applyLocalRecordDrying: (spoolId, durationHours, tempC) => {
-    const nowIso = new Date().toISOString();
-    enqueuePendingOp("dry", {
-      spool_id: spoolId,
-      duration_hours: durationHours,
-      target_temp_c: Math.round(tempC),
-    });
-    set((s) => {
-      const spObj = s.spools.find((x) => x.id === spoolId);
-      const nextSpools = s.spools.map((sp) =>
-        sp.id === spoolId ? { ...sp, last_dried_at: nowIso } : sp,
-      );
-      const nextLogs: DryingLog[] = spObj
-        ? [
-            {
-              id: -Math.floor(Date.now() % 1000000),
-              spool_id: spoolId,
-              spool_name: `${spObj.brand} ${spObj.material} ${spObj.color_name}`.trim(),
-              duration_minutes: Math.round(durationHours * 60),
-              temp_c: Math.round(tempC),
-              dried_at: nowIso,
-              notes: "Offline Android",
-            },
-            ...s.dryingLogs,
-          ]
-        : s.dryingLogs;
-      return {
-        spools: nextSpools,
-        slots: hydrateSlotSpools(s.slots, nextSpools),
-        dryingLogs: nextLogs,
-        pendingOpsCount: loadPendingOps().length,
-      };
-    });
-    get().persistSnapshot();
-  },
-
-  applyLocalDrySnooze: (spoolId, days) => {
-    enqueuePendingOp("dry_snooze", {
-      spool_id: spoolId,
-      snooze_days: days,
-    });
-    set((s) => {
-      const nextSpools = s.spools.map((sp) =>
-        sp.id === spoolId
-          ? {
-              ...sp,
-              drying_status: sp.drying_status
-                ? { ...sp.drying_status, level: "ok", days_remaining: days }
-                : { level: "ok", days_remaining: days },
-            }
-          : sp,
-      );
-      return {
-        spools: nextSpools,
-        slots: hydrateSlotSpools(s.slots, nextSpools),
-        pendingOpsCount: loadPendingOps().length,
-      };
-    });
-    get().persistSnapshot();
-  },
-
-  applyLocalDeletePrint: (printId) => {
-    const target = get().prints.find((p) => p.id === printId);
-    const cloudTid = target?.cloud_task_id ? String(target.cloud_task_id) : undefined;
-    enqueuePendingOp("print_del", {
-      print_id: printId > 0 ? printId : undefined,
-      cloud_task_id: cloudTid,
-    });
-    set((s) => {
-      const nextPrints = s.prints.filter((p) => p.id !== printId);
-      const nextDeleted =
-        cloudTid && !s.deletedCloudTaskIds.includes(cloudTid)
-          ? [...s.deletedCloudTaskIds, cloudTid]
-          : s.deletedCloudTaskIds;
-      return {
-        prints: nextPrints,
-        totalPrintsCount: Math.max(0, nextPrints.length),
-        deletedCloudTaskIds: nextDeleted,
-        pendingOpsCount: loadPendingOps().length,
-      };
-    });
-    get().persistSnapshot();
-  },
-
-  applyLocalPerformMaint: (maintId) => {
-    const nowIso = new Date().toISOString();
-    enqueuePendingOp("maint_done", { maint_id: maintId });
-    set((s) => ({
-      maintenance: s.maintenance.map((m) =>
-        m.id === maintId
-          ? {
-              ...m,
-              last_performed_at: nowIso,
-              last_performed_hours: m.current_hours ?? m.last_performed_hours,
-              hours_since: 0,
-              hours_remaining: m.interval_hours,
-              pct_used: 0,
-              status: "ok",
-            }
-          : m,
-      ),
-      pendingOpsCount: loadPendingOps().length,
-    }));
-    get().persistSnapshot();
-  },
-
-  applyLocalRepair: (preview) => {
-    const byId = new Map(preview.affected_spools.map((item) => [item.spool_id, item]));
-    if (byId.size === 0) return;
-    enqueuePendingOp("repair_accounting", {
-      target_waste_pct: Number(get().settings.waste_multiplier_pct ?? 2.0),
-      reset_ema: true,
-    });
-    set((s) => {
-      const nextSpools = s.spools.map((sp) => {
-        const fix = byId.get(sp.id);
-        if (!fix) return sp;
-        const newRem = fix.new_remaining_g ?? fix.after_remaining_g ?? sp.remaining_g;
-        const newUsed = fix.new_weight_used_g ?? Math.max(0, Math.round((sp.label_weight - newRem) * 10) / 10);
-        const newColor = fix.new_color_name || fix.color_after || sp.color_name;
-        return {
-          ...sp,
-          color_name: newColor,
-          weight_used: newUsed,
-          remaining_g: newRem,
-          theoretical_remaining_g: newRem,
-        };
-      });
-      return {
-        spools: nextSpools,
-        slots: hydrateSlotSpools(s.slots, nextSpools),
-        pendingOpsCount: loadPendingOps().length,
-      };
-    });
-    get().persistSnapshot();
-  },
+  ...createOfflineSlice(set, get),
 
   importFullCloudHistory: async () => {
     set({ importingCloudHistory: true });
@@ -1942,8 +920,6 @@ export const useAppStore = create<AppState>((set, get) => ({
           timeoutMs: 15000,
         });
 
-        // Always keep the URL that actually succeeded (`base`) as primary so pairing via
-        // Tailscale (away from home) or localhost never gets overwritten by an unreachable LAN IP!
         const altUrl = [parsed.tailscaleUrl, res.remote_base_url, res.lan_base_url, parsed.lanUrl]
           .map((u) => String(u || "").trim().replace(/\/+$/, ""))
           .find((u) => Boolean(u) && u !== base) || "";
@@ -1974,7 +950,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     set({ syncing: false });
-    // Fallback to direct pairing connection if server did not support /api/mobile/pair-claim
     const ok = await get().setPairingAndConnect({
       pcBaseUrl: parsed.lanUrl || parsed.tailscaleUrl,
       tailscaleUrl: parsed.lanUrl && parsed.tailscaleUrl ? parsed.tailscaleUrl : "",
@@ -1984,63 +959,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().addToast(lastErr instanceof Error ? lastErr.message : get().t("common.error"), "error");
     }
     return ok;
-  },
-
-  applyLocalPrinterSave: (printer) => {
-    const s = get();
-    const cleanSn = String(printer.serial_number || "").trim();
-    if (!cleanSn) return;
-    const prevList = s.dashboard?.printers_list || [];
-    const existingIdx = prevList.findIndex(
-      (p) => (printer.id && p.id === printer.id) || p.serial_number === cleanSn,
-    );
-    const saved: PrinterConfig = {
-      id: existingIdx >= 0 ? prevList[existingIdx]!.id : printer.id || Date.now(),
-      name: String(printer.name || `Bambu Lab ${printer.model || "A1 Mini"}`).trim(),
-      model: String(printer.model || "A1 Mini").trim(),
-      serial_number: cleanSn,
-      ip_address: String(printer.ip_address || "").trim(),
-      access_code: String(printer.access_code || "").trim(),
-      ams_type: String(printer.ams_type || "ams_lite"),
-      ams_count: Number(printer.ams_count ?? 1),
-      is_active: true,
-    };
-    const nextList: PrinterConfig[] = prevList.map((p) => ({ ...p, is_active: false }));
-    if (existingIdx >= 0) {
-      nextList[existingIdx] = saved;
-    } else {
-      nextList.push(saved);
-    }
-    const baseDash: DashboardPayload = s.dashboard || {
-      has_configured_printer: true,
-      archived_spools_count: s.archivedSpools.length,
-      printer: s.live,
-      active_print_filament: s.live.active_print_filament ?? null,
-      printer_config: saved,
-      printers_list: nextList,
-      slots: s.slots,
-      spools: s.spools,
-      lan_base_url: s.pairing.pcBaseUrl,
-      stats: computeStatsFromPrints(s.prints, s.spools, saved),
-      cloud: {
-        authenticated: Boolean(s.cloudSession?.authenticated),
-        email: s.cloudSession?.email || "",
-        uid: s.cloudSession?.uid || "",
-        region: s.cloudSession?.region || "global",
-      },
-      settings: s.settings,
-      recent_prints: s.prints.slice(0, 20),
-    };
-    set({
-      dashboard: {
-        ...baseDash,
-        has_configured_printer: true,
-        printer_config: saved,
-        printers_list: nextList,
-      },
-    });
-    get().persistSnapshot();
-    maybeStartAndroidMqtt(saved, s.cloudSession);
   },
 
   disconnectPc: () => {
@@ -2054,10 +972,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().addToast(get().t("status.cloud_standalone"), "info");
   },
 }));
-
-export function getActivePrinterFromList(printers: PrinterConfig[]): PrinterConfig | null {
-  return printers.find((p) => Boolean(p.is_active)) || printers[0] || null;
-}
 
 export function closeLiveSockets(): void {
   if (wsRef) {

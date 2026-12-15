@@ -1,10 +1,19 @@
-"""SpoolPilot API router: debug."""
+"""SpoolPilot API router: debug, system info, diagnostics & support package."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from datetime import datetime
+import platform
 
-from ..core import *  # noqa: F401, F403
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import PlainTextResponse, Response
+
+from ..core import _get_app_version, _request_has_pair_auth, get_db, get_setting, hub, logger
+from ..services.diagnostics import (
+    build_support_package_zip,
+    collect_system_info,
+    run_connection_diagnostic,
+)
 
 router = APIRouter()
 
@@ -44,8 +53,6 @@ async def api_clear_debug_logs(request: Request):
 async def api_download_debug_logs(request: Request):
     if not await _request_has_pair_auth(request):
         raise HTTPException(status_code=403, detail="Localhost or paired mobile token required.")
-    import platform
-    from fastapi.responses import PlainTextResponse
     from .. import debug_logger as _dbg_log
 
     conn = await get_db()
@@ -72,5 +79,33 @@ async def api_download_debug_logs(request: Request):
         content=txt,
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
+
+
+@router.get("/api/system/info")
+async def api_system_info(request: Request):
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Localhost or paired mobile token required.")
+    return await collect_system_info(_get_app_version())
+
+
+@router.post("/api/diagnostics/connection")
+async def api_diagnostics_connection(request: Request):
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Localhost or paired mobile token required.")
+    return await run_connection_diagnostic(dict(hub.state or {}), _get_app_version())
+
+
+@router.get("/api/debug/support-package")
+async def api_debug_support_package(request: Request):
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Localhost or paired mobile token required.")
+    zip_bytes = await build_support_package_zip(dict(hub.state or {}), _get_app_version())
+    fname = f"SpoolPilot_Support_v{_get_app_version()}_{datetime.now().strftime('%Y%m%d_%H%M')}.zip"
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
 
 

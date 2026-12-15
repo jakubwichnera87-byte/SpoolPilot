@@ -208,11 +208,17 @@ jobs:
           cache: "npm"
           cache-dependency-path: "ui/package-lock.json"
 
-      - name: Build Android WebView Bundle
+      - name: Build Android & Raspberry Pi Headless WebUI Bundles
         working-directory: ui
         run: |
           npm ci
-          npm run build:android
+          npm run build:all
+
+      - name: Package Prebuilt WebUI Archive for Raspberry Pi 3B
+        run: |
+          mkdir -p dist
+          tar -czf dist/SpoolPilot-webui-alpha.tar.gz -C frontend/dist .
+          test -f dist/SpoolPilot-webui-alpha.tar.gz
 
       - name: Set up Java 21
         uses: actions/setup-java@v5
@@ -244,11 +250,13 @@ jobs:
           python scripts/build_apk_linux.py --output dist/SpoolPilot-alpha.apk "${KS_ARGS[@]}"
           test -f dist/SpoolPilot-alpha.apk
 
-      - name: Upload Android Alpha APK Artifact
+      - name: Upload Android Alpha APK & Pi WebUI Artifacts
         uses: actions/upload-artifact@v6
         with:
           name: android-alpha
-          path: dist/SpoolPilot-alpha.apk
+          path: |
+            dist/SpoolPilot-alpha.apk
+            dist/SpoolPilot-webui-alpha.tar.gz
           if-no-files-found: error
 
   publish-alpha-prerelease:
@@ -261,17 +269,18 @@ jobs:
         with:
           fetch-depth: 20
 
-      - name: Download both cloud-built alpha artifacts
+      - name: Download cloud-built alpha artifacts
         uses: actions/download-artifact@v7
         with:
           path: ./release_assets
           merge-multiple: true
 
-      - name: Verify both alpha artifacts are present
+      - name: Verify alpha artifacts are present
         run: |
           ls -lh ./release_assets/
           test -f ./release_assets/SpoolPilot_Setup_alpha.exe
           test -f ./release_assets/SpoolPilot-alpha.apk
+          test -f ./release_assets/SpoolPilot-webui-alpha.tar.gz
 
       - name: Update rolling alpha-latest tag & GitHub Pre-release
         env:
@@ -300,6 +309,7 @@ jobs:
               "### Attached Artifacts\n"
               "- `SpoolPilot_Setup_alpha.exe` — Windows 10/11 Inno Setup Installer\n"
               "- `SpoolPilot-alpha.apk` — Signed Android Companion APK (SDK 34, verified `classes.dex`, zero personal leaks)\n"
+              "- `SpoolPilot-webui-alpha.tar.gz` — Prebuilt Web UI bundle for Raspberry Pi 3B 24/7 headless installs (`scripts/install_pi.sh`)\n"
           )
           Path("/tmp/alpha_release_notes.md").write_text(notes, encoding="utf-8")
           PYEOF
@@ -319,11 +329,13 @@ jobs:
             gh release upload alpha-latest \
               ./release_assets/SpoolPilot_Setup_alpha.exe \
               ./release_assets/SpoolPilot-alpha.apk \
+              ./release_assets/SpoolPilot-webui-alpha.tar.gz \
               --clobber
           else
             gh release create alpha-latest \
               ./release_assets/SpoolPilot_Setup_alpha.exe \
               ./release_assets/SpoolPilot-alpha.apk \
+              ./release_assets/SpoolPilot-webui-alpha.tar.gz \
               --title "SpoolPilot Alpha (${SHORT_SHA})" \
               --notes-file /tmp/alpha_release_notes.md \
               --prerelease \

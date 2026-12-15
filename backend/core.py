@@ -2075,6 +2075,30 @@ def _compute_active_print_filament(
     shortfall_g = round(max(0.0, est_g - rem_now), 1) if (sp and is_printing and est_g > 0.0 and after_raw_g < 0.0) else 0.0
     runout_risk = str(risk_info["level"])
 
+    from .services.ams_backup import evaluate_ams_backup_coverage
+    act_ams_id: int | None = None
+    act_slot_id: int | None = None
+    if matched_slot is not None:
+        try:
+            act_ams_id = int(matched_slot.get("ams_id"))
+            act_slot_id = int(matched_slot.get("slot_id"))
+        except (TypeError, ValueError):
+            act_ams_id, act_slot_id = None, None
+    elif eff_pair is not None:
+        act_ams_id, act_slot_id = int(eff_pair[0]), int(eff_pair[1])
+
+    backup_info = evaluate_ams_backup_coverage(
+        active_spool=sp,
+        active_ams_id=act_ams_id,
+        active_slot_id=act_slot_id,
+        slots=slots,
+        after_print_g=after_raw_g if (sp and is_printing and est_g > 0.0) else None,
+        drift_margin_g=drift_margin_g,
+    )
+    backup_covered = bool(backup_info.get("backup_covered"))
+    if backup_covered and runout_risk in ("shortage", "risk"):
+        runout_risk = "safe"
+
     # Print end time: printer-reported remaining minutes; fallback to sliced 3MF duration x (1 - progress).
     rem_min = max(0, int(pr_state.get("remaining_minutes") or 0))
     if rem_min <= 0 and is_printing and sess is not None and getattr(sess, "parsed_3mf", None) is not None:
@@ -2129,6 +2153,9 @@ def _compute_active_print_filament(
         "to_use_g": to_use_g,
         "shortfall_g": shortfall_g,
         "runout_risk": runout_risk,  # "safe" | "risk" | "shortage"
+        "backup_covered": backup_covered,
+        "pooled_after_print_g": backup_info.get("pooled_after_print_g"),
+        "backup_spools": backup_info.get("backup_spools") or [],
         "drift_margin_g": drift_margin_g,
         "grams_used_since_last_weigh": round(since_weigh_g, 1),
         "waste_multiplier_pct": round(waste_mult_pct, 2),
@@ -4971,11 +4998,34 @@ def _serialize_saved_bookmark(row: Any) -> dict[str, Any]:
     d["duration_sec"] = int(d.get("duration_sec") or 0)
     return d
 
+def _is_private_lan_request(request: Request) -> bool:
+    """True when client IP is loopback, RFC1918 LAN, or Tailscale CGNAT (100.64.0.0/10)."""
+    import ipaddress
+    host = (request.client.host if request.client else "") or ""
+    host = host.strip().lower()
+    if host.startswith("::ffff:"):
+        host = host[len("::ffff:"):]
+    if host in _LOCAL_CLIENT_HOSTS:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_loopback or ip.is_private or ip.is_link_local:
+            return True
+        if isinstance(ip, ipaddress.IPv4Address) and ip in ipaddress.ip_network("100.64.0.0/10"):
+            return True
+    except ValueError:
+        return False
+    return False
+
+
 async def _request_has_pair_auth(request: Request) -> bool:
-    """Loopback clients, or a paired phone sending `Authorization: Bearer <mobile pair token>`."""
+    """Loopback clients, opted-in headless private LAN/Tailscale clients, or paired mobile Bearer token."""
     _is_local_fn = getattr(sys.modules.get("backend.main"), "_is_local_request", _is_local_request)
     if _is_local_fn(request):
         return True
+    if (os.environ.get("SPOOLPILOT_ALLOW_LAN_UI") or "").strip().lower() in ("1", "true", "yes", "on"):
+        if _is_private_lan_request(request):
+            return True
     auth = (request.headers.get("authorization") or "").strip()
     if not auth.lower().startswith("bearer "):
         return False

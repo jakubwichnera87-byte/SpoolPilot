@@ -6,6 +6,7 @@ import mqttTelemetryFixture from "../../../../tests/fixtures/mqtt_ams_telemetry.
 import rfidDedupeFixture from "../../../../tests/fixtures/rfid_dedupe_scenarios.json";
 import cloudTasksFixture from "../../../../tests/fixtures/cloud_tasks_grams.json";
 import repairFixture from "../../../../tests/fixtures/repair_before_after.json";
+import amsBackupFixture from "../../../../tests/fixtures/ams_backup_runout.json";
 
 import { resolveBambuRfidColorName, resolveBambuRfidLine } from "../bambuColors";
 import {
@@ -18,6 +19,7 @@ import { parseBambuMqttPayload } from "../mqttEngine";
 import { matchOrCreateBambuRfidSpool } from "../rfidAutoAdd";
 import { computeStandaloneActiveSpoolInfo, extractCloudTaskSlotGrams } from "../cloudSync";
 import { previewSingleSpoolRepair } from "../repairLocal";
+import { evaluateAmsBackupCoverage } from "../amsBackup";
 import type { SlotView, Spool } from "../../types/domain";
 
 const FIXTURES: Record<string, unknown> = {
@@ -27,6 +29,7 @@ const FIXTURES: Record<string, unknown> = {
   "rfid_dedupe_scenarios.json": rfidDedupeFixture,
   "cloud_tasks_grams.json": cloudTasksFixture,
   "repair_before_after.json": repairFixture,
+  "ams_backup_runout.json": amsBackupFixture,
 };
 
 function loadFixture<T>(name: string): T {
@@ -301,5 +304,97 @@ describe("Shared Golden Fixtures Parity (TS <-> Python)", () => {
     expect(res.old_sum_g).toBeCloseTo(c.expected_old_sum_g, 1);
     expect(res.new_sum_g).toBeCloseTo(c.expected_new_sum_g, 1);
     expect(res.saved_g).toBeCloseTo(c.expected_saved_g, 1);
+  });
+
+  it("matches ams_backup_runout.json 100%", () => {
+    const fx = loadFixture<{
+      cases: Array<{
+        name: string;
+        active_ams_id: number;
+        active_slot_id: number;
+        active_spool: {
+          id: number;
+          material: string;
+          subtype: string;
+          color_name: string;
+          hex: string;
+          remaining_g: number;
+        };
+        slots: Array<{
+          ams_id: number;
+          slot_id: number;
+          label: string;
+          spool: {
+            id: number;
+            material: string;
+            subtype: string;
+            color_name: string;
+            hex: string;
+            remaining_g: number;
+          };
+        }>;
+        after_print_g: number;
+        drift_margin_g: number;
+        expected_backup_covered: boolean;
+        expected_backup_count: number;
+        expected_first_backup_slot: string | null;
+        expected_pooled_after_print_g: number;
+      }>;
+    }>("ams_backup_runout.json");
+
+    for (const c of fx.cases) {
+      const res = evaluateAmsBackupCoverage({
+        active_spool: c.active_spool,
+        active_ams_id: c.active_ams_id,
+        active_slot_id: c.active_slot_id,
+        slots: c.slots,
+        after_print_g: c.after_print_g,
+        drift_margin_g: c.drift_margin_g,
+      });
+      expect(res.backup_covered, c.name).toBe(c.expected_backup_covered);
+      expect(res.backup_spools.length, c.name).toBe(c.expected_backup_count);
+      expect(res.backup_spools[0]?.slot_label ?? null, c.name).toBe(c.expected_first_backup_slot);
+      expect(res.pooled_after_print_g, c.name).toBeCloseTo(c.expected_pooled_after_print_g, 1);
+    }
+
+    // Verify end-to-end standalone active spool calculation downgrades shortage -> safe when AMS Auto-Refill covers it
+    const activeSpool: Spool = {
+      id: 10,
+      brand: "Bambu Lab",
+      material: "PLA",
+      subtype: "Matte",
+      color_name: "Ash Gray",
+      rgba: "9B9EA0FF",
+      label_weight: 1000,
+      core_weight: 250,
+      weight_used: 965,
+      remaining_g: 35,
+      cost_per_kg: 80,
+      is_rfid: true,
+      archived: false,
+    };
+    const backupSpool: Spool = {
+      ...activeSpool,
+      id: 11,
+      weight_used: 200,
+      remaining_g: 800,
+    };
+    const slots: SlotView[] = [
+      { ams_id: 0, slot_id: 0, title: "AMS A1", spool: activeSpool },
+      { ams_id: 0, slot_id: 2, title: "AMS A3", spool: backupSpool },
+    ];
+    const info = computeStandaloneActiveSpoolInfo({
+      task: { id: 999, title: "Big Print", weight: 90, amsDetailMapping: [{ ams: 0, weight: 90 }] },
+      progressPct: 10,
+      activeAmsId: 0,
+      activeSlotId: 0,
+      slots,
+      spools: [activeSpool, backupSpool],
+      driftMarginG: 10,
+    });
+    expect(info?.backup_covered).toBe(true);
+    expect(info?.risk_level).toBe("safe");
+    expect(info?.backup_spools?.length).toBe(1);
+    expect(info?.backup_spools?.[0]?.slot_label).toBe("AMS A3");
   });
 });

@@ -408,6 +408,18 @@ export const en = {
   "hist.analytics_waste_pct": "Total Waste %",
   "hist.analytics_scrap_cost": "Scrap Cost",
   "hist.analytics_daily_14d": "Daily Filament Usage (Last 14 Days)",
+
+  // Alpha v10.0.5 Bambuddy-inspired upgrades (Backup-Aware Runout, Diagnostics, Support Package, Pi 3B)
+  "dash.backup_refill": "AMS Auto-Refill Backup",
+  "dash.backup_covered": "Covered by backup spool",
+  "set.diag_btn": "Connection Diagnostic",
+  "set.diag_title": "Step-by-Step Connection Diagnostic",
+  "set.diag_running": "Running live checks...",
+  "set.diag_rerun": "Run Checks Again",
+  "set.diag_summary_ok": "All active connection layers are healthy.",
+  "set.diag_summary_issue": "Connection issue detected — check highlighted step below.",
+  "set.support_package_zip": "Download Support Package (.zip)",
+  "set.support_package_desc": "Sanitized diagnostic bundle (logs, DB health, RAM/CPU, connection report — secrets redacted).",
 } as const;
 
 export type I18nKey = keyof typeof en;

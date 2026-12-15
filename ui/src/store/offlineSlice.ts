@@ -1,0 +1,482 @@
+import type {
+  AppSettings,
+  DashboardPayload,
+  DryingLog,
+  LivePrinterState,
+  MaintenanceItem,
+  PrintJob,
+  PrinterConfig,
+  RepairPreviewResponse,
+  SlotView,
+  Spool,
+} from "../types/domain";
+import { enqueuePendingOp, loadPendingOps, type PairingConfig } from "../platform/transport";
+import { computeSelfCalibratedWastePct, type EmaCalibrationResult } from "../standalone/accountingLocal";
+import {
+  computeStatsFromPrints,
+  hydrateSlotSpools,
+  maybeStartAndroidMqtt,
+  type CloudSessionSnapshot,
+} from "./storeHelpers";
+
+export interface OfflineSliceState {
+  dashboard: DashboardPayload | null;
+  live: LivePrinterState;
+  spools: Spool[];
+  archivedSpools: Spool[];
+  slots: SlotView[];
+  prints: PrintJob[];
+  totalPrintsCount: number;
+  deletedCloudTaskIds: string[];
+  maintenance: MaintenanceItem[];
+  dryingLogs: DryingLog[];
+  settings: AppSettings;
+  cloudSession: CloudSessionSnapshot | null;
+  pairing: PairingConfig;
+  pendingOpsCount: number;
+  persistSnapshot: () => void;
+}
+
+export interface OfflineActions {
+  applyLocalSpoolCreate: (draft: Omit<Spool, "id" | "remaining_g" | "weight_used" | "is_rfid" | "archived">) => Spool;
+  applyLocalSpoolUpdate: (spoolId: number, patch: Partial<Spool>) => void;
+  applyLocalSpoolWeigh: (spoolId: number, grossWeightG: number) => EmaCalibrationResult | null;
+  applyLocalSpoolFinish: (spoolId: number) => void;
+  applyLocalSlotAssign: (amsId: number, slotId: number, spoolId: number | null) => void;
+  applyLocalDryerStart: (spoolId: number, durationHours: number, tempC: number) => void;
+  applyLocalDryerStop: (spoolId: number, complete?: boolean) => void;
+  applyLocalRecordDrying: (spoolId: number, durationHours: number, tempC: number) => void;
+  applyLocalDrySnooze: (spoolId: number, days: number) => void;
+  applyLocalDeletePrint: (printId: number) => void;
+  applyLocalPerformMaint: (maintId: number) => void;
+  applyLocalRepair: (preview: RepairPreviewResponse) => void;
+  applyLocalPrinterSave: (printer: Partial<PrinterConfig> & { serial_number: string }) => void;
+}
+
+type StoreSet<T> = (partial: Partial<T> | ((state: T) => Partial<T>)) => void;
+
+export function createOfflineSlice<T extends OfflineSliceState>(
+  set: StoreSet<T>,
+  get: () => T,
+): OfflineActions {
+  return {
+    applyLocalSpoolCreate: (draft) => {
+      const tempId = -Math.floor(Date.now() % 1000000);
+      const labelW = Math.max(1, Number(draft.label_weight || 1000));
+      const created: Spool = {
+        id: tempId,
+        ...draft,
+        weight_used: 0,
+        remaining_g: labelW,
+        theoretical_remaining_g: labelW,
+        is_rfid: false,
+        archived: false,
+      };
+      enqueuePendingOp("spool_create", {
+        client_temp_id: tempId,
+        spool_data: { ...draft },
+      });
+      set((s) => ({
+        spools: [created, ...s.spools],
+        pendingOpsCount: loadPendingOps().length,
+      }) as Partial<T>);
+      get().persistSnapshot();
+      return created;
+    },
+
+    applyLocalSpoolUpdate: (spoolId, patch) => {
+      enqueuePendingOp("spool_update", {
+        spool_id: spoolId,
+        spool_data: { ...patch },
+      });
+      set((s) => {
+        const nextSpools = s.spools.map((sp) => {
+          if (sp.id !== spoolId) return sp;
+          const merged = { ...sp, ...patch };
+          const labelW = Number(merged.label_weight || sp.label_weight || 1000);
+          const used = Number(merged.weight_used || 0);
+          const theoretical = Math.round((labelW - used) * 10) / 10;
+          return { ...merged, theoretical_remaining_g: theoretical, remaining_g: Math.max(0, theoretical) };
+        });
+        return {
+          spools: nextSpools,
+          slots: hydrateSlotSpools(s.slots, nextSpools),
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalSpoolWeigh: (spoolId, grossWeightG) => {
+      const st = get();
+      const target = st.spools.find((sp) => sp.id === spoolId);
+      if (!target) return null;
+
+      const core = Number(target.core_weight ?? 250);
+      const measuredRem = Math.max(0, Math.round((grossWeightG - core) * 10) / 10);
+      const labelW = Math.max(1, Number(target.label_weight || 1000));
+      const prevTheoretical =
+        typeof target.theoretical_remaining_g === "number"
+          ? target.theoretical_remaining_g
+          : Math.round((labelW - Number(target.weight_used || 0)) * 10) / 10;
+      const sampleGrams = Math.max(0, Number(target.weight_used || 0));
+
+      let calRes: EmaCalibrationResult | null = null;
+      let nextSettings = st.settings;
+      if (st.settings.auto_calibrate_waste_factor !== false) {
+        calRes = computeSelfCalibratedWastePct(
+          st.settings.waste_multiplier_pct,
+          prevTheoretical,
+          measuredRem,
+          sampleGrams,
+        );
+        if (calRes.updated) {
+          nextSettings = {
+            ...st.settings,
+            waste_multiplier_pct: calRes.new_waste_pct,
+            waste_calibration_samples: Number(st.settings.waste_calibration_samples || 0) + 1,
+            waste_last_drift_g: calRes.drift_g,
+            waste_last_calibrated_at: new Date().toISOString().slice(0, 19),
+          };
+        }
+      }
+
+      const newUsed = Math.max(0, Math.round((labelW - measuredRem) * 10) / 10);
+      enqueuePendingOp("spool_weigh", { spool_id: spoolId, gross_weight_g: grossWeightG });
+      set((s) => {
+        const nextSpools = s.spools.map((sp) =>
+          sp.id === spoolId
+            ? {
+                ...sp,
+                weight_used: newUsed,
+                remaining_g: measuredRem,
+                theoretical_remaining_g: measuredRem,
+              }
+            : sp,
+        );
+        return {
+          spools: nextSpools,
+          slots: hydrateSlotSpools(s.slots, nextSpools),
+          settings: nextSettings,
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+      return calRes;
+    },
+
+    applyLocalSpoolFinish: (spoolId) => {
+      enqueuePendingOp("spool_finish", { spool_id: spoolId });
+      set((s) => {
+        const target = s.spools.find((sp) => sp.id === spoolId);
+        if (!target) return { pendingOpsCount: loadPendingOps().length } as Partial<T>;
+        const archivedItem: Spool = {
+          ...target,
+          archived: true,
+          remaining_g: 0,
+          weight_used: target.label_weight,
+        };
+        const nextSpools = s.spools.filter((sp) => sp.id !== spoolId);
+        return {
+          spools: nextSpools,
+          archivedSpools: [archivedItem, ...s.archivedSpools],
+          slots: hydrateSlotSpools(s.slots, nextSpools),
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalSlotAssign: (amsId, slotId, spoolId) => {
+      enqueuePendingOp("slot", {
+        ams_id: amsId,
+        slot_id: slotId,
+        spool_id: spoolId ?? 0,
+      });
+      set((s) => {
+        const chosen = spoolId ? s.spools.find((sp) => sp.id === spoolId) || null : null;
+        const nextSlots = s.slots.map((sl) => {
+          if (sl.ams_id === amsId && sl.slot_id === slotId) {
+            return { ...sl, spool_id: chosen ? chosen.id : null, spool: chosen };
+          }
+          if (chosen && (sl.spool_id === chosen.id || sl.spool?.id === chosen.id)) {
+            return { ...sl, spool_id: null, spool: null };
+          }
+          return sl;
+        });
+        return {
+          slots: nextSlots,
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalDryerStart: (spoolId, durationHours, tempC) => {
+      const nowIso = new Date().toISOString();
+      enqueuePendingOp("dryer_start", {
+        spool_id: spoolId,
+        duration_hours: durationHours,
+        target_temp_c: Math.round(tempC),
+        started_at: nowIso,
+      });
+      set((s) => {
+        const nextSpools = s.spools.map((sp) =>
+          sp.id === spoolId
+            ? {
+                ...sp,
+                dryer_active: {
+                  started_at: nowIso,
+                  target_minutes: Math.round(durationHours * 60),
+                  temp_c: Math.round(tempC),
+                  remaining_minutes: Math.round(durationHours * 60),
+                },
+              }
+            : sp,
+        );
+        return {
+          spools: nextSpools,
+          slots: hydrateSlotSpools(s.slots, nextSpools),
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalDryerStop: (spoolId, complete = true) => {
+      const nowIso = new Date().toISOString();
+      enqueuePendingOp("dryer_stop", {
+        spool_id: spoolId,
+        complete,
+      });
+      set((s) => {
+        const spObj = s.spools.find((x) => x.id === spoolId);
+        const nextSpools = s.spools.map((sp) =>
+          sp.id === spoolId
+            ? {
+                ...sp,
+                dryer_active: null,
+                last_dried_at: complete ? nowIso : sp.last_dried_at,
+              }
+            : sp,
+        );
+        const nextLogs: DryingLog[] =
+          complete && spObj
+            ? [
+                {
+                  id: -Math.floor(Date.now() % 1000000),
+                  spool_id: spoolId,
+                  spool_name: `${spObj.brand} ${spObj.material} ${spObj.color_name}`.trim(),
+                  duration_minutes: Math.round(spObj.dryer_active?.target_minutes || 240),
+                  temp_c: spObj.dryer_active?.temp_c || 55,
+                  dried_at: nowIso,
+                  notes: "Offline Android",
+                },
+                ...s.dryingLogs,
+              ]
+            : s.dryingLogs;
+        return {
+          spools: nextSpools,
+          slots: hydrateSlotSpools(s.slots, nextSpools),
+          dryingLogs: nextLogs,
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalRecordDrying: (spoolId, durationHours, tempC) => {
+      const nowIso = new Date().toISOString();
+      enqueuePendingOp("dry", {
+        spool_id: spoolId,
+        duration_hours: durationHours,
+        target_temp_c: Math.round(tempC),
+      });
+      set((s) => {
+        const spObj = s.spools.find((x) => x.id === spoolId);
+        const nextSpools = s.spools.map((sp) =>
+          sp.id === spoolId ? { ...sp, last_dried_at: nowIso } : sp,
+        );
+        const nextLogs: DryingLog[] = spObj
+          ? [
+              {
+                id: -Math.floor(Date.now() % 1000000),
+                spool_id: spoolId,
+                spool_name: `${spObj.brand} ${spObj.material} ${spObj.color_name}`.trim(),
+                duration_minutes: Math.round(durationHours * 60),
+                temp_c: Math.round(tempC),
+                dried_at: nowIso,
+                notes: "Offline Android",
+              },
+              ...s.dryingLogs,
+            ]
+          : s.dryingLogs;
+        return {
+          spools: nextSpools,
+          slots: hydrateSlotSpools(s.slots, nextSpools),
+          dryingLogs: nextLogs,
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalDrySnooze: (spoolId, days) => {
+      enqueuePendingOp("dry_snooze", {
+        spool_id: spoolId,
+        snooze_days: days,
+      });
+      set((s) => {
+        const nextSpools = s.spools.map((sp) =>
+          sp.id === spoolId
+            ? {
+                ...sp,
+                drying_status: sp.drying_status
+                  ? { ...sp.drying_status, level: "ok", days_remaining: days }
+                  : { level: "ok", days_remaining: days },
+              }
+            : sp,
+        );
+        return {
+          spools: nextSpools,
+          slots: hydrateSlotSpools(s.slots, nextSpools),
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalDeletePrint: (printId) => {
+      const target = get().prints.find((p) => p.id === printId);
+      const cloudTid = target?.cloud_task_id ? String(target.cloud_task_id) : undefined;
+      enqueuePendingOp("print_del", {
+        print_id: printId > 0 ? printId : undefined,
+        cloud_task_id: cloudTid,
+      });
+      set((s) => {
+        const nextPrints = s.prints.filter((p) => p.id !== printId);
+        const nextDeleted =
+          cloudTid && !s.deletedCloudTaskIds.includes(cloudTid)
+            ? [...s.deletedCloudTaskIds, cloudTid]
+            : s.deletedCloudTaskIds;
+        return {
+          prints: nextPrints,
+          totalPrintsCount: Math.max(0, nextPrints.length),
+          deletedCloudTaskIds: nextDeleted,
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalPerformMaint: (maintId) => {
+      const nowIso = new Date().toISOString();
+      enqueuePendingOp("maint_done", { maint_id: maintId });
+      set((s) => ({
+        maintenance: s.maintenance.map((m) =>
+          m.id === maintId
+            ? {
+                ...m,
+                last_performed_at: nowIso,
+                last_performed_hours: m.current_hours ?? m.last_performed_hours,
+                hours_since: 0,
+                hours_remaining: m.interval_hours,
+                pct_used: 0,
+                status: "ok",
+              }
+            : m,
+        ),
+        pendingOpsCount: loadPendingOps().length,
+      }) as Partial<T>);
+      get().persistSnapshot();
+    },
+
+    applyLocalRepair: (preview) => {
+      const byId = new Map(preview.affected_spools.map((item) => [item.spool_id, item]));
+      if (byId.size === 0) return;
+      enqueuePendingOp("repair_accounting", {
+        target_waste_pct: Number(get().settings.waste_multiplier_pct ?? 2.0),
+        reset_ema: true,
+      });
+      set((s) => {
+        const nextSpools = s.spools.map((sp) => {
+          const fix = byId.get(sp.id);
+          if (!fix) return sp;
+          const newRem = fix.new_remaining_g ?? fix.after_remaining_g ?? sp.remaining_g;
+          const newUsed = fix.new_weight_used_g ?? Math.max(0, Math.round((sp.label_weight - newRem) * 10) / 10);
+          const newColor = fix.new_color_name || fix.color_after || sp.color_name;
+          return {
+            ...sp,
+            color_name: newColor,
+            weight_used: newUsed,
+            remaining_g: newRem,
+            theoretical_remaining_g: newRem,
+          };
+        });
+        return {
+          spools: nextSpools,
+          slots: hydrateSlotSpools(s.slots, nextSpools),
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalPrinterSave: (printer) => {
+      const s = get();
+      const cleanSn = String(printer.serial_number || "").trim();
+      if (!cleanSn) return;
+      const prevList = s.dashboard?.printers_list || [];
+      const existingIdx = prevList.findIndex(
+        (p) => (printer.id && p.id === printer.id) || p.serial_number === cleanSn,
+      );
+      const saved: PrinterConfig = {
+        id: existingIdx >= 0 ? prevList[existingIdx]!.id : printer.id || Date.now(),
+        name: String(printer.name || `Bambu Lab ${printer.model || "A1 Mini"}`).trim(),
+        model: String(printer.model || "A1 Mini").trim(),
+        serial_number: cleanSn,
+        ip_address: String(printer.ip_address || "").trim(),
+        access_code: String(printer.access_code || "").trim(),
+        ams_type: String(printer.ams_type || "ams_lite"),
+        ams_count: Number(printer.ams_count ?? 1),
+        is_active: true,
+      };
+      const nextList: PrinterConfig[] = prevList.map((p) => ({ ...p, is_active: false }));
+      if (existingIdx >= 0) {
+        nextList[existingIdx] = saved;
+      } else {
+        nextList.push(saved);
+      }
+      const baseDash: DashboardPayload = s.dashboard || {
+        has_configured_printer: true,
+        archived_spools_count: s.archivedSpools.length,
+        printer: s.live,
+        active_print_filament: s.live.active_print_filament ?? null,
+        printer_config: saved,
+        printers_list: nextList,
+        slots: s.slots,
+        spools: s.spools,
+        lan_base_url: s.pairing.pcBaseUrl,
+        stats: computeStatsFromPrints(s.prints, s.spools, saved),
+        cloud: {
+          authenticated: Boolean(s.cloudSession?.authenticated),
+          email: s.cloudSession?.email || "",
+          uid: s.cloudSession?.uid || "",
+          region: s.cloudSession?.region || "global",
+        },
+        settings: s.settings,
+        recent_prints: s.prints.slice(0, 20),
+      };
+      set({
+        dashboard: {
+          ...baseDash,
+          has_configured_printer: true,
+          printer_config: saved,
+          printers_list: nextList,
+        },
+      } as Partial<T>);
+      get().persistSnapshot();
+      maybeStartAndroidMqtt(saved, s.cloudSession);
+    },
+  };
+}

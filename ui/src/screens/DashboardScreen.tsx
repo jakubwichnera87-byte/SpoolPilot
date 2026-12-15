@@ -569,6 +569,27 @@ export const DashboardScreen: React.FC = () => {
               </div>
             )}
 
+            {activeSpool.backup_covered && Array.isArray(activeSpool.backup_spools) && activeSpool.backup_spools.length > 0 && (
+              <div
+                data-testid="active-spool-backup-badge"
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-xs text-cyan-200"
+              >
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <RefreshCw className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  {t("dash.backup_refill")}:{" "}
+                  {activeSpool.backup_spools
+                    .map((b) => `${b.slot_label} (+${Math.round(b.remaining_g)} g)`)
+                    .join(", ")}
+                </span>
+                <span className="font-mono text-[11px] opacity-90">
+                  {t("dash.backup_covered")}
+                  {typeof activeSpool.pooled_after_print_g === "number"
+                    ? ` • ${Math.round(activeSpool.pooled_after_print_g)} g`
+                    : ""}
+                </span>
+              </div>
+            )}
+
             {/* Full Color Change Timeline Bar (v9 1:1 parity: proportional color segments + HH:MM + in X min + layer + schedule) */}
             {isActiveJob && activeSpool.next_color_change?.schedule && activeSpool.next_color_change.schedule.length > 0 && (
               <ColorTimelineBar

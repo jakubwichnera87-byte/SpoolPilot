@@ -410,4 +410,16 @@ export const pl: Record<I18nKey, string> = {
   "hist.analytics_waste_pct": "Łączny % strat",
   "hist.analytics_scrap_cost": "Koszt odpadów",
   "hist.analytics_daily_14d": "Dzienne zużycie filamentu (ostatnie 14 dni)",
+
+  // Alpha v10.0.5 Bambuddy-inspired upgrades
+  "dash.backup_refill": "Zapas AMS Auto-Refill",
+  "dash.backup_covered": "Pokryte przez zapasową szpulę",
+  "set.diag_btn": "Diagnostyka połączenia",
+  "set.diag_title": "Diagnostyka połączenia krok po kroku",
+  "set.diag_running": "Sprawdzanie połączeń...",
+  "set.diag_rerun": "Sprawdź ponownie",
+  "set.diag_summary_ok": "Wszystkie aktywne warstwy połączenia działają poprawnie.",
+  "set.diag_summary_issue": "Wykryto problem z połączeniem — sprawdź podświetlony krok poniżej.",
+  "set.support_package_zip": "Pobierz pakiet diagnostyczny (.zip)",
+  "set.support_package_desc": "Oczyszczony pakiet wsparcia (logi, stan bazy, RAM/CPU, diagnostyka — bez haseł i tokenów).",
 };

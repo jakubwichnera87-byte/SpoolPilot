@@ -243,3 +243,51 @@ def test_v10_essential_features_full_contracts(tmp_path: Path, monkeypatch):
             assert frame.get("type") == "state"
             assert isinstance(frame.get("printer"), dict)
 
+        # 13. Raspberry Pi / Headless System Info endpoint
+        r_sys = client.get("/api/system/info")
+        assert r_sys.status_code == 200, r_sys.text
+        sys_info = r_sys.json()
+        assert sys_info["app"] == "SpoolPilot"
+        assert sys_info["database"]["quick_check"] == "ok"
+        assert int(sys_info["database"]["counts"]["printers"]) >= 1
+
+        # 14. Step-by-Step Connection Diagnostic endpoint
+        r_diag = client.post("/api/diagnostics/connection", json={})
+        assert r_diag.status_code == 200, r_diag.text
+        diag = r_diag.json()
+        step_ids = [s["id"] for s in diag["steps"]]
+        assert "printer_config" in step_ids
+        assert "cloud_auth" in step_ids
+        assert "hub_live" in step_ids
+
+        # 15. Sanitized Support Package (.zip) redacts secrets (bambu_cloud_token & access_code)
+        from backend.db import get_db, set_setting
+
+        async def _seed_secret():
+            c = await get_db()
+            try:
+                await set_setting(c, "bambu_cloud_token", "SUPER_SECRET_JWT_TOKEN_VALUE_999")
+                await c.commit()
+            finally:
+                await c.close()
+
+        asyncio.run(_seed_secret())
+
+        r_zip = client.get("/api/debug/support-package")
+        assert r_zip.status_code == 200, r_zip.text
+        assert "application/zip" in r_zip.headers.get("content-type", "")
+        with zipfile.ZipFile(io.BytesIO(r_zip.content), "r") as zf:
+            names = set(zf.namelist())
+            assert {
+                "system_info.json",
+                "connection_diagnostic.json",
+                "settings_redacted.json",
+                "printers_redacted.json",
+                "debug_logs.txt",
+            }.issubset(names)
+            for member in names:
+                content = zf.read(member).decode("utf-8", errors="ignore")
+                assert "SUPER_SECRET_JWT_TOKEN_VALUE_999" not in content, f"Secret leaked in {member}!"
+                assert "87654321" not in content, f"Printer access code leaked in {member}!"
+
+

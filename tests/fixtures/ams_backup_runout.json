@@ -1,0 +1,188 @@
+{
+  "description": "Shared Golden Test Fixture for Backup-Aware AMS Auto-Refill runout coverage (Python <-> TypeScript 1:1 parity).",
+  "cases": [
+    {
+      "name": "covered_by_same_ams_spool",
+      "active_ams_id": 0,
+      "active_slot_id": 0,
+      "active_spool": {
+        "id": 10,
+        "material": "PLA",
+        "subtype": "Matte",
+        "color_name": "Ash Gray",
+        "hex": "#9B9EA0",
+        "remaining_g": 35.0
+      },
+      "slots": [
+        {
+          "ams_id": 0,
+          "slot_id": 0,
+          "label": "AMS A1",
+          "spool": {
+            "id": 10,
+            "material": "PLA",
+            "subtype": "Matte",
+            "color_name": "Ash Gray",
+            "hex": "#9B9EA0",
+            "remaining_g": 35.0
+          }
+        },
+        {
+          "ams_id": 0,
+          "slot_id": 2,
+          "label": "AMS A3",
+          "spool": {
+            "id": 11,
+            "material": "PLA",
+            "subtype": "Matte",
+            "color_name": "Ash Gray",
+            "hex": "#9A9FA1",
+            "remaining_g": 800.0
+          }
+        }
+      ],
+      "after_print_g": -40.0,
+      "drift_margin_g": 10.0,
+      "expected_backup_covered": true,
+      "expected_backup_count": 1,
+      "expected_first_backup_slot": "AMS A3",
+      "expected_pooled_after_print_g": 760.0
+    },
+    {
+      "name": "subtype_mismatch_not_covered",
+      "active_ams_id": 0,
+      "active_slot_id": 0,
+      "active_spool": {
+        "id": 20,
+        "material": "PLA",
+        "subtype": "Matte",
+        "color_name": "Ash Gray",
+        "hex": "#9B9EA0",
+        "remaining_g": 35.0
+      },
+      "slots": [
+        {
+          "ams_id": 0,
+          "slot_id": 1,
+          "label": "AMS A2",
+          "spool": {
+            "id": 21,
+            "material": "PLA",
+            "subtype": "Basic",
+            "color_name": "Ash Gray",
+            "hex": "#9B9EA0",
+            "remaining_g": 900.0
+          }
+        }
+      ],
+      "after_print_g": -40.0,
+      "drift_margin_g": 10.0,
+      "expected_backup_covered": false,
+      "expected_backup_count": 0,
+      "expected_first_backup_slot": null,
+      "expected_pooled_after_print_g": -40.0
+    },
+    {
+      "name": "color_mismatch_not_covered",
+      "active_ams_id": 0,
+      "active_slot_id": 0,
+      "active_spool": {
+        "id": 30,
+        "material": "PLA",
+        "subtype": "Matte",
+        "color_name": "Ash Gray",
+        "hex": "#9B9EA0",
+        "remaining_g": 35.0
+      },
+      "slots": [
+        {
+          "ams_id": 0,
+          "slot_id": 3,
+          "label": "AMS A4",
+          "spool": {
+            "id": 31,
+            "material": "PLA",
+            "subtype": "Matte",
+            "color_name": "Charcoal",
+            "hex": "#000000",
+            "remaining_g": 950.0
+          }
+        }
+      ],
+      "after_print_g": -40.0,
+      "drift_margin_g": 10.0,
+      "expected_backup_covered": false,
+      "expected_backup_count": 0,
+      "expected_first_backup_slot": null,
+      "expected_pooled_after_print_g": -40.0
+    },
+    {
+      "name": "external_slot_never_refills",
+      "active_ams_id": 254,
+      "active_slot_id": 0,
+      "active_spool": {
+        "id": 40,
+        "material": "PETG",
+        "subtype": "HF",
+        "color_name": "Black",
+        "hex": "#111111",
+        "remaining_g": 20.0
+      },
+      "slots": [
+        {
+          "ams_id": 0,
+          "slot_id": 0,
+          "label": "AMS A1",
+          "spool": {
+            "id": 41,
+            "material": "PETG",
+            "subtype": "HF",
+            "color_name": "Black",
+            "hex": "#111111",
+            "remaining_g": 800.0
+          }
+        }
+      ],
+      "after_print_g": -50.0,
+      "drift_margin_g": 10.0,
+      "expected_backup_covered": false,
+      "expected_backup_count": 0,
+      "expected_first_backup_slot": null,
+      "expected_pooled_after_print_g": -50.0
+    },
+    {
+      "name": "partial_backup_still_shortage",
+      "active_ams_id": 0,
+      "active_slot_id": 0,
+      "active_spool": {
+        "id": 50,
+        "material": "PLA",
+        "subtype": "Basic",
+        "color_name": "Jade White",
+        "hex": "#FFFFFF",
+        "remaining_g": 30.0
+      },
+      "slots": [
+        {
+          "ams_id": 0,
+          "slot_id": 1,
+          "label": "AMS A2",
+          "spool": {
+            "id": 51,
+            "material": "PLA",
+            "subtype": "Basic",
+            "color_name": "Jade White",
+            "hex": "#FEFEFE",
+            "remaining_g": 40.0
+          }
+        }
+      ],
+      "after_print_g": -120.0,
+      "drift_margin_g": 10.0,
+      "expected_backup_covered": false,
+      "expected_backup_count": 1,
+      "expected_first_backup_slot": "AMS A2",
+      "expected_pooled_after_print_g": -80.0
+    }
+  ]
+}
