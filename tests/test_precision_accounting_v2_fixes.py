@@ -1007,3 +1007,140 @@ def test_android_offline_rfid_auto_add_dedupe_and_bambu_hex_colors() -> None:
         page.assert_clean()
 
 
+def test_android_paired_full_navigation_more_settings_spools_stats_zero_errors() -> None:
+    """Regression guard: paired Android (with lan_base_url + remote_base_url + NativeBridge) must boot and open More, Settings, Spools, Stats, History, G-code & MQTT with zero JS errors in EN and PL."""
+    with AndroidStaticServer() as and_srv, CdpBrowser() as browser:
+        for lang in ("en", "pl"):
+            page = browser.new_page(width=390, height=844, mobile=True)
+            page.add_init_script(
+                f"""
+                window.NativeBridge = {{
+                  getAppVersion: () => "9.5.6",
+                  loadState: () => JSON.stringify({{
+                    lan_base_url: "http://192.168.1.50:8090",
+                    remote_base_url: "http://100.64.0.1:8090",
+                    settings: {{
+                      language: "{lang}",
+                      ui_experience_mode: "clean",
+                      waste_multiplier_pct: 3.2,
+                      per_print_overhead_g: 1.5,
+                      waste_calibration_samples: 1,
+                      waste_last_drift_g: 60.7,
+                      material_waste_factors: {{ "PLA MATTE": {{ waste_pct: 3.2, samples: 1, last_drift_g: 60.7 }} }}
+                    }},
+                    spools: [
+                      {{ id: 4, brand: "Bambu Lab", material: "PLA", subtype: "Matte", color_name: "Ash Gray", hex: "#9B9EA0", label_weight: 1000, core_weight: 250, weight_used: 1020, remaining_g: 0, theoretical_remaining_g: -20, archived: false }},
+                      {{ id: 5, brand: "Bambu Lab", material: "PLA", subtype: "Basic", color_name: "#00AE42", hex: "#00AE42", label_weight: 1000, core_weight: 250, weight_used: 200, remaining_g: 800, archived: false }}
+                    ],
+                    prints: [
+                      {{ id: 1, title: "Spinner", source: "cloud", status: "completed", filament_grams: 662.78, grams_deducted: 1, completed_at: "2026-12-14T12:00:00Z", slot_breakdown: [{{ spool_id: 4, grams: 662.78, accounting: {{ raw_g: 600, density_ratio: 1.0645, waste_pct: 3.2, overhead_g: 2.45, overhead_source: "static_fallback", ams_swaps: 12, ams_swap_waste_g: 1.2 }} }}] }}
+                    ],
+                    slots: [{{ ams_id: 0, slot_id: 0, spool_id: 4, manual_lock: false }}],
+                    cloud: {{ token: "tok123", uid: "12345", region: "global" }},
+                    printer: {{ name: "A1 Mini", model: "A1 Mini", serial_number: "0309CA12345" }}
+                  }}),
+                  saveState: () => {{}},
+                  loadBundledSeed: () => "{{}}",
+                  loadBundledColorCatalog: () => "[]",
+                  startMqtt: () => {{}},
+                  stopMqtt: () => {{}},
+                  isOnMobileData: () => false,
+                  httpRequestAsync: (id) => setTimeout(() => window.__onNativeHttpAsync && window.__onNativeHttpAsync(id, JSON.stringify({{ ok: false, status: 0, body: "" }})), 5),
+                  notifyUser: () => {{}},
+                  vibrate: () => {{}},
+                  speak: () => {{}},
+                  updateWidgets: () => {{}},
+                  setBgWatch: () => {{}},
+                  getDebugLogs: () => "[]",
+                }};
+                """
+            )
+            page.goto(and_srv.index_url, settle_ms=800)
+            page.assert_clean()
+
+            res = page.eval(
+                """(async () => {
+                  const out = {};
+                  // 1. Bottom nav -> More drawer MUST open cleanly
+                  document.getElementById("nav-more").click();
+                  out.moreOpened = !document.getElementById("mob-more-modal").classList.contains("hidden");
+                  // Click non-modal-prompt tiles inside More drawer to verify each route works
+                  const tileRoutes = [];
+                  for (const btn of Array.from(document.querySelectorAll("#mob-more-modal .more-tile"))) {
+                    const oc = btn.getAttribute("onclick") || "";
+                    if (oc.includes("scan") || oc.includes("Scan") || oc.includes("Qr") || oc.includes("Update")) continue;
+                    openMoreDrawer();
+                    btn.click();
+                    tileRoutes.push(currentMobTab);
+                  }
+                  out.tileRoutesCount = tileRoutes.length;
+
+                  // 2. Settings modal -> all 4 tabs + Before/After Repair preview
+                  openSettingsModal("rates");
+                  out.settingsOpened = !document.getElementById("settings-modal").classList.contains("hidden");
+                  for (const st of ["fleet", "alerts", "rates", "backup"]) {
+                    setMobSettingsTab(st);
+                  }
+                  await previewMobAccountingRepair();
+                  out.repairVisible = !document.getElementById("mob-repair-acct-box").classList.contains("hidden");
+                  out.repairHasColorFix = document.getElementById("mob-repair-acct-box").innerText.includes("Bambu Green");
+                  closeSettingsModal();
+
+                  // 3. Spools tab + all subtabs + Spool Sheet + Edit modal
+                  document.getElementById("nav-spools").click();
+                  out.spoolsTabActive = currentMobTab === "spools";
+                  out.spoolsRendered = document.querySelectorAll("#mob-spools .spool").length;
+                  for (const sub of ["inv", "shop", "dry", "inv"]) {
+                    setMobSpoolsSub(sub);
+                  }
+                  openSpoolSheet(4);
+                  out.spoolSheetOpen = !document.getElementById("spool-modal").classList.contains("hidden");
+                  closeSpoolSheet();
+                  openSpoolEditorModal(4);
+                  out.editModalOpen = !document.getElementById("spool-edit-modal").classList.contains("hidden");
+                  closeSpoolEditorModal();
+
+                  // 4. History tab + prints/stats/maint subtabs + print detail modal
+                  document.getElementById("nav-cfg").click();
+                  for (const hsub of ["prints", "stats", "maint", "prints"]) {
+                    setMobHistSub(hsub);
+                  }
+                  out.statsRendered = (document.getElementById("pane-hist-stats")?.innerHTML.length || 0) > 500;
+                  const pCard = document.querySelector("#mob-prints-list .print-card, #mob-prints-list .spool, #mob-prints-list [onclick]");
+                  if (pCard) pCard.click();
+                  out.printModalOpen = !document.getElementById("print-modal")?.classList.contains("hidden");
+                  if (typeof closePrintModal === "function") closePrintModal();
+
+                  // 5. G-code Studio, Guides, Dashboard
+                  document.getElementById("nav-gcode").click();
+                  out.gcodeTabActive = currentMobTab === "gcode";
+                  mobTab("guides");
+                  document.getElementById("nav-live").click();
+                  out.liveTabActive = currentMobTab === "live";
+
+                  // 6. MQTT telemetry in both wifi_lan and cloud modes
+                  lastActiveConnMode = "wifi_lan";
+                  onNativeMqttMessage(JSON.stringify({ print: { gcode_state: "IDLE", ams: { ams: [{ id: "0", tray_exist_bits: "1", tray: [{ id: "0", tray_type: "PLA", tray_sub_brands: "PLA Matte", tray_color: "9B9EA0FF", tray_uuid: "RFIDPAIRTEST9988" }] }] } } }));
+                  lastActiveConnMode = "cloud";
+                  onNativeMqttMessage(JSON.stringify({ print: { gcode_state: "IDLE", ams: { ams: [{ id: "0", tray_exist_bits: "1", tray: [{ id: "0", tray_type: "PLA", tray_sub_brands: "PLA Matte", tray_color: "9B9EA0FF", tray_uuid: "RFIDPAIRTEST9988" }] }] } } }));
+                  return out;
+                })()"""
+            )
+            page.assert_clean()
+            assert res["moreOpened"] is True
+            assert res["tileRoutesCount"] >= 4
+            assert res["settingsOpened"] is True
+            assert res["repairVisible"] is True
+            assert res["repairHasColorFix"] is True
+            assert res["spoolsTabActive"] is True
+            assert res["spoolsRendered"] == 2
+            assert res["spoolSheetOpen"] is True
+            assert res["editModalOpen"] is True
+            assert res["statsRendered"] is True
+            assert res["printModalOpen"] is True
+            assert res["gcodeTabActive"] is True
+            assert res["liveTabActive"] is True
+            page.close()
+
+
+

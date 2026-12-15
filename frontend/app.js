@@ -10450,11 +10450,11 @@ function _renderPairModalView() {
     const isGitHubApk = /^https:\/\/github\.com\//i.test(String(_lastPairInfo.apk_url || ""));
     $("#pair-modal-desc").innerHTML = isGitHubApk
       ? (pl
-        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.5.apk</strong> bezpośrednio z GitHub Releases:"
-        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.5.apk</strong> directly from GitHub Releases:")
+        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.6.apk</strong> bezpośrednio z GitHub Releases:"
+        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.6.apk</strong> directly from GitHub Releases:")
       : (pl
-        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.5.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.5.apk</strong> directly from this PC over Wi-Fi:");
+        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.6.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.6.apk</strong> directly from this PC over Wi-Fi:");
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;

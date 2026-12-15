@@ -1041,7 +1041,7 @@
       "set.db_backup": "💾 Database Backup (.db)",
       "set.apk_title": "🤖 SpoolPilot Android (QR Pairing • Bambu Cloud • Wi-Fi / Tailscale / 4G LTE)",
       "set.pair_qr_btn": "📱 Pair Phone via QR",
-      "set.apk_btn": "📲 Download SpoolPilot-v9.5.5.apk",
+      "set.apk_btn": "📲 Download SpoolPilot-v9.5.6.apk",
       "topbar.pair_phone": "📱 Pair Phone QR",
       "topbar.pair_phone_title": "Pair SpoolPilot Android Companion with a single QR scan",
 
@@ -1591,9 +1591,9 @@
 
   const V820_I18N = {
     en: {
-      "page.title": "SpoolPilot v9.5.5 — Bambu Lab 3D Printer & Filament Command Center",
-      "set.win_btn": "💿 Download SpoolPilot_Setup_v9.5.5.exe",
-      "set.apk_btn": "📲 Download SpoolPilot-v9.5.5.apk",
+      "page.title": "SpoolPilot v9.5.6 — Bambu Lab 3D Printer & Filament Command Center",
+      "set.win_btn": "💿 Download SpoolPilot_Setup_v9.5.6.exe",
+      "set.apk_btn": "📲 Download SpoolPilot-v9.5.6.apk",
       "spools.scan_label_btn": "📷 Scan Spool Label (AI)",
       "preflight.open_btn": "✈️ Pre-Flight .3mf",
       "preflight.modal_title": "✈️ Multi-Color .3mf Pre-Flight Spool Check",
@@ -1620,9 +1620,9 @@
       "prints.quick_deduct_custom": "Custom g",
     },
     pl: {
-      "page.title": "SpoolPilot v9.5.5 — Centrum Druku 3D Bambu Lab i Filamentów",
-      "set.win_btn": "💿 Pobierz SpoolPilot_Setup_v9.5.5.exe",
-      "set.apk_btn": "📲 Pobierz SpoolPilot-v9.5.5.apk",
+      "page.title": "SpoolPilot v9.5.6 — Centrum Druku 3D Bambu Lab i Filamentów",
+      "set.win_btn": "💿 Pobierz SpoolPilot_Setup_v9.5.6.exe",
+      "set.apk_btn": "📲 Pobierz SpoolPilot-v9.5.6.apk",
       "spools.scan_label_btn": "📷 Skanuj etykietę (AI)",
       "preflight.open_btn": "✈️ Pre-Flight .3mf",
       "preflight.modal_title": "✈️ Kontrola przed drukiem .3mf (Pre-Flight)",

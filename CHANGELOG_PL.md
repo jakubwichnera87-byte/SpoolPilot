@@ -4,6 +4,12 @@
 
 Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
 
+## [9.5.6] - 2026-12-15
+
+### Naprawiono (Krytyczny hotfix Android — start sparowanej apki, Więcej/More, Ustawienia i statystyki)
+- **Naprawiono `ReferenceError: lastPcSyncOkMs is not defined` na sparowanych telefonach Android:** Zadeklarowano zmienną `lastPcSyncOkMs`, podpięto jej aktualizację w `callPcIfReachable()` (przy połączeniu LAN / Tailscale i przejściu w tryb offline) oraz poprawiono sprawdzanie `store.remote_base_url` w `refreshMobPrecisionModeBadges()`. Usuwa to błąd z `v9.5.5`, który przerywał start aplikacji na sparowanym telefonie i blokował menu **More/Więcej**, **Ustawienia**, statystyki szpul oraz zakładki.
+- **Rozszerzono automatyczne testy UI:** Dodano stały test Chromium CDP (`test_android_paired_full_navigation_more_settings_spools_stats_zero_errors`) weryfikujący sparowanego Androida (z `lan_base_url`, `remote_base_url` i `NativeBridge`) w języku EN i PL na wszystkich zakładkach, menu More, Ustawieniach, naprawie Przed/Po, szpulach, statystykach i MQTT.
+
 ## [9.5.5] - 2026-12-15
 
 ### Naprawiono (Precyzyjne liczenie filamentu v2 i auto-kalibracja EMA)

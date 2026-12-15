@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>SpoolPilot v9.5.5 — Universal Mobile Companion</title>
+  <title>SpoolPilot v9.5.6 — Universal Mobile Companion</title>
   <style>
     :root {
       --bg: #0a0e13; --card: #121821; --elev: #18202c; --border: #222d3d; --border-hover: #324258;
@@ -2620,7 +2620,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.5.5",
+      getAppVersion: () => "9.5.6",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3994,7 +3994,7 @@
       box.scrollTop = box.scrollHeight;
     };
     function _buildMobDebugExportText() {
-      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.5";
+      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.6";
       const hdr = [
         "============================================================",
         `SpoolPilot Android Diagnostic Debug Log (v${ver} — Sanitized)`,
@@ -4021,7 +4021,7 @@
     };
     window.exportMobDebugLogs = function () {
       const txt = _buildMobDebugExportText();
-      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.5";
+      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.6";
       const fname = `SpoolPilot_Android_Debug_v${ver}_${new Date().toISOString().slice(0, 10)}.txt`;
       if (typeof Bridge !== "undefined" && typeof Bridge.saveTextToDownloads === "function") {
         Bridge.saveTextToDownloads(fname, txt, "text/plain");
@@ -4045,6 +4045,7 @@
 
     let currentMobTab = "live";
     let lastActiveConnMode = "auto";
+    let lastPcSyncOkMs = 0;
     let plateClearedByUser = false;
     let bedWatchArmed = false;
     let mobCamTimer = null;
@@ -4685,6 +4686,8 @@
           if (r1 && r1.ok) {
             resetPcReachableBackoff();
             lastActiveConnMode = "wifi_lan";
+            lastPcSyncOkMs = Date.now();
+            window._pcSyncOnline = true;
             updateNetworkBadge();
             return r1;
           }
@@ -4698,6 +4701,8 @@
           if (r1 && st1 >= 400 && st1 < 500) {
             resetPcReachableBackoff();
             lastActiveConnMode = "wifi_lan";
+            lastPcSyncOkMs = Date.now();
+            window._pcSyncOnline = true;
             updateNetworkBadge();
             return r1;
           }
@@ -4713,6 +4718,8 @@
           if (r2 && r2.ok) {
             resetPcReachableBackoff();
             lastActiveConnMode = "tailscale";
+            lastPcSyncOkMs = Date.now();
+            window._pcSyncOnline = true;
             updateNetworkBadge();
             return r2;
           }
@@ -4726,6 +4733,8 @@
           if (r2 && st2 >= 400 && st2 < 500) {
             resetPcReachableBackoff();
             lastActiveConnMode = "tailscale";
+            lastPcSyncOkMs = Date.now();
+            window._pcSyncOnline = true;
             updateNetworkBadge();
             return r2;
           }
@@ -4738,6 +4747,7 @@
       const waitMs = Math.min(45000, 10000 * Math.pow(2, __pcFailStreak - 1));
       __pcBackoffUntilMs = Date.now() + waitMs;
       lastActiveConnMode = isOnMobileData() ? "lte" : "standalone";
+      window._pcSyncOnline = false;
       updateNetworkBadge();
       return { ok: false, away: true, error: __lastPcErrorDetail };
     }
@@ -11877,9 +11887,11 @@
       const pl = isMobPl();
       const hasPc = Boolean(
         (store.lan_base_url && String(store.lan_base_url).trim())
+        || (store.remote_base_url && String(store.remote_base_url).trim())
         || (store.tailscale_url && String(store.tailscale_url).trim())
       );
-      const pcReachable = Boolean(hasPc && window._pcSyncOnline !== false && lastPcSyncOkMs > 0 && (Date.now() - lastPcSyncOkMs) < 15 * 60 * 1000);
+      const lastOk = Number(typeof lastPcSyncOkMs !== "undefined" ? lastPcSyncOkMs : 0) || 0;
+      const pcReachable = Boolean(hasPc && window._pcSyncOnline !== false && lastOk > 0 && (Date.now() - lastOk) < 15 * 60 * 1000);
       const banner = document.getElementById("mob-prec-mode-banner");
       if (banner) {
         if (pcReachable) {
@@ -22354,12 +22366,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.5";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.6";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.5";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.6";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

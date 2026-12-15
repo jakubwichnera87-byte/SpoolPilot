@@ -4,6 +4,12 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
+## [9.5.6] - 2026-12-15
+
+### Fixed (Critical Android Hotfix — Paired Boot, More Drawer, Settings & Spool Stats)
+- **Fixed `ReferenceError: lastPcSyncOkMs is not defined` on Paired Android Devices:** Declared `lastPcSyncOkMs` and wired live updates in `callPcIfReachable()` (`wifi_lan` / `tailscale` success and offline fallback), plus fixed `store.remote_base_url` lookup inside `refreshMobPrecisionModeBadges()`. This resolves the v9.5.5 boot crash on paired phones that broke the **More** drawer, **Settings** modal, **Spool stats**, and tab navigation.
+- **Expanded Automated Regression Coverage:** Added a permanent headless Chromium CDP test (`test_android_paired_full_navigation_more_settings_spools_stats_zero_errors`) running on a paired Android state (`lan_base_url` + `remote_base_url` + `NativeBridge`) in both EN and PL across More, Settings, Spools, Stats, History, G-code Studio, and MQTT telemetry.
+
 ## [9.5.5] - 2026-12-15
 
 ### Fixed (Precision Filament Accounting v2 & EMA Calibration Accuracy)

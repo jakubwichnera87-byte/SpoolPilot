@@ -16,12 +16,12 @@ MANIFEST = ROOT / "android" / "AndroidManifest.xml"
 def test_v930_version_parity() -> None:
     from backend.main import app
 
-    assert app.version == "9.5.5"
-    assert 'APP_VERSION = "9.5.5"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert '#define AppVersion "9.5.5"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert app.version == "9.5.6"
+    assert 'APP_VERSION = "9.5.6"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.5.6"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     man = MANIFEST.read_text(encoding="utf-8")
-    assert 'android:versionName="9.5.5"' in man
-    assert 'android:versionCode="206"' in man
+    assert 'android:versionName="9.5.6"' in man
+    assert 'android:versionCode="207"' in man
 
 
 def test_v930_pc_dashboard_live_first_compact_kpis_and_clean_copy() -> None:

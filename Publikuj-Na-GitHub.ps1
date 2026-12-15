@@ -6,7 +6,7 @@ $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $RepoRoot
 
 $MainPyText = Get-Content (Join-Path $RepoRoot "backend\main.py") -Raw -ErrorAction SilentlyContinue
-$AppVersion = if ($MainPyText -match 'version="([^"]+)"') { $Matches[1] } else { "9.5.5" }
+$AppVersion = if ($MainPyText -match 'version="([^"]+)"') { $Matches[1] } else { "9.5.6" }
 
 function Resolve-ToolPath {
     param([string]$CmdName, [string[]]$Fallbacks)

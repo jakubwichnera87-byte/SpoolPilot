@@ -1,8 +1,8 @@
-"""Regression tests for SpoolPilot v9.5.5:
+"""Regression tests for SpoolPilot v9.5.6:
 1. Diagnostic & Debug Logging (PC backend + secret redaction + live toggle + API + download + Android UI)
 2. Historical cloud_task_spool_map sync (multi-print AMS slot swaps while PC is OFF: pre-import AND retroactive re-attribution)
 3. Android startup OFFLINE->RUNNING flash fix (preserve pre-fetched cover & jobGrams, still reset on FINISH->RUNNING)
-4. Version parity 9.5.5 (versionCode="206")
+4. Version parity 9.5.6 (versionCode="207")
 """
 from __future__ import annotations
 
@@ -31,16 +31,16 @@ def _isolate(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_v954_version_parity() -> None:
-    assert main_mod.app.version == "9.5.5"
-    assert 'APP_VERSION = "9.5.5"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert '#define AppVersion "9.5.5"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert main_mod.app.version == "9.5.6"
+    assert 'APP_VERSION = "9.5.6"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.5.6"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     man = (ROOT / "android/AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionName="9.5.5"' in man
-    assert 'android:versionCode="206"' in man
-    assert 'return "9.5.5";' in (ROOT / "android/src/app/bambuspool/MainActivity.java").read_text(encoding="utf-8")
-    assert "SpoolPilot-Android/9.5.5" in (ROOT / "android/src/app/bambuspool/MqttHelper.java").read_text(encoding="utf-8")
+    assert 'android:versionName="9.5.6"' in man
+    assert 'android:versionCode="207"' in man
+    assert 'return "9.5.6";' in (ROOT / "android/src/app/bambuspool/MainActivity.java").read_text(encoding="utf-8")
+    assert "SpoolPilot-Android/9.5.6" in (ROOT / "android/src/app/bambuspool/MqttHelper.java").read_text(encoding="utf-8")
     mob_html = (ROOT / "android/assets/www/index.html").read_text(encoding="utf-8")
-    assert "<title>SpoolPilot v9.5.5" in mob_html
+    assert "<title>SpoolPilot v9.5.6" in mob_html
 
 
 def test_v954_debug_logger_redaction_and_endpoints(tmp_path: Path, monkeypatch) -> None:
