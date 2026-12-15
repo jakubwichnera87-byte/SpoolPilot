@@ -4,6 +4,7 @@ set -eo pipefail
 mkdir -p e2e_artifacts_android
 adb logcat -c
 adb install -r dist/SpoolPilot-e2e-debug.apk
+adb shell pm grant app.bambuspool android.permission.POST_NOTIFICATIONS || true
 adb shell am start -n app.bambuspool/.MainActivity
 
 # Wait for app process PID and WebView DevTools abstract unix socket
