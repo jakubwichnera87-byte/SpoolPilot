@@ -41,7 +41,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "10.0.0"
+APP_VERSION = "9.5.6"
 WINDOW_TITLE = "SpoolPilot — Bambu Lab 3D Printer & Filament Command Center"
 
 
@@ -1042,14 +1042,7 @@ class DesktopController:
             return
 
         try:
-            import re as _re
             webview.settings["ALLOW_DOWNLOADS"] = True
-            _wv_args = os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") or ""
-            _dbg_port_m = _re.search(r"--remote-debugging-port=(\d+)", _wv_args)
-            if _dbg_port_m:
-                webview.settings["REMOTE_DEBUGGING_PORT"] = int(_dbg_port_m.group(1))
-                webview.settings["OPEN_DEVTOOLS_IN_DEBUG"] = False
-                logging.info("WebView2 CI remote debugging enabled on port %s", _dbg_port_m.group(1))
         except Exception:
             pass
 
@@ -1089,13 +1082,8 @@ class DesktopController:
             except Exception:
                 pass
             if sys.platform == "win32":
-                _wv_debug_mode = "--remote-debugging-port=" in (os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") or "")
-                _wv_storage = str(get_data_dir() / "webview2_data")
                 try:
-                    if _wv_debug_mode:
-                        webview.start(gui="edgechromium", debug=True, private_mode=False, storage_path=_wv_storage)
-                    else:
-                        webview.start(gui="edgechromium")
+                    webview.start(gui="edgechromium")
                 except Exception as edge_exc:
                     logging.exception("WebView2 (edgechromium) failed (%s) — retrying default pywebview backend.", edge_exc)
                     webview.start()

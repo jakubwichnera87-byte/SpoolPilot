@@ -373,6 +373,128 @@ def test_cloud_sync_safe_degradation_breakdown_and_cancelled_zero(tmp_path: Path
     asyncio.run(_run())
 
 
+def test_android_cloud_mode_badges_breakdown_and_downward_ema() -> None:
+    """Verify Android standalone Cloud mode:
+    1) Shows Cloud-inactive badges on PC-only v2 options and Active on Per-material EMA
+    2) Deducts Cloud print using per-material waste %, density=1.0, transparent accounting breakdown, unclamped theoretical_remaining_g
+    3) Offline weigh-in on a 0.0 g UI (-20 g theoretical) PLA Matte spool with 90 g actual drives BOTH global & PLA MATTE EMA DOWN!
+    """
+    with AndroidStaticServer() as and_srv, CdpBrowser() as browser:
+        page = browser.new_page(width=390, height=844, mobile=True)
+        page.goto(and_srv.index_url, settle_ms=450)
+        page.wait_for("typeof refreshMobPrecisionModeBadges === 'function' && typeof computeSelfCalibratedWastePctMob === 'function'")
+        page.clear_errors()
+
+        out = page.eval(
+            """(async () => {
+              store.lan_base_url = "";
+              store.tailscale_url = "";
+              store.settings = Object.assign({}, store.settings || {}, {
+                language: "en",
+                waste_multiplier_pct: 3.2,
+                per_print_overhead_g: 1.5,
+                auto_calibrate_waste_factor: true,
+                per_material_calibration: true,
+                material_waste_factors: { "PLA MATTE": { waste_pct: 3.2, samples: 1, last_drift_g: 60.7 } },
+              });
+              store.cloud = { token: "mock-tok", region: "global", baseline_task_id: "900" };
+              store.printer = {
+                id: 1, name: "Bambu Lab A1 Mini", model: "A1 Mini",
+                serial_number: "0309CA451000888", ams_type: "ams_lite", ams_count: 1
+              };
+              store.spools = [{
+                id: 4, brand: "Bambu Lab", material: "PLA", subtype: "Matte",
+                color_name: "Ash Gray", color_hex: "#9B9EA0", hex: "#9B9EA0",
+                label_weight: 1000, core_weight: 250, weight_used: 920,
+                remaining_g: 80, theoretical_remaining_g: 80,
+                grams_used_since_last_weigh: 920, archived: 0
+              }];
+              store.slots = [{ ams_id: 0, slot_id: 0, spool_id: 4, slot_label: "Slot A1" }];
+
+              // 1) Check Cloud-only mode status badges
+              refreshMobPrecisionModeBadges();
+              const bannerTxt = document.getElementById("mob-prec-mode-banner")?.textContent || "";
+              const dynBadge = document.getElementById("mob-v2-badge-dyn")?.textContent || "";
+              const densBadge = document.getElementById("mob-v2-badge-dens")?.textContent || "";
+              const pmatBadge = document.getElementById("mob-v2-badge-pmat")?.textContent || "";
+
+              // 2) Finished Cloud print pushes spool past 1000 g (920 + 104.7 = 1024.7 g -> UI 0.0 g, theoretical -24.7 g!)
+              window.httpAsync = async (method, url) => {
+                if (String(url).includes("/v1/user-service/my/tasks")) {
+                  return {
+                    ok: true,
+                    status: 200,
+                    body: JSON.stringify({
+                      hits: [{
+                        id: 901,
+                        deviceId: "0309CA451000888",
+                        status: 2,
+                        designTitle: "Matte_Test_Print",
+                        weight: 100.0,
+                        costTime: 1800,
+                        amsDetailMapping: [{ ams: 0, amsId: 0, slotId: 0, weight: 100.0, targetFilamentType: "PLA" }]
+                      }]
+                    })
+                  };
+                }
+                return { ok: false, status: 0, error: "PC offline" };
+              };
+              await syncBambuCloudNow(false, false);
+              const spAfterPrint = store.spools.find(s => s.id === 4);
+              const printRec = (store.prints || []).find(p => String(p.cloud_task_id) === "901");
+              const acct = printRec?.slot_breakdown?.[0]?.accounting || null;
+
+              // 3) Offline EMA weigh-in at 90 g net remaining when UI shows 0.0 g (theoretical -24.7 g)
+              const wc = computeSelfCalibratedWastePctMob(
+                store.settings.waste_multiplier_pct,
+                spAfterPrint.label_weight - spAfterPrint.weight_used,
+                90.0,
+                spAfterPrint.grams_used_since_last_weigh
+              );
+              const mwc = updateMaterialWasteFactorsMob(
+                "PLA", "Matte",
+                spAfterPrint.label_weight - spAfterPrint.weight_used,
+                90.0,
+                spAfterPrint.grams_used_since_last_weigh
+              );
+
+              return {
+                bannerTxt, dynBadge, densBadge, pmatBadge,
+                weight_used: spAfterPrint.weight_used,
+                remaining_g: spAfterPrint.remaining_g,
+                theoretical_remaining_g: spAfterPrint.theoretical_remaining_g,
+                acct, wc, mwc,
+              };
+            })()"""
+        )
+
+        # 1) Cloud-mode badges
+        assert "cloud" in out["bannerTxt"].lower()
+        assert "inactive" in out["dynBadge"].lower()
+        assert "inactive" in out["densBadge"].lower()
+        assert "active" in out["pmatBadge"].lower()
+
+        # 2) Cloud deduction math (100 * 1.0 * 1.032 + 1.5 = 104.70 g -> weight_used=1024.7, remaining=0.0, theoretical=-24.7!)
+        assert out["acct"] is not None
+        assert out["acct"]["base_slicer_g"] == 100.0
+        assert out["acct"]["density_factor"] == 1.0
+        assert out["acct"]["startup_overhead_g"] == 1.5
+        assert out["acct"]["ams_waste_g"] == 0.0
+        assert out["acct"]["waste_factor_g"] == 3.2
+        assert out["acct"]["total_deducted_g"] == 104.7
+        assert abs(out["weight_used"] - 1024.7) < 0.05
+        assert out["remaining_g"] == 0.0
+        assert abs(out["theoretical_remaining_g"] - (-24.7)) < 0.1
+
+        # 3) Downward EMA calibration from 0.0 g UI (-24.7 g theoretical) when physically 90 g remains!
+        assert out["wc"]["updated"] is True
+        assert out["wc"]["drift_g"] == -114.7
+        assert out["wc"]["new_waste_pct"] == 2.24
+        assert out["mwc"]["updated"] is True
+        assert out["mwc"]["material_key"] == "PLA MATTE"
+        assert out["mwc"]["new_waste_pct"] == 2.24
+
+        page.assert_clean()
 
 
 def test_accounting_repair_preview_apply_and_idempotency(tmp_path: Path, monkeypatch) -> None:
@@ -501,6 +623,83 @@ def test_accounting_repair_preview_apply_and_idempotency(tmp_path: Path, monkeyp
         assert r_app2.json()["applied"] is False
 
 
+def test_android_repair_before_after_ui_and_offline_sync() -> None:
+    """Verify Android standalone Before/After repair preview, local apply, pending_ops queueing, and idempotency."""
+    with AndroidStaticServer() as and_srv, CdpBrowser() as browser:
+        page = browser.new_page(width=390, height=844, mobile=True)
+        page.goto(and_srv.index_url, settle_ms=450)
+        page.wait_for("typeof previewMobAccountingRepair === 'function' && typeof applyMobAccountingRepair === 'function'")
+        page.clear_errors()
+
+        out = page.eval(
+            """(async () => {
+              store.lan_base_url = "";
+              store.tailscale_url = "";
+              store.pending_ops = [];
+              store.settings = Object.assign({}, store.settings || {}, {
+                language: "pl",
+                waste_multiplier_pct: 3.2,
+                per_print_overhead_g: 1.5,
+                waste_calibration_samples: 1,
+                waste_last_drift_g: 60.7,
+                material_waste_factors: { "PLA MATTE": { waste_pct: 3.2, samples: 1, last_drift_g: 60.7 } },
+              });
+              store.spools = [{
+                id: 4, brand: "Bambu Lab", material: "PLA", subtype: "Matte",
+                color_name: "Ash Gray", hex: "#9B9EA0",
+                label_weight: 1000, core_weight: 250, weight_used: 1020.0,
+                remaining_g: 0.0, theoretical_remaining_g: -20.0,
+                grams_used_since_last_weigh: 1020.0, archived: false
+              }];
+              store.prints = [{
+                id: 101, title: "Overdeducted_Matte", source: "lan", status: "completed",
+                filament_grams: 662.78, planned_grams: 600.0, purge_grams: 8.0, grams_deducted: 1,
+                slot_breakdown: [{
+                  ams_id: 0, slot_id: 0, slot_label: "Slot A1",
+                  grams: 662.78, spool_id: 4, filament_type: "PLA", color: "#9B9EA0",
+                  accounting: {
+                    raw_g: 600.0, density_ratio: 1.0645, waste_pct: 3.2,
+                    overhead_g: 2.45, overhead_source: "static_fallback",
+                    ams_swaps: 12, ams_swap_waste_g: 1.2
+                  }
+                }]
+              }];
+
+              await previewMobAccountingRepair(2.0, true);
+              const boxHtml = document.getElementById("mob-repair-acct-box")?.innerHTML || "";
+              await applyMobAccountingRepair();
+              const spAfter = store.spools.find(s => s.id === 4);
+              const opQueued = (store.pending_ops || []).find(o => o.kind === "repair_accounting");
+              const secondPrev = computeLocalMobAccountingRepairPreview(2.0, true);
+
+              return {
+                boxHtml,
+                after_used: spAfter.weight_used,
+                after_rem: spAfter.remaining_g,
+                after_waste: store.settings.waste_multiplier_pct,
+                after_samples: store.settings.waste_calibration_samples,
+                after_mat_keys: Object.keys(store.settings.material_waste_factors || {}),
+                opQueued,
+                secondCount: secondPrev.affected_spools_count,
+                secondEmaReset: secondPrev.ema_needs_reset,
+              };
+            })()"""
+        )
+
+        assert "Przed:" in out["boxHtml"] and "Po:" in out["boxHtml"]
+        assert "+49.3 g" in out["boxHtml"]
+        assert abs(out["after_used"] - 970.72) < 0.05
+        assert abs(out["after_rem"] - 29.3) < 0.1
+        assert out["after_waste"] == 2.0
+        assert out["after_samples"] == 0
+        assert out["after_mat_keys"] == []
+        assert out["opQueued"] is not None
+        assert out["opQueued"]["target_waste_pct"] == 2.0
+        assert out["opQueued"]["reset_ema"] is True
+        assert out["secondCount"] == 0
+        assert out["secondEmaReset"] is False
+
+        page.assert_clean()
 
 
 def test_bambu_hex_color_resolution_and_rfid_sync_ops_zero_duplicates(tmp_path: Path, monkeypatch) -> None:
@@ -679,8 +878,269 @@ def test_bambu_hex_color_resolution_and_rfid_sync_ops_zero_duplicates(tmp_path: 
         assert r_a2.json()["applied"] is False
 
 
+def test_android_offline_rfid_auto_add_dedupe_and_bambu_hex_colors() -> None:
+    """Headless Chromium CDP test for Android offline Bambu RFID auto-add, dedupe, archived guard, non-RFID guard, and #HEX resolution."""
+    with AndroidStaticServer() as and_srv, CdpBrowser() as browser:
+        page = browser.new_page(width=390, height=844, mobile=True)
+        page.goto(and_srv.index_url, settle_ms=450)
+        page.wait_for("typeof onNativeMqttMessage === 'function' && typeof resolveMobBambuRfidColorName === 'function'")
+        page.clear_errors()
+        res = page.eval(
+            """(async () => {
+              // Ensure PC is offline
+              lastActiveConnMode = "cloud";
+              window._pcSyncOnline = false;
+              lastPcSyncOkMs = 0;
+              store.lan_base_url = "";
+              store.remote_base_url = "";
+              store.settings = { ...(store.settings || {}), language: "pl", auto_create_rfid_spools: true };
+              store.pending_ops = [];
+              store.slots = [];
+              store.spools = [
+                {
+                  id: 5, brand: "Bambu Lab", material: "PLA", subtype: "Basic",
+                  color_name: "#00AE42", hex: "#00AE42", color_hex: "#00AE42", rgba: "00AE42FF",
+                  label_weight: 1000, core_weight: 250, weight_used: 150, remaining_g: 850,
+                  tray_uuid: null, tag_uid: null, is_rfid: false, archived: false
+                }
+              ];
+              store.archived_spools = [
+                {
+                  id: 99, brand: "Bambu Lab", material: "PLA", subtype: "Matte",
+                  color_name: "Charcoal", hex: "#1E293B", rgba: "000000FF",
+                  tray_uuid: "RFIDARCHIVED9999", tag_uid: "RFIDARCHIVED9999", is_rfid: true, archived: true
+                }
+              ];
+
+              const mqttPayload = JSON.stringify({
+                print: {
+                  gcode_state: "IDLE",
+                  ams: {
+                    ams: [{
+                      id: "0",
+                      tray_exist_bits: "F",
+                      tray: [
+                        // Slot A1: Brand-new unknown Bambu RFID PLA Matte Ash Gray (GFA01, #9B9EA0)
+                        { id: "0", tray_type: "PLA", tray_sub_brands: "PLA Matte", tray_info_idx: "GFA01", tray_color: "9B9EA0FF", tray_weight: "1000", remain: 80, tray_uuid: "RFIDASH11112222" },
+                        // Slot A2: 2nd physical Bambu RFID spool of SAME color (#9B9EA0) with DIFFERENT tray_uuid -> must NOT hijack Slot A1!
+                        { id: "1", tray_type: "PLA", tray_sub_brands: "PLA Matte", tray_info_idx: "GFA01", tray_color: "9B9EA0FF", tray_weight: "1000", remain: -1, tray_uuid: "RFIDASH33334444" },
+                        // Slot A3: Physical Bambu RFID matching existing manual spool #5 (#00AE42 -> links & heals to Bambu Green!)
+                        { id: "2", tray_type: "PLA", tray_sub_brands: "PLA Basic", tray_info_idx: "GFA00", tray_color: "00AE42FF", tray_weight: "1000", remain: -1, tray_uuid: "RFIDGREEN55556666" },
+                        // Slot A4: Archived RFID spool -> MUST NOT resurrect or create duplicate!
+                        { id: "3", tray_type: "PLA", tray_sub_brands: "PLA Matte", tray_info_idx: "GFA01", tray_color: "000000FF", tray_weight: "1000", remain: -1, tray_uuid: "RFIDARCHIVED9999" }
+                      ]
+                    }]
+                  },
+                  // External spool: unknown non-RFID generic PETG -> MUST NOT auto-create fake spool!
+                  vt_tray: { tray_type: "PETG", tray_sub_brands: "Generic PETG", tray_color: "FF5500FF", tray_uuid: "0000000000000000" }
+                }
+              });
+
+              // Fire the exact same MQTT packet 3 times to verify 100% idempotency (zero duplicates!)
+              onNativeMqttMessage(mqttPayload);
+              onNativeMqttMessage(mqttPayload);
+              onNativeMqttMessage(mqttPayload);
+
+              const ash1 = store.spools.find(s => s.tray_uuid === "RFIDASH11112222");
+              const ash2 = store.spools.find(s => s.tray_uuid === "RFIDASH33334444");
+              const man5 = store.spools.find(s => Number(s.id) === 5);
+              const archHit = store.spools.find(s => s.tray_uuid === "RFIDARCHIVED9999");
+              const extHit = store.spools.find(s => String(s.material || "").toUpperCase() === "PETG");
+              const slotA1 = store.slots.find(x => Number(x.ams_id) === 0 && Number(x.slot_id) === 0);
+              const slotA2 = store.slots.find(x => Number(x.ams_id) === 0 && Number(x.slot_id) === 1);
+              const slotA3 = store.slots.find(x => Number(x.ams_id) === 0 && Number(x.slot_id) === 2);
+              const slotA4 = store.slots.find(x => Number(x.ams_id) === 0 && Number(x.slot_id) === 3);
+
+              // Also test canonical Bambu color resolver directly (mirrors Cloud import without colorName)
+              const resolvedScarlet = resolveMobBambuRfidColorName("#DE4343", "PLA", "Matte", "");
+              const resolvedCharcoal = resolveMobBambuRfidColorName("#000000", "PLA", "Matte", "GFA01");
+              const resolvedJade = resolveMobBambuRfidColorName("#FFFFFF", "PLA", "Basic", "GFA00");
+              const resolvedRedPetg = resolveMobBambuRfidColorName("#BC0900", "PETG", "HF", "GFG02");
+
+              return {
+                totalSpools: store.spools.length,
+                createOps: store.pending_ops.filter(o => o.kind === "spool_create").length,
+                updateOps: store.pending_ops.filter(o => o.kind === "spool_update").length,
+                ash1,
+                ash2,
+                man5,
+                archHit: Boolean(archHit),
+                extHit: Boolean(extHit),
+                slotA1Sid: slotA1 ? slotA1.spool_id : null,
+                slotA2Sid: slotA2 ? slotA2.spool_id : null,
+                slotA3Sid: slotA3 ? slotA3.spool_id : null,
+                slotA4Sid: slotA4 ? slotA4.spool_id : null,
+                resolvedScarlet,
+                resolvedCharcoal,
+                resolvedJade,
+                resolvedRedPetg,
+              };
+            })()"""
+        )
+
+        # Total active spools: manual #5 (linked!) + ash1 + ash2 = 3 (zero duplicates, zero archived resurrection, zero fake generic PETG!)
+        assert res["totalSpools"] == 3
+        assert res["createOps"] == 2
+        assert res["updateOps"] == 1
+        assert res["ash1"]["color_name"] == "Ash Gray"
+        assert res["ash1"]["material"] == "PLA"
+        assert res["ash1"]["subtype"] == "Matte"
+        assert abs(res["ash1"]["weight_used"] - 200.0) < 0.2  # remain=80% -> 200g used
+        assert res["ash2"]["color_name"] == "Ash Gray"
+        assert res["ash2"]["weight_used"] == 0.0  # remain=-1 -> 0g used (fresh AMS Lite roll!)
+        assert res["ash1"]["id"] != res["ash2"]["id"]
+        assert res["man5"]["tray_uuid"] == "RFIDGREEN55556666"
+        assert res["man5"]["is_rfid"] is True
+        assert res["man5"]["color_name"] == "Bambu Green"  # healed from #00AE42!
+        assert res["man5"]["weight_used"] == 150
+        assert res["archHit"] is False
+        assert res["extHit"] is False
+        assert res["slotA1Sid"] == res["ash1"]["id"]
+        assert res["slotA2Sid"] == res["ash2"]["id"]
+        assert res["slotA3Sid"] == 5
+        assert res["slotA4Sid"] is None
+        assert res["resolvedScarlet"] == "Scarlet Red"
+        assert res["resolvedCharcoal"] == "Charcoal"
+        assert res["resolvedJade"] == "Jade White"
+        assert res["resolvedRedPetg"] == "Red"
+
+        page.assert_clean()
 
 
+def test_android_paired_full_navigation_more_settings_spools_stats_zero_errors() -> None:
+    """Regression guard: paired Android (with lan_base_url + remote_base_url + NativeBridge) must boot and open More, Settings, Spools, Stats, History, G-code & MQTT with zero JS errors in EN and PL."""
+    with AndroidStaticServer() as and_srv, CdpBrowser() as browser:
+        for lang in ("en", "pl"):
+            page = browser.new_page(width=390, height=844, mobile=True)
+            page.add_init_script(
+                f"""
+                window.NativeBridge = {{
+                  getAppVersion: () => "9.5.6",
+                  loadState: () => JSON.stringify({{
+                    lan_base_url: "http://192.168.1.50:8090",
+                    remote_base_url: "http://100.64.0.1:8090",
+                    settings: {{
+                      language: "{lang}",
+                      ui_experience_mode: "clean",
+                      waste_multiplier_pct: 3.2,
+                      per_print_overhead_g: 1.5,
+                      waste_calibration_samples: 1,
+                      waste_last_drift_g: 60.7,
+                      material_waste_factors: {{ "PLA MATTE": {{ waste_pct: 3.2, samples: 1, last_drift_g: 60.7 }} }}
+                    }},
+                    spools: [
+                      {{ id: 4, brand: "Bambu Lab", material: "PLA", subtype: "Matte", color_name: "Ash Gray", hex: "#9B9EA0", label_weight: 1000, core_weight: 250, weight_used: 1020, remaining_g: 0, theoretical_remaining_g: -20, archived: false }},
+                      {{ id: 5, brand: "Bambu Lab", material: "PLA", subtype: "Basic", color_name: "#00AE42", hex: "#00AE42", label_weight: 1000, core_weight: 250, weight_used: 200, remaining_g: 800, archived: false }}
+                    ],
+                    prints: [
+                      {{ id: 1, title: "Spinner", source: "cloud", status: "completed", filament_grams: 662.78, grams_deducted: 1, completed_at: "2026-12-14T12:00:00Z", slot_breakdown: [{{ spool_id: 4, grams: 662.78, accounting: {{ raw_g: 600, density_ratio: 1.0645, waste_pct: 3.2, overhead_g: 2.45, overhead_source: "static_fallback", ams_swaps: 12, ams_swap_waste_g: 1.2 }} }}] }}
+                    ],
+                    slots: [{{ ams_id: 0, slot_id: 0, spool_id: 4, manual_lock: false }}],
+                    cloud: {{ token: "tok123", uid: "12345", region: "global" }},
+                    printer: {{ name: "A1 Mini", model: "A1 Mini", serial_number: "0309CA12345" }}
+                  }}),
+                  saveState: () => {{}},
+                  loadBundledSeed: () => "{{}}",
+                  loadBundledColorCatalog: () => "[]",
+                  startMqtt: () => {{}},
+                  stopMqtt: () => {{}},
+                  isOnMobileData: () => false,
+                  httpRequestAsync: (id) => setTimeout(() => window.__onNativeHttpAsync && window.__onNativeHttpAsync(id, JSON.stringify({{ ok: false, status: 0, body: "" }})), 5),
+                  notifyUser: () => {{}},
+                  vibrate: () => {{}},
+                  speak: () => {{}},
+                  updateWidgets: () => {{}},
+                  setBgWatch: () => {{}},
+                  getDebugLogs: () => "[]",
+                }};
+                """
+            )
+            page.goto(and_srv.index_url, settle_ms=800)
+            page.assert_clean()
+
+            res = page.eval(
+                """(async () => {
+                  const out = {};
+                  // 1. Bottom nav -> More drawer MUST open cleanly
+                  document.getElementById("nav-more").click();
+                  out.moreOpened = !document.getElementById("mob-more-modal").classList.contains("hidden");
+                  // Click non-modal-prompt tiles inside More drawer to verify each route works
+                  const tileRoutes = [];
+                  for (const btn of Array.from(document.querySelectorAll("#mob-more-modal .more-tile"))) {
+                    const oc = btn.getAttribute("onclick") || "";
+                    if (oc.includes("scan") || oc.includes("Scan") || oc.includes("Qr") || oc.includes("Update")) continue;
+                    openMoreDrawer();
+                    btn.click();
+                    tileRoutes.push(currentMobTab);
+                  }
+                  out.tileRoutesCount = tileRoutes.length;
+
+                  // 2. Settings modal -> all 4 tabs + Before/After Repair preview
+                  openSettingsModal("rates");
+                  out.settingsOpened = !document.getElementById("settings-modal").classList.contains("hidden");
+                  for (const st of ["fleet", "alerts", "rates", "backup"]) {
+                    setMobSettingsTab(st);
+                  }
+                  await previewMobAccountingRepair();
+                  out.repairVisible = !document.getElementById("mob-repair-acct-box").classList.contains("hidden");
+                  out.repairHasColorFix = document.getElementById("mob-repair-acct-box").innerText.includes("Bambu Green");
+                  closeSettingsModal();
+
+                  // 3. Spools tab + all subtabs + Spool Sheet + Edit modal
+                  document.getElementById("nav-spools").click();
+                  out.spoolsTabActive = currentMobTab === "spools";
+                  out.spoolsRendered = document.querySelectorAll("#mob-spools .spool").length;
+                  for (const sub of ["inv", "shop", "dry", "inv"]) {
+                    setMobSpoolsSub(sub);
+                  }
+                  openSpoolSheet(4);
+                  out.spoolSheetOpen = !document.getElementById("spool-modal").classList.contains("hidden");
+                  closeSpoolSheet();
+                  openSpoolEditorModal(4);
+                  out.editModalOpen = !document.getElementById("spool-edit-modal").classList.contains("hidden");
+                  closeSpoolEditorModal();
+
+                  // 4. History tab + prints/stats/maint subtabs + print detail modal
+                  document.getElementById("nav-cfg").click();
+                  for (const hsub of ["prints", "stats", "maint", "prints"]) {
+                    setMobHistSub(hsub);
+                  }
+                  out.statsRendered = (document.getElementById("pane-hist-stats")?.innerHTML.length || 0) > 500;
+                  const pCard = document.querySelector("#mob-prints-list .print-card, #mob-prints-list .spool, #mob-prints-list [onclick]");
+                  if (pCard) pCard.click();
+                  out.printModalOpen = !document.getElementById("print-modal")?.classList.contains("hidden");
+                  if (typeof closePrintModal === "function") closePrintModal();
+
+                  // 5. G-code Studio, Guides, Dashboard
+                  document.getElementById("nav-gcode").click();
+                  out.gcodeTabActive = currentMobTab === "gcode";
+                  mobTab("guides");
+                  document.getElementById("nav-live").click();
+                  out.liveTabActive = currentMobTab === "live";
+
+                  // 6. MQTT telemetry in both wifi_lan and cloud modes
+                  lastActiveConnMode = "wifi_lan";
+                  onNativeMqttMessage(JSON.stringify({ print: { gcode_state: "IDLE", ams: { ams: [{ id: "0", tray_exist_bits: "1", tray: [{ id: "0", tray_type: "PLA", tray_sub_brands: "PLA Matte", tray_color: "9B9EA0FF", tray_uuid: "RFIDPAIRTEST9988" }] }] } } }));
+                  lastActiveConnMode = "cloud";
+                  onNativeMqttMessage(JSON.stringify({ print: { gcode_state: "IDLE", ams: { ams: [{ id: "0", tray_exist_bits: "1", tray: [{ id: "0", tray_type: "PLA", tray_sub_brands: "PLA Matte", tray_color: "9B9EA0FF", tray_uuid: "RFIDPAIRTEST9988" }] }] } } }));
+                  return out;
+                })()"""
+            )
+            page.assert_clean()
+            assert res["moreOpened"] is True
+            assert res["tileRoutesCount"] >= 4
+            assert res["settingsOpened"] is True
+            assert res["repairVisible"] is True
+            assert res["repairHasColorFix"] is True
+            assert res["spoolsTabActive"] is True
+            assert res["spoolsRendered"] == 2
+            assert res["spoolSheetOpen"] is True
+            assert res["editModalOpen"] is True
+            assert res["statsRendered"] is True
+            assert res["printModalOpen"] is True
+            assert res["gcodeTabActive"] is True
+            assert res["liveTabActive"] is True
+            page.close()
 
 
 

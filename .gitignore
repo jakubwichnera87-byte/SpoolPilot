@@ -40,7 +40,6 @@ __pycache__/
 
 # Compiled Build Outputs & Installers (publish via GitHub Releases instead)
 dist/
-ui/node_modules/
 build/*
 !build/BambuSpool.spec
 !build/SpoolPilot.spec

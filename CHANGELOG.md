@@ -4,18 +4,6 @@
 
 All notable changes to SpoolPilot (Stable channel) are documented in this file.
 
-## [10.0.0] - 2026-12-15
-
-### Changed (Complete Clean Architecture Rebuild — Focused Bambu Lab Ecosystem)
-- **Unified Modern Frontend (`React 19 + TypeScript strict + Vite 6 + Tailwind CSS v3.4 + Zustand`):** Replaced ~2.0 MB of tangled legacy vanilla JS/HTML monoliths with a single strongly typed codebase compiled to **PC (`frontend/dist/`)** and **Android classic non-ESM IIFE single-file (`android/assets/www/index.html`)** — eliminating `file://` CORS blank screens and `ReferenceError` regressions permanently.
-- **5 Clean Top-Level Tabs (Zero Hidden "More" Drawer):** **Dashboard**, **Spools** (Inventory / Drying / Shopping), **History** (Prints + Precision Accounting Breakdown / Analytics with G12 electricity cost / Service), **G-code** (clean conflict-checked G-code Wizard on PC & Paired Android; clean PC-connection-required state on Offline Android), and **Settings**.
-- **Synchronous Pre-Mount Android Bridge:** Registered all Java→JS `window.*` callbacks synchronously before `createRoot(...)` with an early FIFO buffer queue drained by Zustand on startup.
-- **Modular FastAPI Backend (`backend/core.py` + 10 `backend/routers/*.py`):** Split the 13,305-line monolith into focused domain routers while preserving 100% SQLite backward compatibility with v9 databases.
-- **Shared Golden Test Fixtures (`tests/fixtures/*.json`):** Identical JSON test vectors verified in both `pytest` (Python) and `vitest` (TypeScript) across Bambu colors, zero-duplicate RFID auto-add, Precision Filament Accounting v2, EMA calibration, Cloud task grams, and Before/After Repair.
-- **Real Native Runtime E2E Workflow (`.github/workflows/e2e-native.yml`):** Added automated GitHub Actions verification on real Windows `SpoolPilot.exe` WebView2 (CDP port `9222`) and real Android Emulator API 34 (CI-only `SPOOLPILOT_WEBVIEW_DEBUG=1` flag strictly blocked on release keystores, CDP port `9223`, hardware Back key & logcat crash checks).
-- **Removed Bloat:** Permanently removed 3D Model Search/Picks/Library, RPG/XP, Smart Plugs, AI Label Scanner/Camera Guard, Spoolman/Google Drive/WebDAV sync, and external webhooks.
-- **AI Developer Guide:** Embedded `AGENTS.md` and `docs/AI_DEV_PROMPT.md` directly into the repository.
-
 ## [9.5.6] - 2026-12-15
 
 ### Fixed (Critical Android Hotfix — Paired Boot, More Drawer, Settings & Spool Stats)

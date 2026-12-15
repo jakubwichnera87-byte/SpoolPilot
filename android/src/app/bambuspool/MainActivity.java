@@ -239,21 +239,6 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
 
         extractIncomingIntent(getIntent());
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                new android.window.OnBackInvokedCallback() {
-                    @Override
-                    public void onBackInvoked() {
-                        dispatchBackToWebView();
-                    }
-                }
-            );
-        }
-
-        if (BuildFlags.WEBVIEW_DEBUG) {
-            WebView.setWebContentsDebuggingEnabled(true);
-        }
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#0A0E13"));
         WebSettings ws = webView.getSettings();
@@ -529,7 +514,8 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         super.onDestroy();
     }
 
-    private void dispatchBackToWebView() {
+    @Override
+    public void onBackPressed() {
         if (webView != null && pageLoaded) {
             webView.evaluateJavascript("(window.handleAndroidBack ? window.handleAndroidBack() : false)", new ValueCallback<String>() {
                 @Override
@@ -546,14 +532,9 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 }
             });
         } else {
-            PrintProgressService.clearUiListener(this, true);
-            finish();
+            PrintProgressService.clearUiListener(MainActivity.this, true);
+            super.onBackPressed();
         }
-    }
-
-    @Override
-    public void onBackPressed() {
-        dispatchBackToWebView();
     }
 
     @Override
@@ -1568,7 +1549,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "10.0.0";
+            return "9.5.6";
         }
 
         @JavascriptInterface

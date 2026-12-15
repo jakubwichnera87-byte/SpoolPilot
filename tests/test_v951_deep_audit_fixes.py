@@ -46,22 +46,19 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 def test_v951_version_parity_and_health(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     _db, main_mod = _isolate(tmp_path, monkeypatch)
-    ver = main_mod.app.version
-    assert ver == "10.0.0"
-    assert f'APP_VERSION = "{ver}"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert f'#define AppVersion "{ver}"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert main_mod.app.version == "9.5.6"
+    assert 'APP_VERSION = "9.5.6"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.5.6"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     man = (ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
-    assert f'android:versionName="{ver}"' in man
-    assert f'return "{ver}";' in (ROOT / "android" / "src" / "app" / "bambuspool" / "MainActivity.java").read_text(encoding="utf-8")
-    assert f"SpoolPilot-Android/{ver}" in (ROOT / "android" / "src" / "app" / "bambuspool" / "MqttHelper.java").read_text(encoding="utf-8")
-    assert f'"version": "{ver}"' in (ROOT / "ui" / "package.json").read_text(encoding="utf-8")
+    assert 'android:versionName="9.5.6"' in man
+    assert 'android:versionCode="207"' in man
 
     with TestClient(main_mod.app) as client:
         r = client.get("/api/health")
         assert r.status_code == 200
         body = r.json()
         assert body["ok"] is True
-        assert body["version"] == ver
+        assert body["version"] == "9.5.6"
 
 
 def test_v951_settings_china_region_restored_keys_and_lan_auth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

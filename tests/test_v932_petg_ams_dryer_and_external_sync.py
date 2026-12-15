@@ -294,3 +294,15 @@ def test_v932_unlocked_mismatched_material_slot_cleared_during_prepare(tmp_path:
     asyncio.run(_run())
 
 
+def test_v932_android_webview_has_petg_guard_and_compact_network_badge():
+    """Android index.html must include live MQTT material mismatch guard, use_ams/ams_mapping
+    Layer-0 handling, stale RFID purge on material change, and compact non-clipping network badge."""
+    html = (ROOT / "android" / "assets" / "www" / "index.html").read_text(encoding="utf-8")
+    assert "function _mobDecodeTrayIndex(" in html
+    assert "function _mobFindSpoolForLiveTray(" in html
+    assert "live.useAms === false" in html
+    assert "live.amsMapping" in html
+    assert "matOrSubChanged" in html
+    assert "🏠 PC Sync ▾" in html
+    assert "☁️ Cloud ▾" in html
+    assert "🏠 Wi-Fi LAN ▾" not in html
