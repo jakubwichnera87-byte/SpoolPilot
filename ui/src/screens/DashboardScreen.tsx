@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
-import { apiClient } from "../platform/transport";
+import { apiClient, enqueuePendingOp } from "../platform/transport";
 import { getNativeBridge } from "../platform/androidBridge";
 import {
   buildBambuChamberLightCmd,
@@ -29,6 +29,7 @@ import {
 } from "../standalone/mqttCommands";
 import { Modal } from "../components/Modal";
 import { ColorTimelineBar } from "../components/ColorTimelineBar";
+import { LanProPanel } from "../components/lan/LanProPanel";
 import type { SlotView } from "../types/domain";
 
 function formatEta(minutes: number): string {
@@ -83,6 +84,7 @@ export const DashboardScreen: React.FC = () => {
     if (transportMode === "android_standalone") {
       const serial = String(dashboard?.printer_config?.serial_number || "").trim();
       if (path === "/api/printer/clear-plate") {
+        enqueuePendingOp("clear_plate", { notes: body?.washed_pei ? "washed" : "" });
         useAppStore.setState((s) => ({
           live: { ...s.live, plate_needs_clearing: false },
         }));
@@ -781,6 +783,9 @@ export const DashboardScreen: React.FC = () => {
           })}
         </div>
       </section>
+
+      {/* Auto-Detected LAN-Only & Developer Mode Pro Cockpit */}
+      <LanProPanel />
 
       {/* KPI Stats Strip */}
       {stats && (

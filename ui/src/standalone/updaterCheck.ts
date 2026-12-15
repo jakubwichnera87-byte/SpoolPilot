@@ -112,7 +112,7 @@ export function getInstalledClientBuild(): InstalledClientBuild {
   }>;
   const nb = getNativeBridge();
   const nativeVer = nb && typeof nb.getAppVersion === "function" ? String(nb.getAppVersion() || "").trim() : "";
-  const version = String(meta.version || nativeVer || "10.0.1")
+  const version = String(meta.version || nativeVer || "10.0.2")
     .trim()
     .replace(/^[vV]/, "");
   const rawSha = String(meta.sha || "").trim().toLowerCase();

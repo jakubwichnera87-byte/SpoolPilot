@@ -93,11 +93,30 @@ async def download_print_3mf(
     subtask_name: str = "",
     gcode_file: str = "",
     dest_dir: Path | None = None,
+    model: str = "",
     **_kwargs: Any,
 ) -> Path | None:
-    """No-op in 100% Bambu Cloud edition (FTPS LAN download removed in v9.2).
-    Kept as a hook for unit tests and local/Cloud 3MF providers."""
-    return None
+    """Download active print `.3mf` / `.gcode.3mf` over Direct LAN Implicit FTPS (:990)
+    when printer `ip_address` and `access_code` are configured (essential in LAN-Only Mode!).
+    Returns None cleanly when no LAN credentials are configured."""
+    ip_clean = str(ip_address or "").strip()
+    code_clean = str(access_code or "").strip()
+    if not ip_clean or not code_clean or dest_dir is None:
+        return None
+    from .services.lan_ftps import ftps_find_and_download_active_3mf
+
+    try:
+        return await ftps_find_and_download_active_3mf(
+            ip_address=ip_clean,
+            access_code=code_clean,
+            subtask_name=subtask_name,
+            gcode_file=gcode_file,
+            dest_dir=dest_dir,
+            model=model,
+        )
+    except Exception as exc:
+        logger.debug("Direct LAN FTPS 3MF fetch skipped/failed: %s", exc)
+        return None
 
 
 def _safe_float_pref(prefs: dict[str, Any] | None, key: str, default: float) -> float:
@@ -2032,8 +2051,163 @@ class PrinterHub:
                 self.state["ams_rfid_startup_read"] = bool(startup_read_option)
         return ok
 
+    async def send_raw_gcode_line(self, gcode: str) -> bool:
+        """Publish a validated G-code macro via Bambu `print.gcode_line`."""
+        if str(self.state.get("driver_type") or "bambu").lower() != "bambu":
+            return False
+        if not str(gcode or "").strip():
+            return False
+        return self._publish_command(
+            {
+                "print": {
+                    "sequence_id": self._next_seq(),
+                    "command": "gcode_line",
+                    "param": str(gcode),
+                }
+            }
+        )
 
+    async def send_ams_control(self, cmd: str) -> bool:
+        """Send Bambu `print.ams_control` (`resume`, `reset`, or `pause`)."""
+        norm = str(cmd or "").strip().lower()
+        if norm not in ("resume", "reset", "pause"):
+            return False
+        return self._publish_command(
+            {
+                "print": {
+                    "sequence_id": self._next_seq(),
+                    "command": "ams_control",
+                    "param": norm,
+                }
+            }
+        )
 
+    async def send_ams_change_filament(
+        self,
+        target_tray: int,
+        curr_temp: int = 220,
+        tar_temp: int = 220,
+    ) -> bool:
+        """Send Bambu `print.ams_change_filament` to load a specific global tray (0..15 or 254 external)."""
+        t_id = int(target_tray)
+        if not (0 <= t_id <= 15 or t_id in (253, 254, 255)):
+            return False
+        c_t = max(170, min(310, int(curr_temp or 220)))
+        n_t = max(170, min(310, int(tar_temp or 220)))
+        return self._publish_command(
+            {
+                "print": {
+                    "sequence_id": self._next_seq(),
+                    "command": "ams_change_filament",
+                    "target": t_id,
+                    "curr_temp": c_t,
+                    "tar_temp": n_t,
+                }
+            }
+        )
+
+    async def send_clean_print_error(self, subtask_id: str = "0", print_error: int = 0) -> bool:
+        """Send Bambu `print.clean_print_error` to clear a latched print error on LAN-Only firmware."""
+        ok = self._publish_command(
+            {
+                "print": {
+                    "sequence_id": self._next_seq(),
+                    "command": "clean_print_error",
+                    "subtask_id": str(subtask_id or self.state.get("subtask_id") or "0"),
+                    "print_error": int(print_error or 0),
+                }
+            }
+        )
+        if ok:
+            self.state["hms_alerts"] = []
+            await self.broadcast("state")
+        return ok
+
+    async def send_project_file(self, payload: dict[str, Any]) -> bool:
+        """Dispatch a verified `print.project_file` job over LAN MQTT and prime AMS mapping state."""
+        inner = payload.get("print") if isinstance(payload.get("print"), dict) else payload
+        if not isinstance(inner, dict):
+            return False
+        msg = {"print": {**inner, "sequence_id": str(inner.get("sequence_id") or self._next_seq())}}
+        ok = self._publish_command(msg)
+        if ok:
+            mapping = inner.get("ams_mapping")
+            if isinstance(mapping, list) and mapping:
+                self.state["ams_mapping"] = list(mapping)
+                self._ams_mapping_mono = time.monotonic()
+                self._ams_mapping_from_command = True
+            self.state["use_ams"] = bool(inner.get("use_ams", True))
+        return ok
+
+    def get_active_print_objects(self) -> list[dict[str, Any]]:
+        """Return active plate objects (from parsed 3MF G-code) enriched with skipped status & saved grams."""
+        job_set = self.state.get("job_settings")
+        raw_objs = (job_set.get("objects") if isinstance(job_set, dict) else None) or []
+        skipped_map = self.state.get("skipped_objects") or {}
+        snaps = self.state.get("skipped_snapshots") or []
+        saved_by_id: dict[int, float] = {}
+        for sn in snaps:
+            if isinstance(sn, dict) and "object_id" in sn:
+                try:
+                    saved_by_id[int(sn["object_id"])] = float(sn.get("saved_grams") or 0.0)
+                except (TypeError, ValueError):
+                    pass
+        out: list[dict[str, Any]] = []
+        for obj in raw_objs:
+            if not isinstance(obj, dict) or "id" not in obj:
+                continue
+            oid = int(obj["id"])
+            is_sk = str(oid) in skipped_map or oid in skipped_map
+            out.append(
+                {
+                    "id": oid,
+                    "name": str(obj.get("name") or f"Object #{oid}"),
+                    "grams": float(obj.get("grams") or 0.0),
+                    "skipped": bool(is_sk),
+                    "saved_grams": saved_by_id.get(oid, 0.0),
+                }
+            )
+        return out
+
+    async def send_skip_objects(self, obj_ids: list[int]) -> tuple[bool, str]:
+        """Publish Bambu `print.skip_objects` mid-print and record exact gram refund in ActivePrintSession."""
+        clean_ids = sorted({int(x) for x in (obj_ids or []) if int(x) >= 0})
+        if not clean_ids:
+            return False, "No object IDs specified."
+        gstate = str(self.state.get("gcode_state") or "").upper()
+        if gstate not in ("RUNNING", "PAUSE", "PREPARE"):
+            return False, "Object skipping is only available during an active print."
+        if self.is_mqtt_write_restricted():
+            return False, "Blocked by Bambu Authorization Control — enable LAN Developer Mode."
+
+        sess = self._active_session
+        already = set(sess.skipped_objects.keys()) if sess is not None else set()
+        combined_ids = sorted(already | set(clean_ids))
+
+        ok = self._publish_command(
+            {
+                "print": {
+                    "sequence_id": self._next_seq(),
+                    "command": "skip_objects",
+                    "obj_list": combined_ids,
+                }
+            }
+        )
+        if not ok:
+            return False, "Failed to publish skip_objects over MQTT."
+
+        if sess is not None and not sess.finalized:
+            cur_layer = int(self.state.get("current_layer") or sess.max_layer or 0)
+            cur_pct = float(self.state.get("progress_pct") or sess.max_progress or 0.0)
+            changed = False
+            for oid in clean_ids:
+                if self._record_skipped_object(sess, oid, cur_layer, cur_pct):
+                    changed = True
+            if changed:
+                await self._save_skipped_objects(sess)
+                await self._update_active_session_metrics()
+        await self.broadcast("state")
+        return True, f"Skipped {len(clean_ids)} object(s)"
 
     def record_mid_print_spool_swap(
         self,
@@ -2795,10 +2969,56 @@ class PrinterHub:
                 continue
 
             serial = printer["serial_number"].strip()
+            p_keys_sup = printer.keys()
+            raw_ip_sup = str(printer["ip_address"] or "").strip() if "ip_address" in p_keys_sup else ""
+            raw_port_sup = int(printer["port"] or 0) if ("port" in p_keys_sup and printer["port"]) else 0
+            lan_code = str(printer["access_code"] or "").strip() if "access_code" in p_keys_sup else ""
+            from .services.lan_pro import parse_host_and_mqtt_port
+
+            lan_host, lan_port = parse_host_and_mqtt_port(raw_ip_sup, explicit_port=raw_port_sup, default_port=8883)
+            conn_pref = str(settings.get("bambu_connection_preference") or "auto").strip().lower()
+            lan_attempted_auth_fail = False
+
+            # 1. Direct LAN TLS MQTT (:8883, user 'bblp' + 8-digit access_code) — works 100% in LAN-Only Mode!
+            if (
+                lan_host
+                and lan_code
+                and conn_pref != "cloud_only"
+                and not self._stop_event.is_set()
+                and not self._reconnect_event.is_set()
+            ):
+                rc_lan = await self._run_single_mqtt_session(
+                    host=lan_host,
+                    port=lan_port,
+                    username="bblp",
+                    password=lan_code,
+                    serial=serial,
+                    mode="lan",
+                    max_duration_sec=None,
+                )
+                if self._stop_event.is_set():
+                    break
+                if self._reconnect_event.is_set():
+                    continue
+                if rc_lan == "auth_failed":
+                    lan_attempted_auth_fail = True
+                    self.state["lan_error"] = (
+                        "Direct LAN MQTT rejected Access Code — check 8-digit LAN Access Code on printer screen."
+                    )
+                    logger.warning("Direct LAN MQTT auth rejected on %s:%d — check Access Code.", lan_host, lan_port)
+
+            # 2. Bambu Cloud MQTT (primary in Cloud-only setups, or seamless fallback when outside LAN)
             cloud_token = settings.get("bambu_cloud_token") or ""
             cloud_uid = settings.get("bambu_cloud_uid") or ""
             region = settings.get("bambu_cloud_region") or "global"
-            if cloud_token and cloud_uid and not self._stop_event.is_set() and not self._reconnect_event.is_set():
+            if (
+                cloud_token
+                and cloud_uid
+                and conn_pref != "lan_only"
+                and not self._stop_event.is_set()
+                and not self._reconnect_event.is_set()
+            ):
+                reprobe_sec = 180.0 if (lan_host and lan_code and not lan_attempted_auth_fail and conn_pref == "auto") else None
                 rc_reason = await self._run_single_mqtt_session(
                     host=get_cloud_mqtt_host(region),
                     port=8883,
@@ -2806,11 +3026,13 @@ class PrinterHub:
                     password=cloud_token,
                     serial=serial,
                     mode="cloud_mqtt",
-                    max_duration_sec=None,
+                    max_duration_sec=reprobe_sec,
                 )
                 if self._stop_event.is_set():
                     break
                 if self._reconnect_event.is_set():
+                    continue
+                if rc_reason == "lan_reprobe_handover":
                     continue
                 if rc_reason == "auth_failed":
                     auth_fail_streak += 1
@@ -2822,7 +3044,7 @@ class PrinterHub:
                 else:
                     auth_fail_streak = 0
             else:
-                auth_fail_streak = 0
+                auth_fail_streak = 1 if lan_attempted_auth_fail else 0
 
             if self._mqtt_client is None and self.state.get("printer_online"):
                 self._mark_disconnected()
@@ -6289,7 +6511,10 @@ class PrinterHub:
         sess.ftps_in_flight = True
         try:
             if not during_finalize:
-                await asyncio.sleep(4.0)
+                import os as _os_ftps
+
+                delay_s = 0.2 if _os_ftps.environ.get("SPOOLPILOT_FAST_FTPS_FETCH") == "1" else 4.0
+                await asyncio.sleep(delay_s)
             if not during_finalize and sess.finalized and sess.parsed_3mf is not None:
                 return
             is_tracked = (self._active_session is sess) or (
@@ -6300,7 +6525,7 @@ class PrinterHub:
             target_pid = sess.printer_id if sess.printer_id is not None else self.state.get("printer_id")
             conn = await get_db()
             try:
-                cur = await conn.execute("SELECT ip_address, access_code FROM printers WHERE id = ?", (target_pid,))
+                cur = await conn.execute("SELECT ip_address, access_code, model FROM printers WHERE id = ?", (target_pid,))
                 prow = await cur.fetchone()
             finally:
                 await conn.close()
@@ -6314,13 +6539,13 @@ class PrinterHub:
             temp_dir.mkdir(parents=True, exist_ok=True)
             thumbs_dir.mkdir(parents=True, exist_ok=True)
 
-            # FTPS SD-card download removed in v9.2 (100% Bambu Cloud edition — hook returns None in production).
             dl_path = await download_print_3mf(
                 ip_address=prow["ip_address"] if "ip_address" in prow.keys() else "",
                 access_code=prow["access_code"] if "access_code" in prow.keys() else "",
                 subtask_name=sess.subtask_name,
                 gcode_file=sess.gcode_file,
                 dest_dir=temp_dir,
+                model=(prow["model"] if "model" in prow.keys() else "") or str(self.state.get("model") or ""),
             )
             if not dl_path:
                 return

@@ -99,3 +99,50 @@ class BambuPrinterDriver(BasePrinterDriver):
 
     async def get_camera_snapshot(self, force_refresh: bool = False) -> bytes | None:
         return None
+
+    async def test_connection(self) -> dict[str, Any]:
+        """Probe Direct LAN TLS MQTT (:8883) & FTPS (:990) when IP + Access Code are provided;
+        otherwise fall back to live hub status."""
+        if self.host and self.access_code:
+            from ..services.lan_ftps import ftps_probe
+            from ..services.lan_pro import probe_bambu_lan_mqtt
+
+            mqtt_res = await probe_bambu_lan_mqtt(
+                self.raw_ip or self.host,
+                self.access_code,
+                serial_number=self.serial_number,
+                explicit_port=self.port,
+                timeout_s=self.timeout_sec or 3.5,
+            )
+            ftps_res = await ftps_probe(
+                self.raw_ip or self.host,
+                self.access_code,
+                timeout=min(3.5, float(self.timeout_sec or 3.5)),
+            )
+            if mqtt_res.get("ok"):
+                ftps_note = " + FTPS :990 OK" if ftps_res.get("ok") else ""
+                gstate = mqtt_res.get("gcode_state") or "ONLINE"
+                return {
+                    "ok": True,
+                    "driver_type": self.driver_type,
+                    "support_badge": self.support_badge,
+                    "state": gstate,
+                    "lan_mqtt_ok": True,
+                    "lan_ftps_ok": bool(ftps_res.get("ok")),
+                    "detected_serial": mqtt_res.get("detected_serial") or self.serial_number,
+                    "latency_ms": mqtt_res.get("latency_ms"),
+                    "message": f"Direct LAN MQTT :{mqtt_res.get('port', 8883)}{ftps_note} ({gstate}) — LAN-Only / Dev ready",
+                }
+            return {
+                "ok": False,
+                "driver_type": self.driver_type,
+                "support_badge": self.support_badge,
+                "state": "OFFLINE",
+                "lan_mqtt_ok": False,
+                "lan_ftps_ok": bool(ftps_res.get("ok")),
+                "error": mqtt_res.get("error") or "Direct LAN MQTT connection failed.",
+                "message": mqtt_res.get("error") or "Direct LAN MQTT connection failed.",
+            }
+
+        return await super().test_connection()
+

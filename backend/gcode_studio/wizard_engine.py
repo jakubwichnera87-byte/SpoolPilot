@@ -1781,24 +1781,41 @@ def apply_wizard_config_to_file(
             diff_lines.extend(end_diff)
 
         if not dry_run:
+            has_sliced_plates = any(
+                n.lower().startswith("metadata/plate_") and n.lower().endswith(".gcode")
+                for n in zin.namelist()
+            )
+            pids = _wizard_config_to_gcode_preset_ids(cfg) if has_sliced_plates else []
+            updated_md5_map: Dict[str, bytes] = {}
             tmp_dst = Path(dst_path).with_suffix(".3mf.tmp")
             with zipfile.ZipFile(tmp_dst, "w", compression=zipfile.ZIP_DEFLATED) as zout:
                 for item in zin.infolist():
                     low_n = item.filename.lower()
-                    # Strip stale sliced plate gcode so Bambu Studio re-slices cleanly with new Wizard G-code
-                    if low_n.startswith("metadata/plate_") and (low_n.endswith(".gcode") or low_n.endswith(".gcode.md5")):
-                        continue
-                    if item.filename == "Metadata/slice_info.config":
+                    if low_n.startswith("metadata/plate_") and low_n.endswith(".gcode.md5"):
+                        # Re-emitted below with freshly computed MD5 for patched sliced plates
                         continue
                     lim = _MAX_ZIP_META_BYTES if item.filename.startswith("Metadata/") else _MAX_ZIP_MEMBER_BYTES
                     raw_item = _read_zip_member_capped(zin, item, lim)
-                    if item.filename == "Metadata/project_settings.config":
+                    if low_n.startswith("metadata/plate_") and low_n.endswith(".gcode"):
+                        patched_bytes = raw_item
+                        if pids:
+                            with tempfile.TemporaryDirectory(prefix="sp_wiz_3mf_gc_") as td_gc:
+                                in_gc = Path(td_gc) / "plate_in.gcode"
+                                out_gc = Path(td_gc) / "plate_out.gcode"
+                                in_gc.write_bytes(raw_item)
+                                apply_presets_to_gcode(str(in_gc), str(out_gc), pids)
+                                patched_bytes = out_gc.read_bytes()
+                        updated_md5_map[f"{item.filename}.md5"] = (
+                            hashlib.md5(patched_bytes).hexdigest().upper().encode("ascii")
+                        )
+                        zout.writestr(item, patched_bytes)
+                    elif item.filename == "Metadata/project_settings.config":
                         zout.writestr(item, json.dumps(proj_cfg, indent=4, ensure_ascii=False))
                     elif low_n.startswith("metadata/plate_") and low_n.endswith(".json"):
                         try:
                             pj = json.loads(raw_item.decode("utf-8", errors="replace"))
                             if isinstance(pj, dict):
-                                if "gcode_file" in pj:
+                                if not has_sliced_plates and "gcode_file" in pj:
                                     pj["gcode_file"] = ""
                                 if target_bed:
                                     pj["bed_type"] = target_bed
@@ -1807,6 +1824,8 @@ def apply_wizard_config_to_file(
                             zout.writestr(item, raw_item)
                     else:
                         zout.writestr(item, raw_item)
+                for md5_name, md5_bytes in updated_md5_map.items():
+                    zout.writestr(md5_name, md5_bytes)
             os.replace(tmp_dst, dst_path)
 
     return {

@@ -12,6 +12,7 @@ from .shopping import router as shopping_router
 from .sync import router as sync_router
 from .settings import router as settings_router
 from .debug import router as debug_router
+from .lan import router as lan_router
 
 ALL_ROUTERS = [
     dashboard_router,
@@ -24,4 +25,5 @@ ALL_ROUTERS = [
     sync_router,
     settings_router,
     debug_router,
+    lan_router,
 ]

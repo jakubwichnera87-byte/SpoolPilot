@@ -649,6 +649,45 @@ async def api_set_desktop_autostart(payload: DesktopAutostartPayload, request: R
     return {"ok": True, **_read_windows_autostart()}
 
 
+@router.get("/api/desktop/mode")
+async def api_get_desktop_mode(request: Request):
+    if not _pairing_allowed(request):
+        raise HTTPException(status_code=403, detail="Desktop mode settings require local PC access.")
+    from ..services.desktop_mode import load_desktop_mode_config
+
+    return {"ok": True, **load_desktop_mode_config(get_data_dir())}
+
+
+@router.post("/api/desktop/mode")
+async def api_set_desktop_mode(payload: dict[str, Any], request: Request):
+    if not _pairing_allowed(request):
+        raise HTTPException(status_code=403, detail="Desktop mode settings require local PC access.")
+    from ..services.desktop_mode import save_desktop_mode_config
+
+    try:
+        cfg = save_desktop_mode_config(
+            get_data_dir(),
+            mode=str(payload.get("mode") or "local"),
+            remote_url=str(payload.get("remote_url") or ""),
+            tailscale_url=str(payload.get("tailscale_url") or ""),
+            pair_token=str(payload.get("pair_token") or ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, **cfg}
+
+
+@router.post("/api/desktop/test-remote")
+async def api_test_remote_server(payload: dict[str, Any], request: Request):
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Remote server probe requires local or paired access.")
+    from ..services.desktop_mode import probe_remote_server
+
+    url = str(payload.get("url") or "").strip()
+    token = str(payload.get("pair_token") or "").strip()
+    return await asyncio.to_thread(probe_remote_server, url, token, 4.0)
+
+
 @router.post("/api/updater/install-windows")
 async def api_updater_install_windows(request: Request, payload: UpdaterInstallRequest | None = None):
     if not _pairing_allowed(request):

@@ -319,6 +319,38 @@ export function normalizeLiveState(
       : incoming?.active_print_filament !== undefined
         ? incoming.active_print_filament
         : base.active_print_filament;
+  const rawMerged = merged as Record<string, unknown>;
+  const writeBlocked = Boolean(rawMerged.mqtt_write_blocked || rawMerged.mqtt_write_restricted);
+  let nextLanMode = incoming?.lan_mode ?? base.lan_mode;
+  if (incoming?.lan_mode === undefined && (incoming?.lan_connected !== undefined || rawMerged.lan_connected !== undefined)) {
+    const lanConn = Boolean(incoming?.lan_connected ?? rawMerged.lan_connected);
+    if (lanConn) {
+      const nextTier = writeBlocked ? "lan_locked" : "lan_unlocked";
+      nextLanMode = {
+        tier: nextTier,
+        lan_configured: true,
+        ip_address: nextLanMode?.ip_address || "",
+        mqtt_port: nextLanMode?.mqtt_port || 8883,
+        lan_mqtt_connected: true,
+        cloud_mqtt_connected: Boolean(rawMerged.cloud_mqtt_connected),
+        connection_mode: String(rawMerged.connection_mode || "lan"),
+        is_lan_only: nextLanMode?.is_lan_only ?? !rawMerged.cloud_mqtt_connected,
+        developer_mode_unlocked: !writeBlocked,
+        mqtt_write_restricted: writeBlocked,
+        ftps_available: nextLanMode?.ftps_available ?? true,
+        unlocked_features: nextLanMode?.unlocked_features || [],
+        ams_hardware: nextLanMode?.ams_hardware,
+        hms_alerts: nextLanMode?.hms_alerts || [],
+        objects: nextLanMode?.objects || [],
+      };
+    } else if (nextLanMode && (nextLanMode.tier === "lan_unlocked" || nextLanMode.tier === "lan_locked")) {
+      nextLanMode = {
+        ...nextLanMode,
+        tier: nextLanMode.ip_address ? "lan_configured_offline" : "cloud_only",
+        lan_mqtt_connected: false,
+      };
+    }
+  }
   return {
     ...merged,
     online: isOnline,
@@ -336,6 +368,7 @@ export function normalizeLiveState(
     bed_cooldown_waiting: cooldownArmed,
     bed_cooldown_armed: cooldownArmed,
     active_print_filament: normalizeActivePrintFilament(rawFil),
+    ...(nextLanMode ? { lan_mode: nextLanMode } : {}),
   };
 }
 
@@ -347,8 +380,25 @@ export function maybeStartAndroidMqtt(
   if (!nb || typeof nb.startMqtt !== "function") return;
   const serial = String(printerCfg?.serial_number || "").trim();
   if (!serial) return;
+  const ipRaw = String(printerCfg?.ip_address || "").trim();
+  const accessCode = String(printerCfg?.access_code || "").trim();
   const token = String(cloud?.token || "").trim();
   const uid = String(cloud?.uid || "").trim();
+  const preferLan = Boolean(
+    ipRaw && accessCode && (!token || !uid || printerCfg?.connection_mode === "lan"),
+  );
+
+  if (preferLan) {
+    const [hostPart, portPart] = ipRaw.includes(":") ? ipRaw.split(":", 2) : [ipRaw, ""];
+    const portNum = portPart && /^\d+$/.test(portPart) ? Number(portPart) : 8883;
+    try {
+      nb.startMqtt(hostPart || ipRaw, portNum, "bblp", accessCode, serial, "lan");
+      return;
+    } catch {
+      // fall through to Cloud MQTT if available
+    }
+  }
+
   const region = String(cloud?.region || "global").trim().toLowerCase();
   if (token && uid) {
     const host = region === "china" || region === "cn" ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
@@ -359,11 +409,12 @@ export function maybeStartAndroidMqtt(
       // ignore bridge errors
     }
   }
-  const ip = String(printerCfg?.ip_address || "").trim();
-  const accessCode = String(printerCfg?.access_code || "").trim();
-  if (ip && accessCode) {
+
+  if (ipRaw && accessCode) {
+    const [hostPart, portPart] = ipRaw.includes(":") ? ipRaw.split(":", 2) : [ipRaw, ""];
+    const portNum = portPart && /^\d+$/.test(portPart) ? Number(portPart) : 8883;
     try {
-      nb.startMqtt(ip, 8883, "bblp", accessCode, serial, "lan");
+      nb.startMqtt(hostPart || ipRaw, portNum, "bblp", accessCode, serial, "lan");
     } catch {
       // ignore bridge errors
     }

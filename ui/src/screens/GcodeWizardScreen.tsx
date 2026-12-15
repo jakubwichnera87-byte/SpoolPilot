@@ -759,27 +759,66 @@ export const GcodeWizardScreen: React.FC = () => {
             <span className="font-mono text-emerald-400 truncate">
               {patchResult.output_filename || "SpoolPilot_Wizard.gcode.3mf"}
             </span>
-            <a
-              href={apiClient.resolveUrl(patchResult.download_url)}
-              download={patchResult.output_filename || "SpoolPilot_Wizard.gcode.3mf"}
-              data-testid="gcode-download-patched"
-              onClick={(e) => {
-                const nb = getNativeBridge();
-                if (nb && typeof nb.downloadBinaryToDownloads === "function") {
-                  e.preventDefault();
-                  nb.downloadBinaryToDownloads(
-                    apiClient.resolveUrl(patchResult.download_url!),
-                    patchResult.output_filename || "SpoolPilot_Wizard.gcode.3mf",
-                    "application/octet-stream",
-                    true,
-                  );
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-semibold"
-            >
-              <Download className="w-3.5 h-3.5" />
-              {t("gcode.download_patched")}
-            </a>
+            <div className="flex flex-wrap items-center gap-2">
+              {patchResult.download_token &&
+                (dashboard?.lan_mode?.ftps_available || Boolean(dashboard?.printer_config?.ip_address)) && (
+                  <button
+                    type="button"
+                    data-testid="btn-gcode-lan-send-print"
+                    onClick={async () => {
+                      const canStart = dashboard?.lan_mode?.tier === "lan_unlocked";
+                      try {
+                        await apiClient.request("/api/lan/sdcard/print-wizard-token", {
+                          method: "POST",
+                          body: {
+                            download_token: patchResult.download_token,
+                            start_print: canStart,
+                            plate_index: 1,
+                            use_ams: Boolean(config.ams_load !== false),
+                            bed_leveling: String(config.abl_mode || "checkbox") !== "skip",
+                            flow_cali: String(config.flow_cal_mode || "skip") !== "skip",
+                            vibration_cali: Boolean(config.vibration_sweep),
+                          },
+                          timeoutMs: 90000,
+                        });
+                        addToast(
+                          canStart ? t("lan.wizard_send_print") : t("lan.wizard_upload_only"),
+                          "success",
+                        );
+                      } catch (err) {
+                        addToast(err instanceof Error ? err.message : t("common.error"), "error");
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    {dashboard?.lan_mode?.tier === "lan_unlocked"
+                      ? t("lan.wizard_send_print")
+                      : t("lan.wizard_upload_only")}
+                  </button>
+                )}
+              <a
+                href={apiClient.resolveUrl(patchResult.download_url)}
+                download={patchResult.output_filename || "SpoolPilot_Wizard.gcode.3mf"}
+                data-testid="gcode-download-patched"
+                onClick={(e) => {
+                  const nb = getNativeBridge();
+                  if (nb && typeof nb.downloadBinaryToDownloads === "function") {
+                    e.preventDefault();
+                    nb.downloadBinaryToDownloads(
+                      apiClient.resolveUrl(patchResult.download_url!),
+                      patchResult.output_filename || "SpoolPilot_Wizard.gcode.3mf",
+                      "application/octet-stream",
+                      true,
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-semibold"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {t("gcode.download_patched")}
+              </a>
+            </div>
           </div>
         )}
       </div>

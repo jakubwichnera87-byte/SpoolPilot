@@ -13,10 +13,21 @@ const PAIRING_STORAGE_KEY = "spoolpilot_v10_pairing";
 const SNAPSHOT_STORAGE_KEY = "spoolpilot_v10_snapshot";
 const PENDING_OPS_KEY = "spoolpilot_v10_pending_ops";
 
+export type AndroidConnectionMode = "auto" | "remote_client" | "standalone";
+
 export interface PairingConfig {
   pcBaseUrl: string;
   tailscaleUrl?: string;
   pairToken: string;
+  connectionMode?: AndroidConnectionMode;
+}
+
+function normalizeAndroidConnMode(raw: unknown): AndroidConnectionMode {
+  const s = String(raw || "")
+    .trim()
+    .toLowerCase();
+  if (s === "remote_client" || s === "standalone") return s;
+  return "auto";
 }
 
 function cleanBaseUrl(raw: unknown): string {
@@ -63,11 +74,13 @@ function extractPairingFromStateObj(obj: Record<string, unknown> | null): Pairin
   const tok = String(
     obj.pc_pair_token || obj.mobile_pair_token || obj.pair_token || "",
   ).trim();
+  const mode = normalizeAndroidConnMode(obj.connection_mode || obj.android_conn_mode);
   if (lanUrl || tsUrl) {
     return {
       pcBaseUrl: lanUrl || tsUrl,
       tailscaleUrl: lanUrl && tsUrl && tsUrl !== lanUrl ? tsUrl : "",
       pairToken: tok,
+      connectionMode: mode,
     };
   }
   return null;
@@ -81,8 +94,9 @@ export function loadPairingConfig(): PairingConfig {
       const pcBaseUrl = cleanBaseUrl(parsed.pcBaseUrl);
       const tailscaleUrl = cleanBaseUrl(parsed.tailscaleUrl);
       const pairToken = String(parsed.pairToken || "").trim();
-      if (pcBaseUrl || tailscaleUrl) {
-        return { pcBaseUrl, tailscaleUrl, pairToken };
+      const connectionMode = normalizeAndroidConnMode(parsed.connectionMode);
+      if (pcBaseUrl || tailscaleUrl || parsed.connectionMode) {
+        return { pcBaseUrl, tailscaleUrl, pairToken, connectionMode };
       }
     }
 
@@ -117,6 +131,7 @@ export function loadPairingConfig(): PairingConfig {
         pcBaseUrl: legUrl || legTs,
         tailscaleUrl: legUrl && legTs && legTs !== legUrl ? legTs : "",
         pairToken: legTok,
+        connectionMode: "auto",
       };
       savePairingConfig(migrated);
       return migrated;
@@ -124,7 +139,7 @@ export function loadPairingConfig(): PairingConfig {
   } catch {
     // ignore storage errors
   }
-  return { pcBaseUrl: "", tailscaleUrl: "", pairToken: "" };
+  return { pcBaseUrl: "", tailscaleUrl: "", pairToken: "", connectionMode: "auto" };
 }
 
 export function savePairingConfig(cfg: PairingConfig): void {
@@ -132,6 +147,7 @@ export function savePairingConfig(cfg: PairingConfig): void {
     pcBaseUrl: cleanBaseUrl(cfg.pcBaseUrl),
     tailscaleUrl: cleanBaseUrl(cfg.tailscaleUrl),
     pairToken: String(cfg.pairToken || "").trim(),
+    connectionMode: normalizeAndroidConnMode(cfg.connectionMode),
   };
   try {
     localStorage.setItem(PAIRING_STORAGE_KEY, JSON.stringify(clean));
@@ -246,12 +262,22 @@ export class ApiClient {
   private isAndroid: boolean;
   private pcReachable: boolean;
   private activeAndroidBase: string;
+  private desktopRemoteToken: string;
 
   constructor() {
     this.isAndroid = isAndroidNativeEnv();
     this.pairing = loadPairingConfig();
     this.pcReachable = !this.isAndroid;
     this.activeAndroidBase = this.pairing.pcBaseUrl || this.pairing.tailscaleUrl || "";
+    this.desktopRemoteToken = "";
+  }
+
+  public setDesktopRemoteToken(token: string): void {
+    this.desktopRemoteToken = String(token || "").trim();
+  }
+
+  public getDesktopRemoteToken(): string {
+    return this.desktopRemoteToken;
   }
 
   public reloadPairingFromStorage(): PairingConfig {
@@ -267,13 +293,31 @@ export class ApiClient {
   public setPairing(cfg: PairingConfig): void {
     const pcBaseUrl = cleanBaseUrl(cfg.pcBaseUrl);
     const tailscaleUrl = cleanBaseUrl(cfg.tailscaleUrl);
+    const mode = cfg.connectionMode ?? this.pairing.connectionMode ?? "auto";
     this.pairing = {
       pcBaseUrl,
       tailscaleUrl: tailscaleUrl && tailscaleUrl !== pcBaseUrl ? tailscaleUrl : "",
       pairToken: String(cfg.pairToken || "").trim(),
+      connectionMode: mode,
     };
     this.activeAndroidBase = this.pairing.pcBaseUrl || this.pairing.tailscaleUrl || "";
     savePairingConfig(this.pairing);
+  }
+
+  public getConnectionMode(): AndroidConnectionMode {
+    return this.pairing.connectionMode || "auto";
+  }
+
+  public setConnectionMode(mode: AndroidConnectionMode): PairingConfig {
+    this.pairing = {
+      ...this.pairing,
+      connectionMode: mode,
+    };
+    if (mode === "standalone") {
+      this.pcReachable = false;
+    }
+    savePairingConfig(this.pairing);
+    return { ...this.pairing };
   }
 
   public setPcReachable(ok: boolean): void {
@@ -282,6 +326,7 @@ export class ApiClient {
 
   public getMode(): TransportMode {
     if (!this.isAndroid) return "pc_local";
+    if (this.pairing.connectionMode === "standalone") return "android_standalone";
     if (this.hasPcBaseUrl() && this.pcReachable) return "android_paired";
     return "android_standalone";
   }
@@ -291,7 +336,28 @@ export class ApiClient {
   }
 
   public hasPcBaseUrl(): boolean {
-    return !this.isAndroid || Boolean(this.pairing.pcBaseUrl || this.pairing.tailscaleUrl);
+    if (!this.isAndroid) return true;
+    if (this.pairing.connectionMode === "standalone") return false;
+    return Boolean(this.pairing.pcBaseUrl || this.pairing.tailscaleUrl);
+  }
+
+  public getActiveAndroidBase(): string {
+    return this.activeAndroidBase;
+  }
+
+  public getActiveAndroidRoute(): "lan" | "tailscale" | "offline" {
+    if (!this.isAndroid || !this.pcReachable || this.pairing.connectionMode === "standalone") {
+      return "offline";
+    }
+    const base = cleanBaseUrl(this.activeAndroidBase);
+    if (!base) return "offline";
+    if (this.pairing.tailscaleUrl && base === cleanBaseUrl(this.pairing.tailscaleUrl)) {
+      return "tailscale";
+    }
+    if (base.includes(".ts.net") || /^https?:\/\/100\./.test(base)) {
+      return "tailscale";
+    }
+    return "lan";
   }
 
   public getCandidateBases(): string[] {
@@ -374,7 +440,7 @@ export class ApiClient {
     }
   }
 
-  /** Direct absolute URL request (used by 1-scan QR pair-claim before pairing is persisted). */
+  /** Direct absolute URL request (used by 1-scan QR pair-claim and server probe). */
   public async requestAbsolute<T>(
     absoluteUrl: string,
     opts?: {
@@ -414,6 +480,8 @@ export class ApiClient {
     };
     if (this.pairing.pairToken && this.isAndroid) {
       headers.Authorization = `Bearer ${this.pairing.pairToken}`;
+    } else if (!this.isAndroid && this.desktopRemoteToken && !headers.Authorization) {
+      headers.Authorization = `Bearer ${this.desktopRemoteToken}`;
     }
 
     let bodyStr = "";
@@ -437,7 +505,13 @@ export class ApiClient {
       }
     }
 
-    // Android paired: try primary base (LAN) first, then seamlessly fallback to Tailscale if configured!
+    // Android forced standalone mode never probes PC server
+    if (this.pairing.connectionMode === "standalone") {
+      this.pcReachable = false;
+      throw new Error("ANDROID_STANDALONE_FORCED");
+    }
+
+    // Android paired / remote_client: try primary base (LAN) first, then seamlessly fallback to Tailscale if configured!
     const candidates = this.getCandidateBases();
     if (candidates.length === 0) {
       this.pcReachable = false;

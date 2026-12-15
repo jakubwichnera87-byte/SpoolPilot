@@ -41,7 +41,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "10.0.1"
+APP_VERSION = "10.0.2"
 WINDOW_TITLE = "SpoolPilot — Bambu Lab 3D Printer & Filament Command Center"
 
 
@@ -379,6 +379,29 @@ class DesktopJsApi:
     def get_app_version(self) -> str:
         return APP_VERSION
 
+    def get_desktop_mode(self) -> dict[str, Any]:
+        return self._ctrl.get_desktop_mode_info()
+
+    def test_remote_server(self, url: str, pair_token: str = "") -> dict[str, Any]:
+        from backend.services.desktop_mode import probe_remote_server
+        return probe_remote_server(url, pair_token=pair_token)
+
+    def set_desktop_mode(
+        self,
+        mode: str,
+        remote_url: str = "",
+        tailscale_url: str = "",
+        pair_token: str = "",
+        restart: bool = True,
+    ) -> dict[str, Any]:
+        return self._ctrl.apply_desktop_mode(
+            mode=mode,
+            remote_url=remote_url,
+            tailscale_url=tailscale_url,
+            pair_token=pair_token,
+            restart=restart,
+        )
+
 
 def inspect_running_backend(port: int) -> tuple[str | None, str | None]:
     """Queries /openapi.json on localhost:port and returns (title, version) if reachable."""
@@ -490,10 +513,25 @@ def _terminate_stale_server_on_port(port: int, allow_python: bool = False) -> bo
 
 
 class DesktopController:
-    def __init__(self, start_minimized: bool = False) -> None:
+    def __init__(self, start_minimized: bool = False, cli_remote_url: str = "", force_local: bool = False) -> None:
+        from backend.services.desktop_mode import load_desktop_mode_config, normalize_remote_url
+
         self.start_minimized = start_minimized
         self.port: int = PORT
         self.app_url: str = APP_URL
+        mode_cfg = load_desktop_mode_config(get_data_dir())
+        if force_local:
+            mode_cfg["mode"] = "local"
+        elif cli_remote_url:
+            clean_cli = normalize_remote_url(cli_remote_url)
+            if clean_cli:
+                mode_cfg["mode"] = "remote"
+                mode_cfg["remote_url"] = clean_cli
+        self.desktop_mode: str = mode_cfg["mode"]
+        self.remote_url: str = mode_cfg["remote_url"]
+        self.remote_tailscale_url: str = mode_cfg["tailscale_url"]
+        self.remote_pair_token: str = mode_cfg["pair_token"]
+        self.remote_route: str = "local"
         self.window: webview.Window | None = None
         self.tray: pystray.Icon | None = None
         self.uvicorn_server: uvicorn.Server | None = None
@@ -506,6 +544,74 @@ class DesktopController:
         self._close_to_tray: bool = self._detect_saved_close_to_tray()
         self.base_icon: Image.Image | None = None
         self.js_api = DesktopJsApi(self)
+
+    def _remote_headers(self) -> dict[str, str]:
+        if self.desktop_mode == "remote" and self.remote_pair_token:
+            return {"Authorization": f"Bearer {self.remote_pair_token}"}
+        return {}
+
+    def get_desktop_mode_info(self) -> dict[str, Any]:
+        return {
+            "supported": True,
+            "mode": self.desktop_mode,
+            "remote_url": self.remote_url,
+            "tailscale_url": self.remote_tailscale_url,
+            "pair_token": self.remote_pair_token,
+            "active_url": self.app_url,
+            "route": self.remote_route,
+        }
+
+    def _restart_desktop_process(self) -> None:
+        try:
+            if getattr(sys, "frozen", False):
+                cmd = [sys.executable]
+            else:
+                cmd = [sys.executable, str(Path(__file__).resolve())]
+            env = dict(os.environ)
+            env["SPOOLPILOT_ALLOW_MULTI_INSTANCE"] = "1"
+            subprocess.Popen(cmd, env=env, close_fds=(sys.platform != "win32"))
+        except Exception as exc:
+            logging.warning("Failed spawning restarted SpoolPilot desktop process: %s", exc)
+            return
+        threading.Timer(0.45, lambda: self.quit_app()).start()
+
+    def apply_desktop_mode(
+        self,
+        *,
+        mode: str,
+        remote_url: str = "",
+        tailscale_url: str = "",
+        pair_token: str = "",
+        restart: bool = True,
+    ) -> dict[str, Any]:
+        from backend.services.desktop_mode import save_desktop_mode_config
+
+        try:
+            cfg = save_desktop_mode_config(
+                get_data_dir(),
+                mode=mode,
+                remote_url=remote_url,
+                tailscale_url=tailscale_url,
+                pair_token=pair_token,
+            )
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        self.desktop_mode = cfg["mode"]
+        self.remote_url = cfg["remote_url"]
+        self.remote_tailscale_url = cfg["tailscale_url"]
+        self.remote_pair_token = cfg["pair_token"]
+        if restart:
+            self._restart_desktop_process()
+        return {"ok": True, "restarting": bool(restart), **self.get_desktop_mode_info()}
+
+    def switch_to_local_mode_from_tray(self, *_args) -> None:
+        self.apply_desktop_mode(
+            mode="local",
+            remote_url=self.remote_url,
+            tailscale_url=self.remote_tailscale_url,
+            pair_token=self.remote_pair_token,
+            restart=True,
+        )
 
     @staticmethod
     def _detect_saved_close_to_tray() -> bool:
@@ -560,6 +666,24 @@ class DesktopController:
         self.app_url = f"http://127.0.0.1:{self.port}"
 
     def ensure_backend_running(self) -> None:
+        if self.desktop_mode == "remote" and (self.remote_url or self.remote_tailscale_url):
+            from backend.services.desktop_mode import resolve_reachable_remote_url
+
+            active_url, route = resolve_reachable_remote_url(
+                self.remote_url,
+                self.remote_tailscale_url,
+                pair_token=self.remote_pair_token,
+                timeout_s=2.5,
+            )
+            self.app_url = active_url
+            self.remote_route = route
+            self.owns_server = False
+            logging.info(
+                "SpoolPilot Desktop running in THIN-CLIENT REMOTE MODE -> %s (route=%s, local backend skipped).",
+                self.app_url,
+                route,
+            )
+            return
         if is_port_open(self.port):
             run_title, run_ver = inspect_running_backend(self.port)
             same_build = run_title == "SpoolPilot" and run_ver == APP_VERSION
@@ -673,7 +797,7 @@ class DesktopController:
     def sync_cloud_now(self, *_args) -> None:
         def _bg() -> None:
             try:
-                httpx.post(f"{self.app_url}/api/cloud/sync", timeout=20.0)
+                httpx.post(f"{self.app_url}/api/cloud/sync", headers=self._remote_headers(), timeout=20.0)
             except Exception as exc:
                 logging.warning("Background cloud sync request failed: %s", exc)
         threading.Thread(target=_bg, daemon=True).start()
@@ -723,7 +847,7 @@ class DesktopController:
         taskbar = WindowsTaskbarProgress(WINDOW_TITLE)
         while not self.quitting:
             try:
-                r = httpx.get(f"{self.app_url}/api/dashboard", timeout=4.0)
+                r = httpx.get(f"{self.app_url}/api/dashboard", headers=self._remote_headers(), timeout=4.0)
                 if r.status_code == 200:
                     dash = r.json()
                     pr = dash.get("printer") or {}
@@ -932,6 +1056,20 @@ class DesktopController:
             pystray.MenuItem("Otwórz SpoolPilot" if is_pl else "Open SpoolPilot", self.show_window, default=True),
             pystray.MenuItem("☁️ Synchronizuj chmurę" if is_pl else "☁️ Sync Cloud History", self.sync_cloud_now),
         ]
+        if self.desktop_mode == "remote":
+            items.append(
+                pystray.MenuItem(
+                    f"📡 Zdalny: {self.app_url}" if is_pl else f"📡 Remote: {self.app_url}",
+                    None,
+                    enabled=False,
+                )
+            )
+            items.append(
+                pystray.MenuItem(
+                    "💻 Przełącz na lokalny serwer PC" if is_pl else "💻 Switch back to Local PC Server",
+                    self.switch_to_local_mode_from_tray,
+                )
+            )
         if sys.platform == "win32":
             items.append(
                 pystray.MenuItem(
@@ -1212,4 +1350,11 @@ if __name__ == "__main__":
     if "--smoke-test" in sys.argv:
         sys.exit(run_headless_smoke_test())
     minimized = "--minimized" in sys.argv
-    DesktopController(start_minimized=minimized).run()
+    force_local = "--local" in sys.argv
+    cli_remote = ""
+    for _idx, _arg in enumerate(sys.argv[1:], start=1):
+        if _arg.startswith("--remote-url="):
+            cli_remote = _arg.split("=", 1)[1].strip()
+        elif _arg == "--remote-url" and _idx + 1 < len(sys.argv):
+            cli_remote = sys.argv[_idx + 1].strip()
+    DesktopController(start_minimized=minimized, cli_remote_url=cli_remote, force_local=force_local).run()

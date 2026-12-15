@@ -61,18 +61,21 @@ async def websocket_endpoint(ws: WebSocket):
             await ws.close(code=1008)
             return
     if not _is_local_request(ws):  # type: ignore[arg-type]
-        tok_q = (ws.query_params.get("token") or "").strip()
-        auth_h = (ws.headers.get("authorization") or "").strip()
-        bearer = auth_h[7:].strip() if auth_h.lower().startswith("bearer ") else ""
-        supplied = bearer or tok_q
-        conn_ws = await get_db()
-        try:
-            saved_tok = (await get_setting(conn_ws, "mobile_pair_token", "") or "").strip()
-        finally:
-            await conn_ws.close()
-        if not supplied or not saved_tok or not hmac.compare_digest(supplied.encode(), saved_tok.encode()):
-            await ws.close(code=1008)
-            return
+        allow_lan_ui = (os.environ.get("SPOOLPILOT_ALLOW_LAN_UI") or "").strip().lower() in ("1", "true", "yes", "on")
+        lan_allowed = allow_lan_ui and _is_private_lan_request(ws)  # type: ignore[arg-type]
+        if not lan_allowed:
+            tok_q = (ws.query_params.get("token") or "").strip()
+            auth_h = (ws.headers.get("authorization") or "").strip()
+            bearer = auth_h[7:].strip() if auth_h.lower().startswith("bearer ") else ""
+            supplied = bearer or tok_q
+            conn_ws = await get_db()
+            try:
+                saved_tok = (await get_setting(conn_ws, "mobile_pair_token", "") or "").strip()
+            finally:
+                await conn_ws.close()
+            if not supplied or not saved_tok or not hmac.compare_digest(supplied.encode(), saved_tok.encode()):
+                await ws.close(code=1008)
+                return
     await ws.accept()
     hub.register_ws(ws)
     try:
@@ -187,13 +190,25 @@ async def get_dashboard(request: Request, lang: str = ""):
                 if isinstance(pr_item, dict):
                     pr_item["access_code"] = ""
         active_print_filament = _compute_active_print_filament(hub.state, slots, spools, taste_prints, lang=ui_lang, settings=settings)
+        from ..services.lan_pro import evaluate_lan_mode_status
+
         mqtt_caps = hub.get_mqtt_capabilities()
+        lan_mode_out = {
+            **evaluate_lan_mode_status(
+                hub_state=hub.state,
+                printer_cfg=dict(printer_row) if printer_row is not None else None,
+                cloud_authenticated=bool((settings.get("bambu_cloud_token") or "").strip()),
+                mqtt_write_restricted=bool(mqtt_caps.get("mqtt_write_restricted")),
+            ),
+            "objects": hub.get_active_print_objects(),
+        }
         printer_live_out = {
             **hub.state,
             "active_print_filament": active_print_filament,
             "mqtt_write_restricted": bool(mqtt_caps.get("mqtt_write_restricted")),
             "auth_locked_fw_suspected": bool(mqtt_caps.get("auth_locked_fw_suspected")),
             "mqtt_capabilities": mqtt_caps,
+            "lan_mode": lan_mode_out,
         }
 
         sync_info = get_last_sync_info()
@@ -208,6 +223,7 @@ async def get_dashboard(request: Request, lang: str = ""):
             "has_configured_printer": printer_row is not None,
             "archived_spools_count": archived_spools_count,
             "printer": printer_live_out,
+            "lan_mode": lan_mode_out,
             "active_print_filament": active_print_filament,
             "printer_config": active_printer_cfg,
             "printers_list": printers_list,

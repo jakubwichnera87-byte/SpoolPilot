@@ -32,6 +32,7 @@ import { PrinterBindModal } from "../components/settings/PrinterBindModal";
 import { RepairAccountingModal } from "../components/settings/RepairAccountingModal";
 import { DebugLogsModal } from "../components/settings/DebugLogsModal";
 import { ConnectionDiagnosticModal } from "../components/settings/ConnectionDiagnosticModal";
+import { RemoteClientCard } from "../components/settings/RemoteClientCard";
 import {
   standaloneCloudLogin,
   standaloneCloudVerify,
@@ -678,7 +679,7 @@ export const SettingsScreen: React.FC = () => {
 
       const apkUrl = String(res.apk_download_url || res.assets?.android_apk?.url || "");
       const relSha = String(res.build_sha || "").trim();
-      const curVer = String(res.current_version || clientBuild.version || "10.0.1");
+      const curVer = String(res.current_version || clientBuild.version || "10.0.2");
 
       // On Android Paired, compare the PHONE's installed APK SHA/version against the GitHub release (not the PC's!)
       let isUpdateAvail = Boolean(res.update_available);
@@ -1177,6 +1178,9 @@ export const SettingsScreen: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* Remote Client Mode (PC Thin-Client & Android 24/7 Pi/PC Client) */}
+      <RemoteClientCard />
 
       {/* Precision Filament Accounting v2 */}
       <section className="rounded-2xl p-5 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-4">

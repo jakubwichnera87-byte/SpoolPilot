@@ -25,6 +25,7 @@ export interface Spool {
   tray_uuid?: string;
   tray_info_idx?: string;
   is_rfid: boolean | number;
+  is_refill?: boolean | number;
   archived: boolean | number;
   notes?: string;
   last_dried_at?: string | null;
@@ -188,6 +189,38 @@ export interface ConnectionDiagnosticReport {
   steps: ConnectionDiagnosticStep[];
 }
 
+export interface LanPlateObject {
+  id: number;
+  name: string;
+  grams: number;
+  skipped: boolean;
+  saved_grams?: number;
+}
+
+export interface LanModePayload {
+  tier: "lan_unlocked" | "lan_locked" | "lan_configured_offline" | "cloud_only" | string;
+  lan_configured: boolean;
+  ip_address?: string;
+  mqtt_port?: number;
+  lan_mqtt_connected: boolean;
+  cloud_mqtt_connected?: boolean;
+  connection_mode?: string;
+  is_lan_only: boolean;
+  developer_mode_unlocked: boolean;
+  mqtt_write_restricted: boolean;
+  mqtt_write_blocked_cmd?: string;
+  ftps_available: boolean;
+  unlocked_features: string[];
+  ams_hardware?: {
+    auto_switch_filament?: boolean | null;
+    rfid_insert_read?: boolean | null;
+    rfid_startup_read?: boolean | null;
+    backup_groups?: string[][];
+  };
+  hms_alerts?: Array<{ code?: string; msg?: string; title?: string; severity?: string }>;
+  objects?: LanPlateObject[];
+}
+
 export interface LivePrinterState {
   online: boolean;
   printer_online?: boolean;
@@ -207,6 +240,9 @@ export interface LivePrinterState {
   bed_temp: number;
   bed_target: number;
   chamber_temp?: number | null;
+  cooling_fan_pct?: number;
+  aux_fan_pct?: number;
+  chamber_fan_pct?: number;
   speed_level?: number;
   light_on?: boolean;
   chamber_light?: boolean;
@@ -228,6 +264,7 @@ export interface LivePrinterState {
   skipped_objects_count?: number;
   skipped_object_names?: string[];
   active_print_filament?: ActivePrintFilament | null;
+  lan_mode?: LanModePayload | null;
   ams_units?: Array<{
     id: number;
     humidity?: string | number | null;
@@ -430,6 +467,7 @@ export interface DashboardPayload {
   has_configured_printer: boolean;
   archived_spools_count?: number;
   printer: LivePrinterState;
+  lan_mode?: LanModePayload | null;
   active_print_filament?: ActivePrintFilament | null;
   printer_config: PrinterConfig | null;
   printers_list: PrinterConfig[];

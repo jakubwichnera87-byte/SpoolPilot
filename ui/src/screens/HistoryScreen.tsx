@@ -4,12 +4,8 @@ import {
   ChevronUp,
   Trash2,
   Wrench,
-  CheckCircle2,
   Plus,
-  BarChart3,
   Clock,
-  Zap,
-  Disc3,
   Search,
   CloudDownload,
   Download,
@@ -19,57 +15,11 @@ import {
 import { useAppStore } from "../store/useAppStore";
 import { apiClient } from "../platform/transport";
 import { Modal } from "../components/Modal";
+import { AnalyticsPanel } from "../components/AnalyticsPanel";
 import type { PrintJob } from "../types/domain";
 
 type HistorySubTab = "prints" | "analytics" | "service";
 type PrintStatusFilter = "all" | "completed" | "failed";
-
-interface AnalyticsPayload {
-  summary?: {
-    total_prints?: number;
-    total_finished?: number;
-    completed_prints?: number;
-    completed_count?: number;
-    failed_prints?: number;
-    failed_count?: number;
-    cancelled_count?: number;
-    success_rate_pct?: number;
-    total_grams?: number;
-    total_cost_pln?: number;
-    filament_cost_pln?: number;
-    total_energy_pln?: number;
-    energy_cost_pln?: number;
-    total_energy_kwh?: number;
-    energy_kwh?: number;
-    combined_cost_pln?: number;
-    total_hours?: number;
-  };
-  waste?: {
-    total_filament_grams?: number;
-    completed_purge_grams?: number;
-    failed_scrap_grams?: number;
-    failed_prints_count?: number;
-    total_waste_grams?: number;
-    waste_pct?: number;
-    purge_cost_pln?: number;
-    failed_scrap_cost_pln?: number;
-    total_waste_cost_pln?: number;
-  };
-  daily_14d?: Array<{
-    day: string;
-    grams: number;
-    prints_count?: number;
-    filament_pln?: number;
-    energy_pln?: number;
-  }>;
-  by_material?: Array<{
-    material: string;
-    grams: number;
-    prints?: number;
-    count?: number;
-    cost_pln?: number;
-  }>;
-}
 
 function formatDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec || 0));
@@ -113,7 +63,6 @@ export const HistoryScreen: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<PrintStatusFilter>("all");
   const [visibleLimit, setVisibleLimit] = useState(100);
   const [expandedPrintId, setExpandedPrintId] = useState<number | null>(null);
-  const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
   const [addMaintOpen, setAddMaintOpen] = useState(false);
   const [newMaint, setNewMaint] = useState({ name: "", interval_hours: 100, description: "" });
   const [manualPrintOpen, setManualPrintOpen] = useState(false);
@@ -136,14 +85,6 @@ export const HistoryScreen: React.FC = () => {
   useEffect(() => {
     if (subTab === "service" && transportMode !== "android_standalone") {
       void refreshMaintenance();
-    }
-    if (subTab === "analytics" && transportMode !== "android_standalone") {
-      apiClient
-        .request<AnalyticsPayload>("/api/analytics")
-        .then(setAnalytics)
-        .catch(() => {
-          // keep fallback from dashboard.stats / local prints
-        });
     }
   }, [subTab, transportMode, refreshMaintenance]);
 
@@ -175,59 +116,6 @@ export const HistoryScreen: React.FC = () => {
     () => filteredPrints.slice(0, visibleLimit),
     [filteredPrints, visibleLimit],
   );
-
-  const localByMaterial = useMemo(() => {
-    const map = new Map<string, { material: string; grams: number; prints: number; count?: number }>();
-    for (const p of prints) {
-      const mat = String(p.filament_type || "PLA").trim() || "PLA";
-      const cur = map.get(mat) || { material: mat, grams: 0, prints: 0 };
-      cur.grams += Number(p.filament_grams || 0);
-      cur.prints += 1;
-      map.set(mat, cur);
-    }
-    return Array.from(map.values()).sort((a, b) => b.grams - a.grams);
-  }, [prints]);
-
-  const localWaste = useMemo(() => {
-    let totalFil = 0;
-    let failedScrap = 0;
-    let failedCost = 0;
-    for (const p of prints) {
-      const g = Math.max(0, Number(p.filament_grams || 0));
-      totalFil += g;
-      const st = String(p.status || "").toLowerCase();
-      if (st.includes("fail") || st.includes("cancel") || st === "aborted") {
-        failedScrap += g;
-        failedCost +=
-          Math.max(0, Number(p.cost_pln || 0)) + Math.max(0, Number(p.energy_cost_pln ?? p.energy_pln ?? 0));
-      }
-    }
-    const wastePct = totalFil > 0 ? Math.round((failedScrap / totalFil) * 1000) / 10 : 0;
-    return {
-      completed_purge_grams: 0,
-      failed_scrap_grams: Math.round(failedScrap * 10) / 10,
-      total_waste_grams: Math.round(failedScrap * 10) / 10,
-      waste_pct: wastePct,
-      total_waste_cost_pln: Math.round(failedCost * 100) / 100,
-    };
-  }, [prints]);
-
-  const localDaily14d = useMemo(() => {
-    const map = new Map<string, { day: string; grams: number; prints_count: number }>();
-    const cutoff = Date.now() - 14 * 86400_000;
-    for (const p of prints) {
-      const raw = p.completed_at || p.started_at || p.created_at;
-      if (!raw) continue;
-      const d = new Date(raw);
-      if (Number.isNaN(d.getTime()) || d.getTime() < cutoff) continue;
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      const cur = map.get(key) || { day: key, grams: 0, prints_count: 0 };
-      cur.grams = Math.round((cur.grams + Math.max(0, Number(p.filament_grams || 0))) * 10) / 10;
-      cur.prints_count += 1;
-      map.set(key, cur);
-    }
-    return Array.from(map.values()).sort((a, b) => a.day.localeCompare(b.day));
-  }, [prints]);
 
   const handleDeletePrint = async (printId: number) => {
     if (!window.confirm(`${t("hist.delete_print")} #${printId}?`)) return;
@@ -421,43 +309,6 @@ export const HistoryScreen: React.FC = () => {
   };
 
   const stats = dashboard?.stats;
-  const sumFilamentCost =
-    analytics?.summary?.filament_cost_pln ??
-    analytics?.summary?.total_cost_pln ??
-    stats?.total_cost_pln ??
-    0;
-  const sumEnergyCost =
-    analytics?.summary?.energy_cost_pln ??
-    analytics?.summary?.total_energy_pln ??
-    stats?.total_energy_pln ??
-    0;
-  const sumCombinedCost =
-    analytics?.summary?.combined_cost_pln ??
-    stats?.combined_cost_pln ??
-    sumFilamentCost + sumEnergyCost;
-  const totalPrints =
-    analytics?.summary?.total_finished ??
-    analytics?.summary?.total_prints ??
-    stats?.total_prints ??
-    prints.length;
-  const completedPrints =
-    analytics?.summary?.completed_count ??
-    analytics?.summary?.completed_prints ??
-    stats?.completed_prints ??
-    0;
-  const successRate =
-    analytics?.summary?.success_rate_pct ??
-    (totalPrints > 0 ? Math.round((completedPrints / totalPrints) * 100) : 100);
-  const materialBreakdown =
-    analytics?.by_material && analytics.by_material.length > 0
-      ? analytics.by_material
-      : localByMaterial;
-  const wasteData = analytics?.waste ?? localWaste;
-  const daily14d =
-    analytics?.daily_14d && analytics.daily_14d.length > 0
-      ? analytics.daily_14d
-      : localDaily14d;
-
   const totalKnownPrints = Math.max(totalPrintsCount, prints.length);
 
   return (
@@ -783,139 +634,7 @@ export const HistoryScreen: React.FC = () => {
       )}
 
       {/* ANALYTICS SUBTAB */}
-      {subTab === "analytics" && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border">
-              <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                <Disc3 className="w-3.5 h-3.5 text-bambu-500" />
-                {t("hist.analytics_filament_cost")}
-              </div>
-              <div className="mt-1.5 font-mono font-bold text-xl tabular-nums">{sumFilamentCost.toFixed(2)} PLN</div>
-            </div>
-            <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border">
-              <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                <Zap className="w-3.5 h-3.5 text-amber-400" />
-                {t("hist.analytics_energy_cost")}
-              </div>
-              <div className="mt-1.5 font-mono font-bold text-xl tabular-nums">{sumEnergyCost.toFixed(2)} PLN</div>
-            </div>
-            <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border">
-              <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                <BarChart3 className="w-3.5 h-3.5 text-sky-400" />
-                {t("hist.analytics_combined_cost")}
-              </div>
-              <div className="mt-1.5 font-mono font-bold text-xl tabular-nums">{sumCombinedCost.toFixed(2)} PLN</div>
-            </div>
-            <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border">
-              <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                {t("hist.analytics_success_rate")}
-              </div>
-              <div className="mt-1.5 font-mono font-bold text-xl tabular-nums">{Math.round(successRate)}%</div>
-            </div>
-          </div>
-
-          {/* Filament Waste & Scrap KPI Strip */}
-          <div
-            data-testid="analytics-waste-strip"
-            className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3"
-          >
-            <h3 className="font-bold text-sm">{t("hist.analytics_waste")}</h3>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
-                <div className="text-slate-400">{t("hist.analytics_purge")}</div>
-                <div className="mt-1 font-mono font-bold text-base tabular-nums">
-                  {Number(wasteData.completed_purge_grams ?? 0).toFixed(1)} g
-                </div>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
-                <div className="text-slate-400">{t("hist.analytics_scrap")}</div>
-                <div className="mt-1 font-mono font-bold text-base tabular-nums text-amber-400">
-                  {Number(wasteData.failed_scrap_grams ?? 0).toFixed(1)} g
-                </div>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
-                <div className="text-slate-400">{t("hist.analytics_waste_pct")}</div>
-                <div className="mt-1 font-mono font-bold text-base tabular-nums">
-                  {Number(wasteData.waste_pct ?? 0).toFixed(1)}%
-                </div>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
-                <div className="text-slate-400">{t("hist.analytics_scrap_cost")}</div>
-                <div className="mt-1 font-mono font-bold text-base tabular-nums text-red-400">
-                  {Number(wasteData.total_waste_cost_pln ?? 0).toFixed(2)} PLN
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Daily Filament Usage (Last 14 Days) */}
-          <div
-            data-testid="analytics-daily-14d"
-            className="rounded-2xl p-5 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3"
-          >
-            <h3 className="font-bold text-sm">{t("hist.analytics_daily_14d")}</h3>
-            {daily14d.length > 0 ? (
-              <div className="flex items-end gap-1.5 h-36 pt-4 overflow-x-auto">
-                {daily14d.map((row) => {
-                  const maxG = Math.max(1, ...daily14d.map((r) => Number(r.grams || 0)));
-                  const hPct = Math.max(6, Math.round((Number(row.grams || 0) / maxG) * 100));
-                  const shortDay = String(row.day || "").slice(5);
-                  return (
-                    <div
-                      key={row.day}
-                      className="flex-1 min-w-[28px] h-full flex flex-col items-center justify-end gap-1"
-                      title={`${row.day}: ${row.grams} g (${row.prints_count ?? 1})`}
-                    >
-                      <span className="text-[10px] font-mono text-slate-400 tabular-nums">
-                        {Math.round(Number(row.grams || 0))}g
-                      </span>
-                      <div className="w-full max-w-[32px] flex-1 flex items-end">
-                        <div
-                          className="w-full rounded-t-md bg-bambu-500/80 hover:bg-bambu-400 transition-all"
-                          style={{ height: `${hPct}%` }}
-                        />
-                      </div>
-                      <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">{shortDay}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="text-xs text-slate-400 py-4 text-center">{t("hist.no_prints")}</div>
-            )}
-          </div>
-
-          <div className="rounded-2xl p-5 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
-            <h3 className="font-bold text-sm">{t("hist.analytics_by_material")}</h3>
-            {materialBreakdown.length > 0 ? (
-              <div className="space-y-2.5">
-                {materialBreakdown.map((m) => {
-                  const maxG = Math.max(1, ...materialBreakdown.map((x) => x.grams || 0));
-                  const pct = Math.min(100, Math.round(((m.grams || 0) / maxG) * 100));
-                  const cnt = m.prints ?? m.count ?? 0;
-                  return (
-                    <div key={m.material} className="space-y-1">
-                      <div className="flex justify-between text-xs font-mono">
-                        <span className="font-semibold">{m.material}</span>
-                        <span>
-                          {Math.round(m.grams)} g ({cnt})
-                        </span>
-                      </div>
-                      <div className="h-2 rounded-full bg-slate-200 dark:bg-cockpit-card overflow-hidden">
-                        <div className="h-full rounded-full bg-bambu-500" style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="text-xs text-slate-400 py-4 text-center">{t("hist.no_prints")}</div>
-            )}
-          </div>
-        </div>
-      )}
+      {subTab === "analytics" && <AnalyticsPanel />}
 
       {/* SERVICE / MAINTENANCE SUBTAB */}
       {subTab === "service" && (

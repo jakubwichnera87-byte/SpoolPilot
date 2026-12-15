@@ -41,6 +41,38 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [cloudDevices, setCloudDevices] = useState<CloudDeviceItem[]>([]);
   const [loadingCloud, setLoadingCloud] = useState(false);
+  const [lanDiscovered, setLanDiscovered] = useState<
+    Array<{
+      ip_address: string;
+      serial_number: string;
+      name: string;
+      model: string;
+      lan_only?: boolean;
+    }>
+  >([]);
+  const [scanningLan, setScanningLan] = useState(false);
+  const [lanScannedOnce, setLanScannedOnce] = useState(false);
+
+  const handleScanLanSsdp = async () => {
+    setScanningLan(true);
+    setLanScannedOnce(true);
+    try {
+      const res = await apiClient.request<{
+        discovered?: Array<{
+          ip_address: string;
+          serial_number: string;
+          name: string;
+          model: string;
+          lan_only?: boolean;
+        }>;
+      }>("/api/lan/discover", { method: "POST", body: {} });
+      setLanDiscovered(Array.isArray(res.discovered) ? res.discovered : []);
+    } catch {
+      setLanDiscovered([]);
+    } finally {
+      setScanningLan(false);
+    }
+  };
 
   const loadCloudDevices = async () => {
     setLoadingCloud(true);
@@ -57,6 +89,8 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
   useEffect(() => {
     if (!open) return;
     setTestResult(null);
+    setLanDiscovered([]);
+    setLanScannedOnce(false);
     if (editingPrinter) {
       setForm({
         name: editingPrinter.name || "",
@@ -185,44 +219,87 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
       maxWidthClass="max-w-xl"
     >
       <form onSubmit={(e) => void handleSave(e)} className="space-y-3.5 text-xs" data-testid="modal-printer-bind">
-        {transportMode !== "android_standalone" && !editingPrinter && (
+        {transportMode !== "android_standalone" && (
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-slate-500 dark:text-slate-300">{t("set.printer_cloud_devices")}</span>
-              <button
-                type="button"
-                disabled={loadingCloud}
-                onClick={() => void loadCloudDevices()}
-                className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400"
-              >
-                {loadingCloud ? t("common.loading") : t("common.refresh")}
-              </button>
-            </div>
-            {cloudDevices.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {cloudDevices.map((dev, idx) => (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-500 dark:text-slate-300">
+                {editingPrinter ? "LAN SSDP Discovery" : t("set.printer_cloud_devices")}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="btn-lan-ssdp-discover"
+                  disabled={scanningLan}
+                  onClick={() => void handleScanLanSsdp()}
+                  className="px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30"
+                >
+                  {scanningLan ? t("lan.discover_scanning") : `🔍 ${t("lan.discover_btn")}`}
+                </button>
+                {!editingPrinter && (
                   <button
-                    key={dev.dev_id || idx}
                     type="button"
-                    onClick={() => {
-                      const modelName = dev.dev_product_name || dev.dev_model_name || "A1 Mini";
+                    disabled={loadingCloud}
+                    onClick={() => void loadCloudDevices()}
+                    className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400"
+                  >
+                    {loadingCloud ? t("common.loading") : t("common.refresh")}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {lanDiscovered.length > 0 && (
+              <div className="flex flex-wrap gap-1.5" data-testid="lan-discovered-list">
+                {lanDiscovered.map((dev) => (
+                  <button
+                    key={`${dev.serial_number}-${dev.ip_address}`}
+                    type="button"
+                    onClick={() =>
                       setForm((prev) => ({
                         ...prev,
-                        name: dev.name || prev.name || `Bambu Lab ${modelName}`,
-                        model: modelName,
-                        serial_number: dev.dev_id || prev.serial_number,
-                        access_code: dev.dev_access_code || prev.access_code,
-                      }));
-                    }}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-white dark:bg-cockpit-panel border border-bambu-500/40 hover:bg-bambu-500/15 text-slate-700 dark:text-slate-200"
+                        name: dev.name || prev.name || `Bambu Lab ${dev.model}`,
+                        model: BAMBU_MODELS.includes(dev.model) ? dev.model : prev.model,
+                        serial_number: dev.serial_number || prev.serial_number,
+                        ip_address: dev.ip_address || prev.ip_address,
+                      }))
+                    }
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-emerald-500/10 border border-emerald-500/40 hover:bg-emerald-500/20 text-emerald-300"
                   >
-                    {dev.name || dev.dev_product_name || "Bambu"} ({dev.dev_id})
+                    ⚡ {dev.name} • {dev.ip_address} {dev.lan_only ? "[LAN-Only]" : ""}
                   </button>
                 ))}
               </div>
-            ) : (
-              <div className="text-[11px] text-slate-400">{t("set.printer_no_cloud_devices")}</div>
             )}
+            {lanScannedOnce && !scanningLan && lanDiscovered.length === 0 && (
+              <div className="text-[11px] text-slate-400">{t("lan.discover_none")}</div>
+            )}
+
+            {!editingPrinter &&
+              (cloudDevices.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {cloudDevices.map((dev, idx) => (
+                    <button
+                      key={dev.dev_id || idx}
+                      type="button"
+                      onClick={() => {
+                        const modelName = dev.dev_product_name || dev.dev_model_name || "A1 Mini";
+                        setForm((prev) => ({
+                          ...prev,
+                          name: dev.name || prev.name || `Bambu Lab ${modelName}`,
+                          model: modelName,
+                          serial_number: dev.dev_id || prev.serial_number,
+                          access_code: dev.dev_access_code || prev.access_code,
+                        }));
+                      }}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-white dark:bg-cockpit-panel border border-bambu-500/40 hover:bg-bambu-500/15 text-slate-700 dark:text-slate-200"
+                    >
+                      {dev.name || dev.dev_product_name || "Bambu"} ({dev.dev_id})
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-400">{t("set.printer_no_cloud_devices")}</div>
+              ))}
           </div>
         )}
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-APP_VERSION = "10.0.1"
+APP_VERSION = "10.0.2"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -3853,6 +3853,7 @@ class MobilePendingOp(BaseModel):
     target_waste_pct: float | None = None
     reset_ema: bool | None = None
     settings_data: dict[str, Any] | None = None
+    printer_data: dict[str, Any] | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -3973,7 +3974,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
         patch_print,
         quick_deduct_cancelled_print,
     )
-    from .routers.shopping import shopping_item_to_stock
+    from .routers.shopping import delete_shopping_item, shopping_item_to_stock
     from .routers.slots import assign_slot
     from .routers.spools import (
         clear_drying_logs,
@@ -4859,6 +4860,98 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     req_dict["count"] = int(op.shop_count)
                 await shopping_item_to_stock(int(op.shop_item_id), ShoppingToStockRequest(**req_dict) if req_dict else None)
                 applied += 1
+            elif op.kind == "shop_add" and isinstance(op.shop_data, dict):
+                sd_in = dict(op.shop_data)
+                eff_brand = str(sd_in.get("brand") or "Bambu Lab").strip() or "Bambu Lab"
+                eff_mat = str(sd_in.get("material") or "PLA").strip() or "PLA"
+                eff_sub = str(sd_in.get("subtype") or "").strip()
+                eff_color = str(sd_in.get("color_name") or "").strip()
+                eff_rgba = normalize_rgba(sd_in.get("rgba") or sd_in.get("color_hex") or "#00AE42")
+                eff_qty = max(1, min(99, int(sd_in.get("qty") or sd_in.get("quantity") or 1)))
+                eff_refill = 1 if bool(sd_in.get("is_refill")) else 0
+                eff_note = str(sd_in.get("note") or sd_in.get("notes") or "").strip()[:300]
+                c_sh = await get_db()
+                try:
+                    cur_ex_sh = await c_sh.execute(
+                        """SELECT id, qty, refill_qty FROM shopping_list
+                           WHERE bought = 0 AND LOWER(brand) = LOWER(?) AND LOWER(material) = LOWER(?)
+                             AND LOWER(subtype) = LOWER(?) AND LOWER(color_name) = LOWER(?)
+                           ORDER BY id DESC LIMIT 1""",
+                        (eff_brand, eff_mat, eff_sub, eff_color),
+                    )
+                    ex_sh = await cur_ex_sh.fetchone()
+                    if ex_sh:
+                        nq = min(99, max(1, int(ex_sh["qty"] or 1)) + eff_qty)
+                        nrq = min(nq, int(ex_sh["refill_qty"] or 0) + (eff_qty if eff_refill else 0))
+                        await c_sh.execute(
+                            "UPDATE shopping_list SET qty = ?, refill_qty = ?, is_refill = ?, updated_at = datetime('now') WHERE id = ?",
+                            (nq, nrq, 1 if (nrq > 0 and nrq == nq) else 0, int(ex_sh["id"])),
+                        )
+                    else:
+                        await c_sh.execute(
+                            """INSERT INTO shopping_list (brand, material, subtype, color_name, rgba, qty, refill_qty, is_refill, bought, note)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)""",
+                            (eff_brand, eff_mat, eff_sub, eff_color, eff_rgba, eff_qty, eff_qty if eff_refill else 0, eff_refill, eff_note),
+                        )
+                    await c_sh.commit()
+                finally:
+                    await c_sh.close()
+                await hub.broadcast("refresh")
+                applied += 1
+            elif op.kind == "shop_del" and op.shop_item_id:
+                if int(op.shop_item_id) > 0:
+                    await delete_shopping_item(int(op.shop_item_id))
+                    applied += 1
+                else:
+                    skipped_duplicates += 1
+            elif op.kind == "printer_save" and isinstance(op.printer_data, dict):
+                pd_in = dict(op.printer_data)
+                sn_in = str(pd_in.get("serial_number") or "").strip()
+                if sn_in:
+                    p_name = str(pd_in.get("name") or f"Bambu Lab {pd_in.get('model') or 'A1 Mini'}").strip()
+                    p_model = get_printer_spec(str(pd_in.get("model") or "A1 Mini"))["model"]
+                    p_ip = str(pd_in.get("ip_address") or "").strip()
+                    p_code = str(pd_in.get("access_code") or "").strip()
+                    p_ams = str(pd_in.get("ams_type") or "ams_lite").strip().lower()
+                    if p_ams not in AMS_TYPES:
+                        p_ams = "ams_lite"
+                    p_ams_cnt = max(0, min(4, int(pd_in.get("ams_count") if pd_in.get("ams_count") is not None else 1)))
+                    c_pr = await get_db()
+                    try:
+                        cur_ex_pr = await c_pr.execute("SELECT * FROM printers WHERE serial_number = ? LIMIT 1", (sn_in,))
+                        ex_pr = await cur_ex_pr.fetchone()
+                        if ex_pr:
+                            await c_pr.execute(
+                                """UPDATE printers
+                                   SET name = ?,
+                                       model = ?,
+                                       ip_address = CASE WHEN ? != '' THEN ? ELSE ip_address END,
+                                       access_code = CASE WHEN ? != '' THEN ? ELSE access_code END,
+                                       ams_type = ?,
+                                       ams_count = ?,
+                                       updated_at = datetime('now')
+                                   WHERE id = ?""",
+                                (p_name, p_model, p_ip, p_ip, p_code, p_code, p_ams, p_ams_cnt, int(ex_pr["id"])),
+                            )
+                        else:
+                            cur_cnt = await c_pr.execute("SELECT COUNT(*) AS cnt FROM printers WHERE is_active = 1")
+                            has_act = int((await cur_cnt.fetchone())["cnt"] or 0) > 0
+                            await c_pr.execute(
+                                """INSERT INTO printers (name, serial_number, ip_address, access_code, model, ams_type, ams_count, is_active)
+                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                                (p_name, sn_in, p_ip, p_code, p_model, p_ams, p_ams_cnt, 0 if has_act else 1),
+                            )
+                        await c_pr.commit()
+                    finally:
+                        await c_pr.close()
+                    await hub.reload_active_printer_meta()
+                    await hub.force_reconnect()
+                    await hub.broadcast("refresh")
+                    applied += 1
+                else:
+                    if op_id:
+                        unapplied_op_ids.append(op_id)
+                    continue
             elif op.kind == "cloud_task_spool_map" and op.cloud_task_id and isinstance(op.slot_spool_map, dict):
                 await _save_and_reconcile_cloud_task_spool_hint(
                     op.cloud_task_id,

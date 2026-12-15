@@ -28,6 +28,7 @@ import {
   loadLocalSnapshot,
   loadPendingOps,
   saveLocalSnapshot,
+  type AndroidConnectionMode,
   type PairingConfig,
 } from "../platform/transport";
 import {
@@ -57,6 +58,17 @@ import {
 import { createOfflineSlice, type OfflineActions } from "./offlineSlice";
 import { processNativeEvent } from "./nativeEventHandler";
 
+export interface DesktopRemoteInfo {
+  supported: boolean;
+  mode: "local" | "remote";
+  remote_url: string;
+  tailscale_url: string;
+  pair_token?: string;
+  has_pair_token?: boolean;
+  active_url: string;
+  route: "local" | "lan" | "tailscale";
+}
+
 export {
   getActivePrinterFromList,
   maybeStartAndroidMqtt,
@@ -75,6 +87,7 @@ interface AppState extends OfflineActions {
   activeTab: TabId;
   transportMode: TransportMode;
   pairing: PairingConfig;
+  desktopRemoteInfo: DesktopRemoteInfo | null;
   pendingOpsCount: number;
   dashboard: DashboardPayload | null;
   live: LivePrinterState;
@@ -104,6 +117,8 @@ interface AppState extends OfflineActions {
   addToast: (text: string, kind?: "success" | "error" | "info") => void;
   dismissToast: (id: string) => void;
   boot: () => Promise<void>;
+  refreshDesktopRemoteInfo: () => Promise<void>;
+  setAndroidConnectionMode: (mode: AndroidConnectionMode) => Promise<void>;
   refreshAll: (silent?: boolean) => Promise<void>;
   refreshSpools: (includeArchived?: boolean) => Promise<void>;
   refreshPrints: () => Promise<void>;
@@ -142,6 +157,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeTab: "dashboard",
   transportMode: apiClient.getMode(),
   pairing: apiClient.getPairing(),
+  desktopRemoteInfo: null,
   pendingOpsCount: loadPendingOps().length,
   dashboard: null,
   live: DEFAULT_LIVE,
@@ -436,14 +452,111 @@ export const useAppStore = create<AppState>((set, get) => ({
     processNativeEvent(ev, set, get);
   },
 
+  refreshDesktopRemoteInfo: async () => {
+    if (apiClient.isAndroidEnv()) return;
+    type PyWebViewWin = Window & {
+      pywebview?: {
+        api?: {
+          get_desktop_mode?: () => Promise<DesktopRemoteInfo> | DesktopRemoteInfo;
+        };
+      };
+    };
+    try {
+      const pyApi = (window as PyWebViewWin).pywebview?.api;
+      if (pyApi && typeof pyApi.get_desktop_mode === "function") {
+        const info = await pyApi.get_desktop_mode();
+        if (info && typeof info === "object") {
+          if (info.pair_token) {
+            apiClient.setDesktopRemoteToken(info.pair_token);
+          }
+          set({
+            desktopRemoteInfo: {
+              supported: true,
+              mode: info.mode === "remote" ? "remote" : "local",
+              remote_url: String(info.remote_url || ""),
+              tailscale_url: String(info.tailscale_url || ""),
+              pair_token: info.pair_token ? String(info.pair_token) : "",
+              has_pair_token: Boolean(info.has_pair_token || info.pair_token),
+              active_url: String(info.active_url || window.location.origin),
+              route: info.route === "tailscale" ? "tailscale" : info.route === "lan" ? "lan" : "local",
+            },
+          });
+          return;
+        }
+      }
+      // Fallback for plain browser against local/remote FastAPI backend
+      const info = await apiClient.request<Partial<DesktopRemoteInfo>>("/api/desktop/mode");
+      if (info && typeof info === "object") {
+        const host = window.location.hostname || "";
+        const isLocalHost = host === "127.0.0.1" || host === "localhost" || host === "::1";
+        const isTs = host.includes(".ts.net") || host.startsWith("100.");
+        const detectedRoute: "local" | "lan" | "tailscale" =
+          info.route === "tailscale" || isTs
+            ? "tailscale"
+            : info.route === "lan" || !isLocalHost
+              ? "lan"
+              : "local";
+        set({
+          desktopRemoteInfo: {
+            supported: false,
+            mode: info.mode === "remote" ? "remote" : isLocalHost ? "local" : "remote",
+            remote_url: String(info.remote_url || ""),
+            tailscale_url: String(info.tailscale_url || ""),
+            has_pair_token: Boolean(info.has_pair_token),
+            active_url: String(info.active_url || window.location.origin),
+            route: detectedRoute,
+          },
+        });
+      }
+    } catch {
+      // ignore if backend doesn't expose desktop mode yet
+    }
+  },
+
+  setAndroidConnectionMode: async (mode: AndroidConnectionMode) => {
+    const updated = apiClient.setConnectionMode(mode);
+    set({
+      pairing: updated,
+      transportMode: apiClient.getMode(),
+    });
+    get().persistSnapshot();
+    if (mode === "standalone") {
+      // Start standalone Cloud MQTT immediately when user chooses Cloud Standalone
+      const st = get();
+      maybeStartAndroidMqtt(st.dashboard?.printer_config ?? null, st.cloudSession);
+      if (st.cloudSession?.token) {
+        void st.syncBambuCloudStandalone();
+      }
+      get().addToast(get().t("status.cloud_standalone"), "info");
+      return;
+    }
+    if (apiClient.hasPcBaseUrl()) {
+      await get().refreshAll(false);
+      if (apiClient.getMode() === "android_paired") {
+        void get().refreshPrints();
+        void get().syncMobileBundleFromPc();
+        get().addToast(get().t("status.pc_connected"), "success");
+      } else if (mode === "auto") {
+        const st = get();
+        maybeStartAndroidMqtt(st.dashboard?.printer_config ?? null, st.cloudSession);
+      }
+    }
+  },
+
   boot: async () => {
     if (get().booted) return;
+
+    // 0. On desktop pywebview, detect Thin-Client Remote Mode & Bearer token BEFORE initial API fetch
+    if (!apiClient.isAndroidEnv()) {
+      await get().refreshDesktopRemoteInfo();
+    }
 
     // 1. Reload pairing config (migrates v9 NativeBridge.loadState + bs_mob pairing keys automatically)
     let pairing = apiClient.reloadPairingFromStorage();
 
     // 2. Hydrate local snapshot (handles BOTH v10 snapshots AND legacy v9 Android store JSON!)
     const snap = loadLocalSnapshot<PersistedSnapshot>();
+    const preferRemoteFirst = apiClient.isAndroidEnv() && pairing.connectionMode === "remote_client" && apiClient.hasPcBaseUrl();
     if (snap) {
       const snapLan = String(snap.lan_base_url || "").trim().replace(/\/+$/, "");
       const snapRem = String(snap.remote_base_url || "").trim().replace(/\/+$/, "");
@@ -453,11 +566,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           pcBaseUrl: pairing.pcBaseUrl || snapLan || snapRem,
           tailscaleUrl: pairing.tailscaleUrl || (snapLan && snapRem && snapRem !== snapLan ? snapRem : ""),
           pairToken: pairing.pairToken || snapTok,
+          connectionMode: pairing.connectionMode || "auto",
         });
         pairing = apiClient.getPairing();
       }
       set({ pairing });
-      get().hydrateFromBundle(snap, { persist: false, startMqtt: apiClient.isAndroidEnv() });
+      // Do NOT start competing standalone MQTT immediately when dedicated Remote Client mode is active
+      get().hydrateFromBundle(snap, { persist: false, startMqtt: apiClient.isAndroidEnv() && !preferRemoteFirst });
     } else {
       set({ pairing });
       applyThemeAndLangToDom(DEFAULT_SETTINGS.ui_theme, DEFAULT_SETTINGS.language);
@@ -481,7 +596,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     set({ booted: true });
 
-    // 4. Initial sync from PC backend (pulls dashboard + FULL print history + FULL catalog!)
+    // 4. Initial sync from PC/Pi backend (pulls dashboard + FULL print history + FULL catalog!)
     const bundledColors = loadBundledAndroidCatalogColors();
     if (bundledColors.length > 0 && get().catalogColors.length === 0) {
       set({ catalogColors: bundledColors });
@@ -493,14 +608,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (apiClient.isAndroidEnv()) {
         void get().syncMobileBundleFromPc();
       }
+    } else if (apiClient.isAndroidEnv() && preferRemoteFirst) {
+      // Remote server unreachable on boot — gracefully wake standalone Cloud MQTT fallback
+      const st = get();
+      maybeStartAndroidMqtt(st.dashboard?.printer_config ?? null, st.cloudSession);
     }
 
-    // 5. Open live WebSocket on PC local mode for real-time telemetry updates
+    // 5. Open live WebSocket on PC local/remote mode for real-time telemetry updates
     if (!apiClient.isAndroidEnv() && typeof WebSocket !== "undefined") {
       const connectWs = () => {
         try {
           const proto = location.protocol === "https:" ? "wss:" : "ws:";
-          const ws = new WebSocket(`${proto}//${location.host}/ws`);
+          const wsTok = apiClient.getDesktopRemoteToken();
+          const wsQs = wsTok ? `?token=${encodeURIComponent(wsTok)}` : "";
+          const ws = new WebSocket(`${proto}//${location.host}/ws${wsQs}`);
           wsRef = ws;
           ws.onmessage = (msg) => {
             try {
@@ -533,13 +654,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       connectWs();
     }
 
-    // 6. Periodic gentle background refresh
+    // 6. Periodic gentle background refresh (faster 10s on Android Remote Client / Paired, 20s on Desktop with WS)
     if (pollTimer) clearInterval(pollTimer);
+    const pollMs = apiClient.isAndroidEnv() ? 10000 : 20000;
     pollTimer = setInterval(() => {
       if (apiClient.hasPcBaseUrl()) {
         void get().refreshAll(true);
       }
-    }, 20000);
+    }, pollMs);
   },
 
   refreshAll: async (silent = false) => {

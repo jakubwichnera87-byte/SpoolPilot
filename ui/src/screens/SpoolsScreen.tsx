@@ -85,10 +85,15 @@ export const SpoolsScreen: React.FC = () => {
   const applyLocalSpoolUpdate = useAppStore((s) => s.applyLocalSpoolUpdate);
   const applyLocalSpoolWeigh = useAppStore((s) => s.applyLocalSpoolWeigh);
   const applyLocalSpoolFinish = useAppStore((s) => s.applyLocalSpoolFinish);
+  const applyLocalSpoolRestore = useAppStore((s) => s.applyLocalSpoolRestore);
+  const applyLocalSpoolDelete = useAppStore((s) => s.applyLocalSpoolDelete);
   const applyLocalDryerStart = useAppStore((s) => s.applyLocalDryerStart);
   const applyLocalDryerStop = useAppStore((s) => s.applyLocalDryerStop);
   const applyLocalRecordDrying = useAppStore((s) => s.applyLocalRecordDrying);
   const applyLocalDrySnooze = useAppStore((s) => s.applyLocalDrySnooze);
+  const applyLocalShopAdd = useAppStore((s) => s.applyLocalShopAdd);
+  const applyLocalShopToStock = useAppStore((s) => s.applyLocalShopToStock);
+  const applyLocalShopDelete = useAppStore((s) => s.applyLocalShopDelete);
   const addToast = useAppStore((s) => s.addToast);
   const setTab = useAppStore((s) => s.setTab);
 
@@ -323,6 +328,11 @@ export const SpoolsScreen: React.FC = () => {
 
   const handleUndoFinish = async (sp: Spool) => {
     try {
+      if (transportMode === "android_standalone") {
+        applyLocalSpoolRestore(sp.id);
+        addToast(t("common.saved"), "success");
+        return;
+      }
       await apiClient.request(`/api/spools/${sp.id}/undo-finish`, { method: "POST", body: {} });
       addToast(t("common.saved"), "success");
       await refreshAll(true);
@@ -372,6 +382,11 @@ export const SpoolsScreen: React.FC = () => {
   const handleDeleteSpool = async (sp: Spool) => {
     if (!window.confirm(`${t("spools.delete")}: ${sp.color_name}?`)) return;
     try {
+      if (transportMode === "android_standalone") {
+        applyLocalSpoolDelete(sp.id);
+        addToast(t("common.saved"), "success");
+        return;
+      }
       await apiClient.request(`/api/spools/${sp.id}`, { method: "DELETE" });
       addToast(t("common.saved"), "success");
       await refreshAll(true);
@@ -462,6 +477,20 @@ export const SpoolsScreen: React.FC = () => {
   const handleAddShoppingItem = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      if (transportMode === "android_standalone") {
+        applyLocalShopAdd({
+          brand: newShop.brand,
+          material: newShop.material,
+          subtype: newShop.subtype,
+          color_name: newShop.color_name,
+          rgba: newShop.rgba,
+          quantity: Number(newShop.quantity || 1),
+          is_refill: Boolean(newShop.is_refill),
+        });
+        setShopModalOpen(false);
+        addToast(t("common.saved"), "success");
+        return;
+      }
       const hx = newShop.rgba.replace(/^#/, "").toUpperCase();
       await apiClient.request("/api/shopping-list", {
         method: "POST",
@@ -482,6 +511,11 @@ export const SpoolsScreen: React.FC = () => {
 
   const handleShopToStock = async (itemId: number) => {
     try {
+      if (transportMode === "android_standalone") {
+        applyLocalShopToStock(itemId);
+        addToast(t("common.saved"), "success");
+        return;
+      }
       await apiClient.request(`/api/shopping-list/${itemId}/to-stock`, { method: "POST", body: {} });
       addToast(t("common.saved"), "success");
       await refreshShopping();
@@ -493,6 +527,11 @@ export const SpoolsScreen: React.FC = () => {
 
   const handleDeleteShoppingItem = async (itemId: number) => {
     try {
+      if (transportMode === "android_standalone") {
+        applyLocalShopDelete(itemId);
+        addToast(t("common.saved"), "success");
+        return;
+      }
       await apiClient.request(`/api/shopping-list/${itemId}`, { method: "DELETE" });
       addToast(t("common.saved"), "success");
       await refreshShopping();
@@ -535,14 +574,16 @@ export const SpoolsScreen: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2">
           {subTab === "inventory" && (
             <>
-              <button
-                type="button"
-                onClick={() => void openDuplicatesModal()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border hover:border-bambu-500/50"
-              >
-                <GitMerge className="w-3.5 h-3.5" />
-                {t("spools.check_duplicates")}
-              </button>
+              {transportMode !== "android_standalone" && (
+                <button
+                  type="button"
+                  onClick={() => void openDuplicatesModal()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border hover:border-bambu-500/50"
+                >
+                  <GitMerge className="w-3.5 h-3.5" />
+                  {t("spools.check_duplicates")}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setTab("settings")}
@@ -914,7 +955,7 @@ export const SpoolsScreen: React.FC = () => {
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {!it.bought && transportMode !== "android_standalone" && (
+                        {!it.bought && (
                           <button
                             type="button"
                             onClick={() => void handleShopToStock(it.id)}
@@ -924,16 +965,14 @@ export const SpoolsScreen: React.FC = () => {
                             {t("spools.shop_to_stock")}
                           </button>
                         )}
-                        {transportMode !== "android_standalone" && (
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteShoppingItem(it.id)}
-                            title={t("spools.delete")}
-                            className="p-1.5 rounded-lg hover:bg-red-500/15 text-red-400"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteShoppingItem(it.id)}
+                          title={t("spools.delete")}
+                          className="p-1.5 rounded-lg hover:bg-red-500/15 text-red-400"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
                   );

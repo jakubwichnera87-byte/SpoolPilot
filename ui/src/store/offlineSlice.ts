@@ -7,6 +7,7 @@ import type {
   PrintJob,
   PrinterConfig,
   RepairPreviewResponse,
+  ShoppingItem,
   SlotView,
   Spool,
 } from "../types/domain";
@@ -29,6 +30,7 @@ export interface OfflineSliceState {
   totalPrintsCount: number;
   deletedCloudTaskIds: string[];
   maintenance: MaintenanceItem[];
+  shoppingItems: ShoppingItem[];
   dryingLogs: DryingLog[];
   settings: AppSettings;
   cloudSession: CloudSessionSnapshot | null;
@@ -42,6 +44,8 @@ export interface OfflineActions {
   applyLocalSpoolUpdate: (spoolId: number, patch: Partial<Spool>) => void;
   applyLocalSpoolWeigh: (spoolId: number, grossWeightG: number) => EmaCalibrationResult | null;
   applyLocalSpoolFinish: (spoolId: number) => void;
+  applyLocalSpoolRestore: (spoolId: number) => void;
+  applyLocalSpoolDelete: (spoolId: number) => void;
   applyLocalSlotAssign: (amsId: number, slotId: number, spoolId: number | null) => void;
   applyLocalDryerStart: (spoolId: number, durationHours: number, tempC: number) => void;
   applyLocalDryerStop: (spoolId: number, complete?: boolean) => void;
@@ -49,6 +53,18 @@ export interface OfflineActions {
   applyLocalDrySnooze: (spoolId: number, days: number) => void;
   applyLocalDeletePrint: (printId: number) => void;
   applyLocalPerformMaint: (maintId: number) => void;
+  applyLocalShopAdd: (draft: {
+    brand: string;
+    material: string;
+    subtype: string;
+    color_name: string;
+    rgba: string;
+    quantity: number;
+    is_refill?: boolean;
+    notes?: string;
+  }) => void;
+  applyLocalShopToStock: (itemId: number) => void;
+  applyLocalShopDelete: (itemId: number) => void;
   applyLocalRepair: (preview: RepairPreviewResponse) => void;
   applyLocalPrinterSave: (printer: Partial<PrinterConfig> & { serial_number: string }) => void;
 }
@@ -180,6 +196,39 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         return {
           spools: nextSpools,
           archivedSpools: [archivedItem, ...s.archivedSpools],
+          slots: hydrateSlotSpools(s.slots, nextSpools),
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalSpoolRestore: (spoolId) => {
+      enqueuePendingOp("spool_restore", { spool_id: spoolId });
+      set((s) => {
+        const target = s.archivedSpools.find((sp) => sp.id === spoolId);
+        if (!target) return { pendingOpsCount: loadPendingOps().length } as Partial<T>;
+        const restored: Spool = { ...target, archived: false };
+        const nextSpools = [restored, ...s.spools];
+        const nextArchived = s.archivedSpools.filter((sp) => sp.id !== spoolId);
+        return {
+          spools: nextSpools,
+          archivedSpools: nextArchived,
+          slots: hydrateSlotSpools(s.slots, nextSpools),
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalSpoolDelete: (spoolId) => {
+      enqueuePendingOp("spool_delete", { spool_id: spoolId, permanent: true });
+      set((s) => {
+        const nextSpools = s.spools.filter((sp) => sp.id !== spoolId);
+        const nextArchived = s.archivedSpools.filter((sp) => sp.id !== spoolId);
+        return {
+          spools: nextSpools,
+          archivedSpools: nextArchived,
           slots: hydrateSlotSpools(s.slots, nextSpools),
           pendingOpsCount: loadPendingOps().length,
         } as Partial<T>;
@@ -391,6 +440,109 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       get().persistSnapshot();
     },
 
+    applyLocalShopAdd: (draft) => {
+      const hx = String(draft.rgba || "#00AE42").replace(/^#/, "").toUpperCase();
+      const rgbaNorm = hx.length === 6 ? `${hx}FF` : hx;
+      const qty = Math.max(1, Number(draft.quantity || 1));
+      const tempId = -Math.floor(Date.now() % 1000000);
+      enqueuePendingOp("shop_add", {
+        shop_data: {
+          brand: draft.brand,
+          material: draft.material,
+          subtype: draft.subtype,
+          color_name: draft.color_name,
+          rgba: rgbaNorm,
+          qty,
+          is_refill: Boolean(draft.is_refill),
+          note: draft.notes || "",
+        },
+      });
+      set((s) => {
+        const created: ShoppingItem = {
+          id: tempId,
+          brand: draft.brand,
+          material: draft.material,
+          subtype: draft.subtype,
+          color_name: draft.color_name,
+          rgba: rgbaNorm,
+          hex: `#${hx.slice(0, 6)}`,
+          qty,
+          quantity: qty,
+          is_refill: Boolean(draft.is_refill),
+          bought: false,
+          note: draft.notes || "",
+          notes: draft.notes || "",
+        };
+        return {
+          shoppingItems: [created, ...s.shoppingItems],
+          pendingOpsCount: loadPendingOps().length,
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalShopToStock: (itemId) => {
+      const s = get();
+      const item = s.shoppingItems.find((it) => it.id === itemId);
+      if (!item) return;
+      const qty = Math.max(1, Number(item.qty ?? item.quantity ?? 1));
+      const defaultCostKg = Number(s.settings.default_cost_per_kg || 60);
+      const addedSpools: Spool[] = Array.from({ length: qty }, (_, idx) => ({
+        id: -Math.floor((Date.now() + idx) % 1000000),
+        brand: item.brand || "Bambu Lab",
+        material: item.material || "PLA",
+        subtype: item.subtype || "",
+        color_name: item.color_name || "Filament",
+        rgba: item.rgba || "00AE42FF",
+        label_weight: 1000,
+        core_weight: 250,
+        cost_per_kg: defaultCostKg,
+        weight_used: 0,
+        remaining_g: 1000,
+        theoretical_remaining_g: 1000,
+        is_rfid: false,
+        is_refill: Boolean(item.is_refill),
+        archived: false,
+      }));
+      if (itemId > 0) {
+        enqueuePendingOp("shop_to_stock", { shop_item_id: itemId });
+      } else {
+        for (const sp of addedSpools) {
+          enqueuePendingOp("spool_create", {
+            client_temp_id: sp.id,
+            spool_data: {
+              brand: sp.brand,
+              material: sp.material,
+              subtype: sp.subtype,
+              color_name: sp.color_name,
+              rgba: sp.rgba,
+              label_weight: sp.label_weight,
+              core_weight: sp.core_weight,
+              cost_per_kg: sp.cost_per_kg,
+              is_refill: sp.is_refill,
+            },
+          });
+        }
+      }
+      set((cur) => ({
+        shoppingItems: cur.shoppingItems.filter((it) => it.id !== itemId),
+        spools: [...addedSpools, ...cur.spools],
+        pendingOpsCount: loadPendingOps().length,
+      }) as Partial<T>);
+      get().persistSnapshot();
+    },
+
+    applyLocalShopDelete: (itemId) => {
+      if (itemId > 0) {
+        enqueuePendingOp("shop_del", { shop_item_id: itemId });
+      }
+      set((s) => ({
+        shoppingItems: s.shoppingItems.filter((it) => it.id !== itemId),
+        pendingOpsCount: loadPendingOps().length,
+      }) as Partial<T>);
+      get().persistSnapshot();
+    },
+
     applyLocalRepair: (preview) => {
       const byId = new Map(preview.affected_spools.map((item) => [item.spool_id, item]));
       if (byId.size === 0) return;
@@ -441,6 +593,9 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         ams_count: Number(printer.ams_count ?? 1),
         is_active: true,
       };
+      enqueuePendingOp("printer_save", {
+        printer_data: { ...saved },
+      });
       const nextList: PrinterConfig[] = prevList.map((p) => ({ ...p, is_active: false }));
       if (existingIdx >= 0) {
         nextList[existingIdx] = saved;
@@ -474,6 +629,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           printer_config: saved,
           printers_list: nextList,
         },
+        pendingOpsCount: loadPendingOps().length,
       } as Partial<T>);
       get().persistSnapshot();
       maybeStartAndroidMqtt(saved, s.cloudSession);

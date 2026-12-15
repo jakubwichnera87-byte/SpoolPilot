@@ -112,11 +112,36 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
     }
   };
 
+  const desktopRemoteInfo = useAppStore((s) => s.desktopRemoteInfo);
+  const pairing = useAppStore((s) => s.pairing);
+  const androidRoute = apiClient.getActiveAndroidRoute();
+
   const modeBadge =
     transportMode === "pc_local"
-      ? { label: t("status.pc_local"), icon: Monitor, cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30" }
+      ? desktopRemoteInfo?.mode === "remote"
+        ? {
+            label:
+              desktopRemoteInfo.route === "tailscale"
+                ? t("status.remote_tailscale")
+                : t("status.remote_lan"),
+            icon: Wifi,
+            cls: "bg-violet-500/15 text-violet-400 border-violet-500/30",
+          }
+        : { label: t("status.pc_local"), icon: Monitor, cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30" }
       : transportMode === "android_paired"
-        ? { label: t("status.pc_connected"), icon: Wifi, cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30" }
+        ? {
+            label:
+              pairing.connectionMode === "remote_client" || androidRoute === "tailscale"
+                ? androidRoute === "tailscale"
+                  ? t("status.remote_tailscale")
+                  : t("status.remote_lan")
+                : t("status.pc_connected"),
+            icon: Wifi,
+            cls:
+              pairing.connectionMode === "remote_client"
+                ? "bg-violet-500/15 text-violet-400 border-violet-500/30"
+                : "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+          }
         : { label: t("status.cloud_standalone"), icon: Cloud, cls: "bg-sky-500/15 text-sky-400 border-sky-500/30" };
 
   const ModeIcon = modeBadge.icon;

@@ -500,6 +500,18 @@ async def download_generated_file(token: str):
     return FileResponse(path=str(path), filename=filename, media_type="application/octet-stream")
 
 
+def resolve_wizard_download_token(token: str) -> tuple[Path, str] | None:
+    """Resolve a live G-code Studio download token to `(local_path, output_filename)`."""
+    _prune_downloads()
+    entry = _DOWNLOAD_STORE.get(str(token or "").strip())
+    if not entry:
+        return None
+    path, filename, _ = entry
+    if not path.is_file():
+        return None
+    return path, filename
+
+
 # ---------------------------------------------------------------------------
 # Save Printer Profile / Install Filament & Process Profiles to Bambu Studio
 # ---------------------------------------------------------------------------

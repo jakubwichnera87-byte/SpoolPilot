@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from ..core import *  # noqa: F401, F403
+from ..services.analytics_extra import compute_extra_analytics
 
 router = APIRouter()
 
@@ -250,6 +251,7 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
 
         raw_color_items: list[dict[str, Any]] = []
         named_history_cands: list[dict[str, Any]] = []
+        period_extra_rows: list[dict[str, Any]] = []
         ts_cache: dict[str, tuple[datetime, datetime] | None] = {}
 
         for pr_row in all_rows:
@@ -294,6 +296,18 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
             if dt_p is not None and (earliest_in_period is None or dt_p < earliest_in_period):
                 earliest_in_period = dt_p
 
+            local_day_str = local_dt.strftime("%Y-%m-%d") if local_dt is not None else None
+            period_extra_rows.append(
+                {
+                    "status": pr_row["status"],
+                    "filament_grams": g_val,
+                    "filament_type": pr_row["filament_type"],
+                    "duration_seconds": dur_s_all,
+                    "slot_breakdown_json": pr_row["slot_breakdown_json"],
+                    "local_day": local_day_str,
+                }
+            )
+
             if local_dt is not None:
                 wd = local_dt.weekday()
                 hb = min(3, local_dt.hour // 6)
@@ -302,7 +316,7 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
                 by_hour_blocks[hb] += 1
                 heatmap_7x4[wd][hb] += 1
                 heatmap_7x4_grams[wd][hb] = round(heatmap_7x4_grams[wd][hb] + g_val, 1)
-                active_days_set.add(local_dt.strftime("%Y-%m-%d"))
+                active_days_set.add(local_day_str or local_dt.strftime("%Y-%m-%d"))
 
             dur_s = dur_s_all
             tot_c = tot_c_all
@@ -632,6 +646,8 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
         payoff_pct = 0.0
         printer_cost_an = 0.0
 
+        extra_an = compute_extra_analytics(period_extra_rows, active_sp_an)
+
         return {
             "period_days": days,
             "by_material": by_material,
@@ -643,12 +659,17 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
             "by_hour_blocks": by_hour_blocks,
             "heatmap_7x4": heatmap_7x4,
             "heatmap_7x4_grams": heatmap_7x4_grams,
+            "size_buckets": extra_an["size_buckets"],
+            "duration_buckets": extra_an["duration_buckets"],
+            "multicolor": extra_an["multicolor"],
             "streaks": {
                 "current_days": cur_streak,
                 "best_days": best_streak,
                 "active_days": len(active_days_set),
                 "grams_per_week": grams_per_week,
                 "trend_pct": trend_pct,
+                "current_ok_prints": extra_an["success_streaks"]["current_ok"],
+                "best_ok_prints": extra_an["success_streaks"]["best_ok"],
             },
             "mom_comparison": {
                 "cur_30d_grams": round(cur_30d_grams, 1),
@@ -694,6 +715,7 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
                 "most_expensive": costliest_rec,
                 "fastest_throughput": fastest_rec,
                 "most_economical": economical_rec,
+                "busiest_day": extra_an["busiest_day"],
                 "top_repeated": top_repeated,
             },
             "inventory_health": {
@@ -704,6 +726,7 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
                 "low_spools_count": low_cnt_an,
                 "wet_spools_count": wet_cnt_an,
                 "refill_spools_count": refill_cnt_an,
+                "avg_spool_fill_pct": extra_an["avg_spool_fill_pct"],
             },
             "inventory_valuation": {
                 "total_remaining_value_pln": stock_val_tot,
@@ -716,6 +739,7 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
                 "refill_spools_count": refill_cnt_an,
                 "reusable_empty_spools": reusable_empty_cnt,
                 "avg_price_per_kg": avg_price_kg_an,
+                "avg_spool_fill_pct": extra_an["avg_spool_fill_pct"],
                 "cheapest_spool": cheapest_sp,
                 "priciest_spool": priciest_sp,
             },
@@ -759,6 +783,8 @@ async def get_analytics(days: int = Query(0, ge=0, le=3650)):
                 "success_rate_pct": success_rate,
                 "total_grams": total_grams,
                 "total_hours": total_hours,
+                "estimated_meters": extra_an["estimated_meters"],
+                "spool_equivalents_1kg": extra_an["spool_equivalents_1kg"],
                 "avg_grams_per_print": float(tot["avg_grams"] or 0.0),
                 "avg_minutes_per_print": int(tot["avg_minutes"] or 0),
                 "filament_cost_pln": fil_pln,
