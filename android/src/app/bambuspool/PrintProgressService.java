@@ -56,7 +56,7 @@ public class PrintProgressService extends Service {
 
     public interface UiTelemetryListener {
         void onStatus(String status, String modeLabel);
-        void onMqttPayload(String rawJson);
+        void onMqttPayload(String topic, String rawJson);
         void onAccessCodeRefreshed(String serial, String newAccessCode);
         default void onWifiReconnected() {}
     }
@@ -99,7 +99,15 @@ public class PrintProgressService extends Service {
     private volatile String overrideSerial = "";
     private volatile String activeIp = "";
     private volatile String activeCode = "";
-    private volatile String lastRawTelemetryJson = "";
+    private static final class TelemetryFrame {
+        final String topic;
+        final String json;
+        TelemetryFrame(String topic, String json) {
+            this.topic = topic;
+            this.json = json;
+        }
+    }
+    private volatile TelemetryFrame lastTelemetry;
     private volatile String lastConnDiag = "";
     private volatile long lastCloudCodeRefreshMs = 0L;
     private volatile boolean lastLanAuthFailed = false;
@@ -219,10 +227,10 @@ public class PrintProgressService extends Service {
     private void replayOnlineStateToUi() {
         String mode = (activeConnModeLabel != null && !activeConnModeLabel.isEmpty()) ? activeConnModeLabel : "MQTT";
         notifyUiStatus("connected", mode);
-        String cachedJson = lastRawTelemetryJson;
+        TelemetryFrame cached = lastTelemetry;
         UiTelemetryListener l = uiListener;
-        if (l != null && cachedJson != null && !cachedJson.isEmpty()) {
-            try { l.onMqttPayload(cachedJson); } catch (Exception ignored) {}
+        if (l != null && cached != null && cached.topic.equals("device/" + serial + "/report")) {
+            try { l.onMqttPayload(cached.topic, cached.json); } catch (Exception ignored) {}
         }
         if (!serial.isEmpty()) publishRequestAsync(serial, PUSHALL_PAYLOAD);
     }
@@ -945,7 +953,7 @@ public class PrintProgressService extends Service {
                         lastPrinterDataMs = 0L;
                         finishSeenMs = 0L;
                         printerDataStale = false;
-                        lastRawTelemetryJson = "";
+                        lastTelemetry = null;
                         ccSched = null;
                         ccLoadedMs = 0L;
                         persistSnapshotAndUpdateWidget();
@@ -1282,8 +1290,12 @@ public class PrintProgressService extends Service {
                     int qos = (hdr >> 1) & 0x03;
                     if (qos > 0) offset += 2;
                     if (offset < rlen) {
+                        // A blocking read can finish after the active printer has changed.
+                        if (myGen != workerGen || mqttSocket != activeSock || !sessionSn.equals(serial)) break;
+                        String topic = new String(payload, 2, tlen, StandardCharsets.UTF_8);
+                        if (!topic.equals("device/" + sessionSn + "/report")) continue;
                         String jsonMsg = new String(payload, offset, rlen - offset, StandardCharsets.UTF_8);
-                        handleIncomingTelemetry(jsonMsg);
+                        handleIncomingTelemetry(topic, jsonMsg);
                     }
                 }
             }
@@ -1348,13 +1360,13 @@ public class PrintProgressService extends Service {
         }
     }
 
-    private void handleIncomingTelemetry(String jsonStr) {
+    private void handleIncomingTelemetry(String topic, String jsonStr) {
         if (jsonStr != null && !jsonStr.isEmpty()) {
-            lastRawTelemetryJson = jsonStr;
+            lastTelemetry = new TelemetryFrame(topic, jsonStr);
         }
         UiTelemetryListener l = uiListener;
         if (l != null) {
-            try { l.onMqttPayload(jsonStr); } catch (Exception ignored) {}
+            try { l.onMqttPayload(topic, jsonStr); } catch (Exception ignored) {}
         }
 
         try {

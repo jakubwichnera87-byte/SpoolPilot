@@ -82,6 +82,7 @@ interface FilamentCatalogPickerProps {
   selectedHex?: string;
   onSelect: (res: CatalogSelectionResult) => void;
   compact?: boolean;
+  expanded?: boolean;
 }
 
 export const FilamentCatalogPicker: React.FC<FilamentCatalogPickerProps> = ({
@@ -90,7 +91,8 @@ export const FilamentCatalogPicker: React.FC<FilamentCatalogPickerProps> = ({
   selectedColorName,
   selectedHex,
   onSelect,
-  compact = false,
+
+  expanded = false,
 }) => {
   const t = useAppStore((s) => s.t);
   const [brandFilter, setBrandFilter] = useState<string>("");
@@ -131,7 +133,7 @@ export const FilamentCatalogPicker: React.FC<FilamentCatalogPickerProps> = ({
     });
   }, [colors, brandFilter, materialFilter, query]);
 
-  const displayed = useMemo(() => filtered.slice(0, compact ? 48 : 120), [filtered, compact]);
+
 
   if (colors.length === 0) return null;
 
@@ -197,8 +199,9 @@ export const FilamentCatalogPicker: React.FC<FilamentCatalogPickerProps> = ({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-44 overflow-y-auto pr-1">
-        {displayed.map((c, idx) => {
+      <div className={expanded ? "swatch-directory" : "grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-44 overflow-y-auto pr-1"}>
+        {filtered.length === 0 && <p className="p-3 text-xs">{t("catalog.no_match")}</p>}
+        {filtered.map((c, idx) => {
           const hx = c.hex_color.startsWith("#") ? c.hex_color : `#${c.hex_color}`;
           const hx6 = hx.replace(/^#/, "").slice(0, 6).toUpperCase();
           const isSelected =
@@ -211,6 +214,8 @@ export const FilamentCatalogPicker: React.FC<FilamentCatalogPickerProps> = ({
               key={`${c.manufacturer}:${c.material}:${c.color_name}:${idx}`}
               type="button"
               data-testid="catalog-color-swatch"
+              aria-pressed={!!isSelected}
+              title={[c.manufacturer, c.material, c.color_name, hx].join(" · ")}
               onClick={() => {
                 const { material, subtype } = splitCatalogMaterialLine(c.material);
                 const density = inferMaterialDensity(material, subtype);
@@ -240,6 +245,7 @@ export const FilamentCatalogPicker: React.FC<FilamentCatalogPickerProps> = ({
                 <div className="text-[10px] text-slate-400 truncate">
                   {c.manufacturer} • {c.material}
                 </div>
+                {expanded && <code>#{hx6}</code>}
               </div>
             </button>
           );

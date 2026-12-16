@@ -1,0 +1,3620 @@
+{
+  "colors": [
+    {
+      "manufacturer": "3DJake",
+      "material": "PETG",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "PETG",
+      "color_name": "Clear",
+      "hex_color": "#E2E8F0"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "PETG",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "ecoPLA",
+      "color_name": "Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "ecoPLA",
+      "color_name": "Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "ecoPLA",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "ecoPLA",
+      "color_name": "Silver",
+      "hex_color": "#9CA3AF"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "ecoPLA",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "ecoPLA Matt",
+      "color_name": "Matt Black",
+      "hex_color": "#1C1E21"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "ecoPLA Matt",
+      "color_name": "Matt Clay",
+      "hex_color": "#B96449"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "ecoPLA Matt",
+      "color_name": "Matt Grey",
+      "hex_color": "#8B9097"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "ecoPLA Matt",
+      "color_name": "Matt Pastel Blue",
+      "hex_color": "#9EC8E0"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "ecoPLA Matt",
+      "color_name": "Matt Pastel Mint",
+      "hex_color": "#95D5C1"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "ecoPLA Matt",
+      "color_name": "Matt White",
+      "hex_color": "#F5F5F3"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "magicPLA",
+      "color_name": "Deep Space",
+      "hex_color": "#312E81"
+    },
+    {
+      "manufacturer": "3DJake",
+      "material": "magicPLA",
+      "color_name": "Frozen",
+      "hex_color": "#38BDF8"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "High Speed PLA",
+      "color_name": "Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "High Speed PLA",
+      "color_name": "Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "High Speed PLA",
+      "color_name": "Grey",
+      "hex_color": "#787F87"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "High Speed PLA",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "High Speed PLA",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "High Speed PLA",
+      "color_name": "Yellow",
+      "hex_color": "#FACC15"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "PETG",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "PETG",
+      "color_name": "Grey",
+      "hex_color": "#64748B"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "PETG",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "PLA Matte",
+      "color_name": "Matte Black",
+      "hex_color": "#1C1D20"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "PLA Matte",
+      "color_name": "Matte Grey",
+      "hex_color": "#8C9197"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "PLA Matte",
+      "color_name": "Matte Lavender",
+      "hex_color": "#B19CD9"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "PLA Matte",
+      "color_name": "Matte Matcha Green",
+      "hex_color": "#7FA665"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "PLA Matte",
+      "color_name": "Matte Peach",
+      "hex_color": "#F3AE99"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "PLA Matte",
+      "color_name": "Matte White",
+      "hex_color": "#F4F4F2"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "PLA Silk",
+      "color_name": "Silk Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "PLA Silk",
+      "color_name": "Silk Gold",
+      "hex_color": "#D4AF37"
+    },
+    {
+      "manufacturer": "Anycubic",
+      "material": "PLA Silk",
+      "color_name": "Silk Silver",
+      "hex_color": "#CBD5E1"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ABS",
+      "color_name": "Azure",
+      "hex_color": "#489FDF"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ABS",
+      "color_name": "Bambu Green",
+      "hex_color": "#00AE42"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ABS",
+      "color_name": "Black",
+      "hex_color": "#000000"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ABS",
+      "color_name": "Blue",
+      "hex_color": "#0A2CA5"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ABS",
+      "color_name": "Gray",
+      "hex_color": "#6B7280"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ABS",
+      "color_name": "Orange",
+      "hex_color": "#FF6A13"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ABS",
+      "color_name": "Red",
+      "hex_color": "#D32941"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ABS",
+      "color_name": "Silver",
+      "hex_color": "#87909A"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ABS",
+      "color_name": "Tangerine Yellow",
+      "hex_color": "#FFC72C"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ABS",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ASA",
+      "color_name": "Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ASA",
+      "color_name": "Blue",
+      "hex_color": "#2140B4"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ASA",
+      "color_name": "Gray",
+      "hex_color": "#71717A"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ASA",
+      "color_name": "Green",
+      "hex_color": "#00A6A0"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ASA",
+      "color_name": "Orange",
+      "hex_color": "#F75403"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ASA",
+      "color_name": "Red",
+      "hex_color": "#E02928"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ASA",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "ASA",
+      "color_name": "Yellow",
+      "hex_color": "#F4D53F"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PAHT-CF",
+      "color_name": "Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PAHT-CF",
+      "color_name": "Natural",
+      "hex_color": "#D4CFC7"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PC",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PC",
+      "color_name": "Transparent",
+      "hex_color": "#E2E8F0"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PC",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Basic",
+      "color_name": "Black",
+      "hex_color": "#000000"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Basic",
+      "color_name": "Blue",
+      "hex_color": "#0A2CA5"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Basic",
+      "color_name": "Dark Brown",
+      "hex_color": "#4D3324"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Basic",
+      "color_name": "Gray",
+      "hex_color": "#8E9089"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Basic",
+      "color_name": "Green",
+      "hex_color": "#00AE42"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Basic",
+      "color_name": "Misty Blue",
+      "hex_color": "#8AA8C8"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Basic",
+      "color_name": "Navy Blue",
+      "hex_color": "#0C2340"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Basic",
+      "color_name": "Orange",
+      "hex_color": "#F75403"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Basic",
+      "color_name": "Red",
+      "hex_color": "#C12E1F"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Basic",
+      "color_name": "Reflex Blue",
+      "hex_color": "#1F2A8C"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Basic",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Basic",
+      "color_name": "Yellow",
+      "hex_color": "#F4D53F"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Blue",
+      "hex_color": "#0056B8"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Charcoal",
+      "hex_color": "#24292F"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Cream",
+      "hex_color": "#F9DFB9"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Dark Gray",
+      "hex_color": "#515151"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Forest Green",
+      "hex_color": "#39541A"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Gray",
+      "hex_color": "#64748B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Green",
+      "hex_color": "#00AE42"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Lake Blue",
+      "hex_color": "#1F79E5"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Lime Green",
+      "hex_color": "#6EE53C"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Orange",
+      "hex_color": "#F75403"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Peanut Brown",
+      "hex_color": "#875718"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "White",
+      "hex_color": "#F1F5F9"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG HF",
+      "color_name": "Yellow",
+      "hex_color": "#FFD00B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Translucent",
+      "color_name": "Brown",
+      "hex_color": "#C9A381"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Translucent",
+      "color_name": "Clear",
+      "hex_color": "#F2F4F7"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Translucent",
+      "color_name": "Gray",
+      "hex_color": "#8E8E8E"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Translucent",
+      "color_name": "Light Blue",
+      "hex_color": "#61B0FF"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Translucent",
+      "color_name": "Olive",
+      "hex_color": "#748C45"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Translucent",
+      "color_name": "Orange",
+      "hex_color": "#FF911A"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Translucent",
+      "color_name": "Pink",
+      "hex_color": "#F9A8D4"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Translucent",
+      "color_name": "Purple",
+      "hex_color": "#D6ABFF"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG Translucent",
+      "color_name": "Teal",
+      "hex_color": "#77EDD7"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG-CF",
+      "color_name": "Black",
+      "hex_color": "#171717"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG-CF",
+      "color_name": "Brick Red",
+      "hex_color": "#9F332A"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG-CF",
+      "color_name": "Indigo Blue",
+      "hex_color": "#324585"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG-CF",
+      "color_name": "Malachite Green",
+      "hex_color": "#16B08E"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG-CF",
+      "color_name": "Titan Gray",
+      "hex_color": "#565656"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PETG-CF",
+      "color_name": "Violet Purple",
+      "hex_color": "#583061"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Bambu Green",
+      "hex_color": "#00AE42"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Beige",
+      "hex_color": "#F7E6DE"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Black",
+      "hex_color": "#000000"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Blue",
+      "hex_color": "#0A2CA5"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Blue Gray",
+      "hex_color": "#5B6579"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Bright Green",
+      "hex_color": "#BECF00"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Bronze",
+      "hex_color": "#847D48"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Brown",
+      "hex_color": "#9D432C"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Cobalt Blue",
+      "hex_color": "#0056B8"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Cocoa Brown",
+      "hex_color": "#6F5034"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Cyan",
+      "hex_color": "#0086D6"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Dark Gray",
+      "hex_color": "#545454"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Gold",
+      "hex_color": "#E4BD68"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Gray",
+      "hex_color": "#8E9089"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Hot Pink",
+      "hex_color": "#F5547C"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Indigo Purple",
+      "hex_color": "#482960"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Jade White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Light Gray",
+      "hex_color": "#D1D3D5"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Magenta",
+      "hex_color": "#EC008C"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Maroon Red",
+      "hex_color": "#9D2235"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Mistletoe Green",
+      "hex_color": "#3F8E43"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Orange",
+      "hex_color": "#FF6A13"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Pink",
+      "hex_color": "#F55A74"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Pumpkin Orange",
+      "hex_color": "#FF9016"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Purple",
+      "hex_color": "#5E43B7"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Red",
+      "hex_color": "#C12E1F"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Silver",
+      "hex_color": "#A6A9AA"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Sunflower Yellow",
+      "hex_color": "#FEC600"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Turquoise",
+      "hex_color": "#00B1B7"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Basic",
+      "color_name": "Yellow",
+      "hex_color": "#F4EE2A"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Galaxy",
+      "color_name": "Black",
+      "hex_color": "#1A1B24"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Galaxy",
+      "color_name": "Brown",
+      "hex_color": "#684A43"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Galaxy",
+      "color_name": "Green",
+      "hex_color": "#3B665E"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Galaxy",
+      "color_name": "Nebulae",
+      "hex_color": "#424379"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Galaxy",
+      "color_name": "Purple",
+      "hex_color": "#594177"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Glow",
+      "color_name": "Glow Blue",
+      "hex_color": "#7AC0E9"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Glow",
+      "color_name": "Glow Green",
+      "hex_color": "#A1FFAC"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Glow",
+      "color_name": "Glow Orange",
+      "hex_color": "#FF9D5B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Glow",
+      "color_name": "Glow Pink",
+      "hex_color": "#F17B8F"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Glow",
+      "color_name": "Glow Yellow",
+      "hex_color": "#F8FF80"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Marble",
+      "color_name": "Limestone",
+      "hex_color": "#D6CFC2"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Marble",
+      "color_name": "Red Granite",
+      "hex_color": "#AD4E38"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Marble",
+      "color_name": "Slate Gray",
+      "hex_color": "#7A7E82"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Marble",
+      "color_name": "White Marble",
+      "hex_color": "#F2F1EC"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Apple Green",
+      "hex_color": "#98C93C"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Ash Gray",
+      "hex_color": "#9B9EA0"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Bone White",
+      "hex_color": "#CBC6B8"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Caramel",
+      "hex_color": "#AE835B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Charcoal",
+      "hex_color": "#1E293B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Cinder Black",
+      "hex_color": "#141414"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Dark Blue",
+      "hex_color": "#042F56"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Dark Brown",
+      "hex_color": "#7D6556"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Dark Chocolate",
+      "hex_color": "#4D3324"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Dark Green",
+      "hex_color": "#2D5A27"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Dark Red",
+      "hex_color": "#BB3D43"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Desert Tan",
+      "hex_color": "#E8DBB7"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Grass Green",
+      "hex_color": "#61C680"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Ice Blue",
+      "hex_color": "#A3D8E1"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Ivory White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Latte Brown",
+      "hex_color": "#AE835B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Lemon Yellow",
+      "hex_color": "#F7D959"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Lilac Purple",
+      "hex_color": "#AE96D4"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Mandarin Orange",
+      "hex_color": "#F99963"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Marine Blue",
+      "hex_color": "#0078BF"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Nardo Gray",
+      "hex_color": "#757575"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Plum",
+      "hex_color": "#950051"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Sakura Pink",
+      "hex_color": "#E8AFCF"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Scarlet Red",
+      "hex_color": "#DE4343"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Sky Blue",
+      "hex_color": "#56B7E6"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Matte",
+      "color_name": "Terracotta",
+      "hex_color": "#B15533"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Metal",
+      "color_name": "Black",
+      "hex_color": "#242426"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Metal",
+      "color_name": "Cobalt Blue",
+      "hex_color": "#39699E"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Metal",
+      "color_name": "Copper Brown",
+      "hex_color": "#AA6443"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Metal",
+      "color_name": "Iridium Gold",
+      "hex_color": "#B39B84"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Metal",
+      "color_name": "Iron Gray",
+      "hex_color": "#43403D"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Metal",
+      "color_name": "Oxide Green",
+      "hex_color": "#1D7C6A"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Black",
+      "hex_color": "#1E1E22"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Blue",
+      "hex_color": "#008BDA"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Candy Green",
+      "hex_color": "#018814"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Candy Red",
+      "hex_color": "#D02727"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Champagne",
+      "hex_color": "#F3CFA2"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Copper",
+      "hex_color": "#B45309"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Gold",
+      "hex_color": "#D97706"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Mint",
+      "hex_color": "#96DFCE"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Pink",
+      "hex_color": "#F3A1B8"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Purple",
+      "hex_color": "#8671CB"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Rose Gold",
+      "hex_color": "#BA9594"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Silver",
+      "hex_color": "#CBD5E1"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "Titan Gray",
+      "hex_color": "#5F6367"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Silk",
+      "color_name": "White",
+      "hex_color": "#F4F5F6"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Sparkle",
+      "color_name": "Alpine Green",
+      "hex_color": "#3F5443"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Sparkle",
+      "color_name": "Classic Gold",
+      "hex_color": "#CEA629"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Sparkle",
+      "color_name": "Crimson Red",
+      "hex_color": "#792B36"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Sparkle",
+      "color_name": "Onyx Black",
+      "hex_color": "#2D2B28"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Sparkle",
+      "color_name": "Royal Purple",
+      "hex_color": "#483D8B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Sparkle",
+      "color_name": "Slate Gray",
+      "hex_color": "#8E9089"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Wood",
+      "color_name": "Black Walnut",
+      "hex_color": "#5A3D2B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Wood",
+      "color_name": "Classic Birch",
+      "hex_color": "#E2C9A2"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Wood",
+      "color_name": "Clay Brown",
+      "hex_color": "#9A6646"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Wood",
+      "color_name": "Rosewood",
+      "hex_color": "#7C3F38"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA Wood",
+      "color_name": "White Oak",
+      "hex_color": "#D6B78D"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA-CF",
+      "color_name": "Black",
+      "hex_color": "#1A1A1A"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA-CF",
+      "color_name": "Burgundy Red",
+      "hex_color": "#951E23"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA-CF",
+      "color_name": "Iris Purple",
+      "hex_color": "#69398E"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA-CF",
+      "color_name": "Jeans Blue",
+      "hex_color": "#6E88BC"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA-CF",
+      "color_name": "Lava Gray",
+      "hex_color": "#4D5054"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA-CF",
+      "color_name": "Matcha Green",
+      "hex_color": "#5C9748"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "PLA-CF",
+      "color_name": "Royal Blue",
+      "hex_color": "#2842AD"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "Support for PLA",
+      "color_name": "Nature",
+      "hex_color": "#E5E7EB"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "Support for PLA",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 85A",
+      "color_name": "Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 85A",
+      "color_name": "Flesh",
+      "hex_color": "#E5B89B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 85A",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 90A",
+      "color_name": "Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 90A",
+      "color_name": "Quicksand",
+      "hex_color": "#C2B280"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 90A",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 95A HF",
+      "color_name": "Black",
+      "hex_color": "#0F172A"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 95A HF",
+      "color_name": "Blue",
+      "hex_color": "#5EA9FD"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 95A HF",
+      "color_name": "Gray",
+      "hex_color": "#939393"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 95A HF",
+      "color_name": "Neon Green",
+      "hex_color": "#90FF1A"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 95A HF",
+      "color_name": "Red",
+      "hex_color": "#EC0000"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 95A HF",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU 95A HF",
+      "color_name": "Yellow",
+      "hex_color": "#EAB308"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU for AMS",
+      "color_name": "Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU for AMS",
+      "color_name": "Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU for AMS",
+      "color_name": "Gray",
+      "hex_color": "#8C929A"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU for AMS",
+      "color_name": "Neon Green",
+      "hex_color": "#84CC16"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU for AMS",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU for AMS",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Bambu Lab",
+      "material": "TPU for AMS",
+      "color_name": "Yellow",
+      "hex_color": "#EAB308"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-PETG",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-PETG",
+      "color_name": "Blue",
+      "hex_color": "#1D4ED8"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-PETG",
+      "color_name": "Grey",
+      "hex_color": "#64748B"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-PETG",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-PLA Matte",
+      "color_name": "Matte Black",
+      "hex_color": "#1C1D20"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-PLA Matte",
+      "color_name": "Matte Blue",
+      "hex_color": "#3B6FA0"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-PLA Matte",
+      "color_name": "Matte Green",
+      "hex_color": "#4D8B5C"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-PLA Matte",
+      "color_name": "Matte Grey",
+      "hex_color": "#8B9097"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-PLA Matte",
+      "color_name": "Matte Khaki",
+      "hex_color": "#CDBB9E"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-PLA Matte",
+      "color_name": "Matte Pink",
+      "hex_color": "#E9A9BE"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-PLA Matte",
+      "color_name": "Matte Red",
+      "hex_color": "#C94040"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-PLA Matte",
+      "color_name": "Matte White",
+      "hex_color": "#F4F4F2"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-Silk",
+      "color_name": "Copper",
+      "hex_color": "#B86B35"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-Silk",
+      "color_name": "Gold",
+      "hex_color": "#D4AF37"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-Silk",
+      "color_name": "Red-Blue",
+      "hex_color": "#6D28D9"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "CR-Silk",
+      "color_name": "Silver",
+      "hex_color": "#CBD5E1"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "Hyper PLA",
+      "color_name": "Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "Hyper PLA",
+      "color_name": "Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "Hyper PLA",
+      "color_name": "Green",
+      "hex_color": "#16A34A"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "Hyper PLA",
+      "color_name": "Grey",
+      "hex_color": "#787E87"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "Hyper PLA",
+      "color_name": "Orange",
+      "hex_color": "#F97316"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "Hyper PLA",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "Hyper PLA",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Creality",
+      "material": "Hyper PLA",
+      "color_name": "Yellow",
+      "hex_color": "#FACC15"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "ASA",
+      "color_name": "Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "ASA",
+      "color_name": "Light Gray",
+      "hex_color": "#9CA3AF"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "ASA",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PETG",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PETG",
+      "color_name": "Bright Blue",
+      "hex_color": "#0284C7"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PETG",
+      "color_name": "Ruby Red",
+      "hex_color": "#B91C1C"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PETG",
+      "color_name": "Transparent",
+      "hex_color": "#E2E8F0"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PETG",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA",
+      "color_name": "Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA",
+      "color_name": "Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA",
+      "color_name": "Bright Green",
+      "hex_color": "#22C55E"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA",
+      "color_name": "Galaxy Black",
+      "hex_color": "#23252E"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA",
+      "color_name": "Gray",
+      "hex_color": "#7E848C"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA",
+      "color_name": "Orange",
+      "hex_color": "#F97316"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA",
+      "color_name": "Yellow",
+      "hex_color": "#FACC15"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA Matte",
+      "color_name": "Matte Beige",
+      "hex_color": "#DCCBB0"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA Matte",
+      "color_name": "Matte Black",
+      "hex_color": "#1B1D20"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA Matte",
+      "color_name": "Matte Gray",
+      "hex_color": "#8C9197"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA Matte",
+      "color_name": "Matte Olive",
+      "hex_color": "#5D6E48"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "PLA Matte",
+      "color_name": "Matte White",
+      "hex_color": "#F4F4F1"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "Silk PLA",
+      "color_name": "Blue",
+      "hex_color": "#1D4ED8"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "Silk PLA",
+      "color_name": "Copper",
+      "hex_color": "#B86B35"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "Silk PLA",
+      "color_name": "Gold",
+      "hex_color": "#D4AF37"
+    },
+    {
+      "manufacturer": "Devil Design",
+      "material": "Silk PLA",
+      "color_name": "Silver",
+      "hex_color": "#CBD5E1"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA",
+      "color_name": "Black",
+      "hex_color": "#0E0F12"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA",
+      "color_name": "Pink",
+      "hex_color": "#F472B6"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA",
+      "color_name": "Sea Green",
+      "hex_color": "#2E9E8B"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA",
+      "color_name": "Sky Blue",
+      "hex_color": "#38BDF8"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA",
+      "color_name": "Space Grey",
+      "hex_color": "#525866"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA",
+      "color_name": "White",
+      "hex_color": "#F9FAFB"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Matte",
+      "color_name": "Matte Beige",
+      "hex_color": "#DFCFAF"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Matte",
+      "color_name": "Matte Black",
+      "hex_color": "#1D1F22"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Matte",
+      "color_name": "Matte Earth Brown",
+      "hex_color": "#7E5C45"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Matte",
+      "color_name": "Matte Ice Blue",
+      "hex_color": "#9ECBE0"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Matte",
+      "color_name": "Matte Lavender",
+      "hex_color": "#A994C8"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Matte",
+      "color_name": "Matte Navy Blue",
+      "hex_color": "#1D3557"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Matte",
+      "color_name": "Matte Ruby Red",
+      "hex_color": "#B53841"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Matte",
+      "color_name": "Matte Slate Grey",
+      "hex_color": "#6E7681"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Matte",
+      "color_name": "Matte Teal Green",
+      "hex_color": "#3B8C82"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Matte",
+      "color_name": "Matte White",
+      "hex_color": "#F5F5F3"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Silk",
+      "color_name": "Silk Blue-Green",
+      "hex_color": "#0D9488"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Silk",
+      "color_name": "Silk Copper",
+      "hex_color": "#B86B35"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Silk",
+      "color_name": "Silk Gold",
+      "hex_color": "#D4AF37"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "PLA Silk",
+      "color_name": "Silk Silver",
+      "hex_color": "#CBD5E1"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "Rapid PETG",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "Rapid PETG",
+      "color_name": "Grey",
+      "hex_color": "#64748B"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "Rapid PETG",
+      "color_name": "Space Blue",
+      "hex_color": "#1E40AF"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "Rapid PETG",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "Rapid PLA+",
+      "color_name": "Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "Rapid PLA+",
+      "color_name": "Blue",
+      "hex_color": "#1D4ED8"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "Rapid PLA+",
+      "color_name": "Green",
+      "hex_color": "#16A34A"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "Rapid PLA+",
+      "color_name": "Grey",
+      "hex_color": "#7A8088"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "Rapid PLA+",
+      "color_name": "Orange",
+      "hex_color": "#F97316"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "Rapid PLA+",
+      "color_name": "Red",
+      "hex_color": "#D62828"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "Rapid PLA+",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Elegoo",
+      "material": "Rapid PLA+",
+      "color_name": "Yellow",
+      "hex_color": "#FACC15"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PETG",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PETG",
+      "color_name": "Clear",
+      "hex_color": "#E2E8F0"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PETG",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA Matte",
+      "color_name": "Matte Black",
+      "hex_color": "#1C1E21"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA Matte",
+      "color_name": "Matte Grey",
+      "hex_color": "#8B9097"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA Matte",
+      "color_name": "Matte Lilac",
+      "hex_color": "#AF97D1"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA Matte",
+      "color_name": "Matte Navy",
+      "hex_color": "#1E3A5F"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA Matte",
+      "color_name": "Matte Olive Green",
+      "hex_color": "#5C6D46"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA Matte",
+      "color_name": "Matte Peach",
+      "hex_color": "#F2A898"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA Matte",
+      "color_name": "Matte Terracotta",
+      "hex_color": "#B85C42"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA Matte",
+      "color_name": "Matte White",
+      "hex_color": "#F5F5F4"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA+",
+      "color_name": "Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA+",
+      "color_name": "Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA+",
+      "color_name": "Grey",
+      "hex_color": "#787E86"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA+",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "PLA+",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "Silk PLA",
+      "color_name": "Dual Red-Gold",
+      "hex_color": "#C2410C"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "Silk PLA",
+      "color_name": "Silk Gold",
+      "hex_color": "#D4AF37"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "Silk PLA",
+      "color_name": "Silk Silver",
+      "hex_color": "#CBD5E1"
+    },
+    {
+      "manufacturer": "Eryone",
+      "material": "Silk PLA",
+      "color_name": "Tri-Color RGB",
+      "hex_color": "#7C3AED"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "ASA",
+      "color_name": "Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "ASA",
+      "color_name": "Graphite",
+      "hex_color": "#4B5563"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "ASA",
+      "color_name": "Natural",
+      "hex_color": "#E5E0D5"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PET-G",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PET-G",
+      "color_name": "Graphite",
+      "hex_color": "#475569"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PET-G",
+      "color_name": "Orange",
+      "hex_color": "#F97316"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PET-G",
+      "color_name": "Pure Transparent",
+      "hex_color": "#E2E8F0"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PET-G",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PLA",
+      "color_name": "Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PLA",
+      "color_name": "Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PLA",
+      "color_name": "Graphite",
+      "hex_color": "#334155"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PLA",
+      "color_name": "Gray",
+      "hex_color": "#80868D"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PLA",
+      "color_name": "Orange",
+      "hex_color": "#F97316"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PLA",
+      "color_name": "True Red",
+      "hex_color": "#C81E1E"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PLA",
+      "color_name": "Vertigo",
+      "hex_color": "#3F4756"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PLA",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "Easy PLA",
+      "color_name": "Yellow",
+      "hex_color": "#FACC15"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "FiberSilk",
+      "color_name": "Metallic Copper",
+      "hex_color": "#B66838"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "FiberSilk",
+      "color_name": "Metallic Gold",
+      "hex_color": "#D4AF37"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "FiberSilk",
+      "color_name": "Metallic Ruby",
+      "hex_color": "#B91C1C"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "FiberSilk",
+      "color_name": "Metallic Silver",
+      "hex_color": "#C7CDD4"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "PLA Matte",
+      "color_name": "Matte Black",
+      "hex_color": "#1D1F22"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "PLA Matte",
+      "color_name": "Matte Clay",
+      "hex_color": "#B56248"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "PLA Matte",
+      "color_name": "Matte Graphite",
+      "hex_color": "#4A525D"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "PLA Matte",
+      "color_name": "Matte Olive",
+      "hex_color": "#5E6B47"
+    },
+    {
+      "manufacturer": "Fiberlogy",
+      "material": "PLA Matte",
+      "color_name": "Matte White",
+      "hex_color": "#F3F4F5"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Matte PLA",
+      "color_name": "Matte Army Green",
+      "hex_color": "#586847"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Matte PLA",
+      "color_name": "Matte Black",
+      "hex_color": "#1E1F22"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Matte PLA",
+      "color_name": "Matte Charcoal",
+      "hex_color": "#3B3E44"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Matte PLA",
+      "color_name": "Matte Grass Green",
+      "hex_color": "#68B56B"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Matte PLA",
+      "color_name": "Matte Light Blue",
+      "hex_color": "#8CC4DE"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Matte PLA",
+      "color_name": "Matte Light Gray",
+      "hex_color": "#B0B5BC"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Matte PLA",
+      "color_name": "Matte Navy",
+      "hex_color": "#223A5E"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Matte PLA",
+      "color_name": "Matte Pink",
+      "hex_color": "#E8A2B8"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Matte PLA",
+      "color_name": "Matte Terracotta",
+      "hex_color": "#BA5C43"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Matte PLA",
+      "color_name": "Matte White",
+      "hex_color": "#F4F5F6"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "PETG",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "PETG",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "PETG",
+      "color_name": "Space Gray",
+      "hex_color": "#64748B"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "PETG",
+      "color_name": "Transparent",
+      "hex_color": "#E2E8F0"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "PETG",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "PLA",
+      "color_name": "Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "PLA",
+      "color_name": "Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "PLA",
+      "color_name": "Digital Blue",
+      "hex_color": "#0284C7"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "PLA",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "PLA",
+      "color_name": "Space Gray",
+      "hex_color": "#6B7280"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "PLA",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Silk PLA",
+      "color_name": "Silk Bronze",
+      "hex_color": "#8C6239"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Silk PLA",
+      "color_name": "Silk Copper",
+      "hex_color": "#B86B35"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Silk PLA",
+      "color_name": "Silk Gold",
+      "hex_color": "#D4AF37"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "Silk PLA",
+      "color_name": "Silk Silver",
+      "hex_color": "#CBD5E1"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "TPU",
+      "color_name": "Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "TPU",
+      "color_name": "Space Gray",
+      "hex_color": "#64748B"
+    },
+    {
+      "manufacturer": "Overture",
+      "material": "TPU",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyFlex TPU95",
+      "color_name": "Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyFlex TPU95",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyFlex TPU95",
+      "color_name": "Yellow",
+      "hex_color": "#FACC15"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite ASA",
+      "color_name": "Army Green",
+      "hex_color": "#4D5D3B"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite ASA",
+      "color_name": "Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite ASA",
+      "color_name": "Galaxy Gray",
+      "hex_color": "#6B7280"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite ASA",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite ASA",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PETG",
+      "color_name": "Black",
+      "hex_color": "#121212"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PETG",
+      "color_name": "Grey",
+      "hex_color": "#64748B"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PETG",
+      "color_name": "Orange",
+      "hex_color": "#EA580C"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PETG",
+      "color_name": "Teal",
+      "hex_color": "#14B8A6"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PETG",
+      "color_name": "Translucent Blue",
+      "hex_color": "#3B82F6"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PETG",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA",
+      "color_name": "Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA",
+      "color_name": "Blue",
+      "hex_color": "#1D4ED8"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA",
+      "color_name": "Green",
+      "hex_color": "#16A34A"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA",
+      "color_name": "Grey",
+      "hex_color": "#7C828A"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA",
+      "color_name": "Orange",
+      "hex_color": "#F97316"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA",
+      "color_name": "Red",
+      "hex_color": "#C82333"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA",
+      "color_name": "Silk Gold",
+      "hex_color": "#D4AF37"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA",
+      "color_name": "Silk Silver",
+      "hex_color": "#C0C6CE"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA",
+      "color_name": "Yellow",
+      "hex_color": "#FACC15"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA Pro",
+      "color_name": "Army Red",
+      "hex_color": "#991B1B"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA Pro",
+      "color_name": "Black",
+      "hex_color": "#16161A"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA Pro",
+      "color_name": "Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA Pro",
+      "color_name": "Cold White",
+      "hex_color": "#EEF2F6"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA Pro",
+      "color_name": "Metallic Silver",
+      "hex_color": "#94A3B8"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyLite PLA Pro",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Arctic Teal",
+      "hex_color": "#58A4A6"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Army Beige",
+      "hex_color": "#CBBBA0"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Army Green",
+      "hex_color": "#636B46"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Charcoal Black",
+      "hex_color": "#1F2937"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Cotton White",
+      "hex_color": "#F4F4F0"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Earth Brown",
+      "hex_color": "#75523B"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Forest Green",
+      "hex_color": "#2F5E3F"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Fossil Grey",
+      "hex_color": "#8D8F8C"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Lava Red",
+      "hex_color": "#C93B3B"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Lavender Purple",
+      "hex_color": "#9E89C2"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Muted Blue",
+      "hex_color": "#4F759B"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Sakura Pink",
+      "hex_color": "#E7A8C2"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Savannah Yellow",
+      "hex_color": "#E7C14E"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Sunrise Orange",
+      "hex_color": "#E97A4A"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Terracotta",
+      "hex_color": "#B85C42"
+    },
+    {
+      "manufacturer": "Polymaker",
+      "material": "PolyTerra PLA Matte",
+      "color_name": "Wood Brown",
+      "hex_color": "#B8946D"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "ASA",
+      "color_name": "Galaxy Black",
+      "hex_color": "#26262F"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "ASA",
+      "color_name": "Jet Black",
+      "hex_color": "#141416"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "ASA",
+      "color_name": "Prusa Orange",
+      "hex_color": "#FA6831"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "ASA",
+      "color_name": "Signal White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PC Blend",
+      "color_name": "Jet Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PC Blend",
+      "color_name": "Urban Grey",
+      "hex_color": "#6B7280"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PETG",
+      "color_name": "Carmine Red",
+      "hex_color": "#B91C1C"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PETG",
+      "color_name": "Clear",
+      "hex_color": "#E5E7EB"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PETG",
+      "color_name": "Galaxy Black",
+      "hex_color": "#1E1E24"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PETG",
+      "color_name": "Jet Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PETG",
+      "color_name": "Prusa Orange",
+      "hex_color": "#FA6831"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PETG",
+      "color_name": "Signal White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PETG",
+      "color_name": "Ultramarine Blue",
+      "hex_color": "#1E3A8A"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PETG",
+      "color_name": "Urban Grey",
+      "hex_color": "#71767C"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA",
+      "color_name": "Galaxy Black",
+      "hex_color": "#23232A"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA",
+      "color_name": "Galaxy Purple",
+      "hex_color": "#4C1D95"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA",
+      "color_name": "Galaxy Silver",
+      "hex_color": "#9CA3AF"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA",
+      "color_name": "Gravity Grey",
+      "hex_color": "#64748B"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA",
+      "color_name": "Jet Black",
+      "hex_color": "#141416"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA",
+      "color_name": "Lipstick Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA",
+      "color_name": "Ms. Pink",
+      "hex_color": "#EC4899"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA",
+      "color_name": "Pristine White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA",
+      "color_name": "Prusa Orange",
+      "hex_color": "#FA6831"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA",
+      "color_name": "Royal Blue",
+      "hex_color": "#1D4ED8"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA Matte",
+      "color_name": "Matte Army Green",
+      "hex_color": "#4F6242"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA Matte",
+      "color_name": "Matte Black",
+      "hex_color": "#1C1D20"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA Matte",
+      "color_name": "Matte Terracotta",
+      "hex_color": "#B4563D"
+    },
+    {
+      "manufacturer": "Prusament",
+      "material": "PLA Matte",
+      "color_name": "Matte White",
+      "hex_color": "#F1F3F5"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "ASA",
+      "color_name": "Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "ASA",
+      "color_name": "Light Grey",
+      "hex_color": "#9CA3AF"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "ASA",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PET-G Standard",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PET-G Standard",
+      "color_name": "Graphite",
+      "hex_color": "#475569"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PET-G Standard",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PET-G Standard",
+      "color_name": "Transparent",
+      "hex_color": "#E2E8F0"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PET-G Standard",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Magic Silk",
+      "color_name": "Copper",
+      "hex_color": "#B86B35"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Magic Silk",
+      "color_name": "Emerald-Gold",
+      "hex_color": "#15803D"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Magic Silk",
+      "color_name": "Galaxy Blue",
+      "hex_color": "#3B82F6"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Magic Silk",
+      "color_name": "Gold",
+      "hex_color": "#D4AF37"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Magic Silk",
+      "color_name": "Neon Sunset",
+      "hex_color": "#EC4899"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Magic Silk",
+      "color_name": "Silver",
+      "hex_color": "#CBD5E1"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Matte",
+      "color_name": "Matte Ash Grey",
+      "hex_color": "#8E939A"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Matte",
+      "color_name": "Matte Black",
+      "hex_color": "#1D1E22"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Matte",
+      "color_name": "Matte Navy",
+      "hex_color": "#1F3A5F"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Matte",
+      "color_name": "Matte Olive",
+      "hex_color": "#5D6B44"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Matte",
+      "color_name": "Matte Pastel Pink",
+      "hex_color": "#EBB6C8"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Matte",
+      "color_name": "Matte Sand",
+      "hex_color": "#DCC8A5"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Matte",
+      "color_name": "Matte Terracotta",
+      "hex_color": "#B85C41"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Matte",
+      "color_name": "Matte White",
+      "hex_color": "#F5F5F2"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Starter",
+      "color_name": "Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Starter",
+      "color_name": "Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Starter",
+      "color_name": "Green",
+      "hex_color": "#16A34A"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Starter",
+      "color_name": "Grey",
+      "hex_color": "#7C828B"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Starter",
+      "color_name": "Orange",
+      "hex_color": "#F97316"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Starter",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Starter",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Rosa3D",
+      "material": "PLA Starter",
+      "color_name": "Yellow",
+      "hex_color": "#FACC15"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "ASA 275",
+      "color_name": "Deep Black",
+      "hex_color": "#18181B"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "ASA 275",
+      "color_name": "Polar White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "ASA 275",
+      "color_name": "Silver Star",
+      "hex_color": "#94A3B8"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "ASA 275",
+      "color_name": "Traffic Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PET-G Premium",
+      "color_name": "Bloody Red",
+      "hex_color": "#C81E1E"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PET-G Premium",
+      "color_name": "Deep Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PET-G Premium",
+      "color_name": "Pacific Blue",
+      "hex_color": "#0284C7"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PET-G Premium",
+      "color_name": "Polar White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PET-G Premium",
+      "color_name": "Traffic Yellow",
+      "hex_color": "#EAB308"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PET-G Premium",
+      "color_name": "Transparent",
+      "hex_color": "#E2E8F0"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Matt",
+      "color_name": "Ash Grey Matt",
+      "hex_color": "#8C9197"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Matt",
+      "color_name": "Deep Black Matt",
+      "hex_color": "#1A1C1F"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Matt",
+      "color_name": "Forest Green Matt",
+      "hex_color": "#355C40"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Matt",
+      "color_name": "Military Khaki Matt",
+      "hex_color": "#6B6E4E"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Matt",
+      "color_name": "Navy Blue Matt",
+      "hex_color": "#1E3656"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Matt",
+      "color_name": "Pastel Lilac Matt",
+      "hex_color": "#B39ED1"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Matt",
+      "color_name": "Polar White Matt",
+      "hex_color": "#F3F4F6"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Matt",
+      "color_name": "Rust Copper Matt",
+      "hex_color": "#A8563A"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Premium",
+      "color_name": "Bahama Yellow",
+      "hex_color": "#FACC15"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Premium",
+      "color_name": "Bloody Red",
+      "hex_color": "#C81E1E"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Premium",
+      "color_name": "Deep Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Premium",
+      "color_name": "Lime Green",
+      "hex_color": "#65A30D"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Premium",
+      "color_name": "Lion Orange",
+      "hex_color": "#EA580C"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Premium",
+      "color_name": "Pacific Blue",
+      "hex_color": "#0284C7"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Premium",
+      "color_name": "Polar White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Premium",
+      "color_name": "Silver Star",
+      "hex_color": "#9CA3AF"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Silk",
+      "color_name": "Glorious Gold",
+      "hex_color": "#D4AF37"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Silk",
+      "color_name": "Royal Blue",
+      "hex_color": "#1D4ED8"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Silk",
+      "color_name": "Ruby Red",
+      "hex_color": "#BE123C"
+    },
+    {
+      "manufacturer": "Spectrum Filaments",
+      "material": "PLA Silk",
+      "color_name": "Sterling Silver",
+      "hex_color": "#CBD5E1"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PETG",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PETG",
+      "color_name": "Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PETG",
+      "color_name": "Grey",
+      "hex_color": "#6B7280"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PETG",
+      "color_name": "Pure White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PETG",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PETG",
+      "color_name": "Transparent",
+      "hex_color": "#E2E8F0"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Matte",
+      "color_name": "Matte Black",
+      "hex_color": "#1C1E21"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Matte",
+      "color_name": "Matte Clay Red",
+      "hex_color": "#B64B42"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Matte",
+      "color_name": "Matte Grey",
+      "hex_color": "#8A8F98"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Matte",
+      "color_name": "Matte Mint",
+      "hex_color": "#8FD3C1"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Matte",
+      "color_name": "Matte Navy Blue",
+      "hex_color": "#1E3A5F"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Matte",
+      "color_name": "Matte Olive Green",
+      "hex_color": "#5C6F47"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Matte",
+      "color_name": "Matte Sakura Pink",
+      "hex_color": "#E9B5C7"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Matte",
+      "color_name": "Matte Sand",
+      "hex_color": "#D9C7A7"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Matte",
+      "color_name": "Matte Terracotta",
+      "hex_color": "#BC6545"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Matte",
+      "color_name": "Matte White",
+      "hex_color": "#F3F4F6"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Meta",
+      "color_name": "Black",
+      "hex_color": "#111827"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Meta",
+      "color_name": "Cream Yellow",
+      "hex_color": "#FBE8A6"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Meta",
+      "color_name": "Macaron Blue",
+      "hex_color": "#9ECAE1"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Meta",
+      "color_name": "Macaron Pink",
+      "hex_color": "#F4B6C2"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Meta",
+      "color_name": "Mint Green",
+      "hex_color": "#98E2C6"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Meta",
+      "color_name": "White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Silk",
+      "color_name": "Silk Blue",
+      "hex_color": "#1E6FD9"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Silk",
+      "color_name": "Silk Copper",
+      "hex_color": "#B86B35"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Silk",
+      "color_name": "Silk Gold",
+      "hex_color": "#D4AF37"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Silk",
+      "color_name": "Silk Green",
+      "hex_color": "#169B62"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Silk",
+      "color_name": "Silk Red",
+      "hex_color": "#C92A3E"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA Silk",
+      "color_name": "Silk Silver",
+      "hex_color": "#C9CFD6"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA+",
+      "color_name": "Black",
+      "hex_color": "#090D16"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA+",
+      "color_name": "Blue",
+      "hex_color": "#1D4ED8"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA+",
+      "color_name": "Coffee",
+      "hex_color": "#6F4E37"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA+",
+      "color_name": "Green",
+      "hex_color": "#22C55E"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA+",
+      "color_name": "Grey",
+      "hex_color": "#7B8189"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA+",
+      "color_name": "Orange",
+      "hex_color": "#F97316"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA+",
+      "color_name": "Purple",
+      "hex_color": "#7C3AED"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA+",
+      "color_name": "Red",
+      "hex_color": "#D62828"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA+",
+      "color_name": "White",
+      "hex_color": "#F9FAFB"
+    },
+    {
+      "manufacturer": "Sunlu",
+      "material": "PLA+",
+      "color_name": "Yellow",
+      "hex_color": "#FACC15"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ABS+",
+      "color_name": "Black",
+      "hex_color": "#121212"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ABS+",
+      "color_name": "Fire Engine Red",
+      "hex_color": "#EF4444"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ABS+",
+      "color_name": "Grey",
+      "hex_color": "#64748B"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ABS+",
+      "color_name": "White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PETG",
+      "color_name": "Blue",
+      "hex_color": "#2563EB"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PETG",
+      "color_name": "Red",
+      "hex_color": "#DC2626"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PETG",
+      "color_name": "Solid Black",
+      "hex_color": "#141414"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PETG",
+      "color_name": "Solid Grey",
+      "hex_color": "#6E737A"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PETG",
+      "color_name": "Solid White",
+      "hex_color": "#FFFFFF"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PETG",
+      "color_name": "Transparent",
+      "hex_color": "#E2E8F0"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PLA+",
+      "color_name": "Black",
+      "hex_color": "#111111"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PLA+",
+      "color_name": "Blue",
+      "hex_color": "#1D4ED8"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PLA+",
+      "color_name": "Bone White",
+      "hex_color": "#E6DEC8"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PLA+",
+      "color_name": "Cold White",
+      "hex_color": "#F8FAFC"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PLA+",
+      "color_name": "Fire Engine Red",
+      "hex_color": "#D92626"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PLA+",
+      "color_name": "Grey",
+      "hex_color": "#80868B"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PLA+",
+      "color_name": "Orange",
+      "hex_color": "#EA580C"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PLA+",
+      "color_name": "Peak Green",
+      "hex_color": "#15803D"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PLA+",
+      "color_name": "Warm White",
+      "hex_color": "#F5F0E6"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "PLA+",
+      "color_name": "Yellow",
+      "hex_color": "#EAB308"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Matte",
+      "color_name": "Almond Yellow",
+      "hex_color": "#EDD28B"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Matte",
+      "color_name": "Dark Grey",
+      "hex_color": "#55595E"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Matte",
+      "color_name": "Deep Black",
+      "hex_color": "#1B1D20"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Matte",
+      "color_name": "Light Khaki",
+      "hex_color": "#D3C4A8"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Matte",
+      "color_name": "Lilac",
+      "hex_color": "#B39DDB"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Matte",
+      "color_name": "Milky White",
+      "hex_color": "#F4F2EC"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Matte",
+      "color_name": "Mint Green",
+      "hex_color": "#9AD3BE"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Matte",
+      "color_name": "Morandi Green",
+      "hex_color": "#778F7E"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Matte",
+      "color_name": "Navy Blue",
+      "hex_color": "#253C59"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Matte",
+      "color_name": "Peach Pink",
+      "hex_color": "#F2A99D"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Silk",
+      "color_name": "Silk Bronze",
+      "hex_color": "#8D6A46"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Silk",
+      "color_name": "Silk Copper",
+      "hex_color": "#B66634"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Silk",
+      "color_name": "Silk Gold",
+      "hex_color": "#CFA53A"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Silk",
+      "color_name": "Silk Magic Red-Blue",
+      "hex_color": "#7A3E9D"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Silk",
+      "color_name": "Silk Rose",
+      "hex_color": "#D48897"
+    },
+    {
+      "manufacturer": "eSUN",
+      "material": "ePLA-Silk",
+      "color_name": "Silk Silver",
+      "hex_color": "#C5CBD3"
+    }
+  ],
+  "tares": [
+    {
+      "name": "3DJake — Plastic Spool 1 kg",
+      "core_weight": 190.0
+    },
+    {
+      "name": "Anycubic — Plastic Spool 1 kg",
+      "core_weight": 170.0
+    },
+    {
+      "name": "Bambu Lab — Cardboard Refill Core",
+      "core_weight": 32.0
+    },
+    {
+      "name": "Bambu Lab — Reusable ABS Spool (High-Temp / Standard)",
+      "core_weight": 250.0
+    },
+    {
+      "name": "Creality Hyper PLA — Plastic Spool 1 kg",
+      "core_weight": 185.0
+    },
+    {
+      "name": "Devil Design — Clear Plastic Spool 1 kg",
+      "core_weight": 230.0
+    },
+    {
+      "name": "Eryone / Elegoo — Cardboard Spool 1 kg",
+      "core_weight": 150.0
+    },
+    {
+      "name": "Fiberlogy — Plastic Spool 0.85 kg",
+      "core_weight": 240.0
+    },
+    {
+      "name": "Overture — Cardboard Spool 1 kg",
+      "core_weight": 145.0
+    },
+    {
+      "name": "Polymaker / eSUN — Cardboard Spool 1 kg",
+      "core_weight": 140.0
+    },
+    {
+      "name": "Prusament — Hexagonal PC Spool 1 kg",
+      "core_weight": 200.0
+    },
+    {
+      "name": "Rosa3D — Masterspool / Eco 1 kg",
+      "core_weight": 165.0
+    },
+    {
+      "name": "Spectrum Filaments — Black Plastic Spool 1 kg",
+      "core_weight": 220.0
+    },
+    {
+      "name": "Sunlu / Jayo — Plastic Spool 1 kg",
+      "core_weight": 195.0
+    }
+  ]
+}

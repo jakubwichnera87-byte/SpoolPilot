@@ -57,8 +57,15 @@ def test_two_screens_outage_and_single_debit(machine):
         emu.simulate_print_progress(percent=30, layer=3, remaining_min=15)
         for page in [pc, phone]:
             page.get_by_text("30%", exact=True).first.wait_for()
+            page.get_by_test_id("color-timeline-bar").wait_for()
+            assert "A2" in page.get_by_test_id("color-change-timeline").inner_text()
+            page.get_by_test_id("color-timeline-details").locator("summary").click()
+            assert page.locator(".change-row").count() == 3
+            page.get_by_test_id("color-eta").wait_for()
         phone.get_by_role("button", name="Pause", exact=True).click()
         eventually(lambda: emu.state["gcode_state"] == "PAUSE")
+        pc.get_by_role("button", name="Resume", exact=True).wait_for()
+        assert not pc.get_by_test_id("color-eta").is_visible()
         pc.get_by_role("button", name="Resume", exact=True).click()
         eventually(lambda: emu.state["gcode_state"] == "RUNNING")
         phone.context.set_offline(True)

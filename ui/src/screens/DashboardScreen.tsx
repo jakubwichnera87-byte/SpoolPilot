@@ -69,7 +69,7 @@ export const DashboardScreen: React.FC = () => {
   const isPrinting = stateUpper === "RUNNING" || stateUpper === "PREPARE";
   const isPaused = stateUpper === "PAUSE";
   const isActiveJob = isPrinting || isPaused;
-  const activeSpool = live.active_print_filament || dashboard?.active_print_filament || null;
+  const activeSpool = live.active_print_filament ?? null;
   const stats = dashboard?.stats;
 
   const runPrinterPost = async (path: string, body?: Record<string, unknown>, label?: string) => {
@@ -223,7 +223,7 @@ export const DashboardScreen: React.FC = () => {
   const stock = activeSpool?.now_remaining_g ?? activeSpool?.spool_live_g ?? activeSpool?.remaining_now_g;
   const hasReel = !!(activeSpool?.spool_name || activeSpool?.spool_label);
   const progress = Math.max(0, Math.min(100, Math.round(live.progress_pct || 0)));
-  const status = !live.online && !isActiveJob ? t("status.offline") : isPrinting
+  const status = !live.online ? t("status.offline") : isPrinting
     ? t("status.printing") : isPaused ? t("status.paused") : t("status.idle");
 
   return (
@@ -248,7 +248,7 @@ export const DashboardScreen: React.FC = () => {
       <section className={hasReel ? "monitor with-reel" : "monitor"}>
         <article className="job">
           <div className="job-head">
-            <div className={`job-state ${isPaused ? "paused" : isPrinting ? "running" : ""}`}>
+            <div className={`job-state ${!live.online ? "offline" : isPaused ? "paused" : isPrinting ? "running" : ""}`}>
               <span />{status}
             </div>
               {typeof live.chamber_temp === "number" && live.chamber_temp > 0 && (
@@ -261,6 +261,7 @@ export const DashboardScreen: React.FC = () => {
             {live.cover_url && <img alt="" src={live.cover_url} onError={e => { e.currentTarget.hidden = true; }} />}
             <h2>{live.subtask_name || dashboard?.printer_config?.name || status}</h2>
           </div>
+          {!live.online && isActiveJob && <p role="status" className="stale-reading">{t("catalog.stale")}</p>}
           <div className="job-progress">
             <strong>{progress}%</strong>
             <div role="progressbar" aria-label={t("dash.progress")} aria-valuenow={progress}
@@ -268,6 +269,17 @@ export const DashboardScreen: React.FC = () => {
               <span style={{ width: progress + "%" }} />
             </div>
           </div>
+            {/* Full Color Change Timeline Bar (v9 1:1 parity: proportional color segments + HH:MM + in X min + layer + schedule) */}
+            {isActiveJob && activeSpool?.next_color_change?.schedule && activeSpool.next_color_change.schedule.length > 0 && (
+              <ColorTimelineBar
+                ncc={activeSpool.next_color_change}
+                remainingMinutes={Number(live.remaining_minutes || 0)}
+                currentLayer={Number(live.current_layer || 0)}
+                slots={slots}
+                paused={isPaused || !live.online}
+              />
+            )}
+
         {/* Telemetry Readout Grid */}
         <div className="metrics">
           <div className="rounded-xl p-3 bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
@@ -310,7 +322,7 @@ export const DashboardScreen: React.FC = () => {
             </div>
             <div className="mt-1 font-mono font-bold text-base tabular-nums flex items-baseline gap-2 flex-wrap">
               <strong>{formatEta(live.remaining_minutes)}</strong>
-              {isActiveJob && (live.remaining_minutes || 0) > 0 && (
+              {live.online && isPrinting && (live.remaining_minutes || 0) > 0 && (
                 <span className="text-[11px] font-normal text-slate-400">
                   ({t("dash.finish_at")}{" "}
                   {new Date(Date.now() + Math.max(0, Number(live.remaining_minutes || 0)) * 60000).toLocaleTimeString(
@@ -338,7 +350,7 @@ export const DashboardScreen: React.FC = () => {
                 key={spOpt.lvl}
                 aria-pressed={live.speed_level === spOpt.lvl}
                 type="button"
-                disabled={busyAction !== null}
+                disabled={!live.online || busyAction !== null}
                 onClick={() => void runPrinterPost("/api/printer/speed", { level: spOpt.lvl }, spOpt.label)}
                 className={`px-2.5 py-1 rounded-lg font-medium border transition-colors ${
                   live.speed_level === spOpt.lvl
@@ -357,7 +369,7 @@ export const DashboardScreen: React.FC = () => {
               <button
                 data-control="pause"
                 type="button"
-                disabled={busyAction !== null}
+                disabled={!live.online || busyAction !== null}
                 onClick={() => void runPrinterPost("/api/printer/action", { action: "pause" }, t("dash.pause"))}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30"
               >
@@ -368,7 +380,7 @@ export const DashboardScreen: React.FC = () => {
             {isPaused && (
               <button
                 type="button"
-                disabled={busyAction !== null}
+                disabled={!live.online || busyAction !== null}
                 onClick={() => void runPrinterPost("/api/printer/action", { action: "resume" }, t("dash.resume"))}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-bambu-500/20 hover:bg-bambu-500/30 text-bambu-400 border border-bambu-500/40"
               >
@@ -379,7 +391,7 @@ export const DashboardScreen: React.FC = () => {
             {isActiveJob && (
               <button
                 type="button"
-                disabled={busyAction !== null}
+                disabled={!live.online || busyAction !== null}
                 onClick={() => {
                   if (window.confirm(`${t("dash.stop")}?`)) {
                     void runPrinterPost("/api/printer/action", { action: "stop" }, t("dash.stop"));
@@ -393,7 +405,7 @@ export const DashboardScreen: React.FC = () => {
             )}
             <button
               type="button"
-              disabled={busyAction !== null}
+              disabled={!live.online || busyAction !== null}
               onClick={() => {
                 const isLightOn = Boolean(live.chamber_light ?? live.light_on);
                 void runPrinterPost("/api/printer/light", { on: !isLightOn }, t("dash.light"));
@@ -407,7 +419,7 @@ export const DashboardScreen: React.FC = () => {
             </button>
             <button
               type="button"
-              disabled={busyAction !== null || isPrinting}
+              disabled={!live.online || busyAction !== null || isActiveJob}
               onClick={() => void runPrinterPost("/api/printer/cool-bed-now", {}, t("dash.cool_bed"))}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30 disabled:opacity-40"
             >
@@ -416,7 +428,7 @@ export const DashboardScreen: React.FC = () => {
             </button>
             <button
               type="button"
-              disabled={busyAction !== null}
+              disabled={!live.online || busyAction !== null}
               onClick={() => {
                 const armed = Boolean(
                   live.bed_cooldown_waiting ?? live.bed_cooldown_watch ?? live.bed_cooldown_armed,
@@ -440,7 +452,7 @@ export const DashboardScreen: React.FC = () => {
             </button>
             <button
               type="button"
-              disabled={busyAction !== null || isPrinting}
+              disabled={!live.online || busyAction !== null || isActiveJob}
               onClick={() => void runPrinterPost("/api/printer/clear-plate", {}, t("dash.clear_plate"))}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border disabled:opacity-40"
             >
@@ -544,16 +556,6 @@ export const DashboardScreen: React.FC = () => {
                     : ""}
                 </span>
               </div>
-            )}
-
-            {/* Full Color Change Timeline Bar (v9 1:1 parity: proportional color segments + HH:MM + in X min + layer + schedule) */}
-            {isActiveJob && activeSpool.next_color_change?.schedule && activeSpool.next_color_change.schedule.length > 0 && (
-              <ColorTimelineBar
-                ncc={activeSpool.next_color_change}
-                remainingMinutes={Number(live.remaining_minutes || 0)}
-                currentLayer={Number(live.current_layer || 0)}
-                slots={slots}
-              />
             )}
 
             {(!activeSpool.next_color_change?.schedule || activeSpool.next_color_change.schedule.length === 0) &&

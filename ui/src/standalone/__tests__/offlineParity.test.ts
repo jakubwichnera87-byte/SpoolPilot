@@ -39,7 +39,8 @@ function setup() {
   const mqtt = () => processNativeEvent<State>({
     type: "mqtt_message", topic: "report", payload: JSON.stringify(telemetry.ams_printing_payload),
   }, set, get);
-  return { state, spool, mqtt, ...createOfflineSlice<State>(set, get) };
+  const emit = (ev: Parameters<typeof processNativeEvent>[0]) => processNativeEvent<State>(ev, set, get);
+  return { state, spool, mqtt, emit, ...createOfflineSlice<State>(set, get) };
 }
 
 it("preserves an offline manual lock against the same tag appearing in another bay", () => {
@@ -137,4 +138,93 @@ it("uses the calibrated material and charges startup once across two AMS slots",
   expect(res.newPrints[0]?.slot_breakdown?.map((row) => row.grams)).toEqual([57.05, 30.6]);
   expect(res.newPrints[0]?.filament_grams).toBe(87.65);
   expect(res.updatedSpools.map((s) => s.grams_used_since_last_weigh)).toEqual([257.05, 230.6]);
+});
+
+it("creates independently addressable spools even at the same millisecond", () => {
+  const { state, applyLocalSpoolCreate, applyLocalSlotAssign } = setup();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1700000000000);
+  const draft = { brand: "User", material: "PLA", subtype: "", color_name: "Test", rgba: "FFFFFFFF",
+    cost_per_kg: 50, label_weight: 1000, core_weight: 250 };
+  const ids = [applyLocalSpoolCreate(draft).id, applyLocalSpoolCreate(draft).id];
+  clock.mockRestore();
+  expect(ids.every(id => id < 0 && Number.isSafeInteger(id))).toBe(true);
+  expect(new Set(ids).size).toBe(2);
+  ids.forEach((id, i) => applyLocalSlotAssign(0, i, id));
+  expect(state.slots.map(sl => sl.spool?.id)).toEqual(ids);
+});
+
+it.each(["applyLocalSpoolFinish", "applyLocalSpoolDelete"] as const)("releases manual locks on %s", action => {
+  const app = setup();
+  app.applyLocalSlotAssign(0, 1, 1, true);
+  app[action](1);
+  expect(app.state.slots[1]).toMatchObject({ spool_id: null, spool: null, manual_lock: false });
+  if (action === "applyLocalSpoolFinish") app.applyLocalSpoolRestore(1);
+  expect(app.state.slots[1]?.spool).toBeNull();
+});
+
+it("does not discard operations on a malformed sync acknowledgement", async () => {
+  const client = new ApiClient();
+  client.setPairing({ pcBaseUrl: "http://127.0.0.1:8090", pairToken: "test" });
+  const queued = enqueuePendingOp("slot", { spool_id: 4 });
+  vi.spyOn(client, "request").mockResolvedValue({});
+  await expect(client.flushPendingOpsToPc()).rejects.toThrow();
+  expect(loadPendingOps()).toEqual([queued]);
+});
+
+it("remaps nested references queued during upload", async () => {
+  const client = new ApiClient();
+  client.setPairing({ pcBaseUrl: "http://127.0.0.1:8090", pairToken: "test" });
+  enqueuePendingOp("spool_create", { client_temp_id: -42 });
+  vi.spyOn(client, "request").mockResolvedValue({ applied: 1, id_map: { "-42": 7 } });
+  const flush = client.flushPendingOpsToPc();
+  enqueuePendingOp("cloud_task_spool_map", { slot_spool_map: { "0:0": -42, "0:1": 1 } });
+  enqueuePendingOp("print_manual", { print_data: { spool_id: -42, title: "Test" } });
+  await flush;
+  expect(loadPendingOps().map(op => op.payload)).toEqual([
+    { slot_spool_map: { "0:0": 7, "0:1": 1 } }, { print_data: { spool_id: 7, title: "Test" } },
+  ]);
+});
+
+it("retains the active slot across partial frames until unload and resets stale counters", () => {
+  const { state, emit, applyLocalSlotAssign } = setup();
+  applyLocalSlotAssign(0, 1, 1);
+  for (const [i, payload] of telemetry.partial_job_sequence.entries()) {
+    emit({ type: "mqtt_message", topic: "report", payload: JSON.stringify(payload) });
+    if (i < 2) expect(state.live.active_print_filament?.spool_id).toBe(1);
+    else expect(state.live.active_print_filament).toBeNull();
+  }
+  expect(state.live).toMatchObject({ progress_pct: 0, remaining_minutes: 0, current_layer: 0, total_layers: 0 });
+});
+
+it("waits for a fresh printer report after broker reconnection", () => {
+  const { state, mqtt, emit } = setup();
+  mqtt();
+  for (const connected of [false, true]) {
+    emit({ type: "mqtt_status", connected, detail: "" });
+    expect(state.live.online).toBe(false);
+  }
+  emit({ type: "mqtt_message", topic: "report", payload: "{}" });
+  expect(state.live.online).toBe(false);
+  mqtt();
+  expect(state.live.online).toBe(true);
+});
+
+it("does not move the old printer's slot or telemetry to the new serial", () => {
+  const { state, emit, mqtt, applyLocalPrinterSave, applyLocalSlotAssign } = setup();
+  applyLocalPrinterSave({ serial_number: "TEST1" });
+  applyLocalSlotAssign(0, 1, 1, true);
+  mqtt();
+  applyLocalPrinterSave({ serial_number: "TEST2" });
+  emit({ type: "mqtt_message", topic: "device/TEST1/report", payload: JSON.stringify(telemetry.ams_printing_payload) });
+  expect(state.live.online).toBe(false);
+  expect(state.slots.every(sl => !sl.spool && !sl.manual_lock)).toBe(true);
+  emit({ type: "mqtt_message", topic: "device/TEST2/report", payload: JSON.stringify(telemetry.ams_printing_payload) });
+  expect(state.live.progress_pct).toBe(21);
+});
+
+it.each(["applyLocalShopDelete", "applyLocalShopToStock"] as const)("cancels the unsent shopping request on %s", action => {
+  const app = setup();
+  app.applyLocalShopAdd({ brand: "User", material: "PLA", subtype: "", color_name: "Test", rgba: "FFFFFFFF", quantity: 2 });
+  app[action](app.state.shoppingItems[0]!.id);
+  expect(loadPendingOps().map(op => op.kind)).toEqual(action === "applyLocalShopDelete" ? [] : ["spool_create", "spool_create"]);
 });

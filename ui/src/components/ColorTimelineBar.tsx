@@ -7,6 +7,7 @@ interface ColorTimelineBarProps {
   remainingMinutes: number;
   currentLayer: number;
   slots: SlotView[];
+  paused?: boolean;
 }
 
 function collapseSameTraySchedule(
@@ -42,6 +43,7 @@ export const ColorTimelineBar: React.FC<ColorTimelineBarProps> = ({
   remainingMinutes,
   currentLayer,
   slots,
+  paused,
 }) => {
   const t = useAppStore((s) => s.t);
   const lang = useAppStore((s) => s.settings.language);
@@ -49,14 +51,16 @@ export const ColorTimelineBar: React.FC<ColorTimelineBarProps> = ({
 
   const rawSched = Array.isArray(ncc.schedule) ? ncc.schedule : [];
   const sched = collapseSameTraySchedule(rawSched, ncc.start ?? null);
-  if (sched.length === 0 || remainingMinutes <= 0) return null;
+  if (sched.length === 0) return null;
+  const showTimes = !paused && remainingMinutes > 0;
+  const colorOf = (item: NextColorChange["start"]) => {
+    const spool = slots.find(sl => sl.ams_id === item?.ams_id && sl.slot_id === item?.slot_id)?.spool;
+    return normalizeHex(spool?.rgba || item?.color);
+  };
 
-  const total = Math.max(
-    Number(ncc.total_min || 0),
-    remainingMinutes,
-    ...sched.map((c) => Number(c.remaining_min) || 0),
-    1,
-  );
+  // Use one timebase for every segment, even if Silent mode doubles the real ETA.
+  const total = sched.reduce((max, c) => Math.max(max, c.remaining_min || 0),
+    Math.max(1, ncc.total_min || remainingMinutes, ncc.slicer_rem_cur || 0));
   const slicerCur =
     currentLayer <= 0
       ? total
@@ -84,7 +88,7 @@ export const ColorTimelineBar: React.FC<ColorTimelineBarProps> = ({
   };
 
   const formatClock = (realMin: number): string =>
-    new Date(Date.now() + Math.max(0, Math.round(realMin)) * 60000).toLocaleTimeString(
+    !showTimes ? "—" : new Date(Date.now() + Math.max(0, Math.round(realMin)) * 60000).toLocaleTimeString(
       isPl ? "pl-PL" : undefined,
       { hour: "2-digit", minute: "2-digit" },
     );
@@ -109,12 +113,12 @@ export const ColorTimelineBar: React.FC<ColorTimelineBarProps> = ({
   // Paint proportional colored segments across 0..100% print duration
   const segs: Array<{ a: number; b: number; col: string }> = [];
   let fromP = 0;
-  let curCol = normalizeHex(ncc.start?.color);
+  let curCol = colorOf(ncc.start);
   for (const c of items) {
     const p = pos(Number(c.remaining_min));
     if (p > fromP) segs.push({ a: fromP, b: p, col: curCol });
     fromP = p;
-    curCol = normalizeHex(c.color);
+    curCol = colorOf(c);
   }
   segs.push({ a: fromP, b: 100, col: curCol });
   const nowP = currentLayer <= 0 ? 0 : pos(slicerCur);
@@ -134,7 +138,7 @@ export const ColorTimelineBar: React.FC<ColorTimelineBarProps> = ({
 
   return (
     <div
-      className="mt-2.5 p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs space-y-2 text-slate-800 dark:text-slate-100"
+      className="color-plan text-xs space-y-2"
       data-testid="color-change-timeline"
     >
       {/* Headline: Next change clock time + in X min + slot + spool + layer + count */}
@@ -142,17 +146,15 @@ export const ColorTimelineBar: React.FC<ColorTimelineBarProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <span
             className="w-3.5 h-3.5 rounded-full border border-slate-400/50 dark:border-white/50 shrink-0"
-            style={{ backgroundColor: normalizeHex(nextEv.color) }}
+            style={{ backgroundColor: colorOf(nextEv) }}
           />
           <span>
-            🎨 {t("dash.cc_next")}:{" "}
-            <strong className="font-mono text-sm">{formatClock(nextRealMin)}</strong>{" "}
-            <span className="text-sky-700 dark:text-sky-300 font-mono">
-              ({t("dash.cc_in")} {formatDuration(nextRealMin)})
-            </span>{" "}
-            →{" "}
-            <strong>{nextEv.slot_label || `F${nextEv.filament}`}</strong>
-            {resolveSpoolName(nextEv) ? ` ${resolveSpoolName(nextEv)}` : ""}
+            {t("dash.cc_next")}{" "}
+            {showTimes && <strong data-testid="color-eta">
+              {nextRealMin > 0 ? t("dash.cc_in") + " " : ""}{formatDuration(nextRealMin)} · {formatClock(nextRealMin)}
+            </strong>}{" "}
+            <span className="change-destination">→ <strong>{nextEv.slot_label || `F${nextEv.filament}`}</strong>
+            {resolveSpoolName(nextEv) ? ` · ${resolveSpoolName(nextEv)}` : ""}</span>
           </span>
           <span className="ml-auto font-mono text-[11px] text-slate-500 dark:text-slate-400">
             {t("dash.cc_layer")} {nextEv.layer} • {t("dash.cc_left")} {upcoming.length}/{items.length}
@@ -160,7 +162,7 @@ export const ColorTimelineBar: React.FC<ColorTimelineBarProps> = ({
         </div>
       ) : (
         <div>
-          🎨 {t("dash.cc_all_done")} ({items.length})
+          {t("dash.cc_all_done")} ({items.length})
         </div>
       )}
 
@@ -198,7 +200,7 @@ export const ColorTimelineBar: React.FC<ColorTimelineBarProps> = ({
       <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 dark:text-slate-400">
         <span>{t("dash.cc_start")}</span>
         <span>
-          {t("dash.cc_now")} {Math.round(nowP)}%
+          {t("dash.cc_now")} · {t("dash.cc_layer")} {currentLayer}
         </span>
         <span>
           {t("dash.cc_end")} {formatClock(remainingMinutes)}
@@ -212,7 +214,7 @@ export const ColorTimelineBar: React.FC<ColorTimelineBarProps> = ({
       {upcoming.length > 0 && (
         <details className="pt-1 border-t border-slate-300/60 dark:border-white/10" data-testid="color-timeline-details">
           <summary className="cursor-pointer font-semibold text-sky-700 dark:text-sky-300 hover:text-sky-600 dark:hover:text-sky-200 select-none">
-            📋 {t("dash.cc_list")} ({upcoming.length})
+            {t("dash.cc_list")} ({upcoming.length})
           </summary>
           <div className="mt-2 max-h-60 overflow-auto divide-y divide-slate-200/70 dark:divide-white/5 font-mono text-[11px]">
             {upcoming.map((c, idx) => {
@@ -221,13 +223,13 @@ export const ColorTimelineBar: React.FC<ColorTimelineBarProps> = ({
               return (
                 <div
                   key={`${c.layer}-${c.filament}-${idx}`}
-                  className={`grid grid-cols-[54px_82px_74px_1fr] gap-2 items-center py-1.5 ${
+                  className={`change-row grid grid-cols-[48px_78px_68px_1fr] gap-2 items-center py-1.5 ${
                     idx === 0 ? "font-semibold text-slate-900 dark:text-white" : "text-slate-600 dark:text-slate-300"
                   }`}
                 >
                   <span>{formatClock(mReal)}</span>
                   <span className="text-slate-500 dark:text-slate-400">
-                    {t("dash.cc_in")} {formatDuration(mReal)}
+                    {showTimes ? (mReal > 0 ? t("dash.cc_in") + " " : "") + formatDuration(mReal) : "—"}
                   </span>
                   <span className="text-slate-500 dark:text-slate-400">
                     {t("dash.cc_layer")} {c.layer}
@@ -235,7 +237,7 @@ export const ColorTimelineBar: React.FC<ColorTimelineBarProps> = ({
                   <span className="flex items-center gap-1.5 min-w-0 truncate">
                     <span
                       className="w-2.5 h-2.5 rounded-full border border-slate-400/50 dark:border-white/40 shrink-0"
-                      style={{ backgroundColor: normalizeHex(c.color) }}
+                      style={{ backgroundColor: colorOf(c) }}
                     />
                     <span className="truncate">
                       → <strong>{c.slot_label || `F${c.filament}`}</strong>

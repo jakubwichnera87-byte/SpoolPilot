@@ -28,3 +28,76 @@ def test_cold_launch_and_reload_without_network(width):
         page.get_by_test_id("screen-dashboard").wait_for()
         assert not errors
         browser.close()
+
+
+@pytest.mark.parametrize("width", [360, 412, 1280])
+def test_complete_offline_directory_and_calculator(width):
+    playwright = pytest.importorskip("playwright.sync_api")
+    entry = Path(__file__).resolve().parents[1] / "android/assets/www/index.html"
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": width, "height": 800}, offline=True)
+        page.set_default_timeout(6000)
+        page.goto(entry.as_uri())
+        page.get_by_test_id("mob-nav-spools" if width < 1000 else "nav-spools").click()
+        page.get_by_test_id("spools-sub-catalog").click()
+        colors = page.get_by_test_id("catalog-color-swatch")
+        colors.last.wait_for()
+        assert colors.count() >= 593
+        colors.last.click()
+        page.get_by_test_id("catalog-add").wait_for()
+        page.get_by_test_id("catalog-search-input").fill("#111827")
+        assert 0 < colors.count() < 593
+        page.get_by_test_id("catalog-tares").click()
+        rows = page.get_by_test_id("catalog-tare-row")
+        assert rows.count() >= 14
+        rows.filter(has_text="Reusable ABS").click()
+        for gross, expected in (("782.5", "532.5 g"), ("250", "0 g"), ("249", "Below tare weight")):
+            page.get_by_test_id("tare-gross").fill(gross)
+            assert page.get_by_test_id("tare-net").inner_text() == expected
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        browser.close()
+
+
+def test_retain_ams_plan_for_same_job_only():
+    playwright = pytest.importorskip("playwright.sync_api")
+    entry = Path(__file__).resolve().parents[1] / "android/assets/www/index.html"
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 390, "height": 844}, offline=True)
+        page.set_default_timeout(5000)
+        page.goto(entry.as_uri())
+        page.get_by_test_id("screen-dashboard").wait_for()
+        page.evaluate("""() => {
+          const spool = {id: 1, brand: 'Lab', material: 'PLA', rgba: 'AABBCCFF', color_name: 'Gray',
+            label_weight: 1000, weight_used: 100, remaining_g: 900};
+          const printer = {gcode_state: 'RUNNING', subtask_name: 'Gears', current_layer: 3,
+            total_layers: 10, remaining_minutes: 15, active_tray: 0};
+          const plan = {total_min: 30, minutes: 2, layer: 4, slicer_rem_cur: 24,
+            start: {filament: 1, ams_id: 0, slot_id: 0}, schedule: [
+            {filament: 2, layer: 4, remaining_min: 21, ams_id: 0, slot_id: 1, slot_label: 'A2'},
+            {filament: 1, layer: 6, remaining_min: 15, ams_id: 0, slot_id: 0, slot_label: 'A1'}]};
+          window.onNativeBackupRestored(JSON.stringify({spools: [spool],
+            slots: [{title:'A1', ams_id: 0, slot_id: 0, spool_id: 1, spool}],
+            dashboard:{printer, printer_config: {serial_number:'P1',name:'Lab'}},
+            active_print_filament: {spool_id: 1, next_color_change: plan}}));
+        }""")
+        bar = page.get_by_test_id("color-change-timeline")
+        bar.wait_for()
+        def send(serial, **frame):
+            page.evaluate("([s, print]) => window.onNativeMqttMessage('device/'+s+'/report', JSON.stringify({print}))",
+                          [serial, frame])
+        send("P2", gcode_state="FAILED")
+        send("P1", layer_num=5, mc_remaining_time=11, mc_percent=50)
+        page.get_by_text("50%", exact=True).first.wait_for()
+        assert bar.is_visible() and "A1" in bar.inner_text()
+        page.evaluate("window.onNativeMqttStatus('printer_offline')")
+        page.get_by_role("button", name="Pause", exact=True).wait_for()
+        assert page.get_by_role("button", name="Pause", exact=True).is_disabled()
+        assert not page.get_by_test_id("color-eta").is_visible()
+        send("P1", gcode_state="FINISH")
+        bar.wait_for(state="hidden")
+        send("P1", gcode_state="RUNNING", subtask_name="New")
+        page.get_by_text("New", exact=True).wait_for()
+        assert not bar.is_visible()
+        browser.close()

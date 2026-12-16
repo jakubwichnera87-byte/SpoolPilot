@@ -1,3 +1,4 @@
+import { CatalogBrowser } from "../components/CatalogBrowser";
 import { Reel } from "../components/Reel";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -22,7 +23,7 @@ import { Modal } from "../components/Modal";
 import { FilamentCatalogPicker } from "../components/FilamentCatalogPicker";
 import type { Spool } from "../types/domain";
 
-type SpoolsSubTab = "inventory" | "drying" | "shopping";
+type SpoolsSubTab = "catalog" | "inventory" | "drying" | "shopping";
 
 function swatchHex(rgba?: string | null): string {
   const clean = String(rgba || "").replace(/^#/, "");
@@ -72,7 +73,7 @@ export const SpoolsScreen: React.FC = () => {
   const spools = useAppStore((s) => s.spools);
   const archivedSpools = useAppStore((s) => s.archivedSpools);
   const dashboard = useAppStore((s) => s.dashboard);
-  const active = useAppStore(s => s.live.active_print_filament) || dashboard?.active_print_filament;
+  const active = useAppStore(s => s.live.active_print_filament);
   const shoppingItems = useAppStore((s) => s.shoppingItems);
   const dryingLogs = useAppStore((s) => s.dryingLogs);
   const catalogColors = useAppStore((s) => s.catalogColors);
@@ -553,6 +554,7 @@ export const SpoolsScreen: React.FC = () => {
           {(
             [
               { id: "inventory", label: t("spools.sub_inventory") },
+              { id: "catalog", label: t("catalog.tab") },
               { id: "drying", label: t("spools.sub_drying") },
               { id: "shopping", label: t("spools.sub_shopping") },
             ] as const
@@ -617,6 +619,13 @@ export const SpoolsScreen: React.FC = () => {
           )}
         </div>
       </div>
+
+      {subTab === "catalog" && (
+        <CatalogBrowser colors={catalogColors} tares={spoolTares} onAdd={selection => {
+          openAddSpool();
+          setEditSpool(prev => ({ ...prev, ...selection }));
+        }} />
+      )}
 
       {/* INVENTORY SUBTAB */}
       {subTab === "inventory" && (
@@ -726,7 +735,7 @@ export const SpoolsScreen: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setWeighTarget(sp);
-                          setGrossWeight(String(Math.round((sp.remaining_g || 0) + (sp.core_weight || 250))));
+                          setGrossWeight(String(Math.round((sp.remaining_g || 0) + (sp.core_weight ?? 250))));
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400"
                       >

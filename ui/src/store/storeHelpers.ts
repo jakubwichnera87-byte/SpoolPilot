@@ -36,6 +36,7 @@ export interface CloudSessionSnapshot {
  * (`MainActivity.java`, `PrintProgressService.java`, `PrinterAppWidget.java`).
  */
 export interface PersistedSnapshot {
+  cc_sched?: (import("../types/domain").NextColorChange & { job: string }) | null;
   // v10 keys
   dashboard?: DashboardPayload | null;
   spools?: Spool[];

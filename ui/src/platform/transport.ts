@@ -175,6 +175,23 @@ export function savePendingOps(ops: PendingMobileOp[]): void {
   }
 }
 
+// Local IDs must stay negative and unique across rapid adds, imports and restarts.
+export function temporaryIdAllocator(items: { id: number }[]) {
+  const reserved = new Set(items.map(item => item.id));
+  for (const op of loadPendingOps()) {
+    const id = op.payload?.client_temp_id;
+    if (typeof id === "number") reserved.add(id);
+    if (Array.isArray(op.payload?.stock_temp_ids)) {
+      for (const sid of op.payload.stock_temp_ids) reserved.add(sid);
+    }
+  }
+  let next = -Math.max(1, Date.now());
+  return () => {
+    while (reserved.has(next)) next--;
+    return next--;
+  };
+}
+
 export function enqueuePendingOp(kind: string, payload: Record<string, unknown>): PendingMobileOp {
   const op: PendingMobileOp = {
     id: `op_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -190,7 +207,7 @@ export function enqueuePendingOp(kind: string, payload: Record<string, unknown>)
 
 export function saveLocalSnapshot(data: unknown): void {
   try {
-    const json = JSON.stringify(data);
+    const json = JSON.stringify({ ...(data as object), snapshot_saved_ms: Date.now() });
     localStorage.setItem(SNAPSHOT_STORAGE_KEY, json);
     const nb = getNativeBridge();
     if (nb) {
@@ -226,6 +243,12 @@ export function loadLocalSnapshot<T>(): T | null {
       parseJsonObjectSafe(localStorage.getItem(SNAPSHOT_STORAGE_KEY)),
       tryReadLegacyBsMobObject(),
     ];
+    // After migration, a smaller inventory or signed-out account is intentional.
+    // Compare the two current stores only, never backfill from a stale v9 login.
+    const current = candidates.slice(0, 2).reverse().filter(c => typeof c?.snapshot_saved_ms === "number");
+    if (current.length) {
+      return current.sort((a, b) => Number(b?.snapshot_saved_ms) - Number(a?.snapshot_saved_ms))[0] as T;
+    }
     let best: Record<string, unknown> | null = null;
     let bestScore = -1;
     for (const c of candidates) {
@@ -566,14 +589,31 @@ export class ApiClient {
       body: { ops: wireOps },
     });
 
+    if (!res || !Number.isSafeInteger(res.applied) || res.applied! < 0 || res.applied! > ops.length ||
+        [res.failed_op_ids, res.unapplied_op_ids].some(ids => ids !== undefined &&
+          (!Array.isArray(ids) || !ids.every(id => typeof id === "string")))) {
+      throw new Error("INVALID_SYNC_ACK");
+    }
+    const remap = (id: unknown) => {
+      const resolved = typeof id === "number" && id < 0 ? res.id_map?.[String(id)] : undefined;
+      return resolved && Number.isSafeInteger(resolved) && resolved > 0 ? resolved : id;
+    };
     const keepIds = new Set([...(res.failed_op_ids || []), ...(res.unapplied_op_ids || [])]);
     // Changes queued while the request was in flight belong to the next batch.
     const acknowledged = new Set(ops.filter((o) => !keepIds.has(o.id)).map((o) => o.id));
     const remaining = loadPendingOps().filter((o) => !acknowledged.has(o.id)).map((op) => {
       // A create in the acknowledged batch may have resolved a queued offline spool.
-      const id = op.payload?.spool_id;
-      const realId = typeof id === "number" && id < 0 ? res.id_map?.[String(id)] : undefined;
-      return realId ? { ...op, payload: { ...op.payload, spool_id: realId } } : op;
+      const payload = { ...op.payload };
+      if ("spool_id" in payload) payload.spool_id = remap(payload.spool_id);
+      const print = payload.print_data;
+      if (print && typeof print === "object" && "spool_id" in print) {
+        payload.print_data = { ...print, spool_id: remap(print.spool_id) };
+      }
+      const slots = payload.slot_spool_map;
+      if (slots && typeof slots === "object") {
+        payload.slot_spool_map = Object.fromEntries(Object.entries(slots).map(([k, id]) => [k, remap(id)]));
+      }
+      return { ...op, payload };
     });
     savePendingOps(remaining);
     return { applied: Number(res.applied || 0), remaining: remaining.length };

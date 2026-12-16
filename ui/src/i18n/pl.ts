@@ -73,6 +73,18 @@ export const pl: Record<I18nKey, string> = {
   "dash.stat_spools": "Aktywne szpule",
 
   // Szpule
+  "catalog.tab": "Katalog",
+  "catalog.no_match": "Brak wyników",
+  "catalog.colors": "Kolory",
+  "catalog.tares": "Tary szpul",
+  "catalog.gross": "Masa ze szpulą (g)",
+  "catalog.net": "Masa filamentu",
+  "catalog.below": "Masa poniżej tary",
+  "catalog.find": "Szukaj szpuli lub marki",
+  "catalog.choose": "Wybierz kolor, aby podejrzeć szpulę",
+  "catalog.calc": "Kalkulator masy netto",
+  "catalog.calc_hint": "Wybierz tarę i wpisz wynik ważenia. Obliczenie nie zmienia magazynu.",
+  "catalog.stale": "Ostatni odczyt. Oczekiwanie na dane drukarki.",
   "spools.sub_inventory": "Magazyn",
   "spools.sub_drying": "Suszenie",
   "spools.sub_shopping": "Zakupy",

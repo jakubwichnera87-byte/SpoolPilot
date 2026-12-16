@@ -1434,8 +1434,8 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     }
 
     @Override
-    public void onMqttPayload(String rawJson) {
-        sendToJs("window.onNativeMqttMessage && window.onNativeMqttMessage(" + jsQuote(rawJson) + ")");
+    public void onMqttPayload(String topic, String rawJson) {
+        sendToJs("window.onNativeMqttMessage && window.onNativeMqttMessage(" + jsQuote(topic) + ", " + jsQuote(rawJson) + ")");
     }
 
     @Override

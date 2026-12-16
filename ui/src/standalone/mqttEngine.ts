@@ -90,7 +90,7 @@ export function parseBambuMqttPayload(rawPayload: unknown): ParsedMqttUpdate | n
   }
   const speed = Number(pr.spd_lvl);
   if ([1, 2, 3, 4].includes(speed)) livePatch.speed_level = speed;
-  if (pr.mc_percent !== undefined) livePatch.progress_pct = asNum(pr.mc_percent, 0);
+  if (pr.mc_percent !== undefined) livePatch.progress_pct = Math.min(100, Math.max(0, asNum(pr.mc_percent, 0)));
   if (pr.layer_num !== undefined) livePatch.current_layer = asNum(pr.layer_num, 0);
   if (pr.total_layer_num !== undefined) livePatch.total_layers = asNum(pr.total_layer_num, 0);
   if (pr.mc_remaining_time !== undefined) livePatch.remaining_minutes = asNum(pr.mc_remaining_time, 0);
@@ -107,7 +107,7 @@ export function parseBambuMqttPayload(rawPayload: unknown): ParsedMqttUpdate | n
 
   const amsObj = pr.ams && typeof pr.ams === "object" ? (pr.ams as Record<string, unknown>) : null;
   if (amsObj) {
-    if (amsObj.tray_now !== undefined) {
+    if (amsObj.tray_now != null && amsObj.tray_now !== "") {
       const n = Number(amsObj.tray_now);
       if (Number.isFinite(n)) livePatch.active_tray = n;
       const mapped = resolveTrayNowToSlot(amsObj.tray_now as string | number);
@@ -139,5 +139,6 @@ export function parseBambuMqttPayload(rawPayload: unknown): ParsedMqttUpdate | n
     if (parsedExt) trays.push(parsedExt);
   }
 
+  if (Object.keys(livePatch).length === 2 && !trays.length) return null;
   return { livePatch, trays, activeAmsId, activeSlotId };
 }

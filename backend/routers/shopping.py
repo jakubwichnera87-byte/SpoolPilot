@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter
 
 from ..core import *  # noqa: F401, F403
@@ -237,6 +239,11 @@ async def delete_shopping_item(item_id: int):
 
 @router.post("/api/shopping-list/{item_id}/to-stock")
 async def shopping_item_to_stock(item_id: int, payload: ShoppingToStockRequest | None = None):
+    return await _transfer_to_stock(item_id, payload)
+
+
+async def _transfer_to_stock(item_id: int, payload: ShoppingToStockRequest | None,
+                             op_id: str = "", temp_ids: list[int] | None = None):
     """Bought: adds 1..qty spools (respecting refill/with-spool split & brand tare) to inventory.
     When `count < qty`, atomically decrements the shopping item instead of deleting it."""
     conn = await get_db()
@@ -252,6 +259,10 @@ async def shopping_item_to_stock(item_id: int, payload: ShoppingToStockRequest |
         rq = _row_refill_qty(row)
         sq = max(0, tot_qty - rq)
         req_count = tot_qty if (payload is None or payload.count is None) else min(tot_qty, max(1, int(payload.count)))
+        if temp_ids is not None and (len(temp_ids) != req_count or len(set(temp_ids)) != req_count
+                                     or any(sid >= 0 for sid in temp_ids)):
+            await conn.rollback()
+            raise HTTPException(status_code=409, detail="Offline purchase quantity or IDs changed")
         remaining_qty = tot_qty - req_count
 
         # Decide which rolls are fulfilled in this batch (with-spool vs refill)
@@ -321,6 +332,13 @@ async def shopping_item_to_stock(item_id: int, payload: ShoppingToStockRequest |
                 refill_added += 1
             else:
                 with_spool_added += 1
+        if op_id and temp_ids:
+            # Commit the receipt together with the stock. A timeout cannot lose the
+            # IDs needed by pending weighing and assignment operations.
+            await conn.execute(
+                "INSERT INTO processed_sync_ops(op_id,stock_map_json) VALUES (?,?)",
+                (op_id, json.dumps(dict(zip(temp_ids, new_ids)))),
+            )
         await conn.commit()
     finally:
         await conn.close()

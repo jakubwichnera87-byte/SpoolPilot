@@ -12,14 +12,28 @@ import type {
   Spool,
 } from "../types/domain";
 import { getNativeBridge } from "../platform/androidBridge";
-import { enqueuePendingOp, loadPendingOps, type PairingConfig } from "../platform/transport";
+import { enqueuePendingOp, loadPendingOps, savePendingOps, temporaryIdAllocator, type PairingConfig } from "../platform/transport";
 import { computeSelfCalibratedWastePct, gramsSinceWeigh, materialKey, type EmaCalibrationResult } from "../standalone/accountingLocal";
 import {
+  DEFAULT_LIVE,
   computeStatsFromPrints,
   hydrateSlotSpools,
   maybeStartAndroidMqtt,
   type CloudSessionSnapshot,
 } from "./storeHelpers";
+
+function cancelLocalShoppingAdd(itemId: number) {
+  savePendingOps(loadPendingOps().filter(op => op.kind !== "shop_add" || op.payload.client_temp_id !== itemId));
+}
+
+function detachSpool(s: OfflineSliceState, id: number) {
+  const slots = s.slots.map(sl => sl.spool_id === id || sl.spool?.id === id
+    ? { ...sl, spool_id: null, spool: null, manual_lock: false } : sl);
+  const live = s.live.active_print_filament?.spool_id === id ? { ...s.live, active_print_filament: null } : s.live;
+  return { slots, live, dashboard: s.dashboard && {
+    ...s.dashboard, slots, printer: live, active_print_filament: live.active_print_filament ?? null,
+  } };
+}
 
 export interface OfflineSliceState {
   dashboard: DashboardPayload | null;
@@ -78,11 +92,11 @@ export function createOfflineSlice<T extends OfflineSliceState>(
 ): OfflineActions {
   return {
     applyLocalSpoolCreate: (draft) => {
-      const tempId = -Math.floor(Date.now() % 1000000);
+      const tempId = temporaryIdAllocator([...get().spools, ...get().archivedSpools])();
       const labelW = Math.max(1, Number(draft.label_weight || 1000));
       const created: Spool = {
-        id: tempId,
         ...draft,
+        id: tempId,
         weight_used: 0,
         remaining_g: labelW,
         theoretical_remaining_g: labelW,
@@ -213,7 +227,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         return {
           spools: nextSpools,
           archivedSpools: [archivedItem, ...s.archivedSpools],
-          slots: hydrateSlotSpools(s.slots, nextSpools),
+          ...detachSpool(s, spoolId),
           pendingOpsCount: loadPendingOps().length,
         } as Partial<T>;
       });
@@ -246,7 +260,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         return {
           spools: nextSpools,
           archivedSpools: nextArchived,
-          slots: hydrateSlotSpools(s.slots, nextSpools),
+          ...detachSpool(s, spoolId),
           pendingOpsCount: loadPendingOps().length,
         } as Partial<T>;
       });
@@ -463,8 +477,9 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       const hx = String(draft.rgba || "#00AE42").replace(/^#/, "").toUpperCase();
       const rgbaNorm = hx.length === 6 ? `${hx}FF` : hx;
       const qty = Math.max(1, Number(draft.quantity || 1));
-      const tempId = -Math.floor(Date.now() % 1000000);
+      const tempId = temporaryIdAllocator(get().shoppingItems)();
       enqueuePendingOp("shop_add", {
+        client_temp_id: tempId,
         shop_data: {
           brand: draft.brand,
           material: draft.material,
@@ -506,8 +521,9 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       if (!item) return;
       const qty = Math.max(1, Number(item.qty ?? item.quantity ?? 1));
       const defaultCostKg = Number(s.settings.default_cost_per_kg || 60);
-      const addedSpools: Spool[] = Array.from({ length: qty }, (_, idx) => ({
-        id: -Math.floor((Date.now() + idx) % 1000000),
+      const nextId = temporaryIdAllocator([...s.spools, ...s.archivedSpools]);
+      const addedSpools: Spool[] = Array.from({ length: qty }, () => ({
+        id: nextId(),
         brand: item.brand || "Bambu Lab",
         material: item.material || "PLA",
         subtype: item.subtype || "",
@@ -524,8 +540,9 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         archived: false,
       }));
       if (itemId > 0) {
-        enqueuePendingOp("shop_to_stock", { shop_item_id: itemId });
+        enqueuePendingOp("shop_to_stock", { shop_item_id: itemId, stock_temp_ids: addedSpools.map(sp => sp.id) });
       } else {
+        cancelLocalShoppingAdd(itemId);
         for (const sp of addedSpools) {
           enqueuePendingOp("spool_create", {
             client_temp_id: sp.id,
@@ -554,6 +571,8 @@ export function createOfflineSlice<T extends OfflineSliceState>(
     applyLocalShopDelete: (itemId) => {
       if (itemId > 0) {
         enqueuePendingOp("shop_del", { shop_item_id: itemId });
+      } else {
+        cancelLocalShoppingAdd(itemId);
       }
       set((s) => ({
         shoppingItems: s.shoppingItems.filter((it) => it.id !== itemId),
@@ -642,9 +661,17 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         settings: s.settings,
         recent_prints: s.prints.slice(0, 20),
       };
+      const previousSerial = s.dashboard?.printer_config?.serial_number;
+      const changed = !!previousSerial && previousSerial.toUpperCase() !== cleanSn.toUpperCase();
+      const live = changed ? { ...DEFAULT_LIVE } : s.live;
+      const slots = changed ? s.slots.map(sl => ({
+        ams_id: sl.ams_id, slot_id: sl.slot_id, title: sl.title, spool_id: null, spool: null, manual_lock: false,
+      })) : s.slots;
       set({
+        live, slots, ...(changed ? { lastCloudTask: null } : {}),
         dashboard: {
           ...baseDash,
+          printer: live, slots, active_print_filament: live.active_print_filament ?? null,
           has_configured_printer: true,
           printer_config: saved,
           printers_list: nextList,
@@ -652,7 +679,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         pendingOpsCount: loadPendingOps().length,
       } as Partial<T>);
       get().persistSnapshot();
-      if (printer.clear_lan) getNativeBridge()?.stopMqtt?.();
+      if (changed || printer.clear_lan) getNativeBridge()?.stopMqtt?.();
       maybeStartAndroidMqtt(saved, s.cloudSession);
     },
   };

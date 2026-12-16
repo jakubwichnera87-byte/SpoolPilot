@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { completeColors, completeTares } from "../standalone/catalog";
+import { resolveTrayNowToSlot } from "../standalone/mqttEngine";
 import type {
   AppSettings,
   CatalogColorEntry,
@@ -170,8 +172,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   maintenance: [],
   shoppingItems: [],
   dryingLogs: [],
-  catalogColors: [],
-  spoolTares: [],
+  catalogColors: completeColors(loadBundledAndroidCatalogColors()),
+  spoolTares: completeTares([]),
   settings: DEFAULT_SETTINGS,
   cloudSession: null,
   toasts: [],
@@ -332,11 +334,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const nextCatalogColors =
       Array.isArray(bundle.catalog_colors) && bundle.catalog_colors.length > 0
-        ? bundle.catalog_colors
+        ? completeColors(bundle.catalog_colors)
         : cur.catalogColors;
     const nextSpoolTares =
       Array.isArray(bundle.spool_tares) && bundle.spool_tares.length > 0
-        ? bundle.spool_tares
+        ? completeTares(bundle.spool_tares)
         : cur.spoolTares;
 
     const nextDeletedCloudIds = Array.from(
@@ -388,7 +390,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // Save BOTH v10 keys AND v9/Java NativeBridge keys so PrintProgressService & PrinterAppWidget work seamlessly!
     const snap: PersistedSnapshot = {
-      dashboard: s.dashboard,
+      dashboard: s.dashboard && {
+        ...s.dashboard, printer: s.live, active_print_filament: s.live.active_print_filament ?? null,
+      },
+      cc_sched: s.live.active_print_filament?.next_color_change?.schedule?.length && s.live.subtask_name
+        ? { ...s.live.active_print_filament.next_color_change, job: s.live.subtask_name } : null,
       spools: s.spools,
       archivedSpools: s.archivedSpools,
       archived_spools: s.archivedSpools,
@@ -573,6 +579,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ pairing });
       // Do NOT start competing standalone MQTT immediately when dedicated Remote Client mode is active
       get().hydrateFromBundle(snap, { persist: false, startMqtt: apiClient.isAndroidEnv() && !preferRemoteFirst });
+      // Cold-start readings are cached until the PC or printer reports again.
+      set(s => ({ live: { ...s.live, online: false, mqtt_connected: false } }));
     } else {
       set({ pairing });
       applyThemeAndLangToDom(DEFAULT_SETTINGS.ui_theme, DEFAULT_SETTINGS.language);
@@ -597,10 +605,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ booted: true });
 
     // 4. Initial sync from PC/Pi backend (pulls dashboard + FULL print history + FULL catalog!)
-    const bundledColors = loadBundledAndroidCatalogColors();
-    if (bundledColors.length > 0 && get().catalogColors.length === 0) {
-      set({ catalogColors: bundledColors });
-    }
     await get().refreshAll(false);
     if (!apiClient.isAndroidEnv() || apiClient.getMode() === "android_paired") {
       void get().refreshPrints();
@@ -817,26 +821,17 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshCatalogs: async () => {
     try {
-      if (get().transportMode === "android_standalone") {
-        const bundled = loadBundledAndroidCatalogColors();
-        if (bundled.length > 0 && get().catalogColors.length === 0) {
-          set({ catalogColors: bundled });
-        }
-        return;
-      }
+      if (get().transportMode === "android_standalone") return;
       const res = await apiClient.request<{
         colors?: CatalogColorEntry[];
         spool_tares?: SpoolTareEntry[];
       }>("/api/catalogs");
       const colors = Array.isArray(res.colors) ? res.colors : get().catalogColors;
       const tares = Array.isArray(res.spool_tares) ? res.spool_tares : get().spoolTares;
-      set({ catalogColors: colors, spoolTares: tares });
+      set({ catalogColors: completeColors(colors), spoolTares: completeTares(tares) });
       get().persistSnapshot();
     } catch {
-      const bundled = loadBundledAndroidCatalogColors();
-      if (bundled.length > 0 && get().catalogColors.length === 0) {
-        set({ catalogColors: bundled });
-      }
+      // Keep local presets and custom entries while the PC is unreachable.
     }
   },
 
@@ -1041,11 +1036,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         `${host}/v1/user-service/my/tasks?limit=15`,
         { method: "GET", bearerToken: token, timeoutMs: 12000 },
       );
-      const tasks = Array.isArray(res.hits) ? res.hits : Array.isArray(res.tasks) ? res.tasks : [];
-      if (tasks.length === 0) return false;
-
       const cur = get();
-      const runningTask = findRunningCloudTask(tasks, cur.live.subtask_name);
+      const serial = st.dashboard?.printer_config?.serial_number?.trim().toUpperCase();
+      if (serial !== cur.dashboard?.printer_config?.serial_number?.trim().toUpperCase()
+        || token !== cur.cloudSession?.token?.trim() || cur.transportMode !== "android_standalone") return false;
+      const allTasks = Array.isArray(res.hits) ? res.hits : Array.isArray(res.tasks) ? res.tasks : [];
+      const tasks = allTasks.filter(task => !serial || !task.deviceId || String(task.deviceId).trim().toUpperCase() === serial);
+      if (tasks.length === 0) return false;
+      const runningTask = ["RUNNING", "PAUSE", "PREPARE"].includes(cur.live.gcode_state)
+        ? findRunningCloudTask(tasks, cur.live.subtask_name) : null;
       const nextLive: LivePrinterState = { ...cur.live };
       const buildCurrentSlotSpoolMap = (slotList: SlotView[]): Record<string, number> => {
         const m: Record<string, number> = {};
@@ -1071,12 +1070,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       if (runningTask) {
         if (runningTask.cover) nextLive.cover_url = runningTask.cover;
-        const activeTray = cur.live.active_tray;
-        const activeAmsId =
-          typeof activeTray === "number" ? (activeTray >= 254 ? 255 : Math.floor(activeTray / 4)) : null;
-        const activeSlotId =
-          typeof activeTray === "number" ? (activeTray >= 254 ? 0 : activeTray % 4) : null;
-        const activeInfo = computeStandaloneActiveSpoolInfo({
+        const { amsId: activeAmsId, slotId: activeSlotId } = resolveTrayNowToSlot(cur.live.active_tray);
+        const activeInfo = activeAmsId === null ? null : computeStandaloneActiveSpoolInfo({
           task: runningTask,
           progressPct: cur.live.progress_pct,
           activeAmsId,
@@ -1084,7 +1079,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           slots: cur.slots,
           spools: cur.spools,
         });
-        if (activeInfo) nextLive.active_print_filament = activeInfo;
+        const plan = cur.live.active_print_filament?.next_color_change;
+        nextLive.active_print_filament = plan ? { ...activeInfo, next_color_change: plan } : activeInfo;
         maybeQueueCloudTaskHint(runningTask.id, buildCurrentSlotSpoolMap(cur.slots));
       }
 

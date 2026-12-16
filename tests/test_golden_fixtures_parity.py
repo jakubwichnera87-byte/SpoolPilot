@@ -163,3 +163,29 @@ def test_golden_ams_backup_runout_parity():
         assert first_slot == case["expected_first_backup_slot"], case["name"]
         assert abs(float(res["pooled_after_print_g"]) - float(case["expected_pooled_after_print_g"])) < 0.05, case["name"]
 
+
+
+def test_mqtt_partial_job_sequence(tmp_path, monkeypatch):
+    import asyncio
+    from backend import db
+    from backend.printer_hub import PrinterHub
+
+    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
+
+    async def simulate():
+        await db.init_db()
+        machine = PrinterHub()
+        for i, frame in enumerate(_load("mqtt_ams_telemetry.json")["partial_job_sequence"]):
+            await machine._handle_mqtt_payload(frame)
+            assert machine.state["progress_pct"] == [21, 50, 50, 100, 0][i]
+            if i < 2:
+                assert machine.state["active_slot"]["slot_id"] == 1
+        assert machine.state["current_layer"] == machine.state["remaining_minutes"] == 0
+        await machine.wait_for_finalizations(timeout=3)
+
+    asyncio.run(simulate())
+
+
+def test_complete_offline_catalog():
+    from scripts.export_builtin_catalog import TARGET, catalog
+    assert json.loads(TARGET.read_text(encoding="utf-8")) == catalog()

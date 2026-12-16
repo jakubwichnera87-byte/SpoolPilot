@@ -18,6 +18,7 @@ export interface CloudAmsMappingItem {
 }
 
 export interface CloudTaskPayload {
+  deviceId?: string;
   id: number | string;
   title?: string;
   status?: number;

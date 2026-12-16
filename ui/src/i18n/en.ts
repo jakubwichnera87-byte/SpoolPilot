@@ -71,6 +71,18 @@ export const en = {
   "dash.stat_spools": "Active Spools",
 
   // Spools screen
+  "catalog.tab": "Catalog",
+  "catalog.no_match": "No matches",
+  "catalog.colors": "Colors",
+  "catalog.tares": "Spool tares",
+  "catalog.gross": "Gross weight (g)",
+  "catalog.net": "Filament weight",
+  "catalog.below": "Below tare weight",
+  "catalog.find": "Find a spool or brand",
+  "catalog.choose": "Choose a color to preview the spool",
+  "catalog.calc": "Net weight calculator",
+  "catalog.calc_hint": "Select a tare and enter the scale reading. This calculation leaves inventory unchanged.",
+  "catalog.stale": "Last reading. Waiting for printer data.",
   "spools.sub_inventory": "Inventory",
   "spools.sub_drying": "Drying",
   "spools.sub_shopping": "Shopping",

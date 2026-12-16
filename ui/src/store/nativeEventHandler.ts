@@ -9,8 +9,8 @@ import type {
 } from "../types/domain";
 import type { I18nKey } from "../i18n";
 import { getNativeBridge, mapLegacyTabName, type BufferedNativeEvent } from "../platform/androidBridge";
-import { enqueuePendingOp, loadPendingOps } from "../platform/transport";
-import { parseBambuMqttPayload } from "../standalone/mqttEngine";
+import { enqueuePendingOp, loadPendingOps, temporaryIdAllocator } from "../platform/transport";
+import { parseBambuMqttPayload, resolveTrayNowToSlot } from "../standalone/mqttEngine";
 import { matchOrCreateBambuRfidSpool } from "../standalone/rfidAutoAdd";
 import { computeStandaloneActiveSpoolInfo, type CloudTaskPayload } from "../standalone/cloudSync";
 import { findBestNonRfidSpoolMatch, type CloudSessionSnapshot, type PersistedSnapshot } from "./storeHelpers";
@@ -58,8 +58,10 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
       break;
     }
     case "mqtt_status": {
+      if (st.transportMode !== "android_standalone") return;
+      // Connecting to a broker is not proof that the printer is reporting.
       set((s) => ({
-        live: { ...s.live, mqtt_connected: ev.connected, online: ev.connected || s.live.online },
+        live: { ...s.live, mqtt_connected: ev.connected, online: ev.connected && s.live.online },
       }) as Partial<T>);
       break;
     }
@@ -71,6 +73,9 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
     }
     case "mqtt_message": {
       try {
+        const serial = st.dashboard?.printer_config?.serial_number?.trim().toUpperCase();
+        const source = ev.topic?.match(/^\/?device\/([^/]+)\/report$/i)?.[1]?.toUpperCase();
+        if (serial && source && serial !== source) return;
         const json = JSON.parse(ev.payload) as unknown;
         const parsed = parseBambuMqttPayload(json);
         if (!parsed) return;
@@ -121,7 +126,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
             )) continue;
 
             if (decision.action === "create_new" && st.settings.auto_create_rfid_spools !== false) {
-              const tempId = -Math.floor((Date.now() % 1000000) + slotIdx + 1);
+              const tempId = temporaryIdAllocator(curSpools)();
               const created: Spool = { id: tempId, ...decision.draft };
               curSpools.unshift(created);
               enqueuePendingOp("spool_create", {
@@ -174,27 +179,48 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
         }
 
         const prevState = String(st.live.gcode_state || "").toUpperCase();
-        const nextLive: LivePrinterState = { ...st.live, ...parsed.livePatch };
+        const freshJob = ["FINISH", "FAILED", "IDLE", "OFFLINE"].includes(prevState)
+          && ["PREPARE", "RUNNING"].includes(parsed.livePatch.gcode_state ?? "");
+        const nextLive: LivePrinterState = {
+          ...st.live,
+          ...(freshJob ? {
+            progress_pct: 0, current_layer: 0, total_layers: 0, remaining_minutes: 0,
+            plate_needs_clearing: false, subtask_name: "", cover_url: "",
+          } : {}),
+          ...parsed.livePatch,
+        };
         const nextState = String(nextLive.gcode_state || "").toUpperCase();
-        if (
-          st.transportMode === "android_standalone" &&
-          (nextState === "RUNNING" || nextState === "PAUSE")
-        ) {
-          const activeInfo = computeStandaloneActiveSpoolInfo({
-            task: st.lastCloudTask,
-            progressPct: nextLive.progress_pct,
-            activeAmsId: parsed.activeAmsId,
-            activeSlotId: parsed.activeSlotId,
-            slots: curSlots,
-            spools: curSpools,
-          });
-          if (activeInfo) {
-            nextLive.active_print_filament = activeInfo;
+        const terminal = ["FINISH", "FAILED", "IDLE"].includes(nextState);
+        if (st.transportMode === "android_standalone") {
+          const { amsId, slotId } = resolveTrayNowToSlot(nextLive.active_tray);
+          nextLive.active_print_filament = (nextState === "RUNNING" || nextState === "PAUSE") && amsId !== null
+            ? computeStandaloneActiveSpoolInfo({
+                task: freshJob ? null : st.lastCloudTask,
+                progressPct: nextLive.progress_pct,
+                activeAmsId: amsId, activeSlotId: slotId,
+                slots: curSlots, spools: curSpools,
+              })
+            : null;
+          // Carry a PC-derived schedule through a LAN outage, never across jobs.
+          // Recompute the position from the latest remaining time instead of
+          // replaying an exact countdown from the previous layer.
+          const plan = st.live.active_print_filament?.next_color_change;
+          if (!freshJob && !terminal && plan?.schedule?.length && st.live.subtask_name &&
+              st.live.subtask_name === nextLive.subtask_name) {
+            const prevMinutes = st.live.remaining_minutes;
+            const slicerNow = plan.slicer_rem_cur && prevMinutes > 0
+              ? plan.slicer_rem_cur * nextLive.remaining_minutes / prevMinutes
+              : nextLive.remaining_minutes / (plan.time_factor || 1);
+            nextLive.active_print_filament = {
+              ...nextLive.active_print_filament,
+              next_color_change: { ...plan, minutes: null, slicer_rem_cur: slicerNow },
+            };
           }
         }
 
         set({
           live: nextLive,
+          ...(terminal || freshJob ? { lastCloudTask: null } : {}),
           ...(spoolsChanged ? { spools: curSpools, slots: curSlots, pendingOpsCount: loadPendingOps().length } : {}),
         } as Partial<T>);
 
@@ -224,10 +250,10 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           };
 
           const jobTitle = nextLive.subtask_name || st.dashboard?.printer_config?.name || "3D Print";
-          if (prevState === "RUNNING" && nextState === "FINISH") {
+          if (["RUNNING", "PAUSE"].includes(prevState) && nextState === "FINISH") {
             set((cur) => ({ live: { ...cur.live, plate_needs_clearing: true } }) as Partial<T>);
             notifyLocal(st.t("notif.print_finished_title"), jobTitle);
-          } else if (prevState === "RUNNING" && nextState === "FAILED") {
+          } else if (["RUNNING", "PAUSE"].includes(prevState) && nextState === "FAILED") {
             notifyLocal(st.t("notif.print_failed_title"), jobTitle);
           }
 
@@ -263,11 +289,11 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           }
 
           if (st.cloudSession?.token) {
-            if (prevState !== "RUNNING" && nextState === "RUNNING") {
+            if (!["RUNNING", "PAUSE"].includes(prevState) && nextState === "RUNNING") {
               set({ lastCloudTask: null } as Partial<T>);
               setTimeout(() => void get().syncBambuCloudStandalone(), 6000);
               setTimeout(() => void get().syncBambuCloudStandalone(), 22000);
-            } else if (prevState === "RUNNING" && (nextState === "FINISH" || nextState === "FAILED")) {
+            } else if (["RUNNING", "PAUSE"].includes(prevState) && (nextState === "FINISH" || nextState === "FAILED")) {
               setTimeout(() => void get().syncBambuCloudStandalone(), 8000);
             }
           }

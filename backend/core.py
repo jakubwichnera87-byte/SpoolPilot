@@ -3897,6 +3897,7 @@ class MobilePendingOp(BaseModel):
     print_data: dict[str, Any] | None = None
     shop_item_id: int | None = None
     shop_count: int | None = None
+    stock_temp_ids: list[int] | None = None
     shop_data: dict[str, Any] | None = None
     platform: str | None = None
     external_id: str | None = None
@@ -4025,7 +4026,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
         patch_print,
         quick_deduct_cancelled_print,
     )
-    from .routers.shopping import delete_shopping_item, shopping_item_to_stock
+    from .routers.shopping import delete_shopping_item, _transfer_to_stock
     from .routers.slots import assign_slot, unassign_slot
     from .routers.spools import (
         clear_drying_logs,
@@ -4198,6 +4199,8 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
     # Pre-persist positive-ID cloud_task_spool_map hints BEFORE pre-sync runs sync_cloud_tasks()
     for _pre_op in payload.ops:
         if _pre_op.kind == "cloud_task_spool_map" and _pre_op.cloud_task_id and isinstance(_pre_op.slot_spool_map, dict):
+            if any(sid < 0 for sid in _pre_op.slot_spool_map.values()):
+                continue  # wait for all temporary IDs before saving any part of the map
             try:
                 await _save_and_reconcile_cloud_task_spool_hint(
                     _pre_op.cloud_task_id,
@@ -4219,8 +4222,11 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
     async def _is_op_processed(oid: str) -> bool:
         c = await get_db()
         try:
-            cur = await c.execute("SELECT 1 FROM processed_sync_ops WHERE op_id = ? LIMIT 1", (oid,))
-            return (await cur.fetchone()) is not None
+            cur = await c.execute("SELECT stock_map_json FROM processed_sync_ops WHERE op_id = ?", (oid,))
+            receipt = await cur.fetchone()
+            if receipt and receipt["stock_map_json"]:
+                temp_id_map.update({int(k): int(v) for k, v in json.loads(receipt["stock_map_json"]).items()})
+            return receipt is not None
         finally:
             await c.close()
 
@@ -4431,6 +4437,13 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
         finally:
             await c_m.close()
 
+    def _create_uuid(op: MobilePendingOp) -> str:
+        # Legacy offline clients only persist op_id. Derive a stable key so a
+        # lost acknowledgement can recover the same spool on a later request.
+        explicit = (op.client_uuid or (op.spool_data or {}).get("client_uuid") or "").strip()
+        oid = (op.op_id or "").strip()
+        return explicit or (str(uuid.uuid5(uuid.NAMESPACE_URL, f"spoolpilot:mobile:{oid}")) if oid else "")
+
     for op in payload.ops:
         op_id = (op.op_id or "").strip()
         try:
@@ -4438,7 +4451,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 # On a retried batch where spool_create was already processed, still populate temp_id_map so
                 # subsequent dependent ops (weigh/slot/dry) referencing the negative temp ID can resolve it!
                 if op.kind == "spool_create" and isinstance(op.spool_data, dict):
-                    dup_uuid = (op.client_uuid or op.spool_data.get("client_uuid") or "").strip()
+                    dup_uuid = _create_uuid(op)
                     dup_cid = op.cloud_spool_id or op.spool_data.get("cloud_spool_id")
                     dup_real_id = await _resolve_existing_spool_id(
                         dup_uuid,
@@ -4616,7 +4629,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
             elif op.kind == "spool_create" and isinstance(op.spool_data, dict):
                 is_auto_rfid = bool(op.spool_data.get("_auto_rfid"))
                 sdata = _sanitize_mobile_spool_dict(dict(op.spool_data))
-                c_uuid = (op.client_uuid or sdata.get("client_uuid") or "").strip()
+                c_uuid = _create_uuid(op)
                 c_cid = op.cloud_spool_id or sdata.get("cloud_spool_id")
                 if c_uuid:
                     sdata["client_uuid"] = c_uuid
@@ -4876,7 +4889,13 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 req_dict = {k: v for k, v in sdata.items() if k in ShoppingToStockRequest.model_fields}
                 if op.shop_count is not None and "count" not in req_dict:
                     req_dict["count"] = int(op.shop_count)
-                await shopping_item_to_stock(int(op.shop_item_id), ShoppingToStockRequest(**req_dict) if req_dict else None)
+                purchase = await _transfer_to_stock(
+                    int(op.shop_item_id), ShoppingToStockRequest(**req_dict) if req_dict else None,
+                    op_id, op.stock_temp_ids,
+                )
+                if op.stock_temp_ids:
+                    temp_id_map.update(zip(op.stock_temp_ids, purchase["spool_ids"]))
+                    batch_created_spools.update(purchase["spool_ids"])
                 applied += 1
             elif op.kind == "shop_add" and isinstance(op.shop_data, dict):
                 sd_in = dict(op.shop_data)
@@ -4972,6 +4991,10 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                         unapplied_op_ids.append(op_id)
                     continue
             elif op.kind == "cloud_task_spool_map" and op.cloud_task_id and isinstance(op.slot_spool_map, dict):
+                if any(sid < 0 and sid not in temp_id_map for sid in op.slot_spool_map.values()):
+                    if op_id:
+                        unapplied_op_ids.append(op_id)
+                    continue
                 await _save_and_reconcile_cloud_task_spool_hint(
                     op.cloud_task_id,
                     op.slot_spool_map,

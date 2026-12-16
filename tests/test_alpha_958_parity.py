@@ -129,3 +129,57 @@ def test_offline_slot_follows_serial_after_switching_printers(printer):
     op.update(op_id="remove", printer_serial="TEST2")
     assert client.post(route, json={"ops": [op]}).json()["applied"] == 1
     assert conn.execute(sql).fetchall() == [(1, 2)]
+
+
+def test_retry_manual_spool_after_response_loss(printer):
+    client, conn = printer
+    create = {"op_id": "android-create", "kind": "spool_create", "client_temp_id": -42,
+              "spool_data": {"brand": "Manual", "material": "PLA", "color_name": "Offline"}}
+    slot = {"op_id": "android-slot", "kind": "slot", "printer_serial": "TEST2",
+            "ams_id": 0, "slot_id": 1, "spool_id": -42, "manual_lock": True}
+    url = "/api/mobile/sync-ops"
+    first = client.post(url, json={"ops": [create]}).json()
+    sid = first["id_map"]["-42"]
+    for expected in [1, 0]:
+        retry = client.post(url, json={"ops": [create, slot]}).json()
+        assert retry["id_map"] == first["id_map"]
+        assert retry["applied"] == expected
+        assert retry["unapplied_op_ids"] == []
+    assert conn.execute("SELECT id FROM spools WHERE color_name='Offline'").fetchall() == [(sid,)]
+    assert conn.execute("SELECT spool_id,manual_lock FROM slot_assignments WHERE printer_id=2").fetchall() == [(sid, 1)]
+
+
+def test_unresolved_cloud_map_is_retryable(printer):
+    client, conn = printer
+    op = {"op_id": "map", "kind": "cloud_task_spool_map", "cloud_task_id": "90013",
+          "slot_spool_map": {"0:0": 2, "0:1": -42}}
+    url = "/api/mobile/sync-ops"
+    response = client.post(url, json={"ops": [op]}).json()
+    assert response["unapplied_op_ids"] == ["map"]
+    assert response["applied"] == 0
+    assert not conn.execute("SELECT 1 FROM processed_sync_ops WHERE op_id='map'").fetchone()
+    create = {"op_id": "create", "kind": "spool_create", "client_temp_id": -42,
+              "spool_data": {"brand": "Manual", "material": "PETG"}}
+    response = client.post(url, json={"ops": [create, op]}).json()
+    assert response["applied"] == 2
+    import json
+    hints = conn.execute("SELECT value FROM settings WHERE key='cloud_task_spool_hints_json'").fetchone()
+    assert json.loads(hints[0])["90013"] == {"0:0": 2, "0:1": response["id_map"]["-42"]}
+
+
+def test_offline_purchase_replay_maps_each_new_spool(printer):
+    client, conn = printer
+    assert client.post("/api/shopping-list", json={"qty": 2, "color_name": "Pair"}).is_success
+    item_id = conn.execute("SELECT id FROM shopping_list").fetchone()[0]
+    buy = {"op_id": "buy", "kind": "shop_to_stock", "shop_item_id": item_id, "stock_temp_ids": [-31, -32]}
+    slot = {"op_id": "assign-bought", "kind": "slot", "printer_serial": "TEST2",
+            "ams_id": 0, "slot_id": 0, "spool_id": -32}
+    url = "/api/mobile/sync-ops"
+    first = client.post(url, json={"ops": [buy]}).json()
+    ids = first["id_map"]
+    assert ids["-31"] != ids["-32"]
+    retry = client.post(url, json={"ops": [buy, slot]}).json()
+    assert retry["id_map"] == ids
+    assert retry["applied"] == 1
+    assert conn.execute("SELECT COUNT(*) FROM spools WHERE color_name='Pair'").fetchone()[0] == 2
+    assert conn.execute("SELECT spool_id FROM slot_assignments WHERE printer_id=2").fetchone() == (ids["-32"],)

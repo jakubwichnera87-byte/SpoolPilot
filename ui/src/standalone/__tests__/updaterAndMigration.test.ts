@@ -5,7 +5,7 @@ import {
   extractReleaseBuildSha,
   shasMatch,
 } from "../updaterCheck";
-import { loadLocalSnapshot, loadPairingConfig } from "../../platform/transport";
+import { saveLocalSnapshot, loadLocalSnapshot, loadPairingConfig } from "../../platform/transport";
 
 function createMemoryStorage() {
   const map = new Map<string, string>();
@@ -99,6 +99,12 @@ describe("Lossless v9 -> v10 Pairing & Bambu Cloud Migration", () => {
   beforeEach(() => {
     const ls = createMemoryStorage();
     (globalThis as unknown as { localStorage: ReturnType<typeof createMemoryStorage> }).localStorage = ls;
+  });
+
+  it("keeps an intentional deletion and logout after migrating a legacy snapshot", () => {
+    localStorage.setItem("bs_mob", JSON.stringify({ spools: [{ id: 8 }], cloud: { token: "old" } }));
+    saveLocalSnapshot({ spools: [], cloud: null, cloudSession: null });
+    expect(loadLocalSnapshot()).toMatchObject({ spools: [], cloud: null, cloudSession: null });
   });
 
   it("migrates pairing URLs, token, and Bambu Cloud credentials from legacy v9 bs_mob", () => {

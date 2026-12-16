@@ -363,6 +363,7 @@ CREATE TABLE IF NOT EXISTS dismissed_recommendations (
 
 CREATE TABLE IF NOT EXISTS processed_sync_ops (
     op_id TEXT PRIMARY KEY,
+    stock_map_json TEXT,
     processed_at TEXT DEFAULT (datetime('now'))
 );
 
@@ -422,6 +423,7 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("created_at", "TEXT"),
         ("updated_at", "TEXT"),
     ],
+    "processed_sync_ops": [("stock_map_json", "TEXT")],
     "spools": [
         ("brand", "TEXT DEFAULT 'Bambu Lab'"),
         ("subtype", "TEXT DEFAULT ''"),
@@ -741,12 +743,10 @@ async def init_db() -> None:
                 missing_cc,
             )
 
-        cur_sc = await conn.execute("SELECT COUNT(*) AS cnt FROM spool_catalog")
-        if int((await cur_sc.fetchone())["cnt"] or 0) == 0:
-            await conn.executemany(
-                "INSERT OR IGNORE INTO spool_catalog (name, core_weight) VALUES (?, ?)",
-                DEFAULT_SPOOL_TARES,
-            )
+        await conn.executemany(
+            "INSERT OR IGNORE INTO spool_catalog (name, core_weight) VALUES (?, ?)",
+            DEFAULT_SPOOL_TARES,
+        )
 
         # v6.5.0 repair: fix truncated duration_seconds (< 60s) on completed prints caused by mid-print restart
         await conn.execute(
