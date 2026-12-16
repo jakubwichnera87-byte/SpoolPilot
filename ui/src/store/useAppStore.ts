@@ -175,6 +175,11 @@ function protectPhoneState() {
   catch { return true; }
 }
 
+function disconnectedSnapshot(live: LivePrinterState): LivePrinterState {
+  return { ...live, online: false, printer_online: false, connected: false, mqtt_connected: false,
+    broker_connected: false, awaiting_report: false, lan_connected: false, cloud_mqtt_connected: false };
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   booted: false,
   loading: true,
@@ -630,7 +635,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Do NOT start competing standalone MQTT immediately when dedicated Remote Client mode is active
       get().hydrateFromBundle(snap, { persist: false, startMqtt: apiClient.isAndroidEnv() && !preferRemoteFirst });
       // Cold-start readings are cached until the PC or printer reports again.
-      set(s => ({ live: { ...s.live, online: false, mqtt_connected: false } }));
+      set(s => ({ live: disconnectedSnapshot(s.live) }));
     } else {
       set({ pairing });
       applyThemeAndLangToDom(DEFAULT_SETTINGS.ui_theme, DEFAULT_SETTINGS.language);
@@ -798,7 +803,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           set({ transportMode: "android_standalone", loading: false, syncing: false });
           if (wasPaired && apiClient.getMode() === "android_standalone") {
             const state = get();
-            set({ live: { ...state.live, online: false, mqtt_connected: false } });
+            set({ live: disconnectedSnapshot(state.live) });
             maybeStartAndroidMqtt(state.dashboard?.printer_config, state.cloudSession);
           }
           return;
@@ -870,7 +875,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const fallback = wasPaired && apiClient.getMode() === "android_standalone";
       if (fallback) {
         const state = get();
-        set({ transportMode: "android_standalone", live: { ...state.live, online: false, mqtt_connected: false } });
+        set({ transportMode: "android_standalone", live: disconnectedSnapshot(state.live) });
         maybeStartAndroidMqtt(state.dashboard?.printer_config, state.cloudSession);
       }
       set({

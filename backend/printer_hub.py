@@ -3484,12 +3484,15 @@ class PrinterHub:
                                     broadcast=True,
                                 )
                 else:
-                    # Direct LAN MQTT: probe after 45s silence and force-close half-open socket after 65s
+                    # A live broker can keep replying to PING while the print
+                    # topic has stopped. Probe just the report, never a control.
+                    active = self.state.get("gcode_state") in {"RUNNING", "PREPARE", "PAUSE"}
+                    probe_after, drop_after = (10.0, 20.0) if active else (45.0, 65.0)
                     silent_s = now_m - (last_rx or conn_m)
-                    if silent_s >= 45.0 and float(session_meta["last_probe_mono"] or 0.0) < (last_rx or conn_m):
+                    if silent_s >= probe_after and float(session_meta["last_probe_mono"] or 0.0) < (last_rx or conn_m):
                         session_meta["last_probe_mono"] = now_m
-                        self._request_initial_push(client, serial)
-                    elif silent_s >= 65.0:
+                        self._request_initial_push(client, serial, version=False)
+                    elif silent_s >= drop_after:
                         logger.info("LAN MQTT silent for %.0fs on %s — marking printer offline", silent_s, serial)
                         self.state["lan_error"] = "LAN MQTT heartbeat timeout"
                         disconnected_ev.set()

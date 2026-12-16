@@ -1,4 +1,7 @@
 {
+  "busy_partial_report": {
+    "print": {"gcode_state": "RUNNING", "mc_percent": 72, "print_type": "idle", "stg_cur": 0}
+  },
   "initial_link": {
     "serial": "0309LINK0000123", "model": "A1 Mini", "name": "Direct LAN test",
     "first": 34, "reconnected": 57, "resumed": 72, "retry": 83, "silent": 89,

@@ -92,7 +92,7 @@ async def api_system_info(request: Request):
 async def api_diagnostics_connection(request: Request):
     if not await _request_has_pair_auth(request):
         raise HTTPException(status_code=403, detail="Localhost or paired mobile token required.")
-    return await run_connection_diagnostic(dict(hub.state or {}), _get_app_version())
+    return await run_connection_diagnostic(dict(hub.state or {}), _get_app_version(), request.query_params.get("lang"))
 
 
 @router.get("/api/debug/support-package")

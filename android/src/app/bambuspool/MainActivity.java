@@ -2176,6 +2176,11 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         }
 
         @JavascriptInterface
+        public boolean refreshPrinterStatus() {
+            return PrintProgressService.wakeOrRetryIfOfflineStatic();
+        }
+
+        @JavascriptInterface
         public String getMqttDiagnostic() {
             return PrintProgressService.getLastConnDiagStatic();
         }

@@ -63,7 +63,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
       // Connecting to a broker is not proof that the printer is reporting.
       set((s) => ({
         live: {
-          ...s.live, mqtt_connected: ev.connected || !!ev.waiting, online: ev.connected && s.live.online,
+          ...s.live, broker_connected: ev.connected || !!ev.waiting, mqtt_connected: ev.connected || !!ev.waiting, online: ev.connected && s.live.online,
           awaiting_report: !!ev.waiting || (ev.connected && !s.live.online),
           printer_online: ev.connected && s.live.online,
           lan_connected: ev.connected && /\bLAN\b/i.test(ev.detail),

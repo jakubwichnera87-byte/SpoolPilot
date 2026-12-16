@@ -1290,15 +1290,17 @@ public class PrintProgressService extends Service {
                                     }
                                 }
                             } else {
-                                // Direct LAN MQTT: send pushall after 48s silence and drop half-open socket after 72s
+                                // A PING reply alone cannot confirm progress on an active print.
+                                boolean active = "RUNNING".equals(gcodeState) || "PREPARE".equals(gcodeState)
+                                        || "PAUSE".equals(gcodeState);
                                 long silentMs = now - Math.max(lastRx, sessionConnectMs);
-                                if (silentMs >= 48_000L && lastProbeSentMs < Math.max(lastRx, sessionConnectMs)) {
+                                if (silentMs >= (active ? 10_000L : 48_000L) && lastProbeSentMs < Math.max(lastRx, sessionConnectMs)) {
                                     lastProbeSentMs = now;
                                     synchronized (out) {
                                         out.write(MqttHelper.buildPublishPacket("device/" + sessionSn + "/request", PUSHALL_PAYLOAD));
                                         out.flush();
                                     }
-                                } else if (silentMs >= 72_000L) {
+                                } else if (silentMs >= (active ? 20_000L : 72_000L)) {
                                     try { activeSock.close(); } catch (Exception ignored) {}
                                     break;
                                 }

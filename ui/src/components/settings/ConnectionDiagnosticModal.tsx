@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, AlertTriangle, XCircle, MinusCircle, RefreshCw } from "lucide-react";
+import { ReportAge } from "../ReportAge";
 import { Modal } from "../Modal";
 import { useAppStore } from "../../store/useAppStore";
 import { apiClient } from "../../platform/transport";
@@ -12,67 +13,41 @@ interface ConnectionDiagnosticModalProps {
 }
 
 function buildStandaloneDiagnostic(): ConnectionDiagnosticReport {
-  const st = useAppStore.getState();
-  const nb = getNativeBridge();
-  const pr = st.dashboard?.printer_config;
+  const { t, dashboard, live, pairing, cloudSession } = useAppStore.getState();
+  const pr = dashboard?.printer_config;
   const steps: ConnectionDiagnosticStep[] = [];
-
-  const netMode = nb && typeof nb.getNetworkMode === "function" ? nb.getNetworkMode() : "web";
+  const online = live.online && !live.awaiting_report;
+  const mode = getNativeBridge()?.getNetworkMode?.()?.toLowerCase() || "unknown";
+  const offline = ["none", "offline"].includes(mode);
+  const names: Record<string, string> = { wifi: "Wi-Fi", vpn: "VPN", ethernet: "Ethernet", cellular: t("diag.cell") };
   steps.push({
-    id: "network",
-    label: "Android Network Interface",
-    status: netMode && netMode !== "NONE" ? "ok" : "fail",
-    detail: `Network: ${netMode || "unknown"}`,
+    id: "network", label: t("diag.net"),
+    status: offline && !online ? "warn" : names[mode] || online ? "ok" : "skip",
+    detail: offline ? t("diag.none") : names[mode] || t("diag.unknown"),
   });
-
+  const serial = pr?.serial_number?.trim();
   steps.push({
-    id: "printer_config",
-    label: "Active Bambu Lab Printer",
-    status: pr?.serial_number ? "ok" : "fail",
-    detail: pr?.serial_number
-      ? `${pr.name || pr.model} (SN: ${pr.serial_number.slice(0, 6)}...${pr.serial_number.slice(-3)})`
-      : "No printer configured yet. Use Add Printer or sign in to Bambu Cloud.",
+    id: "printer_config", label: t("diag.printer"), status: serial ? "ok" : "fail",
+    detail: serial ? [pr?.name || pr?.model, serial.length > 7 ? "•••" + serial.slice(-4) : "•••"].join(" · ") : t("diag.add"),
   });
-
-  const hasCloud = Boolean(st.cloudSession?.authenticated || st.cloudSession?.token);
+  const cloud = !live.cloud_session_expired && Boolean(cloudSession?.authenticated || cloudSession?.token);
+  const lan = Boolean(pr?.ip_address && pr?.access_code);
   steps.push({
-    id: "cloud_auth",
-    label: "Bambu Cloud Session",
-    status: hasCloud ? "ok" : pr?.ip_address && pr?.access_code ? "skip" : "warn",
-    detail: hasCloud
-      ? `Signed in (${st.cloudSession?.email || st.cloudSession?.uid || "Cloud"}, region=${st.cloudSession?.region || "global"})`
-      : "Not signed in to Bambu Cloud (required when LAN Only is OFF).",
+    id: "cloud_auth", label: t("diag.auth"), status: cloud ? "ok" : lan ? "skip" : "warn",
+    detail: cloud ? t("diag.signed") : lan ? t("diag.optional") : t("diag.login"),
   });
-
-  const mqttDiag = nb && typeof nb.getMqttDiagnostic === "function" ? nb.getMqttDiagnostic() : "N/A";
   steps.push({
-    id: "mqtt",
-    label: "Native MQTT Telemetry",
-    status: st.live.mqtt_connected || st.live.online ? "ok" : "warn",
-    detail: `online=${st.live.online}, state=${st.live.gcode_state || "IDLE"}, diag=${mqttDiag}`,
+    id: "mqtt", label: t("diag.status"), status: online ? "ok" : "warn",
+    detail: online ? t("diag.report") : live.awaiting_report ? t("diag.await") : t("diag.down"),
   });
-
   steps.push({
-    id: "pc_link",
-    label: "PC / Raspberry Pi Server Link",
-    status: st.pairing.pcBaseUrl || st.pairing.tailscaleUrl ? "warn" : "skip",
-    detail:
-      st.pairing.pcBaseUrl || st.pairing.tailscaleUrl
-        ? `Paired (${st.pairing.pcBaseUrl || st.pairing.tailscaleUrl}), currently unreachable — running Standalone.`
-        : "Not paired with PC/Raspberry Pi server (optional).",
+    id: "pc_link", label: "PC / Raspberry Pi", status: "skip",
+    detail: pairing.pcBaseUrl || pairing.tailscaleUrl ? t("diag.paired") : t("diag.local"),
   });
-
-  const hasFail = steps.some((x) => x.status === "fail");
-  const hasWarn = steps.some((x) => x.status === "warn");
+  const ok = steps.every(s => s.status === "ok" || s.status === "skip");
   return {
-    ok: !hasFail && !hasWarn,
-    mode: "android_standalone",
-    checked_at: new Date().toISOString().slice(0, 19),
-    summary: hasFail
-      ? "Missing required printer or network configuration."
-      : hasWarn
-        ? "Standalone mode active — check highlighted items if printer appears Offline."
-        : "Android Standalone telemetry is healthy.",
+    ok, mode: "android_standalone", checked_at: new Date().toISOString(),
+    summary: !online ? t("diag.off") : !ok ? t("set.diag_summary_issue") : t("diag.report"),
     steps,
   };
 }
@@ -80,37 +55,40 @@ function buildStandaloneDiagnostic(): ConnectionDiagnosticReport {
 export const ConnectionDiagnosticModal: React.FC<ConnectionDiagnosticModalProps> = ({ open, onClose }) => {
   const t = useAppStore((s) => s.t);
   const transportMode = useAppStore((s) => s.transportMode);
-  const addToast = useAppStore((s) => s.addToast);
+  const language = useAppStore(s => s.settings.language);
+  const stamp = useAppStore(s => s.live.last_report_ms);
+  const sequence = React.useRef(0);
 
   const [report, setReport] = useState<ConnectionDiagnosticReport | null>(null);
   const [running, setRunning] = useState(false);
 
   const runDiagnostic = async () => {
+    const request = ++sequence.current;
     setRunning(true);
     try {
       if (transportMode === "android_standalone") {
         setReport(buildStandaloneDiagnostic());
         return;
       }
-      const res = await apiClient.request<ConnectionDiagnosticReport>("/api/diagnostics/connection", {
+      const res = await apiClient.request<ConnectionDiagnosticReport>("/api/diagnostics/connection?lang=" + language, {
         method: "POST",
         body: {},
         timeoutMs: 20000,
       });
-      setReport(res);
-    } catch (err) {
-      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+      if (request === sequence.current) setReport(res);
+    } catch {
+      if (request === sequence.current) setReport({ ok: false, summary: t("diag.failure"), steps: [] });
     } finally {
-      setRunning(false);
+      if (request === sequence.current) setRunning(false);
     }
   };
 
   useEffect(() => {
-    if (open) {
-      void runDiagnostic();
-    }
+    setReport(null);
+    if (open) void runDiagnostic();
+    return () => { sequence.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, transportMode]);
+  }, [open, transportMode, language]);
 
   const renderIcon = (status: ConnectionDiagnosticStep["status"]) => {
     if (status === "ok") return <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />;
@@ -143,7 +121,7 @@ export const ConnectionDiagnosticModal: React.FC<ConnectionDiagnosticModalProps>
               </div>
               <button
                 type="button"
-                disabled={running}
+                disabled={running} data-testid="diag-check-again"
                 onClick={() => void runDiagnostic()}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold"
               >
@@ -152,6 +130,7 @@ export const ConnectionDiagnosticModal: React.FC<ConnectionDiagnosticModalProps>
               </button>
             </div>
 
+            {stamp != null && <ReportAge stamp={stamp} />}
             <div className="space-y-2">
               {report.steps.map((step) => (
                 <div
@@ -159,7 +138,9 @@ export const ConnectionDiagnosticModal: React.FC<ConnectionDiagnosticModalProps>
                   data-testid={`diag-step-${step.id}`}
                   className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex items-start gap-3"
                 >
-                  <div className="mt-0.5">{renderIcon(step.status)}</div>
+                  <div className="mt-0.5">{renderIcon(step.status)}
+                    <span className="sr-only">{step.status === "ok" ? "OK" : step.status === "fail" ? t("diag.fail")
+                      : step.status === "warn" ? t("diag.issue") : t("diag.skip")}</span></div>
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-slate-900 dark:text-slate-100">{step.label}</span>

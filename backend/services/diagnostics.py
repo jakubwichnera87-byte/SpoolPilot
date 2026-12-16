@@ -42,8 +42,8 @@ _SECRET_KEY_SUBSTRINGS = (
 
 def _mask_serial(sn: str) -> str:
     clean = str(sn or "").strip()
-    if len(clean) <= 6:
-        return clean
+    if len(clean) <= 8:
+        return "***" if clean else ""
     return f"{clean[:4]}***{clean[-4:]}"
 
 
@@ -180,189 +180,105 @@ async def _probe_tcp(host: str, port: int, use_tls: bool = False, timeout_s: flo
         return False, ms, f"{host}:{port} unreachable ({type(exc).__name__}: {exc})"
 
 
-async def run_connection_diagnostic(hub_state: dict[str, Any], app_version: str) -> dict[str, Any]:
-    """Run non-blocking step-by-step checks across printer config, Bambu Cloud, MQTT, LAN, and Hub."""
+async def run_connection_diagnostic(
+    hub_state: dict[str, Any], app_version: str, language: str | None = None,
+) -> dict[str, Any]:
+    """Report transport reachability separately from a confirmed printer reading."""
+    from .lan_pro import parse_host_and_mqtt_port
+
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
         cur = await conn.execute(
-            "SELECT id, name, model, serial_number, ip_address, access_code, ams_type, is_active "
-            "FROM printers ORDER BY is_active DESC, id ASC LIMIT 1"
+            "SELECT name, model, serial_number, ip_address, port, access_code "
+            "FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1"
         )
-        pr_row = await cur.fetchone()
-        printer = dict(pr_row) if pr_row else None
+        printer = dict(await cur.fetchone() or {})
     finally:
         await conn.close()
 
+    pl = str(language or settings.get("language") or "en").lower().startswith("pl")
+
+    def tr(en: str, polish: str) -> str:
+        return polish if pl else en
+
     steps: list[dict[str, Any]] = []
-    recommendation = ""
 
-    # Step 1: Active Printer Configuration
-    if printer and str(printer.get("serial_number") or "").strip():
-        sn = str(printer["serial_number"]).strip()
-        steps.append(
-            {
-                "id": "printer_config",
-                "label": "Active Bambu Lab Printer",
-                "status": "ok",
-                "detail": f"{printer.get('name') or printer.get('model')} ({printer.get('model')}, SN: {_mask_serial(sn)})",
-                "latency_ms": None,
-            }
-        )
-    else:
-        steps.append(
-            {
-                "id": "printer_config",
-                "label": "Active Bambu Lab Printer",
-                "status": "fail",
-                "detail": "No active printer configured with a serial number.",
-                "latency_ms": None,
-            }
-        )
-        recommendation = "Add your Bambu Lab printer in Settings → Add Printer or sign in to Bambu Cloud."
+    def step(key: str, label: str, status: str, detail: str, latency: int | None = None):
+        steps.append({"id": key, "label": label, "status": status, "detail": detail, "latency_ms": latency})
 
-    # Step 2: Bambu Cloud Auth & Token Expiry
-    cloud_token = str(settings.get("bambu_cloud_token") or "").strip()
-    cloud_uid = str(settings.get("bambu_cloud_uid") or "").strip()
-    cloud_email = str(settings.get("bambu_cloud_email") or "").strip()
+    serial = str(printer.get("serial_number") or "").strip()
+    host, port = parse_host_and_mqtt_port(printer.get("ip_address") or "", int(printer.get("port") or 0))
+    has_lan = bool(host and str(printer.get("access_code") or "").strip())
+    token = str(settings.get("bambu_cloud_token") or "").strip()
     cloud_region = str(settings.get("bambu_cloud_region") or "global").strip().lower()
-    cloud_expired = bool(hub_state.get("cloud_session_expired"))
+    expires = _decode_jwt_exp(token) if token else None
+    expired = bool(hub_state.get("cloud_session_expired") or (expires is not None and expires <= time.time()))
+    mode = str(hub_state.get("connection_mode") or ("cloud" if token else "lan"))
+    online = bool(hub_state.get("printer_online", hub_state.get("online")) and not hub_state.get("awaiting_report"))
+    cloud_optional = online and mode == "lan"
+    recommendation = ""
+    if not serial:
+        recommendation = tr("Add your printer in Settings or sign in to Bambu Cloud.",
+                            "Dodaj drukarkę w ustawieniach lub zaloguj się do Bambu Cloud.")
+    step("printer_config", tr("Active printer", "Aktywna drukarka"), "ok" if serial else "fail",
+         f"{printer.get('name') or printer.get('model')} · {_mask_serial(serial)}" if serial else
+         tr("No active serial number.", "Brak numeru seryjnego aktywnej drukarki."))
 
-    if cloud_token:
-        exp_ts = _decode_jwt_exp(cloud_token)
-        now_ts = int(time.time())
-        if cloud_expired or (exp_ts is not None and exp_ts <= now_ts):
-            steps.append(
-                {
-                    "id": "cloud_auth",
-                    "label": "Bambu Cloud Session",
-                    "status": "fail",
-                    "detail": f"Token expired for {cloud_email or cloud_uid or 'account'} (region={cloud_region}). Sign in again.",
-                    "latency_ms": None,
-                }
-            )
-            if not recommendation:
-                recommendation = "Your Bambu Cloud session expired. Sign in again in Settings → Bambu Cloud."
-        else:
-            days_left = int((exp_ts - now_ts) / 86400) if exp_ts else None
-            exp_note = f", expires in ~{days_left}d" if days_left is not None else ""
-            steps.append(
-                {
-                    "id": "cloud_auth",
-                    "label": "Bambu Cloud Session",
-                    "status": "ok",
-                    "detail": f"Authenticated as {cloud_email or cloud_uid or 'Bambu user'} (region={cloud_region}{exp_note})",
-                    "latency_ms": None,
-                }
-            )
-    else:
-        has_lan = bool(printer and str(printer.get("ip_address") or "").strip() and str(printer.get("access_code") or "").strip())
-        steps.append(
-            {
-                "id": "cloud_auth",
-                "label": "Bambu Cloud Session",
-                "status": "skip" if has_lan else "warn",
-                "detail": "Not signed in to Bambu Cloud." if not has_lan else "Skipped (using Direct LAN credentials).",
-                "latency_ms": None,
-            }
-        )
+    auth = tr("Bambu Cloud session", "Sesja Bambu Cloud")
+    if not token:
+        step("cloud_auth", auth, "skip" if has_lan else "warn",
+             tr("Optional with direct LAN.", "Opcjonalna przy połączeniu LAN.") if has_lan else
+             tr("Signed out.", "Brak zalogowanego konta."))
         if not has_lan and not recommendation:
-            recommendation = "Sign in to Bambu Cloud (works without LAN Only) or enter LAN IP + Access Code."
-
-    # Step 3: Bambu Cloud MQTT Broker Reachability (TLS 8883)
-    mqtt_host = "cn.mqtt.bambulab.com" if cloud_region in ("cn", "china") else "us.mqtt.bambulab.com"
-    if cloud_token:
-        ok_cmqtt, ms_cmqtt, msg_cmqtt = await _probe_tcp(mqtt_host, 8883, use_tls=True, timeout_s=2.5)
-        steps.append(
-            {
-                "id": "cloud_mqtt",
-                "label": "Bambu Cloud MQTT Broker (TLS 8883)",
-                "status": "ok" if ok_cmqtt else "fail",
-                "detail": msg_cmqtt,
-                "latency_ms": ms_cmqtt,
-            }
-        )
-        if not ok_cmqtt and not recommendation:
-            recommendation = f"Cannot reach {mqtt_host}:8883. Check internet access or firewall outbound port 8883."
+            recommendation = tr("Enter the printer IP and LAN access code or sign in to Bambu Cloud.",
+                                "Podaj adres IP drukarki i kod dostępu LAN lub zaloguj się do Bambu Cloud.")
+    elif expired:
+        step("cloud_auth", auth, "warn" if cloud_optional else "fail",
+             tr("Session expired. Sign in again.", "Sesja wygasła. Zaloguj się ponownie."))
     else:
-        steps.append(
-            {
-                "id": "cloud_mqtt",
-                "label": "Bambu Cloud MQTT Broker (TLS 8883)",
-                "status": "skip",
-                "detail": "Skipped (no Bambu Cloud token saved).",
-                "latency_ms": None,
-            }
-        )
+        step("cloud_auth", auth, "ok", tr("Signed in", "Zalogowano") + f" · {cloud_region}")
 
-    # Step 4: Optional Local LAN MQTT (8883) & FTPS (990)
-    lan_ip = str((printer or {}).get("ip_address") or "").strip()
-    if lan_ip:
-        ok_lan, ms_lan, msg_lan = await _probe_tcp(lan_ip, 8883, use_tls=True, timeout_s=2.0)
-        ok_ftp, ms_ftp, msg_ftp = await _probe_tcp(lan_ip, 990, use_tls=True, timeout_s=2.0)
-        steps.append(
-            {
-                "id": "lan_mqtt",
-                "label": "Local Printer LAN MQTT (8883) & FTPS (990)",
-                "status": "ok" if ok_lan else "warn",
-                "detail": f"MQTT: {msg_lan} | FTPS: {msg_ftp}",
-                "latency_ms": ms_lan if ok_lan else ms_ftp,
-            }
-        )
+    # Independent probes share a deadline. An optional file channel must not
+    # mask a working MQTT connection. Do not send credentials to probe ports.
+    async def probe(target: str, number: int):
+        if not target:
+            return False, None, ""
+        ok, ms, _ = await _probe_tcp(target, number, use_tls=True, timeout_s=2.5)
+        return ok, ms, f"TLS {number} · " + (tr("reachable", "dostępny") if ok else tr("no response", "brak odpowiedzi"))
+
+    broker = "cn.mqtt.bambulab.com" if cloud_region in ("cn", "china") else "us.mqtt.bambulab.com"
+    cloud, mqtt, ftp = await asyncio.gather(probe(broker if token else "", 8883), probe(host, port), probe(host, 990))
+    if token:
+        step("cloud_mqtt", "Bambu Cloud MQTT", "ok" if cloud[0] else "warn" if cloud_optional else "fail",
+             cloud[2], cloud[1])
     else:
-        steps.append(
-            {
-                "id": "lan_mqtt",
-                "label": "Local Printer LAN MQTT (8883) & FTPS (990)",
-                "status": "skip",
-                "detail": "Skipped — Cloud mode active (no LAN IP configured, LAN Only not required).",
-                "latency_ms": None,
-            }
-        )
+        step("cloud_mqtt", "Bambu Cloud MQTT", "skip", tr("No saved session.", "Brak zapisanej sesji."))
+    if host:
+        step("lan_mqtt", "LAN · MQTT", "ok" if mqtt[0] and has_lan else "warn",
+             mqtt[2] + ("" if has_lan else tr(" · missing access code", " · brak kodu dostępu")), mqtt[1])
+        step("lan_ftps", tr("LAN · file transfer", "LAN · przesyłanie plików"), "ok" if ftp[0] else "warn",
+             ftp[2] + ("" if ftp[0] else tr(" · optional for live readings", " · opcjonalny do odczytu stanu")), ftp[1])
+    else:
+        step("lan_mqtt", "LAN · MQTT", "skip", tr("No LAN address.", "Brak adresu LAN."))
 
-    # Step 5: Live Printer Hub Telemetry State
-    is_online = bool(
-        hub_state.get("printer_online")
-        or hub_state.get("online")
-        or hub_state.get("connected")
-        or hub_state.get("cloud_mqtt_connected")
-        or hub_state.get("lan_connected")
-    )
-    gstate = str(hub_state.get("gcode_state") or "IDLE")
-    conn_mode = str(hub_state.get("connection_mode") or ("cloud" if cloud_token else "lan"))
-    steps.append(
-        {
-            "id": "hub_live",
-            "label": "SpoolPilot Live Telemetry Hub",
-            "status": "ok" if is_online else "warn",
-            "detail": (
-                f"Online ({conn_mode}), printer state: {gstate}"
-                if is_online
-                else f"Waiting for printer telemetry (mode={conn_mode}, state={gstate}). Ensure printer is powered on."
-            ),
-            "latency_ms": None,
-        }
-    )
-
-    has_fail = any(s["status"] == "fail" for s in steps)
-    has_warn = any(s["status"] == "warn" for s in steps)
-    summary = (
-        "Connection issue detected — fix the failed step below."
-        if has_fail
-        else "All connection layers healthy."
-        if not has_warn
-        else "Server ready, waiting on printer telemetry or optional credentials."
-    )
-    return {
-        "ok": not has_fail and not has_warn,
-        "summary": summary,
-        "recommendation": recommendation,
-        "mode": conn_mode,
-        "version": app_version,
-        "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "steps": steps,
-    }
-
+    if online:
+        detail = tr("Printer reported its state.", "Drukarka przesłała stan.")
+    elif hub_state.get("broker_connected") or hub_state.get("awaiting_report"):
+        detail = tr("MQTT connected. Waiting for the first reading.", "Połączono z MQTT. Czekam na pierwszy odczyt.")
+    else:
+        detail = tr("No live reading. Check printer power and network.", "Brak odczytu. Sprawdź zasilanie i sieć drukarki.")
+    step("hub_live", tr("Live printer data", "Bieżące dane drukarki"), "ok" if online else "warn", detail)
+    failed = any(s["status"] == "fail" for s in steps)
+    warnings = any(s["status"] == "warn" for s in steps)
+    if online:
+        summary = (tr("Printer online. Check the highlighted services.", "Drukarka online. Sprawdź wyróżnione usługi.")
+                   if warnings or failed else tr("Receiving printer data.", "Dane drukarki są dostępne."))
+    else:
+        summary = tr("No confirmed printer reading.", "Brak potwierdzonego odczytu z drukarki.")
+    return {"ok": not failed and not warnings, "summary": summary, "recommendation": recommendation,
+            "mode": mode, "version": app_version, "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "steps": steps}
 
 async def build_support_package_zip(hub_state: dict[str, Any], app_version: str) -> bytes:
     """Create a sanitized in-memory .zip support package (zero secrets leaked)."""

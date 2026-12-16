@@ -27,6 +27,7 @@ import {
 import { useAppStore } from "../store/useAppStore";
 import { apiClient } from "../platform/transport";
 import { getNativeBridge, isAndroidNativeEnv, parseQrPairingUri } from "../platform/androidBridge";
+import { maybeStartAndroidMqtt } from "../store/storeHelpers";
 import { Modal } from "../components/Modal";
 import { QrScannerModal } from "../components/QrScannerModal";
 import { PrinterBindModal } from "../components/settings/PrinterBindModal";
@@ -420,8 +421,23 @@ export const SettingsScreen: React.FC = () => {
 
   const handleReconnectPrinter = async () => {
     try {
+      if (transportMode === "android_standalone") {
+        const nb = getNativeBridge();
+        const { dashboard, cloudSession } = useAppStore.getState();
+        const printer = dashboard?.printer_config;
+        if (!nb?.refreshPrinterStatus?.()) {
+          if (!printer?.serial_number || !nb?.startMqtt ||
+              (!(printer.ip_address && printer.access_code) && !(cloudSession?.uid && cloudSession.token))) {
+            addToast(t("diag.login"), "error");
+            return;
+          }
+          maybeStartAndroidMqtt(printer, cloudSession);
+        }
+        addToast(t("diag.retry"), "success");
+        return;
+      }
       await apiClient.request("/api/printer/reconnect", { method: "POST", body: {} });
-      addToast(t("set.fleet_reconnect"), "success");
+      addToast(t("diag.retry"), "success");
       await refreshAll(true);
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
@@ -912,14 +928,15 @@ export const SettingsScreen: React.FC = () => {
                 <Activity className="w-3 h-3" />
                 {t("set.diag_btn")}
               </button>
-              {transportMode !== "android_standalone" && printers.length > 0 && (
+              {printers.length > 0 && (
                 <button
                   type="button"
+                  data-testid="btn-printer-retry"
                   onClick={() => void handleReconnectPrinter()}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border hover:border-bambu-500"
                 >
                   <RefreshCw className="w-3 h-3" />
-                  {t("set.fleet_reconnect")}
+                  {t(transportMode === "android_standalone" ? "diag.retryButton" : "set.fleet_reconnect")}
                 </button>
               )}
             </div>

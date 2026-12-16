@@ -21,6 +21,7 @@ export interface NativeBridgeApi {
   updateLiveWidgetSnapshot?: (snapJson: string) => void;
   updateWidgetsNow?: () => void;
   getNetworkMode?: () => string;
+  refreshPrinterStatus?: () => boolean;
   httpRequest?: (method: string, urlStr: string, bodyJson: string, bearerToken: string) => string;
   httpRequestAsync?: (
     cbId: string,
