@@ -42,6 +42,58 @@ function resolvePrintThumbUrl(p: PrintJob): string | null {
   }
 }
 
+// A paired Android WebView has no session cookie for the Pi. Keep the token
+// out of image URLs and never send it to external covers or redirect targets.
+function PrintThumbnail({ url }: { url: string }) {
+  const token = useAppStore((s) => s.transportMode === "android_paired" ? s.pairing.pairToken : "");
+  const base = apiClient.getActiveAndroidBase();
+  const local = Boolean(token && base) && url.startsWith(apiClient.resolveUrl("/thumbnails/", base));
+  const slot = React.useRef<HTMLSpanElement>(null);
+  const [blob, setBlob] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+    setBlob("");
+    const target = slot.current;
+    if (!local || !target) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let objectUrl = "";
+    async function load() {
+      try {
+        const response = await fetch(url, {
+          headers: { Authorization: `Bearer ${token}` }, signal, redirect: "error", credentials: "omit",
+        });
+        if (!response.ok) throw new Error("Image unavailable");
+        const image = await response.blob();
+        if (signal.aborted) return;
+        objectUrl = URL.createObjectURL(image);
+        setBlob(objectUrl);
+      } catch {
+        if (!signal.aborted) setFailed(true);
+      }
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      void load();
+    }, { rootMargin: "180px" });
+    observer.observe(target);
+    return () => {
+      observer.disconnect();
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [local, token, url]);
+  const src = local ? blob : url;
+  return (
+    <span ref={slot} hidden={failed} className="w-11 h-11 shrink-0">
+      {src && <img src={src} alt="" loading="lazy" onError={() => setFailed(true)}
+        className="w-full h-full rounded-xl object-cover bg-slate-900 border border-slate-200 dark:border-cockpit-border" />}
+    </span>
+  );
+}
+
 export const HistoryScreen: React.FC = () => {
   const t = useAppStore((s) => s.t);
   const prints = useAppStore((s) => s.prints);
@@ -220,9 +272,8 @@ export const HistoryScreen: React.FC = () => {
         };
       }).NativeBridge;
       if (nb && typeof nb.downloadBinaryToDownloads === "function") {
-        const sep = baseDlUrl.includes("?") ? "&" : "?";
-        const nativeUrl = pairToken ? `${baseDlUrl}${sep}token=${encodeURIComponent(pairToken)}` : baseDlUrl;
-        nb.downloadBinaryToDownloads(nativeUrl, fileName, "application/vnd.ms-package.3dmanufacturing-3dmodel+xml", false);
+        // The native downloader sends the pairing header to the local server.
+        nb.downloadBinaryToDownloads(baseDlUrl, fileName, "application/vnd.ms-package.3dmanufacturing-3dmodel+xml", false);
         addToast(t("hist.download_3mf"), "success");
         return;
       }
@@ -481,15 +532,7 @@ export const HistoryScreen: React.FC = () => {
                         className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer text-left"
                       >
                         {thumbUrl && (
-                          <img
-                            src={thumbUrl}
-                            alt=""
-                            loading="lazy"
-                            onError={(e) => {
-                              (e.currentTarget as HTMLImageElement).style.display = "none";
-                            }}
-                            className="w-11 h-11 rounded-xl object-cover bg-slate-900 border border-slate-200 dark:border-cockpit-border shrink-0"
-                          />
+                          <PrintThumbnail key={thumbUrl} url={thumbUrl} />
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">

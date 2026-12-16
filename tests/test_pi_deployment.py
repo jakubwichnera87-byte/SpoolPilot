@@ -117,3 +117,43 @@ def test_pi_installer_preflight_and_service(tmp_path):
     assert not (tmp_path/"data").exists()
     for bad in ["0","65536","-1","bad"]:
         run("--check",port=bad,ok=False)
+
+
+def test_paired_phone_loads_protected_thumbnail_without_url_key(tmp_path):
+    """Android images have no browser session. Only the paired origin gets a header."""
+    from tests._cdp_browser import AndroidStaticServer
+    from urllib.parse import urlencode
+    import io
+    from PIL import Image
+    runtime = pytest.importorskip("playwright.sync_api")
+    with IsolatedSpoolPilotServer(tmp_path, extra_env={"SPOOLPILOT_PI":"1"}) as server, AndroidStaticServer() as mobile:
+        with httpx.Client(base_url=server.base_url, trust_env=False) as api:
+            token = parse_qs(urlsplit(api.get("/api/mobile/pair-info").json()["pair_url"]).query)["t"][0]
+        with sqlite3.connect(server.db_path) as db:
+            db.execute("INSERT INTO prints (title, status, source, filament_grams, thumbnail_file) VALUES ('Pi Image','completed','manual',3,'sample.png')")
+        png = io.BytesIO()
+        Image.new("RGB", (43, 21), "#00AE42").save(png, "PNG")
+        with runtime.sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width":390, "height":800})
+            seen = []
+
+            def media(route):
+                request = route.request
+                valid = request.headers.get("authorization") == "Bearer " + token
+                seen.append((valid, request.url == server.base_url + "/thumbnails/sample.png"))
+                route.fulfill(status=200 if valid else 401, content_type="image/png",
+                              headers={"Access-Control-Allow-Origin":"*"}, body=png.getvalue() if valid else b"")
+
+            page.route("**/thumbnails/sample.png*", media)
+            page.goto(mobile.index_url)
+            page.wait_for_function("typeof window.onNativeQrScanned === 'function'")
+            page.evaluate("uri=>window.onNativeQrScanned(uri)", "spoolpilot://pair?" + urlencode({"lan":server.base_url,"t":token}))
+            page.wait_for_timeout(1700)
+            page.get_by_test_id("mob-nav-history").click()
+            row = page.get_by_test_id("history-print-row").filter(has_text="Pi Image")
+            row.wait_for(timeout=10000)
+            page.wait_for_function("document.querySelector('[data-testid=history-print-row] img')?.naturalWidth === 43", timeout=6000)
+            assert seen and all(auth and clean for auth, clean in seen)
+            page.get_by_test_id("mob-nav-dashboard").click()
+            browser.close()
