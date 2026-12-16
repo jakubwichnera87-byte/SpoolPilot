@@ -1,3 +1,4 @@
+import { localizeMessage } from "../i18n/messages";
 import { watchDashboard } from "../platform/dashboardSocket";
 import { updateServiceItems } from "../standalone/serviceHistory";
 import { dryerClock } from "../standalone/dryer";
@@ -226,6 +227,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setQrScannerOpen: (open: boolean) => set({ qrScannerOpen: open }),
 
   addToast: (text, kind = "info") => {
+    if (kind === "error") text = localizeMessage(text, get().settings.language);
     const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     set((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind, text }] }));
     setTimeout(() => {

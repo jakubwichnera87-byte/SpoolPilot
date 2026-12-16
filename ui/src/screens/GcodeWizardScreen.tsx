@@ -1,3 +1,4 @@
+import { studioText } from "../i18n/studio";
 import { inspectLocalFile, printerFamily, studioPrinter, type StudioPlate } from "../standalone/studioFile";
 import { StudioSummary } from "../components/StudioSummary";
 import React, { useEffect, useRef, useState } from "react";
@@ -135,6 +136,8 @@ const ZHOP_PRESETS: Record<ZhopPresetId, { z_hop_height: string; z_hop_type: str
 const DEFAULT_MELODY_OPTIONS = ["Fabryczna Bambu", "Cisza (Mute)"];
 
 export const GcodeWizardScreen: React.FC = () => {
+  const language = useAppStore(s => s.settings.language);
+  const display = (text: string) => studioText(text, language);
   const t = useAppStore((s) => s.t);
   const transportMode = useAppStore((s) => s.transportMode);
   const pairing = useAppStore((s) => s.pairing);
@@ -638,7 +641,7 @@ export const GcodeWizardScreen: React.FC = () => {
                 }}
                 className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-100 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border hover:border-bambu-500/60 hover:text-bambu-400 transition-colors"
               >
-                {name}
+                {display(name)}
               </button>
             ))}
           </div>
@@ -655,7 +658,7 @@ export const GcodeWizardScreen: React.FC = () => {
             >
               {printerModels.map((m) => (
                 <option key={m} value={m}>
-                  {m}
+                  {display(m)}
                 </option>
               ))}
             </select>
@@ -670,14 +673,14 @@ export const GcodeWizardScreen: React.FC = () => {
             >
               {BUILD_PLATES.map((p) => (
                 <option key={p} value={p}>
-                  {p}
+                  {display(p)}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="space-y-1">
-            <span className="text-xs text-slate-400">Auto Bed Leveling (ABL)</span>
+            <span className="text-xs text-slate-400">{t("work.abl")}</span>
             <select
               value={String(config.abl_mode || "checkbox")}
               onChange={(e) => updateWizField("abl_mode", e.target.value)}
@@ -690,7 +693,7 @@ export const GcodeWizardScreen: React.FC = () => {
           </label>
 
           <label className="space-y-1">
-            <span className="text-xs text-slate-400">Flow Dynamics (M983)</span>
+            <span className="text-xs text-slate-400">{t("work.flow")}</span>
             <select
               value={String(config.flow_cal_mode || "skip")}
               onChange={(e) => updateWizField("flow_cal_mode", e.target.value)}
@@ -711,7 +714,7 @@ export const GcodeWizardScreen: React.FC = () => {
             >
               {FLUSH_OPTIONS.map((f) => (
                 <option key={f} value={f}>
-                  {f}
+                  {display(f)}
                 </option>
               ))}
             </select>
@@ -865,7 +868,7 @@ export const GcodeWizardScreen: React.FC = () => {
               >
                 {ZHOP_TYPES.map((zt) => (
                   <option key={zt} value={zt}>
-                    {zt === "factory" ? t("gcode.zhop_preset_factory") : zt}
+                    {zt === "factory" ? t("gcode.zhop_preset_factory") : display(zt)}
                   </option>
                 ))}
               </select>
@@ -925,7 +928,7 @@ export const GcodeWizardScreen: React.FC = () => {
               >
                 {melodyOptions.map((m) => (
                   <option key={m} value={m}>
-                    {m}
+                    {display(m)}
                   </option>
                 ))}
               </select>
@@ -960,7 +963,7 @@ export const GcodeWizardScreen: React.FC = () => {
               >
                 {melodyOptions.map((m) => (
                   <option key={m} value={m}>
-                    {m}
+                    {display(m)}
                   </option>
                 ))}
               </select>
@@ -1014,7 +1017,7 @@ export const GcodeWizardScreen: React.FC = () => {
                 onChange={(e) => updateWizField("wait_bed_cool_temp", e.target.value)}
                 className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border disabled:opacity-60"
               >
-                <option value="90s">90 s (Express)</option>
+                <option value="90s">{t("work.express")}</option>
                 <option value="45">≤ 45°C</option>
                 <option value="42">≤ 42°C</option>
                 <option value="39">≤ 39°C</option>
@@ -1139,7 +1142,7 @@ export const GcodeWizardScreen: React.FC = () => {
               )}
               {analysisResult.analysis.nozzle_temp && !String(analysisResult.analysis.nozzle_temp).startsWith("?") && (
                 <span>
-                  Nozzle{" "}
+                  {t("dash.nozzle")}{" "}
                   {String(analysisResult.analysis.nozzle_temp).includes("°")
                     ? String(analysisResult.analysis.nozzle_temp)
                     : `${String(analysisResult.analysis.nozzle_temp)}°C`}
@@ -1147,14 +1150,14 @@ export const GcodeWizardScreen: React.FC = () => {
               )}
               {analysisResult.analysis.bed_temp && !String(analysisResult.analysis.bed_temp).startsWith("?") && (
                 <span>
-                  Bed{" "}
+                  {t("dash.bed")}{" "}
                   {String(analysisResult.analysis.bed_temp).includes("°")
                     ? String(analysisResult.analysis.bed_temp)
                     : `${String(analysisResult.analysis.bed_temp)}°C`}
                 </span>
               )}
               {analysisResult.analysis.layers != null && (
-                <span>Layers: {String(analysisResult.analysis.layers)}</span>
+                <span>{t("gcode.layers_count")} · {String(analysisResult.analysis.layers)}</span>
               )}
               <span className={analysisResult.analysis.m622_balanced ? "text-emerald-400" : "text-red-400"}>
                 M622: {analysisResult.analysis.m622_balanced ? "OK" : "ERR"}
@@ -1163,7 +1166,7 @@ export const GcodeWizardScreen: React.FC = () => {
             {Array.isArray(analysisResult.analysis.warnings) && analysisResult.analysis.warnings.length > 0 && (
               <ul className="text-[11px] text-amber-300 list-disc pl-4 space-y-0.5">
                 {analysisResult.analysis.warnings.map((w, i) => (
-                  <li key={i}>{w}</li>
+                  <li key={i}>{display(w)}</li>
                 ))}
               </ul>
             )}
@@ -1330,7 +1333,7 @@ export const GcodeWizardScreen: React.FC = () => {
             <div className="space-y-1.5" data-testid="gcode-rtttl-result">
               <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
                 <span>
-                  {rtttlResult.name || "M1006"} • {rtttlResult.notes_count ?? 0} notes
+                  {rtttlResult.name || "M1006"} • {rtttlResult.notes_count ?? 0} {t("work.notes")}
                   {rtttlResult.duration_sec ? ` • ${Number(rtttlResult.duration_sec).toFixed(1)}s` : ""}
                 </span>
                 <button
@@ -1362,7 +1365,7 @@ export const GcodeWizardScreen: React.FC = () => {
                     <div className="font-bold text-amber-400">{t("gcode.conflicts")}</div>
                     <ul className="text-xs text-amber-300 list-disc pl-4 mt-1">
                       {preview.safety_warnings.map((w, i) => (
-                        <li key={i}>{w}</li>
+                        <li key={i}>{display(w)}</li>
                       ))}
                     </ul>
                   </div>
@@ -1432,7 +1435,7 @@ export const GcodeWizardScreen: React.FC = () => {
                   key={idx}
                   className="px-2 py-0.5 rounded-lg text-[11px] font-mono bg-bambu-500/10 text-bambu-400 border border-bambu-500/20"
                 >
-                  ✓ {chg}
+                  ✓ {display(chg)}
                 </span>
               ))}
             </div>

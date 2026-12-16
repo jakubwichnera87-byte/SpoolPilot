@@ -183,7 +183,7 @@ export const AnalyticsPanel: React.FC = () => {
             </button>
           ))}
         </div>
-        {loading && <span className="text-[11px] font-mono text-slate-400">Sync...</span>}
+        {loading && <span className="text-[11px] font-mono text-slate-400">{t("status.syncing")}</span>}
       </div>
 
       {/* 8-Card Executive KPI Grid */}
@@ -286,7 +286,7 @@ export const AnalyticsPanel: React.FC = () => {
             {(eff.grams_per_hour_avg ?? 0).toFixed(1)} g/h
           </div>
           <div className="mt-0.5 text-[11px] font-mono text-slate-400">
-            ~{Math.round(estMeters)} {t("an.meters_est")} • {Math.round(streaks.grams_per_week || 0)} g/wk
+            ~{Math.round(estMeters)} {t("an.meters_est")} • {Math.round(streaks.grams_per_week || 0)} {t("work.weekly")}
           </div>
         </div>
       </div>
@@ -304,7 +304,7 @@ export const AnalyticsPanel: React.FC = () => {
               <DeltaPill pct={mom.grams_delta_pct} />
             </div>
             <div className="mt-1 font-mono font-bold text-base tabular-nums">{Math.round(mom.cur_30d_grams)} g</div>
-            <div className="text-[10px] font-mono text-slate-400">prev: {Math.round(mom.prev_30d_grams)} g</div>
+            <div className="text-[10px] font-mono text-slate-400">{t("work.prev")} · {Math.round(mom.prev_30d_grams)} g</div>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
             <div className="flex items-center justify-between text-slate-400">
@@ -312,7 +312,7 @@ export const AnalyticsPanel: React.FC = () => {
               <DeltaPill pct={mom.prints_delta_pct} />
             </div>
             <div className="mt-1 font-mono font-bold text-base tabular-nums">{mom.cur_30d_prints}</div>
-            <div className="text-[10px] font-mono text-slate-400">prev: {mom.prev_30d_prints}</div>
+            <div className="text-[10px] font-mono text-slate-400">{t("work.prev")} · {mom.prev_30d_prints}</div>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
             <div className="flex items-center justify-between text-slate-400">
@@ -320,7 +320,7 @@ export const AnalyticsPanel: React.FC = () => {
               <DeltaPill pct={mom.hours_delta_pct} />
             </div>
             <div className="mt-1 font-mono font-bold text-base tabular-nums">{mom.cur_30d_hours.toFixed(1)} h</div>
-            <div className="text-[10px] font-mono text-slate-400">prev: {mom.prev_30d_hours.toFixed(1)} h</div>
+            <div className="text-[10px] font-mono text-slate-400">{t("work.prev")} · {mom.prev_30d_hours.toFixed(1)} h</div>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
             <div className="flex items-center justify-between text-slate-400">
@@ -331,7 +331,7 @@ export const AnalyticsPanel: React.FC = () => {
               {mom.cur_30d_cost_pln.toFixed(2)} {currency}
             </div>
             <div className="text-[10px] font-mono text-slate-400">
-              prev: {mom.prev_30d_cost_pln.toFixed(2)} {currency}
+              {t("work.prev")} · {mom.prev_30d_cost_pln.toFixed(2)} {currency}
             </div>
           </div>
         </div>
@@ -421,7 +421,7 @@ export const AnalyticsPanel: React.FC = () => {
               {invHealth.runway_weeks !== null ? `${invHealth.runway_weeks} ${t("an.inv_weeks")}` : "—"}
             </div>
             <div className="text-[10px] font-mono text-slate-400">
-              {Math.round(streaks.grams_per_week || 0)} g/wk
+              {Math.round(streaks.grams_per_week || 0)} {t("work.weekly")}
             </div>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
@@ -430,7 +430,7 @@ export const AnalyticsPanel: React.FC = () => {
               {invVal.active_spools_count} / {invVal.archived_spools_count}
             </div>
             <div className="text-[10px] font-mono text-slate-400">
-              Refill: {invVal.refill_spools_count}
+              {t("work.refill")} · {invVal.refill_spools_count}
             </div>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
@@ -498,7 +498,7 @@ export const AnalyticsPanel: React.FC = () => {
             <div className="mt-1 font-mono font-bold text-sm tabular-nums">
               {streaks.current_days} d ({t("an.rec_best")}: {streaks.best_days} d)
             </div>
-            <div className="text-[11px] font-mono text-slate-400">active: {streaks.active_days} d</div>
+            <div className="text-[11px] font-mono text-slate-400">{t("work.days")} · {streaks.active_days}</div>
           </div>
 
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
@@ -749,7 +749,7 @@ export const AnalyticsPanel: React.FC = () => {
             </div>
             {multicolor.multi_count > 0 && (
               <div className="text-[11px] text-slate-400 pt-1">
-                max: {multicolor.max_colors} • avg: {multicolor.avg_colors_in_multi}
+                {t("work.max")} {multicolor.max_colors} • {t("work.avg")} {multicolor.avg_colors_in_multi}
               </div>
             )}
           </div>
@@ -892,7 +892,7 @@ export const AnalyticsPanel: React.FC = () => {
                   <div className="text-right font-mono shrink-0">
                     <div className="text-bambu-400">{Math.round(b.total_used_g)} g</div>
                     <div className="text-[10px] text-slate-400">
-                      stock: {b.stock_value_pln.toFixed(0)} {currency}
+                      {t("work.value")} · {b.stock_value_pln.toFixed(0)} {currency}
                     </div>
                   </div>
                 </div>

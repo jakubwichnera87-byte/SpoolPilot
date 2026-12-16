@@ -236,7 +236,7 @@ def _probe_lan_mqtt_sync(
         "firmware_version": "",
         "error": "",
     }
-    done_ev = asyncio.Event() if False else None  # sync threading event below
+    from ..printer_hub import has_printer_reading
     import threading
 
     ev = threading.Event()
@@ -279,15 +279,18 @@ def _probe_lan_mqtt_sync(
     def on_message(_cl: mqtt.Client, _ud: Any, msg: mqtt.MQTTMessage) -> None:
         try:
             payload = json.loads(msg.payload.decode("utf-8", errors="ignore"))
-            pr = payload.get("print") if isinstance(payload.get("print"), dict) else {}
-            if pr:
-                result["telemetry_received"] = True
-                if pr.get("gcode_state"):
-                    result["gcode_state"] = str(pr["gcode_state"]).upper()
-            if not serial_number and msg.topic.startswith("device/"):
-                parts = msg.topic.split("/")
-                if len(parts) >= 2:
-                    result["detected_serial"] = parts[1]
+            parts = msg.topic.split("/")
+            if len(parts) != 3 or parts[0] != "device" or parts[2] != "report" or not parts[1]:
+                return
+            if (serial_number and parts[1] != serial_number) or msg.retain:
+                return
+            pr = payload.get("print")
+            if not has_printer_reading(pr):
+                return
+            result["telemetry_received"] = True
+            result["detected_serial"] = parts[1]
+            if pr.get("gcode_state"):
+                result["gcode_state"] = str(pr["gcode_state"]).upper()
             got_report.set()
         except Exception:
             pass
@@ -296,6 +299,7 @@ def _probe_lan_mqtt_sync(
     client.on_message = on_message
 
     try:
+        client.connect_timeout = max(1.0, timeout_s)
         client.connect(host, port, keepalive=10)
         client.loop_start()
         ev.wait(timeout=max(1.0, timeout_s))

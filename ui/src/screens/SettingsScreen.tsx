@@ -269,7 +269,7 @@ export const SettingsScreen: React.FC = () => {
           setVerifyNeeded(true);
           setVerifyMode(res.status === "tfa" ? "tfa" : "email");
           setTfaKey(String(res.tfaKey || ""));
-          addToast(res.message || "Enter verification code sent to email", "info");
+          addToast(t("work.loginCode"), "info");
           return;
         }
         if (res.status === "ok" && res.accessToken) {
@@ -306,7 +306,7 @@ export const SettingsScreen: React.FC = () => {
         setVerifyNeeded(true);
         setVerifyMode(res.status === "tfa" ? "tfa" : "email");
         setTfaKey(String(res.tfa_key || ""));
-        addToast(res.message || "Enter verification code sent to email", "info");
+        addToast(t("work.loginCode"), "info");
       } else if (res.status === "error" || res.ok === false) {
         addToast(res.error || res.message || t("common.error"), "error");
       } else {
@@ -501,7 +501,7 @@ export const SettingsScreen: React.FC = () => {
       if (transportMode === "android_standalone") {
         const tok = String(cloudSession?.token || "").trim();
         if (!tok) {
-          addToast("Sign in to Bambu Cloud first.", "error");
+          addToast(t("work.signIn"), "error");
           return;
         }
         const { cloudSession: cs, printers: bound } = await standaloneFetchCloudProfileAndPrinters(
@@ -866,8 +866,8 @@ export const SettingsScreen: React.FC = () => {
                   onChange={(e) => setCloudRegion(e.target.value)}
                   className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border text-xs"
                 >
-                  <option value="global">Global</option>
-                  <option value="china">China</option>
+                  <option value="global">{t("work.global")}</option>
+                  <option value="china">{t("work.china")}</option>
                 </select>
                 <button type="submit" className="flex-1 px-4 py-2 rounded-xl bg-bambu-500 text-white text-xs font-semibold">
                   {t("set.cloud_login")}
@@ -1024,7 +1024,7 @@ export const SettingsScreen: React.FC = () => {
                 <img
                   data-testid="pc-pair-qr-img"
                   src={pairInfo.qr_data_uri}
-                  alt="Mobile Pair QR"
+                  alt={t("work.qrAlt")}
                   className="w-40 h-40 rounded-xl bg-white p-2 border border-slate-300 shrink-0"
                 />
               )}
@@ -1611,7 +1611,7 @@ export const SettingsScreen: React.FC = () => {
             className="px-2.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
           >
             <option value="alpha">Alpha (alpha-latest)</option>
-            <option value="stable">Stable</option>
+            <option value="stable">{t("work.stable")}</option>
           </select>
 
           <button

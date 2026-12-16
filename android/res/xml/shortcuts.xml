@@ -13,16 +13,16 @@
             android:data="spoolpilot://tab/live" />
     </shortcut>
     <shortcut
-        android:shortcutId="sc_search"
+        android:shortcutId="sc_history"
         android:enabled="true"
         android:icon="@drawable/ic_launcher"
-        android:shortcutShortLabel="@string/sc_search"
-        android:shortcutLongLabel="@string/sc_search">
+        android:shortcutShortLabel="@string/sc_history"
+        android:shortcutLongLabel="@string/sc_history">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="app.bambuspool"
             android:targetClass="app.bambuspool.MainActivity"
-            android:data="spoolpilot://tab/search" />
+            android:data="spoolpilot://tab/history" />
     </shortcut>
     <shortcut
         android:shortcutId="sc_spools"

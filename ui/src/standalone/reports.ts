@@ -2,6 +2,7 @@ import type { I18nKey } from "../i18n";
 import type { PrintJob, ShoppingItem } from "../types/domain";
 import type { StockList } from "./inventory";
 import { spreadsheet, type CsvCell } from "./csv";
+import { isCompleted } from "./printPlanning";
 import { printTime } from "./historyRange";
 
 export type Report =
@@ -35,7 +36,9 @@ export function encodeReport(data: Report, language: string, t: (key: I18nKey) =
       t("range.machineId"), t("range.localTime")],
       ...data.rows.map(p => {
         const ids = p.slot_breakdown?.length ? p.slot_breakdown.map(r => r.spool_id ?? r.history_spool_id) : [p.spool_id];
-        return [p.id, p.title, p.status, p.completed_at, p.duration_seconds, p.filament_grams,
+        const status = isCompleted(p.status) ? t("hist.filter_completed") : p.status === "failed" ? t("hist.filter_failed") :
+          p.status === "cancelled" ? t("manual.cancelled") : p.status;
+        return [p.id, p.title, status, p.completed_at, p.duration_seconds, p.filament_grams,
           p.cost_pln, p.energy_kwh, p.energy_cost_pln ?? p.energy_pln, flag(p.is_favorite),
           [...new Set(ids.filter(id => !!id))].map(id => "#" + id).join(" / "), p.printer_id, printTime(p)];
       })];

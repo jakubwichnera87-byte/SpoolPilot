@@ -88,6 +88,18 @@ async def test_full_lan_only_printer_and_ams_emulator_lifecycle(
                 assert bad_probe.status_code == 200
                 bad_j = bad_probe.json()
                 assert bad_j["ok"] is False
+                assert "LAN access code" in bad_j["hint"] and "Cloud" not in bad_j["message"]
+
+                args = dict(driver_type="bambu", ip_address=emu.ip_with_mqtt_port,
+                            access_code=emu.access_code, serial_number=emu.serial_number)
+                with monkeypatch.context() as mp:
+                    def ack_only(*_args):
+                        emu.publish_frame({"print": {"command": "pushall", "result": "success"}})
+                        emu.publish_frame({"print": {"gcode_state": "IDLE"}}, serial="WRONG-SERIAL")
+                    mp.setattr(emu, "publish_report", ack_only)
+                    pending = (await client.post("/api/printers/test-connection", json=args)).json()
+                    assert pending["lan_mqtt_ok"] and not pending["telemetry_received"]
+                    assert not pending["ok"] and "serial number" in pending["hint"]
 
                 # 3. Test connection with VALID access code -> Direct LAN TLS MQTT + Implicit FTPS (PROT C fallback) OK!
                 good_probe = await client.post(
@@ -103,6 +115,7 @@ async def test_full_lan_only_printer_and_ams_emulator_lifecycle(
                 good_j = good_probe.json()
                 assert good_j["ok"] is True
                 assert good_j.get("lan_mqtt_ok") is True
+                assert good_j["telemetry_received"] and "Dev ready" not in good_j["message"]
                 assert good_j.get("lan_ftps_ok") is True
 
                 # 4. Bind LAN-Only printer WITHOUT any Bambu Cloud account!

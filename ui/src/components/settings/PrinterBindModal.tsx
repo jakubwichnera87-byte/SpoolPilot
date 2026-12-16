@@ -1,6 +1,7 @@
 import { a1Model } from "../../standalone/printPlanning";
 import React, { useEffect, useState } from "react";
 import { Modal } from "../Modal";
+import { localizeMessage } from "../../i18n/messages";
 import { useAppStore } from "../../store/useAppStore";
 import { apiClient } from "../../platform/transport";
 import type { PrinterConfig } from "../../types/domain";
@@ -24,6 +25,7 @@ const BAMBU_MODELS = ["A1 Mini", "A1", "P1S", "P1P", "X1 Carbon", "X1E", "H2D", 
 
 export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editingPrinter, onClose }) => {
   const t = useAppStore((s) => s.t);
+  const language = useAppStore((s) => s.settings.language);
   const transportMode = useAppStore((s) => s.transportMode);
   const applyLocalPrinterSave = useAppStore((s) => s.applyLocalPrinterSave);
   const refreshAll = useAppStore((s) => s.refreshAll);
@@ -229,7 +231,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-slate-500 dark:text-slate-300">
-                {editingPrinter ? "LAN SSDP Discovery" : t("set.printer_cloud_devices")}
+                {editingPrinter ? t("work.discovery") : t("set.printer_cloud_devices")}
               </span>
               <div className="flex items-center gap-1.5">
                 <button
@@ -403,10 +405,10 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
               onChange={(e) => setForm((p) => ({ ...p, ams_type: e.target.value }))}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             >
-              <option value="ams_lite">AMS Lite (4 slots)</option>
-              <option value="ams_std">AMS Standard (4–16 slots)</option>
+              <option value="ams_lite">{t("work.lite")}</option>
+              <option value="ams_std">{t("work.standard")}</option>
               <option value="ams_2_pro">AMS 2 Pro / HT</option>
-              <option value="none">No AMS (External only)</option>
+              <option value="none">{t("work.ext")}</option>
             </select>
           </label>
 
@@ -433,7 +435,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
                 : "bg-amber-500/10 border-amber-500/30 text-amber-400"
             }`}
           >
-            {testResult.msg}
+            {localizeMessage(testResult.msg, language)}
           </div>
         )}
 

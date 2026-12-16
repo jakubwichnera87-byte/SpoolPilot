@@ -220,7 +220,7 @@ export const HistoryScreen: React.FC = () => {
         const saved = await apiClient.request<PrintJob>(`/api/prints/${job.id}`, {
           method: "PATCH", body: { is_favorite: value },
         });
-        if (saved.id !== job.id || !!saved.is_favorite !== value) throw new Error("Save failed");
+        if (saved.id !== job.id || !!saved.is_favorite !== value) throw new Error(t("work.saveError"));
         useAppStore.setState(s => ({
           prints: s.prints.map(p => p.id === job.id ? { ...p, is_favorite: value } : p),
         }));
@@ -591,7 +591,7 @@ export const HistoryScreen: React.FC = () => {
                                 isOk ? "bg-emerald-400" : isFail ? "bg-red-400" : "bg-sky-400"
                               }`}
                             />
-                            <span className="font-semibold text-sm truncate">{p.title || `Print #${p.id}`}</span>
+                            <span className="font-semibold text-sm truncate">{p.title || `${t("csv.job")} #${p.id}`}</span>
                           </div>
                           <div className="mt-1 flex flex-wrap items-center gap-3 text-xs font-mono text-slate-400 tabular-nums">
                             <span>{Math.round((p.filament_grams || 0) * 10) / 10} g</span>

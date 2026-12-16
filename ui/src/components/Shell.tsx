@@ -1,3 +1,4 @@
+import { getInstalledClientBuild } from "../standalone/updaterCheck";
 import React, { useState } from "react";
 import {
   LayoutDashboard,
@@ -153,6 +154,8 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
               icon: Cloud, cls: "bg-sky-500/15 text-sky-400 border-sky-500/30" };
 
   const ModeIcon = modeBadge.icon;
+  const build = getInstalledClientBuild();
+  const badge = build.channel === "stable" ? build.version.replace(/\.0$/, "") : build.channel.toUpperCase();
   React.useEffect(() => { window.scrollTo(0, 0); }, [activeTab]);
 
   return (
@@ -161,10 +164,10 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
       <aside className="hidden md:flex md:flex-col md:w-52 md:shrink-0 md:sticky md:top-0 md:h-screen border-r border-slate-200 dark:border-cockpit-border bg-white dark:bg-cockpit-panel">
         <div className="brand">
           <Layers3 size={32} strokeWidth={2.5} />
-          <span>SpoolPilot</span><small>TEST</small>
+          <span>SpoolPilot</span><small>{badge}</small>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1" aria-label="Main navigation">
+        <nav className="flex-1 p-3 space-y-1" aria-label={t("work.mainNav")}>
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -307,7 +310,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
           {activeTab !== "gcode" && (
             <div className="page-title">
               <h1>{activeTab === "settings" ? t("nav.settings") : t(`work.${activeTab}`)}</h1>
-              <small className="md:hidden">TEST</small>
+              <small className="md:hidden">{badge}</small>
             </div>
           )}
           {children}
@@ -316,7 +319,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
       {/* Mobile Bottom Navigation (5 clean tabs, zero More drawer) */}
       <nav
-        aria-label="Mobile navigation"
+        aria-label={t("work.mobileNav")} data-testid="mobile-tabs"
         className="md:hidden fixed bottom-0 inset-x-0 z-30 h-16 border-t border-slate-200 dark:border-cockpit-border bg-white/95 dark:bg-cockpit-panel/95 backdrop-blur flex items-center justify-around px-1"
       >
         {NAV_ITEMS.map((item) => {

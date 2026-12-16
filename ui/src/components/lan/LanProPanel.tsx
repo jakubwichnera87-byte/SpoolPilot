@@ -379,7 +379,7 @@ export const LanProPanel: React.FC = () => {
       else if (axis === "MOTORS_OFF") g = "M18\n";
       else if (axis === "E") {
         if ((live.nozzle_temp || 0) < 170) {
-          addToast("Nozzle < 170°C!", "error");
+          addToast(t("work.cold"), "error");
           return;
         }
         g = `M83\nG1 E${stepMm} F300\n`;
@@ -836,7 +836,7 @@ export const LanProPanel: React.FC = () => {
                       data-testid="input-lan-nozzle-temp"
                       value={nozzleInput}
                       onChange={(e) => setNozzleInput(e.target.value)}
-                      placeholder="Nozzle °C"
+                      placeholder={t("dash.nozzle") + " °C"}
                       className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-cockpit-panel border border-slate-300 dark:border-cockpit-border font-mono"
                     />
                     <button
@@ -857,7 +857,7 @@ export const LanProPanel: React.FC = () => {
                       data-testid="input-lan-bed-temp"
                       value={bedInput}
                       onChange={(e) => setBedInput(e.target.value)}
-                      placeholder="Bed °C"
+                      placeholder={t("dash.bed") + " °C"}
                       className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-cockpit-panel border border-slate-300 dark:border-cockpit-border font-mono"
                     />
                     <button

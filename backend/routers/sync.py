@@ -375,7 +375,15 @@ async def test_printer_connection_endpoint(payload: PrinterTestConnectionPayload
     res = await driver.test_connection()
     if not res.get("ok"):
         raw_err = str(res.get("error") or res.get("message") or "Connection failed")
-        hint = _build_actionable_conn_hint(drv_type, raw_err, ip, port or driver.default_port)
+        if "lan_mqtt_ok" in res:
+            if res["lan_mqtt_ok"]:
+                hint = "Check the serial number and wake the printer, then retry."
+            elif "authoriz" in raw_err.lower():
+                hint = "Check the LAN access code on the printer and try again."
+            else:
+                hint = "Check the printer IP, MQTT port and local network."
+        else:
+            hint = _build_actionable_conn_hint(drv_type, raw_err, ip, port or driver.default_port)
         res["hint"] = hint
         if hint not in str(res.get("message") or ""):
             res["message"] = f"{raw_err} — 💡 {hint}"

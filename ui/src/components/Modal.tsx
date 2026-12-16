@@ -92,7 +92,7 @@ export const Modal: React.FC<ModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close" aria-labelledby={closeId}
+            data-testid="modal-close" aria-label={t("common.close")} aria-labelledby={closeId}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/10 transition-colors"
           >
             <span className="sr-only" id={closeId}>{t("common.close")}</span>

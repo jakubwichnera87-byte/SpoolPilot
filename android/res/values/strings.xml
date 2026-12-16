@@ -2,8 +2,7 @@
 <resources>
     <string name="app_name">SpoolPilot</string>
     <string name="sc_live">Live Printer</string>
-    <string name="sc_search">3D Model Search</string>
-    <string name="sc_quote">Print Quote</string>
+    <string name="sc_history">Print history</string>
     <string name="sc_spools">Spools &amp; Drying</string>
     <string name="w_desc_command">Live print progress, layer &amp; ETA, next color swap, nozzle/bed temps, 4 AMS slots, Cloud status &amp; quick actions</string>
     <string name="w_desc_mini">Compact square print monitor with live %, rounded progress bar, finish clock, temps &amp; active spool</string>

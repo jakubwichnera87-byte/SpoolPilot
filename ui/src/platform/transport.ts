@@ -460,8 +460,9 @@ export class ApiClient {
       if (res.status >= 400) {
         let detail = `HTTP ${res.status}`;
         try {
-          const j = JSON.parse(res.body) as { detail?: string };
-          if (j.detail) detail = String(j.detail);
+          const j = JSON.parse(res.body) as { detail?: unknown };
+          if (typeof j.detail === "string" && j.detail) detail = j.detail;
+          else if (Array.isArray(j.detail)) detail = "Check the form fields.";
         } catch {
           // ignore
         }
@@ -485,8 +486,9 @@ export class ApiClient {
       if (!resp.ok) {
         let detail = `HTTP ${resp.status}`;
         try {
-          const j = (await resp.json()) as { detail?: string };
-          if (j.detail) detail = String(j.detail);
+          const j = (await resp.json()) as { detail?: unknown };
+          if (typeof j.detail === "string" && j.detail) detail = j.detail;
+          else if (Array.isArray(j.detail)) detail = "Check the form fields.";
         } catch {
           // ignore
         }

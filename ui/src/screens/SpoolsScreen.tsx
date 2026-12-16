@@ -1477,12 +1477,12 @@ export const SpoolsScreen: React.FC = () => {
                 >
                   <div className="text-xs min-w-0 space-y-0.5">
                     <div className="font-semibold truncate">
-                      Keep #{keepId} {keepLabel}
+                      {t("work.keep")} #{keepId} {keepLabel}
                       {pair.keep?.is_rfid ? " [RFID]" : ""}
                       {typeof pair.keep?.remaining_g === "number" ? ` (${Math.round(pair.keep.remaining_g)} g)` : ""}
                     </div>
                     <div className="text-slate-400 truncate">
-                      Merge #{dropId} {dupLabel}
+                      {t("work.merge")} #{dropId} {dupLabel}
                       {typeof pair.duplicate?.remaining_g === "number" ? ` (${Math.round(pair.duplicate.remaining_g)} g)` : ""} •{" "}
                       {pair.reason || "duplicate"}
                     </div>

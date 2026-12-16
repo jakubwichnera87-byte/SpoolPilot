@@ -297,7 +297,7 @@ async def test_live_chromium_cdp_lan_pro_analytics_remote_and_offline_android(tm
                 .every(id => document.querySelector('[data-testid="' + id + '"]').disabled)""")
             await _click_selector(cdp, '[data-testid="clear-printer-lan"]')
             assert await _eval_js(cdp, """!document.querySelector('[data-testid="input-printer-ip"]').disabled""")
-            await _click_selector(cdp, '[role="dialog"] button[aria-label="Close"]')
+            await _click_selector(cdp, '[role="dialog"] button[data-testid="modal-close"]')
 
             assert cdp.page_errors == [], f"PC UI threw JS page errors: {cdp.page_errors}"
             assert cdp.console_errors == [], f"PC UI logged console errors: {cdp.console_errors}"

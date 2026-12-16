@@ -602,7 +602,7 @@ export const DashboardScreen: React.FC = () => {
             {live.hms_alerts.slice(0, 4).map((al, i) => (
               <div key={i} className="font-mono text-[11px]">
                 {al.code ? `[${al.code}] ` : ""}
-                {al.msg || al.title || "Printer warning"}
+                {al.msg || al.title || t("work.printerWarning")}
               </div>
             ))}
           </div>

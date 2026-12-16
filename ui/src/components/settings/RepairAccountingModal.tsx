@@ -119,7 +119,7 @@ export const RepairAccountingModal: React.FC<RepairAccountingModalProps> = ({ op
               {t("set.repair_restored")}: <strong>+{preview.total_recovered_g ?? 0} g</strong>
             </span>
             <span>
-              Colors fixed: <strong>{preview.color_fixes_count ?? 0}</strong>
+              {t("work.adjusted")} · <strong>{preview.color_fixes_count ?? 0}</strong>
             </span>
           </div>
           <div className="space-y-2 max-h-72 overflow-y-auto">

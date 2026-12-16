@@ -318,7 +318,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
             }
           };
 
-          const jobTitle = nextLive.subtask_name || st.dashboard?.printer_config?.name || "3D Print";
+          const jobTitle = nextLive.subtask_name || st.dashboard?.printer_config?.name || st.t("work.print");
           if (["RUNNING", "PAUSE"].includes(prevState) && nextState === "FINISH") {
             set((cur) => ({ live: { ...cur.live, plate_needs_clearing: true } }) as Partial<T>);
             notifyLocal(st.t("notif.print_finished_title"), jobTitle);
@@ -392,7 +392,8 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
       break;
     }
     case "export_result": {
-      st.addToast(ev.ok ? ev.detail || "Backup exported" : ev.detail || "Export failed", ev.ok ? "success" : "error");
+      if (!ev.ok && ev.detail === "File save cancelled") break;
+      st.addToast(ev.ok ? st.t("work.backupSaved") : st.t("work.exportFail"), ev.ok ? "success" : "error");
       break;
     }
     case "backup_restored": {

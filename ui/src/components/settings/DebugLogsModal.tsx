@@ -213,7 +213,7 @@ export const DebugLogsModal: React.FC<DebugLogsModalProps> = ({ open, onClose })
         <pre className="p-3 rounded-xl bg-slate-950 text-slate-200 text-[11px] font-mono overflow-auto max-h-96 whitespace-pre-wrap">
           {(debugLogs?.entries || [])
             .map((e) => `${e.ts || ""} [${e.level || "INFO"}] ${e.logger || ""}: ${e.message || ""}`)
-            .join("\n") || "No debug log entries yet."}
+            .join("\n") || t("work.noLogs")}
         </pre>
       </div>
     </Modal>

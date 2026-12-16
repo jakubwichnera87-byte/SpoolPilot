@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Server, Wifi, Laptop, CheckCircle2, AlertTriangle, RefreshCw, Cloud, Radio } from "lucide-react";
+import { localizeMessage } from "../../i18n/messages";
 import { useAppStore } from "../../store/useAppStore";
 import { apiClient, type AndroidConnectionMode } from "../../platform/transport";
 
@@ -35,6 +36,7 @@ function getPyWebViewApi(): PyWebViewRemoteApi | null {
 
 export const RemoteClientCard: React.FC = () => {
   const t = useAppStore((s) => s.t);
+  const language = useAppStore((s) => s.settings.language);
   const transportMode = useAppStore((s) => s.transportMode);
   const pairing = useAppStore((s) => s.pairing);
   const desktopRemoteInfo = useAppStore((s) => s.desktopRemoteInfo);
@@ -72,7 +74,7 @@ export const RemoteClientCard: React.FC = () => {
   const handleTestServer = async () => {
     const target = (remoteUrl || tailscaleUrl).trim();
     if (!target) {
-      setProbe({ ok: false, error: "URL required" });
+      setProbe({ ok: false, error: t("work.needURL") });
       return;
     }
     setTesting(true);
@@ -421,7 +423,7 @@ export const RemoteClientCard: React.FC = () => {
                 {probe.db_ok === true || probe.db_quick_check === "ok" ? " • SQLite OK" : ""}
               </div>
             ) : (
-              <div className="font-mono text-[11px] break-all">{probe.error || "Connection failed"}</div>
+              <div className="font-mono text-[11px] break-all">{localizeMessage(probe.error || t("work.failed"), language)}</div>
             )}
           </div>
         </div>
