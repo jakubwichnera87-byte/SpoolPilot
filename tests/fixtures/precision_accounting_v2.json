@@ -1,4 +1,13 @@
 {
+  "partial_job": {
+    "estimate_g": 80, "layers": 20,
+    "stops": [
+      {"layer": 4, "progress": 25, "grams": 20},
+      {"layer": 4, "progress": 0, "grams": 16},
+      {"layer": 0, "progress": 0, "grams": 0},
+      {"layer": 19, "progress": 105, "grams": 80}
+    ]
+  },
   "tare": {"label":750,"full_gross":921.23,"calibrated":171.2,"new_core":201.75,"new_gross":322.04,"net":120.29},
   "weigh_replay": {
     "label": 750, "core": 170, "gross": 310.01, "previous_used": 600.49, "remaining": 140.01,

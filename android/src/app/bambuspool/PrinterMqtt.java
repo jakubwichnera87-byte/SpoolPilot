@@ -11,9 +11,9 @@ final class PrinterMqtt {
     final String host;
     final int port;
 
-    static long retryDelayMs(int failures) {
+    static long retryDelayMs(int failures, boolean hadLanTelemetry) {
         if (failures <= 1) return 250L;
-        if (failures == 2) return 750L;
+        if (hadLanTelemetry || failures == 2) return 750L;
         if (failures == 3) return 1500L;
         if (failures == 4) return 3000L;
         return 6000L;

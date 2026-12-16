@@ -381,6 +381,22 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
     return out
 
 
+def _plate_gcode(names: list[str], index: int | None) -> str | None:
+    """Avoid using another plate's extrusion or colour timeline as a fallback."""
+    entries = [n for n in names if n.lower().endswith(".gcode")]
+    if not entries:
+        return None
+    expected = f"plate_{index or 1}.gcode"
+    if f"Metadata/{expected}" in entries:
+        return f"Metadata/{expected}"
+    for entry in entries:
+        if entry.rsplit("/", 1)[-1].lower() == expected:
+            return entry
+    if index and (len(entries) > 1 or re.search(r"(?:^|/)plate_\d+\.gcode$", entries[0], re.I)):
+        return None
+    return sorted(entries)[0]
+
+
 def compute_partial_slot_grams(
     file_path: Path,
     parsed: Parsed3MF,
@@ -398,11 +414,8 @@ def compute_partial_slot_grams(
     if file_path.is_file() and stopped_layer > 0:
         try:
             with zipfile.ZipFile(file_path, "r") as zf:
-                gcodes = [n for n in zf.namelist() if n.endswith(".gcode")]
-                if gcodes:
-                    p_idx = parsed.plate_index or 1
-                    wanted = f"Metadata/plate_{p_idx}.gcode"
-                    entry = wanted if wanted in gcodes else sorted(gcodes)[0]
+                entry = _plate_gcode(zf.namelist(), parsed.plate_index)
+                if entry:
                     current_layer = 0
                     current_tool = 0  # 0-based
                     rel_e = True
@@ -495,7 +508,9 @@ def compute_partial_slot_grams(
                                         except ValueError:
                                             pass
                                         break
-                    if total_mm_by_tool:
+                    # With no usable layer labels, all extrusion was attributed to
+                    # layer zero. Fall back to the reported progress in that case.
+                    if current_layer > 0 and total_mm_by_tool:
                         result: dict[int, float] = {}
                         only_tool0 = list(total_mm_by_tool.keys()) == [0]
                         for slot in parsed.slots:
@@ -571,11 +586,9 @@ def extract_color_changes(file_path: Path, plate_index: int | None = None) -> li
     out: list[dict[str, int]] = []
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
-            gcodes = [n for n in zf.namelist() if n.endswith(".gcode")]
-            if not gcodes:
+            entry = _plate_gcode(zf.namelist(), plate_index)
+            if not entry:
                 return out
-            wanted = f"Metadata/plate_{plate_index or 1}.gcode"
-            entry = wanted if wanted in gcodes else sorted(gcodes)[0]
             cur_layer = 0
             cur_tool: int | None = None
             last_r = -1

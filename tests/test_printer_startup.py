@@ -89,6 +89,35 @@ async def test_first_bind_missing_reports_connection_loss_and_profile_switch(tmp
 
 
 @pytest.mark.asyncio
+async def test_multiple_working_sessions_do_not_accumulate_connection_failures(tmp_path, monkeypatch):
+    hub = await start_hub(tmp_path, monkeypatch)
+    waits = []
+    real_wait = hub._wait_for_reconnect
+
+    async def record_wait(seconds):
+        waits.append(seconds)
+        await real_wait(min(seconds, 0.06))
+
+    monkeypatch.setattr(hub, "_wait_for_reconnect", record_wait)
+    printer = BambuLanPrinterEmulator(serial_number=CASE["serial"], model=CASE["model"])
+    printer.start()
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as api:
+            printer.state.update(nozzle_temper=180.0)
+            (await api.post("/api/printers", json=profile(printer))).raise_for_status()
+            await wait_for(lambda: hub.state["nozzle_temp"] == 180.0)
+            waits.clear()
+            for value in range(181, 187):
+                printer.state.update(nozzle_temper=float(value))
+                printer.disconnect_clients()
+                await wait_for(lambda: hub.state["lan_connected"] and hub.state["nozzle_temp"] == value)
+            assert waits == [0.25] + [0.75] * 5
+    finally:
+        await hub.stop()
+        printer.stop()
+
+
+@pytest.mark.asyncio
 async def test_switch_while_old_tls_connect_is_blocked(tmp_path, monkeypatch):
     """A slow DNS or TLS handshake must not delay the newly selected printer."""
     from backend.printer_hub import mqtt

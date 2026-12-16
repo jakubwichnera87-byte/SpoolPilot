@@ -907,6 +907,7 @@ public class PrintProgressService extends Service {
         while (isCurrentWorker()) {
             long routeAtStart = routeRevision;
             long startedNs = System.nanoTime();
+            boolean hadLanTelemetry = false;
             try {
                 reloadUserPrefsFromStore();
                 JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(this));
@@ -1012,6 +1013,7 @@ public class PrintProgressService extends Service {
                             lastLanAuthFailed = lastSessionWasAuthFailed;
                         }
                     }
+                    hadLanTelemetry = connectedOk;
                     if (!connectedOk) lanError = lastLanAuthFailed ? "Check LAN access code" : lastSessionError;
                 }
                 if (routeAtStart != routeRevision) continue;
@@ -1053,7 +1055,7 @@ public class PrintProgressService extends Service {
                 long maxBackoffMs = (uiListener != null) ? 10_000L : 60_000L;
                 long delayMs = mqttFailStreak <= 1 ? 4500L : Math.min(maxBackoffMs, 4500L * (1L << Math.min(mqttFailStreak - 1, 4)));
                 if (uiListener != null && !lastLanAuthFailed && !lastSessionWasAuthFailed) {
-                    delayMs = PrinterMqtt.retryDelayMs(mqttFailStreak);
+                    delayMs = PrinterMqtt.retryDelayMs(mqttFailStreak, hadLanTelemetry);
                 }
                 synchronized (backoffLock) {
                     if (isCurrentWorker() && routeRevision == routeAtStart) {

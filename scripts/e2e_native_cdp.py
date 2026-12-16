@@ -390,8 +390,9 @@ async def verify_native_lan(session: NativeCdpSession, artifacts_dir: Path, andr
     printer = BambuLanPrinterEmulator(serial_number=case["serial"], model=case["model"])
     printer.state.update(subtask_name="NativeLanJob", total_layer_num=100)
     printer.simulate_print_progress(percent=case["first"], layer=34, remaining_min=66)
-    port = f"tcp:{printer.mqtt_port}"
-    forwarded = False
+    # Android Emulator maps 10.0.2.2 to the host loopback. Keep the printer's
+    # simulated Wi-Fi link independent of the ADB tunnel used for WebView CDP.
+    endpoint = f"10.0.2.2:{printer.mqtt_port}" if android else printer.ip_with_mqtt_port
     platform = "android" if android else "windows"
     nav = "mob-nav-" if android else "nav-"
     measurements = {}
@@ -412,13 +413,10 @@ async def verify_native_lan(session: NativeCdpSession, artifacts_dir: Path, andr
 
     printer.start()
     try:
-        if android:
-            subprocess.run(["adb", "reverse", port, port], check=True, timeout=10)
-            forwarded = True
         await click(nav + "settings")
         await click("btn-add-printer")
         await session.wait_for("document.querySelector('[data-testid=\"input-printer-ip\"]')")
-        fields = {"name": case["name"], "serial": printer.serial_number, "ip": printer.ip_with_mqtt_port,
+        fields = {"name": case["name"], "serial": printer.serial_number, "ip": endpoint,
                   "access-code": printer.access_code}
         await session.eval_js("""((fields) => {
             const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
@@ -475,12 +473,15 @@ async def verify_native_lan(session: NativeCdpSession, artifacts_dir: Path, andr
         (artifacts_dir / "lan_ms.json").write_text(json.dumps(measurements, indent=2))
     except Exception:
         if android:
-            print("[LAN-android] Connection diagnostic:", await session.eval_js("NativeBridge.getMqttDiagnostic()"))
+            # Preserve the original test exception even if the device lost ADB.
+            try:
+                details = await asyncio.wait_for(session.eval_js("NativeBridge.getMqttDiagnostic()"), 3)
+                print("[LAN-android] Connection diagnostic:", details)
+            except Exception:
+                print("[LAN-android] Device diagnostics unavailable", flush=True)
         raise
     finally:
         printer.stop()
-        if forwarded:
-            subprocess.run(["adb", "reverse", "--remove", port], check=False, timeout=10)
 
 
 async def _async_main(args: argparse.Namespace) -> int:

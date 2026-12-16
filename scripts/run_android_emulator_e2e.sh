@@ -24,8 +24,8 @@ done
 if [ -z "$SOCKET_NAME" ]; then
   echo "::error::Could not find webview_devtools_remote socket for app.bambuspool (PID=${PID})"
   adb shell cat /proc/net/unix | grep -i devtools || true
-  adb logcat -d > e2e_artifacts_android/logcat.txt || true
-  adb exec-out screencap -p > e2e_artifacts_android/emulator_screen.png || true
+  timeout 15s adb logcat -d > e2e_artifacts_android/logcat.txt || true
+  timeout 15s adb exec-out screencap -p > e2e_artifacts_android/emulator_screen.png || true
   exit 1
 fi
 
@@ -42,8 +42,8 @@ python scripts/e2e_native_cdp.py \
 E2E_RC=$?
 set -e
 
-adb logcat -d > e2e_artifacts_android/logcat.txt || true
-adb exec-out screencap -p > e2e_artifacts_android/emulator_screen.png || true
+timeout 15s adb logcat -d > e2e_artifacts_android/logcat.txt || true
+timeout 15s adb exec-out screencap -p > e2e_artifacts_android/emulator_screen.png || true
 
 if grep -E "FATAL EXCEPTION|AndroidRuntime: FATAL" e2e_artifacts_android/logcat.txt; then
   echo "::error::Android FATAL EXCEPTION detected in logcat!"

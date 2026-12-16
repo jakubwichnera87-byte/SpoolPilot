@@ -3024,13 +3024,13 @@ class PrinterHub:
                     continue
                 # Give a recently working local route one quick retry before
                 # handing off to Cloud. Do not retry rejected credentials here.
-                if rc_lan == "disconnected" and self._last_rx_mono >= cycle_start:
-                    if time.monotonic() - cycle_start >= 15.0:
-                        failures = 0
-                    if failures == 0:
-                        failures = 1
-                        await self._wait_for_reconnect(0.25)
-                        continue
+                if rc_lan == "telemetry_lost":
+                    # The route works. Distinguish repeated short *working* sessions
+                    # from a host that cannot be reached or rejects the connection.
+                    stable = time.monotonic() - cycle_start >= 15.0
+                    await self._wait_for_reconnect(0.25 if stable or failures == 0 else 0.75)
+                    failures = 1
+                    continue
                 if rc_lan == "auth_failed":
                     lan_attempted_auth_fail = True
                     self.state["lan_error"] = (
@@ -3519,6 +3519,8 @@ class PrinterHub:
             if not duration_handover:
                 self._mark_disconnected()
 
+        if mode == "lan" and session_meta["has_state"] and exit_reason["reason"] == "disconnected":
+            return "telemetry_lost"
         return exit_reason["reason"]
 
     async def _check_cloud_device_online(self, serial: str, token: str, mqtt_host: str) -> bool | None:

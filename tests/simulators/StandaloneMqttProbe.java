@@ -9,6 +9,9 @@ import javax.net.ssl.SSLSocket;
 /** JVM host for the application's network code. Only allow the loopback printer simulator. */
 public final class StandaloneMqttProbe {
     public static void main(String[] args) throws Exception {
+        if (PrinterMqtt.retryDelayMs(1, true) != 250L ||
+            PrinterMqtt.retryDelayMs(5, true) != 750L ||
+            PrinterMqtt.retryDelayMs(5, false) != 6000L) throw new AssertionError();
         BufferedReader commands = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         String code = commands.readLine();
         PrinterMqtt endpoint = PrinterMqtt.localEndpoint(args[0], code);
