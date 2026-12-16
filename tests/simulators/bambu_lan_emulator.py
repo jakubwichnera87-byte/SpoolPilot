@@ -485,12 +485,14 @@ class BambuLanPrinterEmulator:
         *,
         serial_number: str = "0309CA471800745",
         access_code: str = "87654321",
+        mqtt_username: str = "bblp",
         model: str = "A1 Mini",
         reject_ftps_prot_p: bool = False,
     ) -> None:
         self.serial_number = serial_number
         self.access_code = access_code
         self.model = model
+        self.mqtt_username = mqtt_username
         self._tmp_dir_obj = tempfile.TemporaryDirectory(prefix="bambu_lan_emu_")
         self.root_dir = Path(self._tmp_dir_obj.name)
         self.sd_dir = self.root_dir / "sdcard"
@@ -760,12 +762,17 @@ class BambuLanPrinterEmulator:
         self.publish_report()
 
     def publish_report(self, extra_print: dict[str, Any] | None = None) -> None:
-        topic = f"device/{self.serial_number}/report".encode("utf-8")
         with self._lock:
             snap = copy.deepcopy(self.state)
-            if extra_print:
-                snap.update(extra_print)
-            payload_bytes = json.dumps({"print": snap}, separators=(",", ":")).encode("utf-8")
+        if extra_print:
+            snap.update(extra_print)
+        self.publish_frame({"print": snap})
+
+    def publish_frame(self, frame: dict[str, Any], serial: str | None = None) -> None:
+        """Publish an exact MQTT frame without merging the normal printer snapshot."""
+        topic = f"device/{serial or self.serial_number}/report".encode("utf-8")
+        payload_bytes = json.dumps(frame, separators=(",", ":")).encode("utf-8")
+        with self._lock:
             var_hdr = struct.pack("!H", len(topic)) + topic
             pkt = bytes([0x30]) + _encode_mqtt_remaining_len(len(var_hdr) + len(payload_bytes)) + var_hdr + payload_bytes
             dead: list[ssl.SSLSocket] = []
@@ -816,7 +823,7 @@ class BambuLanPrinterEmulator:
                 plen = struct.unpack("!H", body[idx : idx + 2])[0]
                 password = body[idx + 2 : idx + 2 + plen].decode("utf-8", errors="replace")
 
-            if username != "bblp" or password != self.access_code:
+            if username != self.mqtt_username or password != self.access_code:
                 # 0x05 = Connection Refused, not authorized
                 tls_sock.sendall(bytes([0x20, 0x02, 0x00, 0x05]))
                 return

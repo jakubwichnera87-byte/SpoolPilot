@@ -450,6 +450,25 @@ async def verify_native_lan(session: NativeCdpSession, artifacts_dir: Path, andr
             printer.simulate_print_progress(percent=case["resumed"], layer=72, remaining_min=28)
         await expect_progress("resumed", start)
         assert any(p.get("pushing", {}).get("command") == "pushall" for p in printer.received_commands)
+        # A version response and a successful command ACK do not include progress.
+        # Only a retried status request may expose the next dashboard value.
+        send_full = printer.publish_report
+        withheld = []
+
+        def partial_start(extra_print=None):
+            if len(withheld) < 2:
+                frame = case["version_only" if not withheld else "ack_only"]
+                withheld.append(frame)
+                printer.publish_frame(frame)
+            else:
+                send_full(extra_print)
+
+        printer.publish_report = partial_start
+        start = time.monotonic()
+        printer.disconnect_clients()
+        printer.state.update(mc_percent=case["retry"], layer_num=83)
+        await expect_progress("retry", start)
+        assert len(withheld) == 2
         assert not session.page_errors and not session.console_errors, (session.page_errors, session.console_errors)
         assert not session.http_errors, session.http_errors
         await session.screenshot(artifacts_dir / f"{platform}_lan_recovered.png")

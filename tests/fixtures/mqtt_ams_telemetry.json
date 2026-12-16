@@ -1,7 +1,9 @@
 {
   "initial_link": {
     "serial": "0309LINK0000123", "model": "A1 Mini", "name": "Direct LAN test",
-    "first": 34, "reconnected": 57, "resumed": 72
+    "first": 34, "reconnected": 57, "resumed": 72, "retry": 83,
+    "ack_only": {"print": {"command": "pushall", "sequence_id": "9", "result": "success"}},
+    "version_only": {"info": {"command": "get_version", "module": [{"name": "ota", "sw_ver": "01.00.00.00"}]}}
   },
   "mount_review": {
     "tray_type":"PLA", "tray_color":"D3AA4FFF", "tag_uid":"AB235567",

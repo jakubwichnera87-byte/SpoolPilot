@@ -372,8 +372,9 @@ async def fetch_all_cloud_tasks_paginated(
     offset = 0
 
     while offset < max_tasks:
-        page = await fetch_cloud_tasks(token, region, limit=page_size, offset=offset)
-        hits = page.get("hits") or []
+        limit = min(page_size, max_tasks - offset)
+        page = await fetch_cloud_tasks(token, region, limit=limit, offset=offset)
+        hits = (page.get("hits") or [])[:limit]
         try:
             total = int(page.get("total") or 0)
         except (ValueError, TypeError):
@@ -391,7 +392,7 @@ async def fetch_all_cloud_tasks_paginated(
                 all_hits.append(h)
                 added += 1
         offset += len(hits)
-        if offset >= total or added == 0:
+        if (total > 0 and offset >= total) or added == 0 or (not total and len(hits) < limit):
             break
     return all_hits
 

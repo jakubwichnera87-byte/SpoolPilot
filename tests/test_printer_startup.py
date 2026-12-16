@@ -62,7 +62,12 @@ async def test_first_bind_missing_reports_connection_loss_and_profile_switch(tmp
 
             def lose_two(extra_print=None):
                 calls.append(time.monotonic())
-                if len(calls) > 2:
+                if len(calls) == 1:
+                    second.publish_frame(CASE["version_only"])
+                    second.publish_frame({"print": {"nozzle_temper": 300.0}}, serial=first.serial_number)
+                elif len(calls) == 2:
+                    second.publish_frame(CASE["ack_only"])
+                else:
                     real_report(extra_print)
 
             second.state.update(nozzle_temper=207.0)

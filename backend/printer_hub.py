@@ -3342,11 +3342,16 @@ class PrinterHub:
                 return
             if not isinstance(data, dict):
                 return
-            if isinstance(data.get("print"), dict) or isinstance(data.get("info"), dict):
+            report = data.get("print")
+            if isinstance(report, dict) or isinstance(data.get("info"), dict):
                 now_m = time.monotonic()
                 session_meta["last_rx_mono"] = now_m
                 self._last_rx_mono = now_m
-                if isinstance(data.get("print"), dict) and data["print"]:
+                # Command acknowledgements and firmware replies can arrive before
+                # push_status. Keep retrying until the dashboard has usable data.
+                if isinstance(report, dict) and any(report.get(k) is not None for k in (
+                    "gcode_state", "mc_percent", "nozzle_temper", "bed_temper", "layer_num", "ams", "vt_tray"
+                )):
                     session_meta["has_state"] = True
             _safe_call_soon(
                 lambda d=data, c=cl, sn=serial: _is_current_session(c)

@@ -1404,9 +1404,6 @@ public class PrintProgressService extends Service {
     }
 
     private void handleIncomingTelemetry(String topic, String jsonStr, AtomicBoolean receivedState) {
-        if (jsonStr != null && !jsonStr.isEmpty()) {
-            lastTelemetry = new TelemetryFrame(topic, jsonStr);
-        }
         UiTelemetryListener l = uiListener;
         if (l != null) {
             try { l.onMqttPayload(topic, jsonStr); } catch (Exception ignored) {}
@@ -1417,7 +1414,14 @@ public class PrintProgressService extends Service {
             JSONObject pr = root.optJSONObject("print");
             JSONObject infoObj = root.optJSONObject("info");
             if (pr == null && infoObj == null) return;
-            if (pr != null && pr.length() > 0) receivedState.set(true);
+            // Version replies and command acknowledgements must not suppress the
+            // next pushall or replace the last usable dashboard frame on resume.
+            if (pr != null && (!pr.isNull("gcode_state") || !pr.isNull("mc_percent")
+                    || !pr.isNull("nozzle_temper") || !pr.isNull("bed_temper")
+                    || !pr.isNull("layer_num") || !pr.isNull("ams") || !pr.isNull("vt_tray"))) {
+                lastTelemetry = new TelemetryFrame(topic, jsonStr);
+                receivedState.set(true);
+            }
 
             boolean cameOnline = !printerOnline;
             printerOnline = true;
