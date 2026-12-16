@@ -2,8 +2,8 @@
  * Standalone Android Bambu Cloud running-task grams & per-slot breakdown engine.
  * Verified against `tests/fixtures/cloud_tasks_grams.json`.
  */
-import type { ActivePrintFilament, PrintJob, SlotView, Spool } from "../types/domain";
-import { buildFilamentAccountingBreakdown, classifyRunoutRisk } from "./accountingLocal";
+import type { ActivePrintFilament, AppSettings, PrintJob, SlotView, Spool } from "../types/domain";
+import { buildFilamentAccountingBreakdown, classifyRunoutRisk, driftMarginG, gramsSinceWeigh, round2, wasteForMaterial } from "./accountingLocal";
 import { evaluateAmsBackupCoverage } from "./amsBackup";
 
 export interface CloudAmsMappingItem {
@@ -103,9 +103,10 @@ export function computeStandaloneActiveSpoolInfo(params: {
   const usedSoFarG = hasEstimate ? Math.round(slotJobG * (pct / 100) * 10) / 10 : 0;
   const remainingNeededG = hasEstimate ? Math.round((slotJobG - usedSoFarG) * 10) / 10 : 0;
   const nowRemainingG = Math.max(0, Math.round((beforeG - usedSoFarG) * 10) / 10);
-  const afterPrintRawG = hasEstimate ? Math.round((beforeG - remainingNeededG) * 10) / 10 : beforeG;
-  const driftMargin = params.driftMarginG ?? 10.0;
-  const risk = hasEstimate
+  // Stock is debited on finalization, so the baseline still includes the whole job.
+  const afterPrintRawG = hasEstimate ? Math.round((beforeG - slotJobG) * 10) / 10 : beforeG;
+  const driftMargin = params.driftMarginG ?? (spool ? driftMarginG(spool) : 5);
+  const risk = hasEstimate && spool
     ? classifyRunoutRisk(afterPrintRawG, driftMargin)
     : { level: "unknown" as const, shortfall_g: 0 };
 
@@ -144,7 +145,7 @@ export function computeStandaloneActiveSpoolInfo(params: {
     now_remaining_g: nowRemainingG,
     total_job_g: slotJobG,
     remaining_needed_g: remainingNeededG,
-    after_print_g: afterPrintRawG,
+    after_print_g: Math.max(0, afterPrintRawG),
     has_usage_estimate: hasEstimate,
     risk_level: effectiveRisk,
     runout_risk: effectiveRisk,
@@ -183,6 +184,7 @@ export function reconcileFinishedCloudTasksOffline(params: {
   slots: SlotView[];
   deletedCloudTaskIds?: string[];
   wasteMultiplierPct?: number;
+  materialFactors?: AppSettings["material_waste_factors"];
   perPrintOverheadG?: number;
 }): {
   newPrints: PrintJob[];
@@ -233,9 +235,12 @@ export function reconcileFinishedCloudTasksOffline(params: {
     const { totalJobG, perSlotGrams } = extractCloudTaskSlotGrams(task);
     if (totalJobG <= 0) continue;
 
-    const slotEntries = Object.entries(perSlotGrams);
+    // As on PC, status 3 gives only the planned weight. Wait for a measured correction.
+    const cancelled = stNum === 3;
+    const slotEntries = cancelled ? [] : Object.entries(perSlotGrams);
     const breakdownList: NonNullable<PrintJob["slot_breakdown"]> = [];
     let totalDeductedForJob = 0;
+    const countBefore = deductedCount;
 
     for (const [slotKey, rawG] of slotEntries) {
       const [amsStr, slotStr] = slotKey.split(":");
@@ -246,7 +251,8 @@ export function reconcileFinishedCloudTasksOffline(params: {
       const spIdx = spId != null ? nextSpools.findIndex((s) => s.id === spId) : -1;
 
       const { total_g, breakdown } = buildFilamentAccountingBreakdown(rawG, {
-        waste_multiplier_pct: wasteMultiplierPct,
+        ...wasteForMaterial(wasteMultiplierPct, params.materialFactors,
+          nextSpools[spIdx]?.material || "PLA", nextSpools[spIdx]?.subtype),
         startup_overhead_g: perPrintOverheadG,
         add_overhead: breakdownList.length === 0,
         density_ratio: 1.0, // Cloud mode: never blindly assume 1.24
@@ -255,11 +261,13 @@ export function reconcileFinishedCloudTasksOffline(params: {
       totalDeductedForJob += total_g;
       if (spIdx >= 0 && nextSpools[spIdx]) {
         const sp = nextSpools[spIdx]!;
-        const newUsed = Math.round(((sp.weight_used || 0) + total_g) * 10) / 10;
+        const newUsed = round2((sp.weight_used || 0) + total_g);
+        const sinceWeigh = gramsSinceWeigh(sp);
         const theoretical = Math.round(((sp.label_weight || 1000) - newUsed) * 10) / 10;
         nextSpools[spIdx] = {
           ...sp,
           weight_used: newUsed,
+          grams_used_since_last_weigh: round2(sinceWeigh + total_g),
           theoretical_remaining_g: theoretical,
           remaining_g: Math.max(0, theoretical),
         };
@@ -282,8 +290,10 @@ export function reconcileFinishedCloudTasksOffline(params: {
       id: nextTempPrintId--,
       cloud_task_id: tid,
       title: String(task.title || `Cloud Print #${tid}`),
-      status: stNum === 2 ? "completed" : "failed",
-      filament_grams: Math.round((totalDeductedForJob || totalJobG) * 10) / 10,
+      status: cancelled ? "cancelled" : "completed",
+      planned_grams: totalJobG,
+      grams_deducted: deductedCount > countBefore,
+      filament_grams: cancelled ? 0 : round2(totalDeductedForJob || totalJobG),
       duration_seconds: Math.max(0, Math.round(Number(task.costTime || 0))),
       completed_at: new Date().toISOString().replace("T", " ").slice(0, 19),
       cover_url: task.cover || null,

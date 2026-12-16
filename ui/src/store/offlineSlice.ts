@@ -11,8 +11,9 @@ import type {
   SlotView,
   Spool,
 } from "../types/domain";
+import { getNativeBridge } from "../platform/androidBridge";
 import { enqueuePendingOp, loadPendingOps, type PairingConfig } from "../platform/transport";
-import { computeSelfCalibratedWastePct, type EmaCalibrationResult } from "../standalone/accountingLocal";
+import { computeSelfCalibratedWastePct, gramsSinceWeigh, materialKey, type EmaCalibrationResult } from "../standalone/accountingLocal";
 import {
   computeStatsFromPrints,
   hydrateSlotSpools,
@@ -46,7 +47,7 @@ export interface OfflineActions {
   applyLocalSpoolFinish: (spoolId: number) => void;
   applyLocalSpoolRestore: (spoolId: number) => void;
   applyLocalSpoolDelete: (spoolId: number) => void;
-  applyLocalSlotAssign: (amsId: number, slotId: number, spoolId: number | null) => void;
+  applyLocalSlotAssign: (amsId: number, slotId: number, spoolId: number | null, manualLock?: boolean) => void;
   applyLocalDryerStart: (spoolId: number, durationHours: number, tempC: number) => void;
   applyLocalDryerStop: (spoolId: number, complete?: boolean) => void;
   applyLocalRecordDrying: (spoolId: number, durationHours: number, tempC: number) => void;
@@ -66,7 +67,7 @@ export interface OfflineActions {
   applyLocalShopToStock: (itemId: number) => void;
   applyLocalShopDelete: (itemId: number) => void;
   applyLocalRepair: (preview: RepairPreviewResponse) => void;
-  applyLocalPrinterSave: (printer: Partial<PrinterConfig> & { serial_number: string }) => void;
+  applyLocalPrinterSave: (printer: Partial<PrinterConfig> & { serial_number: string; clear_lan?: boolean }) => void;
 }
 
 type StoreSet<T> = (partial: Partial<T> | ((state: T) => Partial<T>)) => void;
@@ -135,7 +136,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         typeof target.theoretical_remaining_g === "number"
           ? target.theoretical_remaining_g
           : Math.round((labelW - Number(target.weight_used || 0)) * 10) / 10;
-      const sampleGrams = Math.max(0, Number(target.weight_used || 0));
+      const sampleGrams = gramsSinceWeigh(target);
 
       let calRes: EmaCalibrationResult | null = null;
       let nextSettings = st.settings;
@@ -154,6 +155,19 @@ export function createOfflineSlice<T extends OfflineSliceState>(
             waste_last_drift_g: calRes.drift_g,
             waste_last_calibrated_at: new Date().toISOString().slice(0, 19),
           };
+          if (st.settings.per_material_calibration) {
+            const key = materialKey(target.material, target.subtype);
+            const factors = st.settings.material_waste_factors;
+            const prev = factors?.[key];
+            const local = computeSelfCalibratedWastePct(
+              prev?.waste_pct ?? (st.settings.waste_multiplier_pct || 2),
+              prevTheoretical, measuredRem, sampleGrams,
+            );
+            nextSettings.material_waste_factors = {
+              ...factors,
+              [key]: { waste_pct: local.new_waste_pct, samples: Number(prev?.samples || 0) + 1 },
+            };
+          }
         }
       }
 
@@ -165,6 +179,9 @@ export function createOfflineSlice<T extends OfflineSliceState>(
             ? {
                 ...sp,
                 weight_used: newUsed,
+                label_weight: Math.max(labelW, measuredRem),
+                grams_used_since_last_weigh: 0,
+                last_weighed_at: new Date().toISOString(),
                 remaining_g: measuredRem,
                 theoretical_remaining_g: measuredRem,
               }
@@ -236,20 +253,22 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       get().persistSnapshot();
     },
 
-    applyLocalSlotAssign: (amsId, slotId, spoolId) => {
+    applyLocalSlotAssign: (amsId, slotId, spoolId, manualLock = false) => {
       enqueuePendingOp("slot", {
+        printer_serial: get().dashboard?.printer_config?.serial_number,
         ams_id: amsId,
         slot_id: slotId,
+        manual_lock: spoolId != null && manualLock,
         spool_id: spoolId ?? 0,
       });
       set((s) => {
         const chosen = spoolId ? s.spools.find((sp) => sp.id === spoolId) || null : null;
         const nextSlots = s.slots.map((sl) => {
           if (sl.ams_id === amsId && sl.slot_id === slotId) {
-            return { ...sl, spool_id: chosen ? chosen.id : null, spool: chosen };
+            return { ...sl, spool_id: chosen ? chosen.id : null, spool: chosen, manual_lock: !!chosen && manualLock };
           }
           if (chosen && (sl.spool_id === chosen.id || sl.spool?.id === chosen.id)) {
-            return { ...sl, spool_id: null, spool: null };
+            return { ...sl, spool_id: null, spool: null, manual_lock: false };
           }
           return sl;
         });
@@ -582,19 +601,20 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       const existingIdx = prevList.findIndex(
         (p) => (printer.id && p.id === printer.id) || p.serial_number === cleanSn,
       );
+      const previous = prevList.find((p) => p.serial_number === cleanSn);
       const saved: PrinterConfig = {
         id: existingIdx >= 0 ? prevList[existingIdx]!.id : printer.id || Date.now(),
         name: String(printer.name || `Bambu Lab ${printer.model || "A1 Mini"}`).trim(),
         model: String(printer.model || "A1 Mini").trim(),
         serial_number: cleanSn,
-        ip_address: String(printer.ip_address || "").trim(),
-        access_code: String(printer.access_code || "").trim(),
+        ip_address: printer.clear_lan ? "" : String(printer.ip_address || "").trim() || previous?.ip_address || "",
+        access_code: printer.clear_lan ? "" : String(printer.access_code || "").trim() || previous?.access_code || "",
         ams_type: String(printer.ams_type || "ams_lite"),
         ams_count: Number(printer.ams_count ?? 1),
         is_active: true,
       };
       enqueuePendingOp("printer_save", {
-        printer_data: { ...saved },
+        printer_data: { ...saved, clear_lan: printer.clear_lan === true },
       });
       const nextList: PrinterConfig[] = prevList.map((p) => ({ ...p, is_active: false }));
       if (existingIdx >= 0) {
@@ -632,6 +652,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         pendingOpsCount: loadPendingOps().length,
       } as Partial<T>);
       get().persistSnapshot();
+      if (printer.clear_lan) getNativeBridge()?.stopMqtt?.();
       maybeStartAndroidMqtt(saved, s.cloudSession);
     },
   };

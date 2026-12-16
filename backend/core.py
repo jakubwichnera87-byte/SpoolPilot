@@ -772,6 +772,7 @@ class PrinterHoursOffsetRequest(BaseModel):
         return float(_check_finite_float(v, -100000.0, 500000.0, "print_hours_offset"))
 
 class PrinterConfigUpdate(BaseModel):
+    clear_lan: bool = False
     name: str | None = None
     brand: str | None = None
     driver_type: str | None = None
@@ -3856,6 +3857,7 @@ class MobilePendingOp(BaseModel):
     kind: str  # "dry" | "dryer_start" | "dryer_stop" | "delete_drying_log" | "weigh" | "slot" | "maint_done" | "spool_create" | "spool_update" | "spool_refill" | "spool_restore" | "spool_delete" | "dry_snooze" | "queue_del" | "bookmark_add" | "bookmark_del" | "print_quick_deduct" | "print_fav" | "mount_spool" | "clear_plate"
     spool_id: int | None = 0
     printer_id: int | None = None
+    printer_serial: str | None = None
     client_temp_id: int | None = None
     client_uuid: str | None = None
     cloud_spool_id: int | None = None
@@ -3881,6 +3883,7 @@ class MobilePendingOp(BaseModel):
     drying_log_id: int | None = None
     ams_id: int | None = None
     slot_id: int | None = None
+    manual_lock: bool | None = None
     notes: str | None = None
     permanent: bool = False
     restore_grams: bool = False
@@ -4022,7 +4025,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
         quick_deduct_cancelled_print,
     )
     from .routers.shopping import delete_shopping_item, shopping_item_to_stock
-    from .routers.slots import assign_slot
+    from .routers.slots import assign_slot, unassign_slot
     from .routers.spools import (
         clear_drying_logs,
         create_spool,
@@ -4569,65 +4572,32 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     applied += 1
             elif op.kind == "slot" and op.ams_id is not None and op.slot_id is not None:
                 target_pr_id = op.printer_id or active_printer_id
-                is_ext_slot = (int(op.ams_id), int(op.slot_id)) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
-                if eff_spool_id and eff_spool_id > 0:
-                    if op.printer_id and op.printer_id != active_printer_id:
-                        c_sl = await get_db()
-                        try:
-                            cur_p_chk = await c_sl.execute("SELECT id FROM printers WHERE id = ?", (int(op.printer_id),))
-                            if await cur_p_chk.fetchone() is None:
-                                raise HTTPException(status_code=404, detail="Printer not found")
-                            cur_s_chk = await c_sl.execute("SELECT id FROM spools WHERE id = ? AND archived = 0", (int(eff_spool_id),))
-                            if await cur_s_chk.fetchone() is None:
-                                raise HTTPException(status_code=404, detail="Spool not found")
-                            await _release_spool_from_other_slots(c_sl, int(eff_spool_id), int(op.printer_id), int(op.ams_id), int(op.slot_id))
-                            await c_sl.execute(
-                                """
-                                INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
-                                VALUES (?, ?, ?, ?, 0, datetime('now'))
-                                ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE
-                                SET spool_id = excluded.spool_id, manual_lock = 0, updated_at = datetime('now')
-                                """,
-                                (int(op.printer_id), int(op.ams_id), int(op.slot_id), int(eff_spool_id)),
-                            )
-                            if is_ext_slot:
-                                await c_sl.execute(
-                                    "UPDATE printers SET mounted_spool_id = ?, updated_at = datetime('now') WHERE id = ?",
-                                    (int(eff_spool_id), int(op.printer_id)),
-                                )
-                            await c_sl.commit()
-                            applied += 1
-                        finally:
-                            await c_sl.close()
-                        await hub.reload_active_printer_meta()
-                        await hub.broadcast("refresh")
-                    else:
-                        await assign_slot(
-                            SlotAssignRequest(ams_id=op.ams_id, slot_id=op.slot_id, spool_id=int(eff_spool_id), manual_lock=False)
-                        )
-                        applied += 1
-                elif target_pr_id is not None:
-                    c_un = await get_db()
+                # Android may be offline while the PC switches its active printer.
+                # A phone-local printer ID need not match the SQLite ID on the PC.
+                serial = (op.printer_serial or "").strip()
+                if serial:
+                    conn_target = await get_db()
                     try:
-                        await c_un.execute(
-                            "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
-                            (int(target_pr_id), int(op.ams_id), int(op.slot_id)),
+                        rows = await conn_target.execute(
+                            "SELECT id FROM printers WHERE serial_number = ? COLLATE NOCASE LIMIT 2", (serial,)
                         )
-                        if is_ext_slot:
-                            await c_un.execute(
-                                "UPDATE printers SET mounted_spool_id = NULL, updated_at = datetime('now') WHERE id = ?",
-                                (int(target_pr_id),),
-                            )
-                        await c_un.commit()
+                        matches = await rows.fetchall()
                     finally:
-                        await c_un.close()
-                    if is_ext_slot and target_pr_id == active_printer_id:
-                        await hub.reload_active_printer_meta()
-                    await hub.broadcast("refresh")
-                    applied += 1
-                else:
+                        await conn_target.close()
+                    target_pr_id = int(matches[0]["id"]) if len(matches) == 1 else None
+                if target_pr_id is None:
                     unapplied_op_ids.append(op_id)
                     continue
+                if eff_spool_id and eff_spool_id > 0:
+                    await assign_slot(SlotAssignRequest(
+                        printer_id=target_pr_id, ams_id=op.ams_id, slot_id=op.slot_id,
+                        spool_id=int(eff_spool_id), manual_lock=bool(op.manual_lock),
+                    ))
+                else:
+                    await unassign_slot(SlotUnassignRequest(
+                        printer_id=target_pr_id, ams_id=op.ams_id, slot_id=op.slot_id,
+                    ))
+                applied += 1
             elif op.kind == "mount_spool":
                 target_pr_id = op.printer_id or active_printer_id
                 mount_sid = int(eff_spool_id) if (eff_spool_id and eff_spool_id > 0) else None
@@ -4957,6 +4927,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 if sn_in:
                     p_name = str(pd_in.get("name") or f"Bambu Lab {pd_in.get('model') or 'A1 Mini'}").strip()
                     p_model = get_printer_spec(str(pd_in.get("model") or "A1 Mini"))["model"]
+                    clear_lan = pd_in.get("clear_lan") is True
                     p_ip = str(pd_in.get("ip_address") or "").strip()
                     p_code = str(pd_in.get("access_code") or "").strip()
                     p_ams = str(pd_in.get("ams_type") or "ams_lite").strip().lower()
@@ -4972,13 +4943,13 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                                 """UPDATE printers
                                    SET name = ?,
                                        model = ?,
-                                       ip_address = CASE WHEN ? != '' THEN ? ELSE ip_address END,
-                                       access_code = CASE WHEN ? != '' THEN ? ELSE access_code END,
+                                       ip_address = CASE WHEN ? THEN '' ELSE COALESCE(NULLIF(?, ''), ip_address) END,
+                                       access_code = CASE WHEN ? THEN '' ELSE COALESCE(NULLIF(?, ''), access_code) END,
                                        ams_type = ?,
                                        ams_count = ?,
                                        updated_at = datetime('now')
                                    WHERE id = ?""",
-                                (p_name, p_model, p_ip, p_ip, p_code, p_code, p_ams, p_ams_cnt, int(ex_pr["id"])),
+                                (p_name, p_model, clear_lan, p_ip, clear_lan, p_code, p_ams, p_ams_cnt, int(ex_pr["id"])),
                             )
                         else:
                             cur_cnt = await c_pr.execute("SELECT COUNT(*) AS cnt FROM printers WHERE is_active = 1")
@@ -5036,6 +5007,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     "use_density_correction",
                     "auto_calibrate_waste_factor",
                     "auto_create_rfid_spools",
+                    "ignore_ams_rfid",
                     "auto_add_rfid_spools",
                     "energy_cost_per_kwh",
                     "energy_night_tariff_enabled",
@@ -5404,6 +5376,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
                 "cloud_sync_enabled": _bool_set(settings, "cloud_sync_enabled", True),
                 "cloud_sync_interval_sec": _int_set(settings, "cloud_sync_interval_sec", 60),
                 "auto_create_rfid_spools": _bool_set(settings, "auto_create_rfid_spools", True),
+                "ignore_ams_rfid": _bool_set(settings, "ignore_ams_rfid", False),
                 "quiet_hours_enabled": _bool_set(settings, "quiet_hours_enabled", False),
                 "quiet_hours_start": settings.get("quiet_hours_start") or "22:00",
                 "quiet_hours_end": settings.get("quiet_hours_end") or "07:00",
@@ -5824,11 +5797,11 @@ async def _apply_active_printer_update(conn, pr, payload, fset, eff_drv, clean_m
             SET name = COALESCE(NULLIF(?, ''), name),
                 brand = COALESCE(NULLIF(?, ''), brand),
                 driver_type = COALESCE(NULLIF(?, ''), driver_type),
-                ip_address = COALESCE(NULLIF(?, ''), ip_address),
+                ip_address = CASE WHEN ? THEN '' ELSE COALESCE(NULLIF(?, ''), ip_address) END,
                 port = COALESCE(?, port),
                 api_key = COALESCE(NULLIF(?, ''), api_key),
                 camera_url = COALESCE(?, camera_url),
-                access_code = COALESCE(NULLIF(?, ''), access_code),
+                access_code = CASE WHEN ? THEN '' ELSE COALESCE(NULLIF(?, ''), access_code) END,
                 serial_number = COALESCE(NULLIF(?, ''), serial_number),
                 model = COALESCE(?, model),
                 bed_x = COALESCE(?, bed_x),
@@ -5846,10 +5819,12 @@ async def _apply_active_printer_update(conn, pr, payload, fset, eff_drv, clean_m
                 payload.name.strip() if payload.name is not None else None,
                 payload.brand.strip() if payload.brand is not None else None,
                 eff_drv if payload.driver_type is not None else None,
+                payload.clear_lan,
                 payload.ip_address.strip() if payload.ip_address is not None else None,
                 int(payload.port) if payload.port is not None else None,
                 payload.api_key.strip() if payload.api_key is not None else None,
                 payload.camera_url.strip() if payload.camera_url is not None else None,
+                payload.clear_lan,
                 payload.access_code.strip() if payload.access_code is not None else None,
                 payload.serial_number.strip() if payload.serial_number is not None else None,
                 clean_model,

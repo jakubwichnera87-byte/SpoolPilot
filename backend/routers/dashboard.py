@@ -366,6 +366,7 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "fx_rates": dict(FX_RATES_FROM_PLN),
                 "bambu_cloud_region": settings.get("bambu_cloud_region") or "global",
                 "auto_create_rfid_spools": _bool_set(settings, "auto_create_rfid_spools", True),
+                "ignore_ams_rfid": _bool_set(settings, "ignore_ams_rfid", False),
                 "quiet_hours_enabled": _bool_set(settings, "quiet_hours_enabled", False),
                 "quiet_hours_start": settings.get("quiet_hours_start") or "22:00",
                 "quiet_hours_end": settings.get("quiet_hours_end") or "07:00",

@@ -2,7 +2,7 @@
  * Precision Filament Accounting v2, EMA self-calibration, and runout risk classification.
  * Exact TypeScript parity with `backend/gcode_analysis.py`, verified via `tests/fixtures/precision_accounting_v2.json`.
  */
-import type { PrintBreakdown } from "../types/domain";
+import type { AppSettings, PrintBreakdown, Spool } from "../types/domain";
 
 export interface DensityRatioResult {
   ratio: number;
@@ -15,28 +15,48 @@ export interface DensityRatioResult {
   };
 }
 
+// Keep specific subtypes ahead of their base materials, as in backend/gcode_analysis.py.
+const MATERIAL_DENSITIES: [string, number][] = [
+  ["PLA MATTE", 1.32],
+  ["PLA-MATTE", 1.32],
+  ["PLA MARBLE", 1.31],
+  ["PLA-CF", 1.29],
+  ["PLA CF", 1.29],
+  ["PLA SPARKLE", 1.28],
+  ["PLA GALAXY", 1.28],
+  ["PLA METAL", 1.28],
+  ["PLA SILK", 1.25],
+  ["PLA WOOD", 1.2],
+  ["PLA AERO", 1.05],
+  ["LW-PLA", 1.05],
+  ["PLA", 1.24],
+  ["PETG-CF", 1.3],
+  ["PETG CF", 1.3],
+  ["PETG-GF", 1.32],
+  ["PETG", 1.27],
+  ["ABS-GF", 1.15],
+  ["ABS-CF", 1.14],
+  ["ABS", 1.05],
+  ["ASA-CF", 1.16],
+  ["ASA", 1.07],
+  ["TPU", 1.21],
+  ["TPE", 1.19],
+  ["PA6-CF", 1.18],
+  ["PAHT-CF", 1.18],
+  ["PA-CF", 1.18],
+  ["PA12-CF", 1.17],
+  ["PA", 1.14],
+  ["NYLON", 1.14],
+  ["PC-FR", 1.22],
+  ["PC", 1.2],
+  ["PVA", 1.23],
+  ["HIPS", 1.04],
+  ["SUPPORT", 1.24],
+];
+
 export function defaultDensityForMaterial(material: string, subtype = ""): number {
-  const m = String(material || "").trim().toUpperCase();
-  const s = String(subtype || "").trim().toUpperCase();
-  if (m === "PLA") {
-    if (s.includes("MATTE")) return 1.32;
-    if (s.includes("SILK")) return 1.26;
-    if (s.includes("CF")) return 1.22;
-    if (s.includes("AERO")) return 1.21;
-    if (s.includes("WOOD")) return 1.28;
-    return 1.24;
-  }
-  if (m === "PETG") {
-    if (s.includes("HF")) return 1.28;
-    if (s.includes("CF")) return 1.25;
-    return 1.27;
-  }
-  if (m === "ABS") return 1.05;
-  if (m === "ASA") return 1.07;
-  if (m === "TPU") return 1.22;
-  if (m === "PC") return 1.2;
-  if (m.startsWith("PA")) return 1.15;
-  return 1.24;
+  const name = `${(material || "PLA").trim()} ${(subtype || "").trim()}`.toUpperCase().trim();
+  return MATERIAL_DENSITIES.find(([key]) => name.includes(key))?.[1] ?? 1.24;
 }
 
 export function computeDensityRatioWithMeta(
@@ -48,27 +68,27 @@ export function computeDensityRatioWithMeta(
   slicerDensitySource = "",
 ): DensityRatioResult {
   const spD =
-    spoolDensity !== null && spoolDensity !== undefined && Number.isFinite(spoolDensity) && spoolDensity > 0
+    spoolDensity !== null && spoolDensity !== undefined && Number.isFinite(spoolDensity) && spoolDensity >= 0.6 && spoolDensity <= 3
       ? Number(spoolDensity)
       : defaultDensityForMaterial(spoolMaterial, spoolSubtype);
 
   // Never assume 1.24 when slicer metadata is absent (Cloud mode without G-code parsing)
-  if (slicerDensity === null || slicerDensity === undefined || !Number.isFinite(slicerDensity) || slicerDensity <= 0) {
+  if (slicerDensity === null || slicerDensity === undefined || !Number.isFinite(slicerDensity) || slicerDensity < 0.6 || slicerDensity > 3) {
     return {
       ratio: 1.0,
       meta: {
         spool_density_g_cm3: Number(spD.toFixed(3)),
         slicer_density_g_cm3: null,
         density_factor: 1.0,
-        density_source: "skipped_no_slicer_meta",
+        density_source: slicerDensitySource || "skipped_no_slicer_meta",
         applied: false,
       },
     };
   }
 
   const slD = Number(slicerDensity);
-  if (Math.abs(spD - slD) <= 0.01) {
-    const src = slicerDensitySource ? `${slicerDensitySource}_matched` : "matched";
+  if (roundDecimal(Math.abs(spD - slD), 4) <= 0.01) {
+    const src = slicerDensitySource ? `${slicerDensitySource}_matched` : "slicer_matched";
     return {
       ratio: 1.0,
       meta: {
@@ -82,18 +102,53 @@ export function computeDensityRatioWithMeta(
   }
 
   const rawRatio = spD / slD;
-  const clamped = Math.max(0.75, Math.min(1.35, rawRatio));
-  const rounded = Number(clamped.toFixed(4));
+  const clamped = Math.max(0.8, Math.min(1.25, rawRatio));
+  const rounded = roundDecimal(clamped, 4);
   return {
     ratio: rounded,
     meta: {
       spool_density_g_cm3: Number(spD.toFixed(3)),
       slicer_density_g_cm3: Number(slD.toFixed(3)),
       density_factor: rounded,
-      density_source: slicerDensitySource || "gcode_metadata",
+      density_source: slicerDensitySource || "slicer_density",
       applied: true,
     },
   };
+}
+
+// Match the material buckets used by normalize_material_cal_key on the PC.
+export function materialKey(material: string, subtype = ""): string {
+  const mat = (material || "PLA").trim().toUpperCase();
+  const full = mat + " " + (subtype || "").toUpperCase();
+  if (mat.includes("PLA")) {
+    if (full.includes("MATTE")) return "PLA MATTE";
+    if (/CF|CARBON/.test(full)) return "PLA-CF";
+    for (const kind of ["MARBLE", "SILK", "WOOD"]) {
+      if (full.includes(kind)) return "PLA " + kind;
+    }
+    return /AERO|LW-PLA/.test(full) ? "LW-PLA" : "PLA";
+  }
+  if (mat.includes("PETG")) return /CF|CARBON/.test(full) ? "PETG-CF" : "PETG";
+  if (/TPU|TPE/.test(mat)) return "TPU";
+  if (mat.includes("ASA")) return "ASA";
+  if (mat.includes("ABS")) return "ABS";
+  if (/PA|NYLON/.test(mat)) return /CF|HT/.test(full) ? "PA-CF" : "PA";
+  if (/^PC($| |-)/.test(mat)) return "PC";
+  if (mat.includes("PVA")) return "PVA";
+  return (mat.split(" ")[0] || "PLA").slice(0, 20);
+}
+
+export function wasteForMaterial(
+  globalPct: number, factors: AppSettings["material_waste_factors"], material: string, subtype = "",
+) {
+  const key = materialKey(material, subtype);
+  for (const source of [key, key.split(/[ -]/)[0]!]) {
+    const entry = factors?.[source];
+    if (entry && Number(entry.samples) >= 1 && Number.isFinite(entry.waste_pct)) {
+      return { waste_multiplier_pct: entry.waste_pct, waste_source: source };
+    }
+  }
+  return { waste_multiplier_pct: globalPct, waste_source: "global" };
 }
 
 export interface BreakdownOptions {
@@ -110,8 +165,20 @@ export interface BreakdownOptions {
   ams_waste_skipped_reason?: string;
 }
 
-function round2(v: number): number {
-  return Math.round(v * 100) / 100;
+// Python rounds exact ties to even. Only binary fractions with denominator
+// 2^(places+1) can be exact decimal half-steps. Avoid scaling near-ties first.
+function roundDecimal(value: number, places: number): number {
+  const halfSteps = Math.abs(value) * 2 ** (places + 1);
+  if (halfSteps % 2 === 1) {
+    const scale = 10 ** places;
+    const floor = Math.floor(value * scale);
+    return (floor % 2 === 0 ? floor : floor + 1) / scale;
+  }
+  return Number(value.toFixed(places));
+}
+
+export function round2(v: number): number {
+  return roundDecimal(v, 2);
 }
 
 export function buildFilamentAccountingBreakdown(
@@ -119,29 +186,29 @@ export function buildFilamentAccountingBreakdown(
   opts: BreakdownOptions = {},
 ): { total_g: number; breakdown: PrintBreakdown } {
   const base = Math.max(0, Number(rawG || 0));
-  const dRatio = Number(opts.density_ratio ?? 1.0);
-  const wastePct = Math.max(0, Number(opts.waste_multiplier_pct ?? 0.0));
+  const dRatio = Math.max(0.8, Math.min(1.25, Number(opts.density_ratio ?? 1.0)));
+  const wastePct = Math.max(0, Math.min(25, Number(opts.waste_multiplier_pct ?? 0.0)));
   const addOverhead = opts.add_overhead !== false;
-  const overheadG = addOverhead ? Math.max(0, Number(opts.startup_overhead_g ?? 0.0)) : 0.0;
+  const overheadG = addOverhead ? Math.max(0, Math.min(50, Number(opts.startup_overhead_g ?? 0.0))) : 0.0;
   const amsSwaps = Math.max(0, Math.floor(Number(opts.ams_changes_count ?? 0)));
-  const amsWastePerSwap = Math.max(0, Number(opts.ams_change_waste_g ?? 0.0));
+  const amsWastePerSwap = Math.max(0, Math.min(3, Number(opts.ams_change_waste_g ?? 0.0)));
   const amsWasteG = round2(amsSwaps * amsWastePerSwap);
 
   const afterDensity = base * dRatio;
   const densityDeltaG = round2(afterDensity - base);
   const wasteFactorG = round2(afterDensity * (wastePct / 100.0));
-  const totalDeductedG = round2(afterDensity + wasteFactorG + overheadG + amsWasteG);
+  const totalDeductedG = round2(afterDensity * (1 + wastePct / 100) + overheadG + amsSwaps * amsWastePerSwap);
 
   const dm = opts.density_meta;
   const breakdown: PrintBreakdown = {
     base_slicer_g: round2(base),
-    density_factor: Number(dRatio.toFixed(4)),
+    density_factor: roundDecimal(dRatio, 4),
     density_delta_g: densityDeltaG,
     slicer_density_g_cm3: dm ? dm.slicer_density_g_cm3 : null,
     spool_density_g_cm3: dm ? dm.spool_density_g_cm3 : null,
-    density_source: dm ? dm.density_source : dRatio === 1.0 ? "none" : "custom",
+    density_source: dm?.density_source || (Math.abs(dRatio - 1) >= 0.004 ? "applied" : "skipped"),
     startup_overhead_g: round2(overheadG),
-    overhead_source: opts.overhead_source || "static_fallback",
+    overhead_source: overheadG > 0 ? opts.overhead_source || "static_fallback" : "none",
     flow_cali_active: Boolean(opts.flow_cali_active),
     ams_swaps: amsSwaps,
     ams_waste_g: amsWasteG,
@@ -184,10 +251,11 @@ export function computeSelfCalibratedWastePct(
   const maxOutlier = opts?.max_outlier_pct ?? 15.0;
   const alpha = opts?.ema_alpha ?? 0.3;
   const minPct = opts?.min_pct ?? 0.0;
-  const maxPct = opts?.max_pct ?? 6.0;
+  const rawPct = Number.isFinite(currentWastePct) ? currentWastePct : 0;
+  const maxPct = Math.max(opts?.max_pct ?? 6, Math.min(15, rawPct));
 
-  const cur = Number(currentWastePct || 0);
-  const drift = round2(expectedRemainingG - measuredRemainingG);
+  const cur = Math.max(minPct, Math.min(maxPct, rawPct));
+  const drift = expectedRemainingG - measuredRemainingG;
   const sample = Math.max(0, Number(gramsUsedSinceLastWeigh || 0));
 
   if (sample < minSample) {
@@ -196,25 +264,25 @@ export function computeSelfCalibratedWastePct(
       reason: "sample_too_small",
       old_waste_pct: round2(cur),
       new_waste_pct: round2(cur),
-      drift_g: drift,
+      drift_g: roundDecimal(drift, 1),
       observed_extra_pct: 0,
-      sample_grams: round2(sample),
-      theoretical_expected_g: round2(expectedRemainingG),
+      sample_grams: roundDecimal(sample, 1),
+      theoretical_expected_g: roundDecimal(expectedRemainingG, 1),
       outlier_limit_pct: maxOutlier,
     };
   }
 
-  const observedExtraPct = round2((drift / sample) * 100.0);
+  const observedExtraPct = (drift / sample) * 100;
   if (Math.abs(observedExtraPct) > maxOutlier) {
     return {
       updated: false,
       reason: "outlier",
       old_waste_pct: round2(cur),
       new_waste_pct: round2(cur),
-      drift_g: drift,
-      observed_extra_pct: observedExtraPct,
-      sample_grams: round2(sample),
-      theoretical_expected_g: round2(expectedRemainingG),
+      drift_g: roundDecimal(drift, 1),
+      observed_extra_pct: round2(observedExtraPct),
+      sample_grams: roundDecimal(sample, 1),
+      theoretical_expected_g: roundDecimal(expectedRemainingG, 1),
       outlier_limit_pct: maxOutlier,
     };
   }
@@ -226,12 +294,21 @@ export function computeSelfCalibratedWastePct(
     reason: "calibrated",
     old_waste_pct: round2(cur),
     new_waste_pct: updated,
-    drift_g: drift,
-    observed_extra_pct: observedExtraPct,
-    sample_grams: round2(sample),
-    theoretical_expected_g: round2(expectedRemainingG),
+    drift_g: roundDecimal(drift, 1),
+    observed_extra_pct: round2(observedExtraPct),
+    sample_grams: roundDecimal(sample, 1),
+    theoretical_expected_g: roundDecimal(expectedRemainingG, 1),
     outlier_limit_pct: maxOutlier,
   };
+}
+
+export function gramsSinceWeigh(spool: Spool): number {
+  const tracked = spool.grams_used_since_last_weigh ?? 0;
+  return Math.max(0, spool.last_weighed_at || tracked > 0 ? tracked : spool.weight_used || 0);
+}
+
+export function driftMarginG(spool: Spool): number {
+  return roundDecimal(Math.max(5, Math.min(30, gramsSinceWeigh(spool) * 0.025)), 1);
 }
 
 export interface RunoutRiskResult {
@@ -243,31 +320,12 @@ export interface RunoutRiskResult {
 }
 
 export function classifyRunoutRisk(afterPrintRawG: number, driftMarginG: number): RunoutRiskResult {
-  const after = round2(afterPrintRawG);
-  const margin = Math.max(0, round2(driftMarginG));
-  if (after < 0) {
-    return {
-      level: "shortage",
-      after_print_raw_g: after,
-      drift_margin_g: margin,
-      shortfall_g: round2(Math.abs(after)),
-      buffer_g: 0,
-    };
-  }
-  if (after < margin) {
-    return {
-      level: "risk",
-      after_print_raw_g: after,
-      drift_margin_g: margin,
-      shortfall_g: 0,
-      buffer_g: after,
-    };
-  }
+  const margin = Math.max(5, driftMarginG);
   return {
-    level: "safe",
-    after_print_raw_g: after,
-    drift_margin_g: margin,
-    shortfall_g: 0,
-    buffer_g: after,
+    level: afterPrintRawG < 0 ? "shortage" : afterPrintRawG < margin ? "risk" : "safe",
+    after_print_raw_g: roundDecimal(afterPrintRawG, 1),
+    drift_margin_g: roundDecimal(margin, 1),
+    shortfall_g: roundDecimal(Math.max(0, -afterPrintRawG), 1),
+    buffer_g: roundDecimal(Math.max(0, afterPrintRawG), 1),
   };
 }

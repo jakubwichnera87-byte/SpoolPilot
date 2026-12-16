@@ -558,6 +558,7 @@ export class ApiClient {
 
     const res = await this.request<{
       applied?: number;
+      id_map?: Record<string, number>;
       failed_op_ids?: string[];
       unapplied_op_ids?: string[];
     }>("/api/mobile/sync-ops", {
@@ -566,7 +567,14 @@ export class ApiClient {
     });
 
     const keepIds = new Set([...(res.failed_op_ids || []), ...(res.unapplied_op_ids || [])]);
-    const remaining = ops.filter((o) => keepIds.has(o.id));
+    // Changes queued while the request was in flight belong to the next batch.
+    const acknowledged = new Set(ops.filter((o) => !keepIds.has(o.id)).map((o) => o.id));
+    const remaining = loadPendingOps().filter((o) => !acknowledged.has(o.id)).map((op) => {
+      // A create in the acknowledged batch may have resolved a queued offline spool.
+      const id = op.payload?.spool_id;
+      const realId = typeof id === "number" && id < 0 ? res.id_map?.[String(id)] : undefined;
+      return realId ? { ...op, payload: { ...op.payload, spool_id: realId } } : op;
+    });
     savePendingOps(remaining);
     return { applied: Number(res.applied || 0), remaining: remaining.length };
   }

@@ -4009,7 +4009,7 @@ class PrinterHub:
                 self.state["stage_pl"] = "Wydruk przerwany" if self._is_pl() else "Print stopped"
                 self.state["finish_ready_to_clear"] = False
 
-            await self._on_gcode_state_update(prev_state, new_state)
+            await self._on_gcode_state_update(prev_state, new_state, initial_report=pr)
             self._last_gcode_state = new_state
             self._initial_state_seen = True
         elif self._active_session is not None:
@@ -5132,6 +5132,10 @@ class PrinterHub:
         conn = await get_db()
         prev_spool_id: int | None = None
         try:
+            cur_ignore = await conn.execute("SELECT value FROM settings WHERE key = 'ignore_ams_rfid'")
+            ignore = await cur_ignore.fetchone()
+            if ignore and str(ignore["value"]).lower() == "true":
+                return
             cur_lock = await conn.execute(
                 "SELECT spool_id, manual_lock FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
                 (printer_id, ams_id, slot_id),
@@ -6098,7 +6102,9 @@ class PrinterHub:
             await self.broadcast("refresh")
             self._spawn_bg_task(sync_cloud_tasks(broadcast_cb=lambda: self.broadcast("refresh")), name="cloud-sync-orphan")
 
-    async def _on_gcode_state_update(self, prev_state: str, new_state: str) -> None:
+    async def _on_gcode_state_update(
+        self, prev_state: str, new_state: str, *, initial_report: dict[str, Any] | None = None
+    ) -> None:
         active_states = {"RUNNING", "PAUSE", "PREPARE"}
         terminal_states = {"FINISH", "FAILED", "IDLE"}
 
@@ -6129,7 +6135,9 @@ class PrinterHub:
                     )
                     await self._queue_finalize_print_session(prev_outcome)
             if self._active_session is None or self._active_session.finalized:
-                await self._start_print_session(attaching_mid_print=(not self._initial_state_seen))
+                await self._start_print_session(
+                    attaching_mid_print=not self._initial_state_seen, initial_report=initial_report
+                )
             else:
                 await self._update_active_session_metrics()
             if self._active_session is not None and not self._active_session.finalized:
@@ -6231,15 +6239,22 @@ class PrinterHub:
             elif (time.monotonic() - self._last_orphan_reconcile_mono) >= 30.0:
                 await self._reconcile_orphaned_printing_rows(new_state, min_age_sec=60)
 
-    async def _start_print_session(self, attaching_mid_print: bool = False) -> None:
+    async def _start_print_session(
+        self, attaching_mid_print: bool = False, *, initial_report: dict[str, Any] | None = None
+    ) -> None:
         drv_type = str(self.state.get("driver_type") or "bambu").lower()
         self.state["job_settings"] = None  # refilled once this job's G-code is read
+        # The MQTT parser has already normalized the current frame. A session can
+        # start with RUNNING instead of PREPARE, including after a missed transition.
+        # Never inherit missing counters or the previous job's terminal 100%.
+        fresh = initial_report if self.state.get("gcode_state") == "RUNNING" else None
         if not attaching_mid_print:
-            # Zero out stale previous-print metrics for ALL drivers (Bambu + Moonraker/PrusaLink/OctoPrint)
-            self.state["progress_pct"] = 0
-            self.state["current_layer"] = 0
-            self.state["total_layers"] = 0
-            self.state["remaining_minutes"] = 0
+            if self.state.get("progress_pct") == 100:
+                fresh = None
+            for field, key in (("mc_percent", "progress_pct"), ("layer_num", "current_layer"),
+                               ("total_layer_num", "total_layers"), ("mc_remaining_time", "remaining_minutes")):
+                if not fresh or field not in fresh:
+                    self.state[key] = 0
             self.state["filament_used_mm"] = 0.0
             self.state["filament_used_g"] = 0.0
             self.state["plate_cleared"] = False
@@ -6406,9 +6421,9 @@ class PrinterHub:
         # it still reports the PREVIOUS job's 100 % / last layer. Taking those as the new job's maxima made a print
         # cancelled at layer 3 count as finished (full grams deducted). Nothing is printed in PREPARE: start at 0.
         attach_in_prepare = attaching_mid_print and str(self.state.get("gcode_state") or "").upper() == "PREPARE"
-        cur_pct = int(self.state["progress_pct"] or 0) if (attaching_mid_print and not attach_in_prepare) else 0
-        cur_layer = int(self.state["current_layer"] or 0) if (attaching_mid_print and not attach_in_prepare) else 0
-        tot_layers = int(self.state["total_layers"] or 0) if attaching_mid_print else 0
+        cur_pct = int(self.state["progress_pct"] or 0) if ((attaching_mid_print or fresh) and not attach_in_prepare) else 0
+        cur_layer = int(self.state["current_layer"] or 0) if ((attaching_mid_print or fresh) and not attach_in_prepare) else 0
+        tot_layers = int(self.state["total_layers"] or 0) if (attaching_mid_print or fresh) else 0
         cur_mm = float(self.state.get("filament_used_mm") or 0.0) if attaching_mid_print else 0.0
         cur_g = float(self.state.get("filament_used_g") or 0.0) if attaching_mid_print else 0.0
         already_passed = {m for m in (25, 50, 75) if cur_pct >= m} if attaching_mid_print else set()

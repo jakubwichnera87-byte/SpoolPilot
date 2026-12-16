@@ -242,6 +242,8 @@ export const pl: Record<I18nKey, string> = {
   "set.acc_dynamic_overhead": "Dynamiczny narzut startowy (G-code + M983)",
   "set.acc_density_corr": "Korekta gęstości szpuli vs slicera",
   "set.acc_auto_ema": "Auto-kalibracja EMA przy ważeniu",
+  "set.ignore_rfid": "Ignoruj znaczniki RFID przy przypisywaniu szpul AMS",
+  "set.clear_lan": "Usuń adres IP i kod dostępu LAN po zapisaniu",
   "set.acc_auto_rfid": "Automatycznie dodawaj nowe szpule Bambu RFID",
   "set.acc_mode_pc": "Aktywne (silnik G-code PC)",
   "set.acc_mode_cloud_skip": "Nieaktywne w trybie Chmury (bezpiecznie pomijane)",

@@ -678,6 +678,16 @@ class BambuLanPrinterEmulator:
             self._clients.clear()
         self._tmp_dir_obj.cleanup()
 
+    def disconnect_clients(self) -> None:
+        """Drop established transports without stopping the listener or the print."""
+        with self._lock:
+            clients = list(self._clients)
+        for client in clients:
+            try:
+                client.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
     def set_authorization_lock(self, locked: bool) -> None:
         with self._lock:
             self.authorization_control_locked = locked
@@ -950,6 +960,8 @@ class BambuLanPrinterEmulator:
             elif cmd == "ams_user_setting":
                 if "tray_read_option" in pr:
                     self.state["ams"]["tray_read_option"] = bool(pr["tray_read_option"])
+                if "startup_read_option" in pr:
+                    self.state["ams"]["startup_read_option"] = bool(pr["startup_read_option"])
                 if "calibrate_remain_flag" in pr:
                     self.state["ams"]["calibrate_remain_flag"] = bool(pr["calibrate_remain_flag"])
             elif cmd == "print_option":
@@ -957,6 +969,8 @@ class BambuLanPrinterEmulator:
                     self.state["auto_switch_filament"] = bool(pr["auto_switch_filament"])
             elif cmd == "ams_change_filament":
                 self.state["ams"]["tray_now"] = str(pr.get("target", 0))
+            elif cmd == "unload_filament":
+                self.state["ams"]["tray_now"] = "255"
             elif cmd == "ams_control":
                 self.state["ams_rfid_status"] = 1 if pr.get("param") == "reset" else 0
             elif cmd == "project_file":

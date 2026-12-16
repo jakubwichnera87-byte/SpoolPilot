@@ -240,6 +240,8 @@ export const en = {
   "set.acc_dynamic_overhead": "Dynamic Startup Overhead (G-code + M983)",
   "set.acc_density_corr": "Spool-vs-Slicer Density Correction",
   "set.acc_auto_ema": "EMA Auto-Calibration on Weighing",
+  "set.ignore_rfid": "Ignore RFID tags when assigning AMS spools",
+  "set.clear_lan": "Remove LAN IP address and access code on save",
   "set.acc_auto_rfid": "Auto-Create Unknown Bambu RFID Spools",
   "set.acc_mode_pc": "Active (PC G-code Engine)",
   "set.acc_mode_cloud_skip": "Inactive in Cloud Standalone (safely skipped)",

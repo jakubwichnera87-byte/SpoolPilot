@@ -173,7 +173,7 @@ export const DashboardScreen: React.FC = () => {
 
   const handleAssignSpool = async (slot: SlotView, spoolId: number) => {
     if (transportMode === "android_standalone") {
-      applyLocalSlotAssign(slot.ams_id, slot.slot_id, spoolId);
+      applyLocalSlotAssign(slot.ams_id, slot.slot_id, spoolId, assignManualLock);
       setAssignModalSlot(null);
       setAssignManualLock(false);
       addToast(t("common.saved"), "success");

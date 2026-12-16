@@ -701,7 +701,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             ...dash.printer_config,
             access_code:
               dash.printer_config.access_code ||
-              (prevPr && prevPr.serial_number === dash.printer_config.serial_number ? prevPr.access_code : ""),
+              (dash.printer_config.ip_address && prevPr && prevPr.serial_number === dash.printer_config.serial_number ? prevPr.access_code : ""),
           }
         : dash.printer_config;
       const normalizedFil = normalizeActivePrintFilament(
@@ -1095,6 +1095,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         slots: cur.slots,
         deletedCloudTaskIds: cur.deletedCloudTaskIds,
         wasteMultiplierPct: cur.settings.waste_multiplier_pct,
+        materialFactors: cur.settings.per_material_calibration ? cur.settings.material_waste_factors : undefined,
         perPrintOverheadG: cur.settings.per_print_overhead_g,
       });
 

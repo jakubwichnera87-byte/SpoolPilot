@@ -15,6 +15,7 @@ from backend.gcode_analysis import (
     classify_runout_risk,
     compute_density_ratio_with_meta,
     compute_self_calibrated_waste_pct,
+    resolve_effective_waste_pct,
 )
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -49,6 +50,9 @@ def test_golden_bambu_colors_and_lines():
 def test_golden_precision_accounting_v2_and_ema():
     fx = _load("precision_accounting_v2.json")
 
+    for c in fx["material_cases"]:
+        assert resolve_effective_waste_pct(2, fx["material_factors"], c["material"], c["subtype"]) == (c["pct"], c["source"])
+
     for c in fx["density_cases"]:
         ratio, meta = compute_density_ratio_with_meta(
             c["spool_density"],
@@ -74,9 +78,9 @@ def test_golden_precision_accounting_v2_and_ema():
             ams_changes_count=c["ams_changes_count"],
             ams_change_waste_g=c["ams_change_waste_g"],
         )
-        assert abs(total_g - c["expected_total_g"]) < 0.02, f"{c['name']}: {total_g}"
-        assert abs(bd["waste_factor_g"] - c["expected_waste_factor_g"]) < 0.02, c["name"]
-        assert abs(bd["ams_waste_g"] - c["expected_ams_waste_g"]) < 0.02, c["name"]
+        assert total_g == c["expected_total_g"], f"{c['name']}: {total_g}"
+        assert bd["waste_factor_g"] == c["expected_waste_factor_g"], c["name"]
+        assert bd["ams_waste_g"] == c["expected_ams_waste_g"], c["name"]
 
     for c in fx["ema_cases"]:
         res = compute_self_calibrated_waste_pct(
@@ -122,16 +126,18 @@ def test_golden_repair_before_after():
 def test_golden_mqtt_and_cloud_fixtures_schema():
     mqtt_fx = _load("mqtt_ams_telemetry.json")
     assert mqtt_fx["ams_printing_payload"]["print"]["gcode_state"] == "RUNNING"
+    assert int(mqtt_fx["ams_printing_payload"]["print"]["spd_lvl"]) == 3
     assert mqtt_fx["external_spool_active_payload"]["print"]["ams"]["tray_now"] == "254"
 
     cloud_fx = _load("cloud_tasks_grams.json")
     t1 = cloud_fx["single_color_runout_task"]
     used_so_far = round(t1["weight"] * (t1["progress_pct"] / 100.0), 1)
     rem_needed = round(t1["weight"] - used_so_far, 1)
-    after_print = round(t1["spool_remaining_g"] - rem_needed, 1)
+    after_print = round(t1["spool_remaining_g"] - t1["weight"], 1)
     assert abs(used_so_far - t1["expected_used_so_far_g"]) < 0.2
     assert abs(rem_needed - t1["expected_remaining_needed_g"]) < 0.2
-    assert abs(after_print - t1["expected_after_print_g"]) < 0.2
+    assert max(0, after_print) == t1["expected_after_print_g"]
+    assert classify_runout_risk(after_print, 10.0)["shortfall_g"] == t1["expected_shortfall_g"]
     assert classify_runout_risk(after_print, 10.0)["level"] == t1["expected_risk_level"]
 
     rfid_fx = _load("rfid_dedupe_scenarios.json")

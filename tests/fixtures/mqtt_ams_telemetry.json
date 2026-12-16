@@ -3,6 +3,7 @@
     "print": {
       "gcode_state": "RUNNING",
       "mc_percent": 21,
+      "spd_lvl": "3",
       "layer_num": 42,
       "total_layer_num": 200,
       "mc_remaining_time": 95,

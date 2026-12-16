@@ -107,7 +107,7 @@ async def _click_selector(cdp: NativeCdpSession, selector: str, timeout_s: float
 
 
 @pytest.mark.asyncio
-async def test_live_chromium_cdp_lan_pro_analytics_remote_and_offline_android(tmp_path: Path) -> None:
+async def test_live_chromium_cdp_lan_pro_analytics_remote_and_offline_android(tmp_path: Path, android_bundle_url: str) -> None:
     chrome_bin = _find_chromium_binary()
     if not chrome_bin:
         pytest.skip("Chromium binary not installed on this runner")
@@ -286,6 +286,15 @@ async def test_live_chromium_cdp_lan_pro_analytics_remote_and_offline_android(tm
             await _click_selector(cdp, '[data-testid="nav-settings"]')
             assert await _wait_selector(cdp, '[data-testid="remote-client-card"]', timeout_s=5.0)
 
+            await _click_selector(cdp, '[data-testid="btn-edit-printer"]')
+            assert await _wait_selector(cdp, '[data-testid="clear-printer-lan"]')
+            await _click_selector(cdp, '[data-testid="clear-printer-lan"]')
+            assert await _eval_js(cdp, """["input-printer-ip", "input-printer-access-code", "btn-test-printer-connection"]
+                .every(id => document.querySelector('[data-testid="' + id + '"]').disabled)""")
+            await _click_selector(cdp, '[data-testid="clear-printer-lan"]')
+            assert await _eval_js(cdp, """!document.querySelector('[data-testid="input-printer-ip"]').disabled""")
+            await _click_selector(cdp, '[role="dialog"] button[aria-label="Close"]')
+
             assert cdp.page_errors == [], f"PC UI threw JS page errors: {cdp.page_errors}"
             assert cdp.console_errors == [], f"PC UI logged console errors: {cdp.console_errors}"
             assert cdp.http_errors == [], f"PC UI received HTTP >= 400 API errors: {cdp.http_errors}"
@@ -356,7 +365,7 @@ async def test_live_chromium_cdp_lan_pro_analytics_remote_and_offline_android(tm
             };
             """
             await cdp.send("Page.addScriptToEvaluateOnNewDocument", {"source": android_mock_script})
-            await cdp.send("Page.navigate", {"url": android_html.as_uri()})
+            await cdp.send("Page.navigate", {"url": android_bundle_url})
 
             assert await _wait_selector(cdp, '[data-testid="nav-dashboard"]', timeout_s=10.0)
             # Deliver live MQTT telemetry to Android pre-mount/post-mount callback -> online=true unlocks LanProPanel!
@@ -390,8 +399,10 @@ async def test_live_chromium_cdp_lan_pro_analytics_remote_and_offline_android(tm
             assert await _wait_selector(cdp, '[data-testid="remote-client-card"]', timeout_s=5.0)
             assert await _wait_selector(cdp, '[data-testid="android-mode-remote_client"]', timeout_s=3.0)
 
-            assert cdp.page_errors == [], f"Android file:// UI threw JS page errors: {cdp.page_errors}"
-            assert cdp.console_errors == [], f"Android file:// UI logged console errors: {cdp.console_errors}"
+            if cdp.extension_errors:
+                print(f"[CDP] Browser extension errors: {cdp.extension_errors}")
+            assert cdp.page_errors == [], f"Android UI threw JS page errors: {cdp.page_errors}"
+            assert cdp.console_errors == [], f"Android UI logged console errors: {cdp.console_errors}"
     finally:
         if chrome_proc is not None:
             chrome_proc.terminate()

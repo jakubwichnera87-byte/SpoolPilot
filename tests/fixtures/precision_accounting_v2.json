@@ -1,4 +1,14 @@
 {
+  "material_cases": [
+    {"material":"PLA","subtype":"Matte","source":"PLA MATTE","pct":1},
+    {"material":"PLA","subtype":"Silk","source":"PLA","pct":3},
+    {"material":"PETG","subtype":"CF","source":"global","pct":2}
+  ],
+  "material_factors": {
+    "PLA MATTE":{"waste_pct":1,"samples":2},
+    "PLA":{"waste_pct":3,"samples":1},
+    "PETG-CF":{"waste_pct":4,"samples":0}
+  },
   "density_cases": [
     {
       "name": "cloud_without_slicer_metadata_skips_density",
@@ -35,6 +45,66 @@
       "expected_ratio": 1.0645,
       "expected_applied": true,
       "expected_source": "gcode_metadata"
+    },
+    {
+      "name": "density_tolerance_boundary",
+      "spool_density": 1.32,
+      "spool_material": "PLA",
+      "spool_subtype": "Matte",
+      "slicer_density": 1.31,
+      "slicer_material": "PLA",
+      "slicer_density_source": "",
+      "expected_ratio": 1,
+      "expected_applied": false,
+      "expected_source": "slicer_matched"
+    },
+    {
+      "name": "missing_density_pla_cf",
+      "spool_density": null,
+      "spool_material": "PLA",
+      "spool_subtype": "CF",
+      "slicer_density": 1.24,
+      "slicer_material": "PLA",
+      "slicer_density_source": "",
+      "expected_ratio": 1.0403,
+      "expected_applied": true,
+      "expected_source": "slicer_density"
+    },
+    {
+      "name": "invalid_slicer_density",
+      "spool_density": 1.25,
+      "spool_material": "PLA",
+      "spool_subtype": "Silk",
+      "slicer_density": 0.1,
+      "slicer_material": "PLA",
+      "slicer_density_source": "",
+      "expected_ratio": 1,
+      "expected_applied": false,
+      "expected_source": "skipped_no_slicer_meta"
+    },
+    {
+      "name": "upper_density_limit",
+      "spool_density": 1.5,
+      "spool_material": "PETG",
+      "spool_subtype": "",
+      "slicer_density": 1.0,
+      "slicer_material": "PETG",
+      "slicer_density_source": "",
+      "expected_ratio": 1.25,
+      "expected_applied": true,
+      "expected_source": "slicer_density"
+    },
+    {
+      "name": "lower_density_limit",
+      "spool_density": 0.8,
+      "spool_material": "PLA",
+      "spool_subtype": "",
+      "slicer_density": 1.3,
+      "slicer_material": "PLA",
+      "slicer_density_source": "",
+      "expected_ratio": 0.8,
+      "expected_applied": true,
+      "expected_source": "slicer_density"
     }
   ],
   "breakdown_cases": [
@@ -82,6 +152,51 @@
       "expected_total_g": 109.53,
       "expected_waste_factor_g": 2.13,
       "expected_ams_waste_g": 0.0
+    },
+    {
+      "name": "bound_all_adjustments",
+      "raw_g": 100.0,
+      "waste_multiplier_pct": 50,
+      "startup_overhead_g": 60,
+      "add_overhead": true,
+      "overhead_source": "static_fallback",
+      "flow_cali_active": false,
+      "density_ratio": 1.5,
+      "ams_changes_count": 2,
+      "ams_change_waste_g": 5,
+      "expected_total_g": 212.25,
+      "expected_waste_factor_g": 31.25,
+      "expected_ams_waste_g": 6.0
+    },
+    {
+      "name": "round_total_once",
+      "raw_g": 10.12,
+      "waste_multiplier_pct": 2,
+      "startup_overhead_g": 0.124,
+      "add_overhead": true,
+      "overhead_source": "static_fallback",
+      "flow_cali_active": false,
+      "density_ratio": 1.0,
+      "ams_changes_count": 0,
+      "ams_change_waste_g": 0.1,
+      "expected_total_g": 10.45,
+      "expected_waste_factor_g": 0.2,
+      "expected_ams_waste_g": 0.0
+    },
+    {
+      "name": "half_even_two_decimals",
+      "raw_g": 10.125,
+      "waste_multiplier_pct": 0,
+      "startup_overhead_g": 0,
+      "add_overhead": true,
+      "overhead_source": "static_fallback",
+      "flow_cali_active": false,
+      "density_ratio": 1.0,
+      "ams_changes_count": 0,
+      "ams_change_waste_g": 0.1,
+      "expected_total_g": 10.12,
+      "expected_waste_factor_g": 0,
+      "expected_ams_waste_g": 0.0
     }
   ],
   "ema_cases": [
@@ -117,11 +232,54 @@
       "expected_reason": "outlier",
       "expected_new_waste_pct": 2.0,
       "expected_drift_g": 400.0
+    },
+    {
+      "name": "preserve_custom_waste_rate",
+      "current_waste_pct": 10.0,
+      "expected_remaining_g": 400,
+      "measured_remaining_g": 400,
+      "grams_used_since_last_weigh": 200,
+      "expected_updated": true,
+      "expected_reason": "calibrated",
+      "expected_new_waste_pct": 10,
+      "expected_drift_g": 0
+    },
+    {
+      "name": "no_recalibration_after_weigh",
+      "current_waste_pct": 2,
+      "expected_remaining_g": 400,
+      "measured_remaining_g": 398,
+      "grams_used_since_last_weigh": 0,
+      "expected_updated": false,
+      "expected_reason": "sample_too_small",
+      "expected_new_waste_pct": 2,
+      "expected_drift_g": 2
     }
   ],
   "runout_risk_cases": [
-    { "after_print_raw_g": 120.0, "drift_margin_g": 15.0, "expected_level": "safe", "expected_shortfall_g": 0.0 },
-    { "after_print_raw_g": 8.0, "drift_margin_g": 15.0, "expected_level": "risk", "expected_shortfall_g": 0.0 },
-    { "after_print_raw_g": -25.0, "drift_margin_g": 15.0, "expected_level": "shortage", "expected_shortfall_g": 25.0 }
+    {
+      "after_print_raw_g": 120.0,
+      "drift_margin_g": 15.0,
+      "expected_level": "safe",
+      "expected_shortfall_g": 0.0
+    },
+    {
+      "after_print_raw_g": 8.0,
+      "drift_margin_g": 15.0,
+      "expected_level": "risk",
+      "expected_shortfall_g": 0.0
+    },
+    {
+      "after_print_raw_g": -25.0,
+      "drift_margin_g": 15.0,
+      "expected_level": "shortage",
+      "expected_shortfall_g": 25.0
+    },
+    {
+      "after_print_raw_g": 3.0,
+      "drift_margin_g": 0,
+      "expected_level": "risk",
+      "expected_shortfall_g": 0
+    }
   ]
 }

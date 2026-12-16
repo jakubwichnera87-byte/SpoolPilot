@@ -109,6 +109,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   waste_last_calibrated_at: "",
   waste_last_drift_g: 0,
   auto_create_rfid_spools: true,
+  ignore_ams_rfid: false,
   voice_tts_enabled: false,
   notify_print_finish: true,
   notify_print_failed: true,

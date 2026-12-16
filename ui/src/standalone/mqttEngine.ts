@@ -88,6 +88,8 @@ export function parseBambuMqttPayload(rawPayload: unknown): ParsedMqttUpdate | n
   if (typeof pr.gcode_state === "string" && pr.gcode_state) {
     livePatch.gcode_state = pr.gcode_state.toUpperCase();
   }
+  const speed = Number(pr.spd_lvl);
+  if ([1, 2, 3, 4].includes(speed)) livePatch.speed_level = speed;
   if (pr.mc_percent !== undefined) livePatch.progress_pct = asNum(pr.mc_percent, 0);
   if (pr.layer_num !== undefined) livePatch.current_layer = asNum(pr.layer_num, 0);
   if (pr.total_layer_num !== undefined) livePatch.total_layers = asNum(pr.total_layer_num, 0);

@@ -14,6 +14,7 @@ import {
   classifyRunoutRisk,
   computeDensityRatioWithMeta,
   computeSelfCalibratedWastePct,
+  wasteForMaterial,
 } from "../accountingLocal";
 import { parseBambuMqttPayload } from "../mqttEngine";
 import { matchOrCreateBambuRfidSpool } from "../rfidAutoAdd";
@@ -73,7 +74,7 @@ describe("Shared Golden Fixtures Parity (TS <-> Python)", () => {
     const fx = loadFixture<{
       density_cases: Array<{
         name: string;
-        spool_density: number;
+        spool_density: number | null;
         spool_material: string;
         spool_subtype: string;
         slicer_density: number | null;
@@ -117,6 +118,10 @@ describe("Shared Golden Fixtures Parity (TS <-> Python)", () => {
       }>;
     }>("precision_accounting_v2.json");
 
+    for (const c of precisionAccountingFixture.material_cases) {
+      expect(wasteForMaterial(2, precisionAccountingFixture.material_factors, c.material, c.subtype))
+        .toEqual({ waste_multiplier_pct: c.pct, waste_source: c.source });
+    }
     for (const c of fx.density_cases) {
       const res = computeDensityRatioWithMeta(
         c.spool_density,
@@ -177,6 +182,8 @@ describe("Shared Golden Fixtures Parity (TS <-> Python)", () => {
     expect(parsedAms).not.toBeNull();
     expect(parsedAms?.livePatch.gcode_state).toBe("RUNNING");
     expect(parsedAms?.livePatch.progress_pct).toBe(21);
+    expect(parsedAms?.livePatch.speed_level).toBe(3);
+    expect(parseBambuMqttPayload({ print: { spd_lvl: 0 } })?.livePatch.speed_level).toBeUndefined();
     expect(parsedAms?.activeAmsId).toBe(0);
     expect(parsedAms?.activeSlotId).toBe(0);
     expect(parsedAms?.trays.length).toBe(3);
@@ -237,6 +244,7 @@ describe("Shared Golden Fixtures Parity (TS <-> Python)", () => {
         expected_used_so_far_g: number;
         expected_remaining_needed_g: number;
         expected_after_print_g: number;
+        expected_shortfall_g: number;
         expected_risk_level: string;
       };
       multicolor_slot_split_task: {
@@ -278,6 +286,7 @@ describe("Shared Golden Fixtures Parity (TS <-> Python)", () => {
     expect(info?.used_so_far_g).toBeCloseTo(t1.expected_used_so_far_g, 1);
     expect(info?.remaining_needed_g).toBeCloseTo(t1.expected_remaining_needed_g, 1);
     expect(info?.after_print_g).toBeCloseTo(t1.expected_after_print_g, 1);
+    expect(info?.shortfall_g).toBe(t1.expected_shortfall_g);
     expect(info?.risk_level).toBe(t1.expected_risk_level);
 
     const t2 = fx.multicolor_slot_split_task;

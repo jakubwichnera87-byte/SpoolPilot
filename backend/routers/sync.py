@@ -4,9 +4,21 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from ..bambu_cloud import refresh_printer_access_code_from_cloud
 from ..core import *  # noqa: F401, F403
 
 router = APIRouter()
+
+
+@router.post("/api/cloud/refresh-access-code")
+async def trigger_refresh_access_code(request: Request):
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Local PC access or paired mobile token required.")
+    res = await refresh_printer_access_code_from_cloud()
+    if res.get("updated"):
+        await hub.reload_active_printer_meta()
+        await hub.force_reconnect()
+    return {k: v for k, v in res.items() if k != "access_code"}
 
 
 @router.post("/api/cloud/sync")
@@ -625,11 +637,11 @@ async def patch_printer_in_fleet(printer_id: int, payload: PrinterConfigUpdate, 
                 SET name = COALESCE(NULLIF(?, ''), name),
                     brand = COALESCE(NULLIF(?, ''), brand),
                     driver_type = COALESCE(NULLIF(?, ''), driver_type),
-                    ip_address = COALESCE(NULLIF(?, ''), ip_address),
+                    ip_address = CASE WHEN ? THEN '' ELSE COALESCE(NULLIF(?, ''), ip_address) END,
                     port = COALESCE(?, port),
                     api_key = COALESCE(?, api_key),
                     camera_url = COALESCE(?, camera_url),
-                    access_code = COALESCE(NULLIF(?, ''), access_code),
+                    access_code = CASE WHEN ? THEN '' ELSE COALESCE(NULLIF(?, ''), access_code) END,
                     serial_number = COALESCE(NULLIF(?, ''), serial_number),
                     model = COALESCE(?, model),
                     bed_x = COALESCE(?, bed_x),
@@ -647,10 +659,12 @@ async def patch_printer_in_fleet(printer_id: int, payload: PrinterConfigUpdate, 
                     payload.name.strip() if payload.name is not None else None,
                     payload.brand.strip() if payload.brand is not None else None,
                     eff_drv if payload.driver_type is not None else None,
+                    payload.clear_lan,
                     payload.ip_address.strip() if payload.ip_address is not None else None,
                     int(payload.port) if payload.port is not None else None,
                     payload.api_key.strip() if payload.api_key is not None else None,
                     payload.camera_url.strip() if payload.camera_url is not None else None,
+                    payload.clear_lan,
                     payload.access_code.strip() if payload.access_code is not None else None,
                     payload.serial_number.strip() if payload.serial_number is not None else None,
                     clean_model,

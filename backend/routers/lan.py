@@ -6,10 +6,10 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 
-from ..core import get_all_settings, get_data_dir, get_db, hub
+from ..core import _request_has_pair_auth, get_all_settings, get_data_dir, get_db, hub
 from ..gcode_studio.router import resolve_wizard_download_token
 from ..printer_hub import plan_slots_to_trays
 from ..threemf import parse_3mf_file
@@ -314,6 +314,37 @@ async def push_spool_virtual_rfid_to_ams(payload: PushSpoolToAmsRequest):
         "slot_id": payload.slot_id,
         "pushed_filament": vrfid,
         "pushed_pa_k": ok_pa,
+    }
+
+
+@router.post("/api/ams/rfid-settings")
+async def legacy_ams_rfid_settings(payload: AmsRfidSettingsRequest, request: Request):
+    """Keep the 9.5.8 response format and use the same LAN write checks as v10."""
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Local PC access or paired mobile token required.")
+    if payload.tray_read_option is None and payload.startup_read_option is None:
+        raise HTTPException(status_code=400, detail="Provide tray_read_option or startup_read_option.")
+    error = ""
+    if str(hub.state.get("driver_type") or "bambu").lower() != "bambu":
+        error = "Only Bambu Lab printers support AMS RFID."
+    else:
+        try:
+            await update_ams_rfid_hardware_settings(AmsRfidSettingsRequest(
+                ams_id=max(0, payload.ams_id),
+                tray_read_option=payload.tray_read_option,
+                startup_read_option=payload.startup_read_option,
+            ))
+        except HTTPException as exc:
+            if exc.status_code not in (409, 503):
+                raise
+            error = str(exc.detail)
+        else:
+            await hub.broadcast("state")
+    return {
+        "ok": not error, "sent": not error, "error": error,
+        "mqtt_write_restricted": hub.is_mqtt_write_restricted(),
+        "ams_rfid_insert_read": hub.state.get("ams_rfid_insert_read"),
+        "ams_rfid_startup_read": hub.state.get("ams_rfid_startup_read"),
     }
 
 

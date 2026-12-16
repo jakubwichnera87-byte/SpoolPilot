@@ -14,7 +14,8 @@
     "expected_total_job_g": 62.5,
     "expected_used_so_far_g": 13.1,
     "expected_remaining_needed_g": 49.4,
-    "expected_after_print_g": -14.4,
+    "expected_after_print_g": 0.0,
+    "expected_shortfall_g": 27.5,
     "expected_risk_level": "shortage"
   },
   "multicolor_slot_split_task": {

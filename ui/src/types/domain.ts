@@ -13,6 +13,8 @@ export interface Spool {
   label_weight: number;
   core_weight: number;
   weight_used: number;
+  grams_used_since_last_weigh?: number;
+  last_weighed_at?: string | null;
   remaining_g: number;
   theoretical_remaining_g?: number;
   total_deducted_g?: number;
@@ -436,6 +438,7 @@ export interface AppSettings {
   waste_last_calibrated_at: string;
   waste_last_drift_g: number;
   auto_create_rfid_spools: boolean;
+  ignore_ams_rfid: boolean;
   voice_tts_enabled: boolean;
   notify_print_finish: boolean;
   notify_print_failed: boolean;

@@ -237,11 +237,11 @@ def test_v10_e2e_pc_local_all_5_tabs_full_history_catalog_and_qr(live_pc_server)
         assert not page.console_errors, f"PC console errors: {page.console_errors}"
 
 
-def test_v10_e2e_android_offline_file_protocol_bridge_and_qr_modal():
+def test_v10_e2e_android_offline_file_protocol_bridge_and_qr_modal(android_bundle_url):
     """Prove classic non-ESM IIFE Android bundle boots over file://, handles 1-arg MQTT, and opens QR Scanner modal."""
     with CdpBrowser() as browser:
         page = browser.new_page(width=390, height=844, mobile=True)
-        page.goto(f"file://{ANDROID_HTML.resolve()}", settle_ms=500)
+        page.goto(android_bundle_url, settle_ms=500)
         page.wait_for("!!document.querySelector('[data-testid=\"screen-dashboard\"]')", timeout=12.0)
 
         # Verify all synchronous Java->JS callbacks are registered on window

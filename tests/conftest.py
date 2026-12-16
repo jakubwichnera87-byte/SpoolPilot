@@ -201,3 +201,15 @@ def _isolate_appdata_for_all_tests(tmp_path_factory: pytest.TempPathFactory, mon
 def sandbox_root() -> Path:
     """Return the session-scoped temporary sandbox root under tempfile.gettempdir()."""
     return _SANDBOX_ROOT
+
+
+@pytest.fixture
+def android_bundle_url():
+    """Default to file://. Opt into loopback only on hosts that prohibit local file navigation."""
+    if os.getenv("SPOOLPILOT_TEST_ANDROID_HTTP") == "1":
+        from tests._cdp_browser import AndroidStaticServer
+
+        with AndroidStaticServer() as server:
+            yield server.index_url
+    else:
+        yield (Path(__file__).resolve().parents[1] / "android/assets/www/index.html").as_uri()

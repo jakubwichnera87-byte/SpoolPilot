@@ -1247,6 +1247,7 @@ export const SettingsScreen: React.FC = () => {
               { key: "dynamic_gcode_overhead", label: t("set.acc_dynamic_overhead") },
               { key: "use_density_correction", label: t("set.acc_density_corr") },
               { key: "auto_calibrate_waste_factor", label: t("set.acc_auto_ema") },
+              { key: "ignore_ams_rfid", label: t("set.ignore_rfid") },
               { key: "auto_create_rfid_spools", label: t("set.acc_auto_rfid") },
             ] as const
           ).map((item) => (

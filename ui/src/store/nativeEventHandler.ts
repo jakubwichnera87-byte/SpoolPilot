@@ -107,13 +107,18 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
 
           // Pass 1: RFID trays (exact tag_uid / tray_uuid / manual-to-RFID auto-bind / auto-create)
           for (const tr of parsed.trays) {
-            if (!tr.is_rfid) continue;
+            if (!tr.is_rfid || st.settings.ignore_ams_rfid) continue;
             const slotIdx = curSlots.findIndex((sl) => sl.ams_id === tr.ams_id && sl.slot_id === tr.slot_id);
-            if (slotIdx >= 0 && curSlots[slotIdx]?.manual_lock) continue;
+            if (slotIdx < 0 || curSlots[slotIdx]?.manual_lock) continue;
 
             const existingSlotSpoolId =
               slotIdx >= 0 ? curSlots[slotIdx]?.spool?.id ?? curSlots[slotIdx]?.spool_id ?? null : null;
             const decision = matchOrCreateBambuRfidSpool(curSpools, existingSlotSpoolId, tr);
+
+            // A tag seen in another bay must never move a manually locked spool.
+            if (decision.action !== "create_new" && curSlots.some(
+              (slot) => slot.manual_lock && (slot.spool?.id ?? slot.spool_id) === decision.spool_id,
+            )) continue;
 
             if (decision.action === "create_new" && st.settings.auto_create_rfid_spools !== false) {
               const tempId = -Math.floor((Date.now() % 1000000) + slotIdx + 1);
@@ -124,6 +129,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
                 spool_data: { ...decision.draft, _auto_rfid: true },
               });
               enqueuePendingOp("slot", {
+                printer_serial: st.dashboard?.printer_config?.serial_number,
                 ams_id: tr.ams_id,
                 slot_id: tr.slot_id,
                 spool_id: tempId,

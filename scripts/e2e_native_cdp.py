@@ -60,6 +60,7 @@ class NativeCdpSession:
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._reader_task: asyncio.Task[Any] | None = None
         self.console_errors: list[str] = []
+        self.extension_errors: list[str] = []
         self.page_errors: list[str] = []
         self.http_errors: list[str] = []
 
@@ -97,7 +98,14 @@ class NativeCdpSession:
                 elif method == "Runtime.consoleAPICalled":
                     if params.get("type") == "error":
                         args = [str(a.get("value", a.get("description", ""))) for a in (params.get("args") or [])]
-                        self.console_errors.append(" ".join(args))
+                        frames = (params.get("stackTrace") or {}).get("callFrames") or []
+                        source = str(frames[0].get("url") or "") if frames else ""
+                        # Managed Chromium may inject extensions into otherwise isolated test profiles.
+                        # Keep their diagnostics separate only when CDP confirms the caller's origin.
+                        if source.startswith("chrome-extension://"):
+                            self.extension_errors.append(" ".join(args))
+                        else:
+                            self.console_errors.append(" ".join(args))
                 elif method == "Network.responseReceived":
                     resp = params.get("response") or {}
                     status = int(resp.get("status") or 0)

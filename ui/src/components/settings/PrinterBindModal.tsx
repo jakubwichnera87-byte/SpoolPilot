@@ -37,6 +37,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
     ams_type: "ams_lite",
     ams_count: 1,
   });
+  const [clearLan, setClearLan] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [cloudDevices, setCloudDevices] = useState<CloudDeviceItem[]>([]);
@@ -89,6 +90,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
   useEffect(() => {
     if (!open) return;
     setTestResult(null);
+    setClearLan(false);
     setLanDiscovered([]);
     setLanScannedOnce(false);
     if (editingPrinter) {
@@ -161,6 +163,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
       if (transportMode === "android_standalone") {
         applyLocalPrinterSave({
           id: editingPrinter?.id ?? undefined,
+          clear_lan: clearLan,
           name: form.name.trim() || `Bambu Lab ${form.model}`,
           model: form.model,
           serial_number: sn,
@@ -182,6 +185,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
             model: form.model,
             serial_number: sn,
             ip_address: form.ip_address.trim(),
+            clear_lan: clearLan,
             ...(form.access_code.trim() ? { access_code: form.access_code.trim() } : {}),
             ams_type: form.ams_type,
             ams_count: Number(form.ams_count || 1),
@@ -351,6 +355,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
             <span className="text-slate-400">{t("set.printer_ip")}</span>
             <input
               type="text"
+              disabled={clearLan}
               data-testid="input-printer-ip"
               value={form.ip_address}
               onChange={(e) => setForm((p) => ({ ...p, ip_address: e.target.value }))}
@@ -362,7 +367,8 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
           <label className="space-y-1">
             <span className="text-slate-400">{t("set.printer_access_code")}</span>
             <input
-              type="text"
+              type="password"
+              disabled={clearLan}
               data-testid="input-printer-access-code"
               value={form.access_code}
               onChange={(e) => setForm((p) => ({ ...p, access_code: e.target.value }))}
@@ -371,6 +377,18 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
             />
           </label>
         </div>
+
+        {editingPrinter && (
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              data-testid="clear-printer-lan"
+              checked={clearLan}
+              onChange={(e) => setClearLan(e.target.checked)}
+            />
+            {t("set.clear_lan")}
+          </label>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="space-y-1">
@@ -420,7 +438,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
             <button
               type="button"
               data-testid="btn-test-printer-connection"
-              disabled={testing}
+              disabled={testing || clearLan}
               onClick={() => void handleTestConnection()}
               className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-50 text-sky-400 border border-sky-500/30"
             >
