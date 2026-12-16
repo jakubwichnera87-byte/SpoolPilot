@@ -19,14 +19,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v90_cross_file_version_parity():
-    assert app.version == "9.5.7"
+    assert app.version == "9.5.8"
     desk = (REPO_ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert re.search(r'APP_VERSION\s*=\s*"9\.5\.7"', desk)
+    assert re.search(r'APP_VERSION\s*=\s*"9\.5\.8"', desk)
     iss = (REPO_ROOT / "installer.iss").read_text(encoding="utf-8")
-    assert re.search(r'#define\s+AppVersion\s+"9\.5\.7"', iss)
+    assert re.search(r'#define\s+AppVersion\s+"9\.5\.8"', iss)
     man = (REPO_ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionName="9.5.7"' in man
-    assert 'android:versionCode="208"' in man
+    assert 'android:versionName="9.5.8"' in man
+    assert 'android:versionCode="209"' in man
     assert "android.permission.NFC" not in man
 
 
@@ -62,7 +62,8 @@ def test_v90_fresh_schema_20_tables_and_84_default_settings():
     }
     assert tables.isdisjoint(removed_tables), f"Unexpected removed tables created: {tables & removed_tables}"
     assert len(tables) == 20
-    assert len(DEFAULT_SETTINGS) == 84
+    assert len(DEFAULT_SETTINGS) == 85
+    assert DEFAULT_SETTINGS["ignore_ams_rfid"] == "false"
 
 
 def test_v90_legacy_v848_db_safe_backward_compatible_upgrade():

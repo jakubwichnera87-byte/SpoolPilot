@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>SpoolPilot v9.5.7 — Universal Mobile Companion</title>
+  <title>SpoolPilot v9.5.8 — Universal Mobile Companion</title>
   <style>
     :root {
       --bg: #0a0e13; --card: #121821; --elev: #18202c; --border: #222d3d; --border-hover: #324258;
@@ -1746,6 +1746,7 @@
       <!-- MULTI-AMS ASSIGNMENT -->
       <div class="card" style="background:var(--elev)">
         <div class="muted" style="margin-bottom:6px" data-i18n="lbl_assign_slot">Load into AMS slot / External:</div>
+        <label class="chk-row" style="background:var(--card);margin-bottom:8px;padding:6px 8px;font-size:0.78rem"><span id="lbl-sm-slot-lock">🔒 Lock slot (ignore RFID / AMS auto-sync)</span><input type="checkbox" id="sm-slot-lock" /></label>
         <div class="chips" id="sm-slot-btns"></div>
       </div>
 
@@ -2214,6 +2215,11 @@
           </label>
         </div>
         <div class="muted" id="lbl-cfg-lan-hint" style="font-size:0.72rem;margin:-2px 0 6px">☁️ Bambu Cloud is default. Optionally fill IP + Access Code — SpoolPilot automatically switches to LAN-Only MQTT when your printer has LAN-Only enabled.</div>
+        <div class="row" style="gap:6px;margin-bottom:8px">
+          <button type="button" id="btn-mob-test-lan" class="btn btn-sm" style="flex:1" onclick="testMobilePrinterConnection('cfg')">🔌 Test LAN</button>
+          <button type="button" id="btn-mob-clear-lan" class="btn btn-sm" style="flex:1" onclick="clearMobilePrinterLan()">🧹 Clear LAN</button>
+        </div>
+        <div id="mob-lan-test-res" class="muted hidden" style="font-size:0.74rem;padding:6px 8px;border-radius:8px;border:1px solid var(--border);margin-bottom:8px"></div>
 
         <!-- BAMBU-SPECIFIC AMS -->
         <div id="cfg-bambu-fields">
@@ -2309,7 +2315,15 @@
             </div>
             <label class="chk-row" style="background:var(--card)"><span id="lbl-st-cloud-sync-on">☁️ Auto-sync Bambu Cloud on PC</span><input type="checkbox" id="st-cloud-sync-on" checked /></label>
             <label class="muted"><span id="lbl-st-cloud-sync-int">☁️ Cloud sync interval on PC (sec)</span><input id="st-cloud-sync-int" type="number" min="15" max="3600" value="60" class="inp" /></label>
-            <label class="chk-row" style="background:var(--card);margin-bottom:0"><span id="lbl-st-auto-rfid">🏷️ Auto-add Bambu RFID spools</span><input type="checkbox" id="st-auto-rfid" checked /></label>
+            <label class="chk-row" style="background:var(--card);margin-bottom:6px"><span id="lbl-st-auto-rfid">🏷️ Auto-add Bambu RFID spools</span><input type="checkbox" id="st-auto-rfid" checked /></label>
+            <label class="chk-row" style="background:var(--card);margin-bottom:6px"><span id="lbl-st-ignore-ams-rfid">🚫 Ignore AMS RFID tags (software — external feed / manual)</span><input type="checkbox" id="st-ignore-ams-rfid" /></label>
+            <div id="mob-hw-rfid-row" style="padding:7px 8px;border-radius:8px;border:1px solid var(--border);background:var(--card)">
+              <div class="muted" id="lbl-mob-hw-rfid-title" style="font-size:0.72rem;margin-bottom:5px">📡 Hardware AMS RFID Reader (LAN-Only + Dev Mode):</div>
+              <div class="row" style="gap:6px">
+                <button type="button" id="btn-mob-rfid-insert" class="btn btn-sm" style="flex:1" onclick="toggleMobHardwareAmsRfid('insert')">Insert Read: —</button>
+                <button type="button" id="btn-mob-rfid-startup" class="btn btn-sm" style="flex:1" onclick="toggleMobHardwareAmsRfid('startup')">Startup Read: —</button>
+              </div>
+            </div>
           </div>
           <div id="cfg-cloud-msg" class="muted" style="font-size:0.7rem;margin-top:5px"></div>
           <details style="margin-top:6px">
@@ -2634,7 +2648,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.5.7",
+      getAppVersion: () => "9.5.8",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -4008,7 +4022,7 @@
       box.scrollTop = box.scrollHeight;
     };
     function _buildMobDebugExportText() {
-      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.7";
+      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.8";
       const hdr = [
         "============================================================",
         `SpoolPilot Android Diagnostic Debug Log (v${ver} — Sanitized)`,
@@ -4035,7 +4049,7 @@
     };
     window.exportMobDebugLogs = function () {
       const txt = _buildMobDebugExportText();
-      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.7";
+      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.8";
       const fname = `SpoolPilot_Android_Debug_v${ver}_${new Date().toISOString().slice(0, 10)}.txt`;
       if (typeof Bridge !== "undefined" && typeof Bridge.saveTextToDownloads === "function") {
         Bridge.saveTextToDownloads(fname, txt, "text/plain");
@@ -5334,6 +5348,7 @@
         haptic_enabled: prevSt.haptic_enabled ?? true,
         bg_watch: prevSt.bg_watch ?? true,
         quiet_hours_enabled: prevSt.quiet_hours_enabled ?? false,
+        ignore_ams_rfid: prevSt.ignore_ams_rfid ?? false,
         preferred_conn_mode: prevSt.preferred_conn_mode || "auto"
       };
 
@@ -5760,9 +5775,159 @@
       }
     }
 
+    const _mobLanTestCbs = {};
+    window.__onNativeLanTestResult = function(cbId, jsonStr) {
+      const fn = _mobLanTestCbs[cbId];
+      if (fn) {
+        delete _mobLanTestCbs[cbId];
+        try { fn(JSON.parse(jsonStr || "{}")); } catch (_) { fn({ ok: false, error: "Invalid test response" }); }
+      }
+    };
+
     async function testMobilePrinterConnection(prefix) {
       const pl = isMobPl();
-      alert(pl ? "☁️ SpoolPilot łączy się automatycznie przez Bambu Cloud MQTT po zapisaniu numeru seryjnego i zalogowaniu na konto Bambu Cloud." : "☁️ SpoolPilot connects automatically via Bambu Cloud MQTT once you sign in to Bambu Cloud.");
+      const ip = String(document.getElementById(prefix === "addp" ? "addp-ip" : "cfg-ip")?.value || "").trim();
+      const code = String(document.getElementById(prefix === "addp" ? "addp-code" : "cfg-code")?.value || "").trim();
+      const sn = String(document.getElementById(prefix === "addp" ? "addp-sn" : "cfg-sn")?.value || store.printer?.serial_number || "").trim();
+      const resEl = document.getElementById("mob-lan-test-res");
+      const showRes = (ok, msg) => {
+        if (resEl) {
+          resEl.classList.remove("hidden");
+          resEl.style.color = ok ? "#4ade80" : "#f87171";
+          resEl.style.borderColor = ok ? "rgba(74,222,128,0.45)" : "rgba(248,113,113,0.45)";
+          resEl.textContent = msg;
+        } else {
+          alert(msg);
+        }
+      };
+      if (!ip) {
+        showRes(false, pl ? "⚠️ Wpisz najpierw adres IP drukarki (LAN)." : "⚠️ Enter the printer LAN IP address first.");
+        return;
+      }
+      if (!code) {
+        showRes(false, pl ? "⚠️ Wpisz 8-znakowy Access Code z ekranu drukarki." : "⚠️ Enter the 8-character Access Code from the printer screen.");
+        return;
+      }
+      if (resEl) {
+        resEl.classList.remove("hidden");
+        resEl.style.color = "var(--muted)";
+        resEl.style.borderColor = "var(--border)";
+        resEl.textContent = pl ? `🔄 Testuję LAN MQTT (${ip}:8883)…` : `🔄 Testing LAN MQTT (${ip}:8883)…`;
+      }
+      if (typeof Bridge !== "undefined" && typeof Bridge.testLanMqttAsync === "function") {
+        const cbId = "lan_" + Date.now() + "_" + Math.floor(Math.random() * 10000);
+        const result = await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            delete _mobLanTestCbs[cbId];
+            resolve({ ok: false, error: pl ? "Przekroczono czas połączenia z LAN MQTT." : "LAN MQTT test timed out." });
+          }, 8500);
+          _mobLanTestCbs[cbId] = (d) => { clearTimeout(timer); resolve(d || { ok: false }); };
+          Bridge.testLanMqttAsync(ip, 8883, code, cbId);
+        });
+        if (result && result.ok) {
+          showRes(true, pl ? `✅ Połączono z drukarką po LAN MQTT (${ip}:8883)!` : `✅ ${result.message || `Connected to LAN MQTT (${ip}:8883)!`}`);
+        } else {
+          showRes(false, `❌ ${result?.error || (pl ? "Nie udało się połączyć z drukarką po LAN." : "LAN MQTT connection failed.")}`);
+        }
+        return;
+      }
+      // Browser/PC fallback: test via PC backend endpoint
+      try {
+        const r = await callPcIfReachable("POST", "/api/printers/test-connection", {
+          driver_type: "bambu", ip_address: ip, port: 8883, access_code: code, serial_number: sn
+        }, { force: true });
+        if (r && r.ok) {
+          const d = JSON.parse(r.body || "{}");
+          if (d.ok) showRes(true, pl ? `✅ Połączono z drukarką po LAN MQTT (${ip}:8883)!` : `✅ ${d.message || "LAN MQTT OK!"}`);
+          else showRes(false, `❌ ${d.message || d.error || "LAN MQTT failed"}`);
+          return;
+        }
+      } catch (_) {}
+      showRes(false, pl ? "⚠️ Test LAN wymaga aplikacji Android lub połączenia z PC." : "⚠️ LAN test requires the Android app or a reachable PC backend.");
+    }
+
+    async function clearMobilePrinterLan() {
+      const pl = isMobPl();
+      const ipEl = document.getElementById("cfg-ip");
+      const codeEl = document.getElementById("cfg-code");
+      if (ipEl) ipEl.value = "";
+      if (codeEl) codeEl.value = "";
+      if (store.printer) {
+        store.printer.ip_address = "";
+        store.printer.access_code = "";
+        const idx = (store.printers_list || []).findIndex(x => String(x.id) === String(store.printer.id));
+        if (idx >= 0) {
+          store.printers_list[idx].ip_address = "";
+          store.printers_list[idx].access_code = "";
+        }
+      }
+      persist(true);
+      if (store.printer?.id) {
+        callPcIfReachable("PATCH", `/api/printers/${encodeURIComponent(store.printer.id)}`, { clear_lan: true }, { force: true }).catch(() => {});
+      }
+      connectMqttAuto();
+      const resEl = document.getElementById("mob-lan-test-res");
+      if (resEl) resEl.classList.add("hidden");
+      showMobToast(pl ? "🧹 Wyczyszczono IP i Access Code — powrót do domyślnego Bambu Cloud." : "🧹 Cleared LAN IP & Access Code — returned to default Bambu Cloud.", "ok");
+    }
+
+    function refreshMobHardwareAmsRfidUi() {
+      const pl = isMobPl();
+      const titleEl = document.getElementById("lbl-mob-hw-rfid-title");
+      const insBtn = document.getElementById("btn-mob-rfid-insert");
+      const stBtn = document.getElementById("btn-mob-rfid-startup");
+      if (titleEl) {
+        titleEl.textContent = pl
+          ? "📡 Sprzętowy czytnik RFID w AMS (tylko LAN-Only + Dev Mode):"
+          : "📡 Hardware AMS RFID Reader (LAN-Only + Dev Mode):";
+      }
+      const insVal = live?.ams_rfid_insert_read;
+      const stVal = live?.ams_rfid_startup_read;
+      if (insBtn) {
+        const lbl = insVal === true ? "ON" : (insVal === false ? "OFF" : "—");
+        insBtn.textContent = pl ? `Przy włożeniu: ${lbl}` : `Insert Read: ${lbl}`;
+      }
+      if (stBtn) {
+        const lbl = stVal === true ? "ON" : (stVal === false ? "OFF" : "—");
+        stBtn.textContent = pl ? `Przy starcie: ${lbl}` : `Startup Read: ${lbl}`;
+      }
+    }
+
+    async function toggleMobHardwareAmsRfid(which) {
+      const pl = isMobPl();
+      const curVal = which === "startup" ? live?.ams_rfid_startup_read : live?.ams_rfid_insert_read;
+      const nextVal = curVal === true ? false : true;
+      const payload = which === "startup"
+        ? { ams_id: 0, startup_read_option: nextVal }
+        : { ams_id: 0, tray_read_option: nextVal };
+      try {
+        const r = await callPcIfReachable("POST", "/api/ams/rfid-settings", payload, { force: true });
+        if (r && r.ok) {
+          const d = JSON.parse(r.body || "{}");
+          if (d.ok) {
+            if (which === "startup") live.ams_rfid_startup_read = nextVal;
+            else live.ams_rfid_insert_read = nextVal;
+            refreshMobHardwareAmsRfidUi();
+            showMobToast(pl ? `📡 Wysłano do AMS → ${nextVal ? "ON" : "OFF"}` : `📡 Sent to AMS → ${nextVal ? "ON" : "OFF"}`, "ok");
+            return;
+          }
+          showMobToast(d.error || (pl ? "Wymaga LAN-Only + Developer Mode lub użyj programowego 'Ignoruj RFID'." : "Requires LAN-Only + Dev Mode, or use software 'Ignore AMS RFID'."), "err");
+          return;
+        }
+      } catch (_) {}
+      // Direct Android MQTT fallback when PC is off
+      const cmdInner = { sequence_id: String(Date.now() % 900000), command: "ams_user_setting", ams_id: 0 };
+      if (which === "startup") cmdInner.startup_read_option = nextVal;
+      else cmdInner.tray_read_option = nextVal;
+      const sent = sendBambuMqttDirect({ print: cmdInner });
+      if (sent) {
+        if (which === "startup") live.ams_rfid_startup_read = nextVal;
+        else live.ams_rfid_insert_read = nextVal;
+        refreshMobHardwareAmsRfidUi();
+        showMobToast(pl ? `📡 Wysłano ams_user_setting → ${nextVal ? "ON" : "OFF"}` : `📡 Sent ams_user_setting → ${nextVal ? "ON" : "OFF"}`, "ok");
+      } else {
+        showMobToast(pl ? "⚠️ Brak połączenia MQTT — włącz LAN-Only + Developer Mode." : "⚠️ No active MQTT connection — enable LAN-Only + Dev Mode.", "err");
+      }
     }
 
     async function submitAddPrinterModal() {
@@ -6031,25 +6196,38 @@
       const isBambu = drv === "bambu";
       const fwVer = String(store.printer_fw_version || store.printer_info?.firmware_version || "").trim();
 
+      const liveModeLow = String(live?.mode || "").toLowerCase();
+      const isLanMob = Boolean(live?.online) && (liveModeLow.includes("lan") || liveModeLow.includes("home wi-fi"));
+      const isCloudMob = Boolean(live?.online) && !isLanMob;
+      const modeTxt = isLanMob
+        ? "📡 LAN-Only"
+        : isCloudMob
+        ? "☁️ Bambu Cloud"
+        : (live?.brokerConnected ? (pl ? "☁️ Cloud (czuwa)" : "☁️ Cloud (standby)") : "☁️ Cloud / 📡 LAN");
+
       const liveBadge = document.getElementById("pr-mqtt-mode-badge");
       if (liveBadge) {
         if (!isBambu) {
           liveBadge.classList.add("hidden");
         } else {
           liveBadge.classList.remove("hidden");
-          liveBadge.className = "badge";
-          liveBadge.textContent = "☁️ Bambu Cloud";
-          liveBadge.title = pl
-            ? `Połączenie Bambu Cloud MQTT${fwVer ? ` (FW ${fwVer})` : ""} — dotknij, aby otworzyć Ustawienia`
-            : `Bambu Cloud MQTT connection${fwVer ? ` (FW ${fwVer})` : ""} — tap to open Settings`;
+          liveBadge.className = isLanMob ? "badge ok" : (live?.online ? "badge" : "badge warn");
+          liveBadge.textContent = modeTxt;
+          liveBadge.title = isLanMob
+            ? (pl ? `Aktywne połączenie LAN-Only MQTT${fwVer ? ` (FW ${fwVer})` : ""} — dotknij, aby otworzyć Ustawienia` : `Active LAN-Only MQTT connection${fwVer ? ` (FW ${fwVer})` : ""} — tap to open Settings`)
+            : (pl ? `Domyślne połączenie Bambu Cloud MQTT${fwVer ? ` (FW ${fwVer})` : ""} — dotknij, aby otworzyć Ustawienia` : `Default Bambu Cloud MQTT connection${fwVer ? ` (FW ${fwVer})` : ""} — tap to open Settings`);
         }
       }
       const cfgBadge = document.getElementById("cfg-mqtt-cloud-safe-badge");
       if (cfgBadge) {
-        cfgBadge.className = "badge";
-        cfgBadge.textContent = "☁️ Bambu Cloud";
+        cfgBadge.className = isLanMob ? "badge ok" : "badge";
+        cfgBadge.textContent = modeTxt;
       }
       const setLbl = (id, plTxt, enTxt) => { const e = document.getElementById(id); if (e) e.textContent = pl ? plTxt : enTxt; };
+      setLbl("lbl-st-ignore-ams-rfid", "🚫 Ignoruj tagi RFID z AMS (programowo — zewnętrzne źródło / ręcznie)", "🚫 Ignore AMS RFID tags (software — external feed / manual)");
+      setLbl("lbl-sm-slot-lock", "🔒 Zablokuj slot (ignoruj RFID / AMS)", "🔒 Lock slot (ignore RFID / AMS auto-sync)");
+      setLbl("btn-mob-clear-lan", "🧹 Wyczyść LAN", "🧹 Clear LAN");
+      if (typeof refreshMobHardwareAmsRfidUi === "function") refreshMobHardwareAmsRfidUi();
       setLbl("lbl-st-auto-clear-plate", "🧹 Auto-ukryj baner po ostygnięciu stołu", "🧹 Auto-clear finished banner after bed cools");
       setLbl("btn-st-open-gcode-wiz", "🧙 Automatyzacje końca druku (LED 3×, Chłodzenie, AMS) → Kreator G-code", "🧙 End-of-Print Automations (LED 3×, Cooling, AMS) → G-code Wizard");
       setLbl("lbl-st-export-all-slicers", "🔁 Synchronizuj szpule do WSZYSTKICH slicerów (Bambu + Orca + Prusa)", "🔁 Sync spools to ALL slicers (Bambu + Orca + Prusa)");
@@ -8465,10 +8643,12 @@
           const dfLine = df
             ? `<div style="font-size:0.68rem;color:#fdba74;margin-top:2px">🔥 ${escM(df.dryer_label || (pl ? "Suszarka → AMS" : "Dryer Feed"))}${df.parked_spool_label ? ` • ${pl ? "Uchwyt:" : "Hub:"} ${escM(df.parked_spool_label)}` : ""}</div>`
             : "";
+          const isLocked = Boolean(sl.manual_lock);
+          const lockPrefix = isLocked ? "🔒 " : "";
           if (!sp) {
             const rfidHint = liveTray?.type ? `${liveTray.type}${liveTray.remain >= 0 ? ` (${liveTray.remain}%)` : ""}` : tM("empty_slot");
             const ringStyle = spoolRingStyle(liveTray?.hex || "#1e293b");
-            html += `<div class="spool"><div class="ring" style="${ringStyle}"></div><div style="flex:1;min-width:0"><strong>${escM(sTitle)}</strong><div class="muted">${escM(rfidHint)}</div>${peerLine}${dfLine}</div></div>`;
+            html += `<div class="spool"><div class="ring" style="${ringStyle}"></div><div style="flex:1;min-width:0"><strong>${lockPrefix}${escM(sTitle)}</strong><div class="muted">${escM(rfidHint)}</div>${peerLine}${dfLine}</div></div>`;
             return;
           }
           const rem = Math.max(0, Number(sp.label_weight || 1000) - Number(sp.weight_used || 0));
@@ -8478,7 +8658,7 @@
           html += `<div class="spool"${dfStyle} onclick="openSpoolSheet(${Number(sp.id)})">
             <div class="ring" style="${spoolRingStyle(sp.color_hex || sp.hex)}"></div>
             <div style="flex:1;min-width:0">
-              <strong>${df ? "🔥 " : ""}${escM(sTitle)}: ${escM(sp.material)} ${escM(sp.subtype || "")}</strong>
+              <strong>${df ? "🔥 " : ""}${lockPrefix}${escM(sTitle)}: ${escM(sp.material)} ${escM(sp.subtype || "")}</strong>
               <div class="muted">${escM(sp.color_name)} • <strong style="color:#fff">${rem.toFixed(0)} g</strong> • ${escM(dr.lbl)}</div>
               ${peerLine}${dfLine}
             </div>
@@ -12413,12 +12593,16 @@
       };
 
       const activeSlots = getEffectiveSlots();
+      const loadedSlot = activeSlots.find(sl => Number(sl.spool_id) === Number(sp.id));
+      const lockEl = document.getElementById("sm-slot-lock");
+      if (lockEl) lockEl.checked = Boolean(loadedSlot?.manual_lock);
       document.getElementById("sm-slot-btns").innerHTML = activeSlots.map(sl => {
         const aId = Number(sl.ams_id);
         const sId = Number(sl.slot_id || 0);
         const lbl = formatSlotDisplayTitle(sl);
         const isLoadedHere = Number(sl.spool_id) === Number(sp.id);
-        return `<button class="btn btn-sm ${isLoadedHere ? 'btn-p' : ''}" onclick="assignSlotMobile(${Number(sp.id)}, ${aId}, ${sId})">${isLoadedHere ? '✓ ' : ''}${escM(lbl)}</button>`;
+        const lockIcon = sl.manual_lock ? "🔒 " : "";
+        return `<button class="btn btn-sm ${isLoadedHere ? 'btn-p' : ''}" onclick="assignSlotMobile(${Number(sp.id)}, ${aId}, ${sId})">${isLoadedHere ? '✓ ' : ''}${lockIcon}${escM(lbl)}</button>`;
       }).join("");
       document.getElementById("spool-modal").classList.remove("hidden");
       if (focusSection === "usage") {
@@ -13535,6 +13719,7 @@
       const numSpool = spoolId != null ? Number(spoolId) : null;
       const numAms = Number(amsId);
       const numSlot = Number(slotId);
+      const isLocked = numSpool != null && Boolean(document.getElementById("sm-slot-lock")?.checked);
       if (numSpool != null) {
         store.slots.forEach(s => {
           if (Number(s.spool_id) === numSpool && (Number(s.ams_id) !== numAms || Number(s.slot_id) !== numSlot)) {
@@ -13544,11 +13729,11 @@
       }
       let target = store.slots.find(x => Number(x.ams_id) === numAms && Number(x.slot_id) === numSlot);
       if (!target) {
-        target = { ams_id: numAms, slot_id: numSlot, title: formatSlotDisplayTitle({ ams_id: numAms, slot_id: numSlot }), spool_id: numSpool, manual_lock: false };
+        target = { ams_id: numAms, slot_id: numSlot, title: formatSlotDisplayTitle({ ams_id: numAms, slot_id: numSlot }), spool_id: numSpool, manual_lock: isLocked };
         store.slots.push(target);
       } else {
         target.spool_id = numSpool;
-        target.manual_lock = false;
+        target.manual_lock = isLocked;
       }
       if (numAms === 255 && store.printer) {
         store.printer.mounted_spool_id = numSpool;
@@ -13563,23 +13748,23 @@
       persist();
       if (numSpool == null) {
         queueOrPushOp(
-          { kind: "slot", spool_id: null, ams_id: numAms, slot_id: numSlot, printer_id: pid },
+          { kind: "slot", spool_id: null, ams_id: numAms, slot_id: numSlot, printer_id: pid, manual_lock: false },
           "POST",
           "/api/slots/unassign",
           { ams_id: numAms, slot_id: numSlot, printer_id: pid }
         );
       } else {
         queueOrPushOp(
-          { kind: "slot", spool_id: numSpool, ams_id: numAms, slot_id: numSlot, printer_id: pid },
+          { kind: "slot", spool_id: numSpool, ams_id: numAms, slot_id: numSlot, printer_id: pid, manual_lock: isLocked },
           "POST",
           "/api/slots/assign",
-          { ams_id: numAms, slot_id: numSlot, spool_id: numSpool, printer_id: pid, manual_lock: false }
+          { ams_id: numAms, slot_id: numSlot, spool_id: numSpool, printer_id: pid, manual_lock: isLocked }
         );
       }
       vibrateIfEnabled();
       renderAll();
       closeSpoolSheet();
-      Bridge.notifyUser("🎯 SpoolPilot", numSpool == null ? `${label} — ${isMobPl() ? "pusty" : "empty"}` : `#${numSpool} → ${label}`);
+      Bridge.notifyUser("🎯 SpoolPilot", numSpool == null ? `${label} — ${isMobPl() ? "pusty" : "empty"}` : `${isLocked ? "🔒 " : ""}#${numSpool} → ${label}`);
     }
 
     // --- Tab 6: Print History + 14-Day Chart + Detail Bottom-Sheet ---
@@ -15371,6 +15556,8 @@
       setVal("cfg-mqtt-cloud-safe", String(store.mqtt_cloud_safe_mode || "auto").toLowerCase());
       setChk("st-cloud-sync-on", asMobBool(st.cloud_sync_enabled, true));
       setChk("st-auto-rfid", asMobBool(st.auto_create_rfid_spools, true));
+      setChk("st-ignore-ams-rfid", asMobBool(st.ignore_ams_rfid, false));
+      if (typeof refreshMobHardwareAmsRfidUi === "function") refreshMobHardwareAmsRfidUi();
 
       const prefSlEl = document.getElementById("st-pref-slicer");
       if (prefSlEl) prefSlEl.value = st.preferred_slicer || "auto";
@@ -15589,6 +15776,7 @@
       applyMobAppearance(s);
       s.cloud_sync_enabled = getChk("st-cloud-sync-on", true, s.cloud_sync_enabled);
       s.auto_create_rfid_spools = getChk("st-auto-rfid", true, s.auto_create_rfid_spools);
+      s.ignore_ams_rfid = getChk("st-ignore-ams-rfid", false, s.ignore_ams_rfid);
       const nextNtfy = document.getElementById("st-ntfy-topic") ? (document.getElementById("st-ntfy-topic").value || "").trim() : prevNtfy;
       const nextDiscord = document.getElementById("st-discord-webhook") ? (document.getElementById("st-discord-webhook").value || "").trim() : prevDiscord;
       const nextGemini = (document.getElementById("st-gemini-key")?.value || "").trim();
@@ -15712,6 +15900,7 @@
         smart_plug_off_nozzle_c: s.smart_plug_off_nozzle_c,
         cloud_sync_enabled: s.cloud_sync_enabled,
         auto_create_rfid_spools: s.auto_create_rfid_spools,
+        ignore_ams_rfid: s.ignore_ams_rfid,
         preferred_slicer: s.preferred_slicer || "auto",
         update_channel: s.update_channel || "stable"
       };
@@ -19824,6 +20013,9 @@
         if (dp.auth_locked_fw_suspected !== undefined) store.auth_locked_fw_suspected = Boolean(dp.auth_locked_fw_suspected);
         else if (dp.mqtt_capabilities && dp.mqtt_capabilities.auth_locked_fw_suspected !== undefined) store.auth_locked_fw_suspected = Boolean(dp.mqtt_capabilities.auth_locked_fw_suspected);
         if (dp.firmware_version) store.printer_fw_version = String(dp.firmware_version);
+        if (typeof dp.ams_rfid_insert_read === "boolean") live.ams_rfid_insert_read = dp.ams_rfid_insert_read;
+        if (typeof dp.ams_rfid_startup_read === "boolean") live.ams_rfid_startup_read = dp.ams_rfid_startup_read;
+        if (typeof refreshMobHardwareAmsRfidUi === "function") refreshMobHardwareAmsRfidUi();
         renderMobMqttAuthLockBanner();
         if (dp.printer_info && typeof dp.printer_info === "object") store.printer_info = { ...(store.printer_info || {}), ...dp.printer_info };
         if (dp.job_settings && dp.job_settings.settings) {
@@ -20153,6 +20345,18 @@
         }
 
         // Multi-AMS + External vt_tray telemetry (works over Bambu Cloud MQTT without LAN-Only AND Direct LAN)
+        if (pr.ams && typeof pr.ams === "object") {
+          let hwRfidChanged = false;
+          if (typeof pr.ams.insert_flag === "boolean") {
+            live.ams_rfid_insert_read = pr.ams.insert_flag;
+            hwRfidChanged = true;
+          }
+          if (typeof pr.ams.power_on_flag === "boolean") {
+            live.ams_rfid_startup_read = pr.ams.power_on_flag;
+            hwRfidChanged = true;
+          }
+          if (hwRfidChanged && typeof refreshMobHardwareAmsRfidUi === "function") refreshMobHardwareAmsRfidUi();
+        }
         const amsArr = Array.isArray(pr.ams?.ams) ? pr.ams.ams : (Array.isArray(pr.ams) ? pr.ams : null);
         let amsChanged = false;
         const _liveTrayList = [];
@@ -20351,6 +20555,9 @@
             const tUuid = _cleanMobRfid(tray.tray_uuid);
             const tTag = _cleanMobRfid(tray.tag_uid);
             const trayHasRfid = Boolean(tUuid || tTag);
+            if (trayHasRfid && asMobBool(store.settings?.ignore_ams_rfid, false)) {
+              return;
+            }
             let matched = null;
 
             if (trayHasRfid) {
@@ -22389,12 +22596,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.7";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.8";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.7";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.8";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

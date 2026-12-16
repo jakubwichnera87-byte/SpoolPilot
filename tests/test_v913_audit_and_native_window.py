@@ -222,6 +222,6 @@ def test_v913_pc_and_android_ui_have_zero_dead_v8_controls():
     ):
         assert dead_mob not in mob_html, f"Dead v8 control {dead_mob!r} still in android/assets/www/index.html"
 
-    # Android slot assign unlocks local manual_lock & MQTT sorts empty slots first
-    assert "target.manual_lock = false;" in mob_html
+    # Android slot assign controls local manual_lock via #sm-slot-lock (defaults false) & MQTT sorts empty slots first
+    assert "target.manual_lock = isLocked;" in mob_html
     assert "Number(Boolean(a.tray.present)) - Number(Boolean(b.tray.present))" in mob_html

@@ -46,19 +46,19 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 def test_v951_version_parity_and_health(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     _db, main_mod = _isolate(tmp_path, monkeypatch)
-    assert main_mod.app.version == "9.5.7"
-    assert 'APP_VERSION = "9.5.7"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert '#define AppVersion "9.5.7"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
+    assert main_mod.app.version == "9.5.8"
+    assert 'APP_VERSION = "9.5.8"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
+    assert '#define AppVersion "9.5.8"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     man = (ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionName="9.5.7"' in man
-    assert 'android:versionCode="208"' in man
+    assert 'android:versionName="9.5.8"' in man
+    assert 'android:versionCode="209"' in man
 
     with TestClient(main_mod.app) as client:
         r = client.get("/api/health")
         assert r.status_code == 200
         body = r.json()
         assert body["ok"] is True
-        assert body["version"] == "9.5.7"
+        assert body["version"] == "9.5.8"
 
 
 def test_v951_settings_china_region_restored_keys_and_lan_auth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -126,7 +126,7 @@ def test_v951_json_backup_restore_maintenance_schema(tmp_path: Path, monkeypatch
     from backend.backup_sync import restore_backup_from_bytes_or_path
 
     bundle = {
-        "version": "9.5.7",
+        "version": "9.5.8",
         "printers": [
             {"id": 1, "name": "Bambu P1S", "brand": "Bambu Lab", "model": "P1S", "serial_number": "01P0001", "is_active": 1}
         ],

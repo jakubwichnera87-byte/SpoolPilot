@@ -336,7 +336,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="9.5.7", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.5.8", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -901,6 +901,13 @@ class PrinterConfigUpdate(BaseModel):
     ams_type: str | None = None
     ams_count: int | None = None
     ht_count: int | None = None
+    clear_lan: bool = False
+
+
+class AmsRfidSettingsPayload(BaseModel):
+    ams_id: int = 0
+    tray_read_option: bool | None = None
+    startup_read_option: bool | None = None
 
 
 class PrinterCreatePayload(BaseModel):
@@ -2847,6 +2854,7 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "fx_rates": dict(FX_RATES_FROM_PLN),
                 "bambu_cloud_region": settings.get("bambu_cloud_region") or "global",
                 "auto_create_rfid_spools": _bool_set(settings, "auto_create_rfid_spools", True),
+                "ignore_ams_rfid": _bool_set(settings, "ignore_ams_rfid", False),
                 "quiet_hours_enabled": _bool_set(settings, "quiet_hours_enabled", False),
                 "quiet_hours_start": settings.get("quiet_hours_start") or "22:00",
                 "quiet_hours_end": settings.get("quiet_hours_end") or "07:00",
@@ -8657,6 +8665,7 @@ class MobilePendingOp(BaseModel):
     slot_spool_map: dict[str, int] | None = None
     target_waste_pct: float | None = None
     reset_ema: bool | None = None
+    manual_lock: bool | None = None
 
     @field_validator("deduct_percent")
     @classmethod
@@ -9301,14 +9310,15 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                             if await cur_s_chk.fetchone() is None:
                                 raise HTTPException(status_code=404, detail="Spool not found")
                             await _release_spool_from_other_slots(c_sl, int(eff_spool_id), int(op.printer_id), int(op.ams_id), int(op.slot_id))
+                            lock_val = 1 if bool(op.manual_lock) else 0
                             await c_sl.execute(
                                 """
                                 INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, manual_lock, updated_at)
-                                VALUES (?, ?, ?, ?, 0, datetime('now'))
+                                VALUES (?, ?, ?, ?, ?, datetime('now'))
                                 ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE
-                                SET spool_id = excluded.spool_id, manual_lock = 0, updated_at = datetime('now')
+                                SET spool_id = excluded.spool_id, manual_lock = excluded.manual_lock, updated_at = datetime('now')
                                 """,
-                                (int(op.printer_id), int(op.ams_id), int(op.slot_id), int(eff_spool_id)),
+                                (int(op.printer_id), int(op.ams_id), int(op.slot_id), int(eff_spool_id), lock_val),
                             )
                             if is_ext_slot:
                                 await c_sl.execute(
@@ -9323,7 +9333,12 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                         await hub.broadcast("refresh")
                     else:
                         await assign_slot(
-                            SlotAssignRequest(ams_id=op.ams_id, slot_id=op.slot_id, spool_id=int(eff_spool_id), manual_lock=False)
+                            SlotAssignRequest(
+                                ams_id=op.ams_id,
+                                slot_id=op.slot_id,
+                                spool_id=int(eff_spool_id),
+                                manual_lock=bool(op.manual_lock),
+                            )
                         )
                         applied += 1
                 elif target_pr_id is not None:
@@ -9969,6 +9984,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
                 "cloud_sync_enabled": _bool_set(settings, "cloud_sync_enabled", True),
                 "cloud_sync_interval_sec": _int_set(settings, "cloud_sync_interval_sec", 60),
                 "auto_create_rfid_spools": _bool_set(settings, "auto_create_rfid_spools", True),
+                "ignore_ams_rfid": _bool_set(settings, "ignore_ams_rfid", False),
                 "quiet_hours_enabled": _bool_set(settings, "quiet_hours_enabled", False),
                 "quiet_hours_start": settings.get("quiet_hours_start") or "22:00",
                 "quiet_hours_end": settings.get("quiet_hours_end") or "07:00",
@@ -10992,6 +11008,7 @@ async def patch_printer_in_fleet(printer_id: int, payload: PrinterConfigUpdate, 
                 clear_mounted = 1
             else:
                 mounted_val = await _require_existing_spool_id(conn, int(payload.mounted_spool_id))
+        clear_lan_flag = 1 if bool(payload.clear_lan) else 0
         try:
             await conn.execute(
                 """
@@ -10999,11 +11016,11 @@ async def patch_printer_in_fleet(printer_id: int, payload: PrinterConfigUpdate, 
                 SET name = COALESCE(NULLIF(?, ''), name),
                     brand = COALESCE(NULLIF(?, ''), brand),
                     driver_type = COALESCE(NULLIF(?, ''), driver_type),
-                    ip_address = COALESCE(NULLIF(?, ''), ip_address),
+                    ip_address = CASE WHEN ? = 1 THEN '' ELSE COALESCE(NULLIF(?, ''), ip_address) END,
                     port = COALESCE(?, port),
                     api_key = COALESCE(?, api_key),
                     camera_url = COALESCE(?, camera_url),
-                    access_code = COALESCE(NULLIF(?, ''), access_code),
+                    access_code = CASE WHEN ? = 1 THEN '' ELSE COALESCE(NULLIF(?, ''), access_code) END,
                     serial_number = COALESCE(NULLIF(?, ''), serial_number),
                     model = COALESCE(?, model),
                     bed_x = COALESCE(?, bed_x),
@@ -11021,10 +11038,12 @@ async def patch_printer_in_fleet(printer_id: int, payload: PrinterConfigUpdate, 
                     payload.name.strip() if payload.name is not None else None,
                     payload.brand.strip() if payload.brand is not None else None,
                     eff_drv if payload.driver_type is not None else None,
+                    clear_lan_flag,
                     payload.ip_address.strip() if payload.ip_address is not None else None,
                     int(payload.port) if payload.port is not None else None,
                     payload.api_key.strip() if payload.api_key is not None else None,
                     payload.camera_url.strip() if payload.camera_url is not None else None,
+                    clear_lan_flag,
                     payload.access_code.strip() if payload.access_code is not None else None,
                     payload.serial_number.strip() if payload.serial_number is not None else None,
                     clean_model,
@@ -11258,20 +11277,57 @@ async def update_printer_config(payload: PrinterConfigUpdate):
     return {"ok": True}
 
 
+@app.post("/api/ams/rfid-settings")
+async def update_ams_hardware_rfid_settings(payload: AmsRfidSettingsPayload, request: Request):
+    """Toggle Bambu AMS hardware RFID reading on insertion (`tray_read_option`) or startup (`startup_read_option`).
+    Requires LAN-Only + Developer Mode on locked Bambu firmware; returns a clear status if blocked by Cloud-Safe mode."""
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Local PC access or paired mobile token required.")
+    if payload.tray_read_option is None and payload.startup_read_option is None:
+        raise HTTPException(status_code=400, detail="Provide tray_read_option and/or startup_read_option.")
+    if str(hub.state.get("driver_type") or "bambu").lower() != "bambu":
+        return {"ok": False, "sent": False, "error": "Hardware AMS RFID settings are only supported on Bambu Lab printers."}
+    if hub.is_mqtt_write_restricted():
+        return {
+            "ok": False,
+            "sent": False,
+            "mqtt_write_restricted": True,
+            "ams_rfid_insert_read": hub.state.get("ams_rfid_insert_read"),
+            "ams_rfid_startup_read": hub.state.get("ams_rfid_startup_read"),
+            "error": "Bambu firmware blocks ams_user_setting in Cloud mode — enable LAN-Only + Developer Mode, or use the software 'Ignore AMS RFID' toggle.",
+        }
+    ok = await hub.send_ams_user_setting(
+        ams_id=max(0, int(payload.ams_id)),
+        tray_read_option=payload.tray_read_option,
+        startup_read_option=payload.startup_read_option,
+    )
+    if ok:
+        await hub.broadcast("state")
+    return {
+        "ok": bool(ok),
+        "sent": bool(ok),
+        "mqtt_write_restricted": bool(hub.is_mqtt_write_restricted()),
+        "ams_rfid_insert_read": hub.state.get("ams_rfid_insert_read"),
+        "ams_rfid_startup_read": hub.state.get("ams_rfid_startup_read"),
+        "error": "" if ok else "Printer offline or MQTT command not sent.",
+    }
+
+
 async def _apply_active_printer_update(conn, pr, payload, fset, eff_drv, clean_model, clean_ams_type, clean_ams_count, clean_ht_count, clear_mounted, mounted_val) -> None:
     if pr:
         pr_id = int(pr["id"])
+        clear_lan_flag = 1 if bool(getattr(payload, "clear_lan", False)) else 0
         await conn.execute(
             """
             UPDATE printers
             SET name = COALESCE(NULLIF(?, ''), name),
                 brand = COALESCE(NULLIF(?, ''), brand),
                 driver_type = COALESCE(NULLIF(?, ''), driver_type),
-                ip_address = COALESCE(NULLIF(?, ''), ip_address),
+                ip_address = CASE WHEN ? = 1 THEN '' ELSE COALESCE(NULLIF(?, ''), ip_address) END,
                 port = COALESCE(?, port),
                 api_key = COALESCE(NULLIF(?, ''), api_key),
                 camera_url = COALESCE(?, camera_url),
-                access_code = COALESCE(NULLIF(?, ''), access_code),
+                access_code = CASE WHEN ? = 1 THEN '' ELSE COALESCE(NULLIF(?, ''), access_code) END,
                 serial_number = COALESCE(NULLIF(?, ''), serial_number),
                 model = COALESCE(?, model),
                 bed_x = COALESCE(?, bed_x),
@@ -11289,10 +11345,12 @@ async def _apply_active_printer_update(conn, pr, payload, fset, eff_drv, clean_m
                 payload.name.strip() if payload.name is not None else None,
                 payload.brand.strip() if payload.brand is not None else None,
                 eff_drv if payload.driver_type is not None else None,
+                clear_lan_flag,
                 payload.ip_address.strip() if payload.ip_address is not None else None,
                 int(payload.port) if payload.port is not None else None,
                 payload.api_key.strip() if payload.api_key is not None else None,
                 payload.camera_url.strip() if payload.camera_url is not None else None,
+                clear_lan_flag,
                 payload.access_code.strip() if payload.access_code is not None else None,
                 payload.serial_number.strip() if payload.serial_number is not None else None,
                 clean_model,
@@ -11481,6 +11539,7 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "cloud_sync_enabled",
         "cloud_sync_interval_sec",
         "auto_create_rfid_spools",
+        "ignore_ams_rfid",
         "cloud_baseline_task_id",
         "quiet_hours_enabled",
         "quiet_hours_start",
@@ -11589,6 +11648,7 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "gamification_enabled",
         "cloud_sync_enabled",
         "auto_create_rfid_spools",
+        "ignore_ams_rfid",
         "quiet_hours_enabled",
         "notify_windows_toast",
         "notify_browser",

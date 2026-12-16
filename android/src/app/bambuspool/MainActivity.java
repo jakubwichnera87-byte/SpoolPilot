@@ -1549,7 +1549,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "9.5.7";
+            return "9.5.8";
         }
 
         @JavascriptInterface
@@ -2120,6 +2120,73 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         @JavascriptInterface
         public String getMqttDiagnostic() {
             return PrintProgressService.getLastConnDiagStatic();
+        }
+
+        @JavascriptInterface
+        public void testLanMqttAsync(final String host, final int port, final String accessCode, final String cbId) {
+            final String cleanHost = host != null ? host.trim() : "";
+            final int cleanPort = port > 0 ? port : 8883;
+            final String cleanCode = accessCode != null ? accessCode.trim() : "";
+            final String cleanCb = cbId != null ? cbId.trim() : "";
+            Thread t = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    JSONObject res = new JSONObject();
+                    javax.net.ssl.SSLSocket sock = null;
+                    try {
+                        if (cleanHost.isEmpty()) {
+                            res.put("ok", false);
+                            res.put("error", "Missing printer LAN IP address.");
+                        } else if (cleanCode.isEmpty()) {
+                            res.put("ok", false);
+                            res.put("error", "Missing 8-character LAN Access Code.");
+                        } else if (!MqttHelper.canAttemptHost(MainActivity.this, cleanHost)) {
+                            res.put("ok", false);
+                            res.put("error", "Phone is not on Wi-Fi or VPN — connect to home Wi-Fi to test LAN.");
+                        } else {
+                            sock = MqttHelper.connectTlsWithSni(MainActivity.this, cleanHost, cleanPort, 4000);
+                            sock.setSoTimeout(4000);
+                            java.io.OutputStream out = sock.getOutputStream();
+                            java.io.DataInputStream in = new java.io.DataInputStream(sock.getInputStream());
+                            String cid = "bambuspool_test_" + Long.toHexString(System.nanoTime() & 0xFFFFFFFFL);
+                            out.write(MqttHelper.buildConnectPacket(cid, "bblp", cleanCode));
+                            out.flush();
+                            int h1 = in.readUnsignedByte();
+                            int rem1 = MqttHelper.readVarLen(in);
+                            if (rem1 < 2 || rem1 > 256) {
+                                res.put("ok", false);
+                                res.put("error", "Invalid MQTT CONNACK response.");
+                            } else {
+                                byte[] connack = new byte[rem1];
+                                in.readFully(connack);
+                                int rc = connack[1] & 0xFF;
+                                if ((h1 & 0xF0) == 0x20 && rc == 0) {
+                                    res.put("ok", true);
+                                    res.put("message", "Authenticated with Bambu Lab LAN MQTT (" + cleanHost + ":" + cleanPort + ").");
+                                } else {
+                                    res.put("ok", false);
+                                    res.put("auth_failed", true);
+                                    res.put("rc", rc);
+                                    res.put("error", "Bambu LAN MQTT rejected Access Code (rc=" + rc + ") — verify 8-char code on printer screen.");
+                                }
+                            }
+                        }
+                    } catch (Exception e) {
+                        try {
+                            res.put("ok", false);
+                            String msg = e.getMessage();
+                            res.put("error", "LAN " + cleanHost + ":" + cleanPort + " unreachable: " + (msg != null && !msg.isEmpty() ? msg : e.getClass().getSimpleName()));
+                        } catch (Exception ignored) {}
+                    } finally {
+                        if (sock != null) {
+                            try { sock.close(); } catch (Exception ignored) {}
+                        }
+                    }
+                    sendToJs("window.__onNativeLanTestResult && window.__onNativeLanTestResult(" + jsQuote(cleanCb) + ", " + jsQuote(res.toString()) + ")");
+                }
+            }, "spoolpilot-lan-test");
+            t.setDaemon(true);
+            t.start();
         }
 
         @JavascriptInterface

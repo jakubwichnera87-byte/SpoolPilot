@@ -5082,6 +5082,10 @@ class PrinterHub:
         conn = await get_db()
         prev_spool_id: int | None = None
         try:
+            cur_ign = await conn.execute("SELECT value FROM settings WHERE key = 'ignore_ams_rfid'")
+            row_ign = await cur_ign.fetchone()
+            if row_ign is not None and str(row_ign["value"] or "").strip().lower() == "true":
+                return
             cur_lock = await conn.execute(
                 "SELECT spool_id, manual_lock FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ?",
                 (printer_id, ams_id, slot_id),

@@ -580,6 +580,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "cloud_sync_interval_sec": "60",
     "bambu_cloud_region": "global",
     "auto_create_rfid_spools": "true",
+    "ignore_ams_rfid": "false",
     # Backups & Local Cloud Folder Sync
     "backup_auto_enabled": "true",
     "backup_interval_hours": "24",
