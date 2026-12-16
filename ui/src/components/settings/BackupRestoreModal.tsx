@@ -44,7 +44,10 @@ function restorePhone(bundle: PersistedSnapshot, replacePending: boolean): boole
   let cleared = false;
   try {
     useAppStore.setState({ live: DEFAULT_LIVE, lastCloudTask: null });
-    previous.hydrateFromBundle(bundle, { persist: false });
+    previous.hydrateFromBundle({
+      ...bundle,
+      printers_list: bundle.printers_list ?? previous.dashboard?.printers_list,
+    }, { persist: false });
     if (replacePending) {
       savePendingOps([]);
       cleared = true;

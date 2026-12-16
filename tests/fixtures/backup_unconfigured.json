@@ -1,0 +1,10 @@
+{
+  "app_name": "SpoolPilot",
+  "backup_version": "10.0.3",
+  "has_configured_printer": false,
+  "printers_list": [],
+  "printers": [],
+  "printer": {"id": null, "model": "A1 Mini", "name": "Bambu Lab A1 Mini", "serial_number": "", "ip_address": ""},
+  "printer_config": {"id": null, "model": "A1 Mini", "name": "Bambu Lab A1 Mini", "serial_number": "", "ip_address": ""},
+  "spools": [{"id": 13, "material": "PLA", "label_weight": 750, "weight_used": 20}]
+}

@@ -89,6 +89,22 @@ def test_preview_does_not_run_migrations_and_preserves_printer_and_slicer_detail
         assert (pid, json.loads(settings), json.loads(objects), created) == (1, {"layer_height": 0.2}, [{"id": 2}], "2026-01-02")
 
 
+def test_unconfigured_pc_export_does_not_replace_destination_printers(tmp_path, monkeypatch):
+    db = _setup_isolated_db(tmp_path, monkeypatch)
+    sample = json.loads((Path(__file__).parent / "fixtures/backup_unconfigured.json").read_text())
+    with sqlite3.connect(db) as conn, TestClient(app) as client:
+        conn.execute("INSERT INTO printers (name, serial_number) VALUES ('Second printer', 'QA2')")
+        conn.commit()
+        printers = conn.execute("SELECT id, name, serial_number FROM printers ORDER BY id").fetchall()
+        assert len(printers) == 2
+        review = client.post(PREVIEW, json={"bundle": sample}).json()
+        assert review["before"]["printers"] == review["after"]["printers"] == 2
+        assert review["after"]["remaining_g"] == 730
+        result = client.post(APPLY, json={"bundle": sample, "revision": review["revision"]})
+        assert result.is_success, result.text
+        assert conn.execute("SELECT id, name, serial_number FROM printers ORDER BY id").fetchall() == printers
+
+
 def test_print_start_during_import_rolls_back_the_transaction(tmp_path, monkeypatch):
     from backend.backup_sync import _import_json_bundle_sync
 

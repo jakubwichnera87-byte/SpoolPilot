@@ -1,10 +1,20 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../../../../tests/fixtures/backup_preview.json";
+import unconfigured from "../../../../tests/fixtures/backup_unconfigured.json";
 import { phoneBackup, phonePreview, readBackup } from "../backup";
 
 const parse = (data: unknown) => phoneBackup(readBackup("\uFEFF" + JSON.stringify(data)));
 
 describe("portable backup import", () => {
+  it("preserves destination printers when the backup only has a placeholder", () => {
+    const current = parse({ ...fixture, printers_list: [{ id: 8, name: "Workshop" }, { id: 9, name: "Office" }] });
+    const next = parse(unconfigured);
+    expect(next.printer_config).toBeUndefined();
+    expect(next.printers_list).toBeUndefined();
+    expect(phonePreview(current, next).after).toMatchObject({ printers: 2, remaining_g: 730 });
+    expect(phonePreview({}, next).after.printers).toBe(0);
+  });
+
   it("counts a mirrored archive once, preserves IDs and ignores live state and pairing", () => {
     const next = parse({ ...fixture, pc_pair_token: "do-not-install", lan_base_url: "http://example.test",
       dashboard: { printer: { online: true } }, active_print_filament: { spool_id: 777 } });

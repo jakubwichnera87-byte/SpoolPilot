@@ -66,6 +66,29 @@ def test_phone_review_cancel_pending_changes_and_persistence():
         browser.close()
 
 
+def test_phone_preserves_existing_printer_list_when_import_has_only_sample_printer():
+    playwright = pytest.importorskip("playwright.sync_api")
+    printers = [{"id": n, "name": f"Workshop {n}", "serial_number": f"QA{n}"} for n in (1, 2)]
+    initial = json.dumps({"printer_config": printers[0], "printers_list": printers})
+    sample = FILE.with_name("backup_unconfigured.json").read_text()
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 360, "height": 780}, offline=True)
+        page.set_default_timeout(6500)
+        page.add_init_script(f'localStorage.setItem("spoolpilot_v10_snapshot", JSON.stringify({initial}));')
+        tid = page.get_by_test_id
+        page.goto(MOBILE.as_uri())
+        tid("screen-dashboard").wait_for()
+        page.evaluate("d => window.onNativeBackupRestored(d)", sample)
+        tid("restore-apply").click()
+        tid("restore-review").wait_for(state="detached")
+        restored = page.evaluate('JSON.parse(localStorage.getItem("spoolpilot_v10_snapshot"))')
+        assert restored["printer_config"]["serial_number"] == "QA1"
+        assert [p["serial_number"] for p in restored["printers_list"]] == ["QA1", "QA2"]
+        assert restored["spools"][0]["remaining_g"] == 730
+        browser.close()
+
+
 @pytest.mark.parametrize("paired", [False, True])
 def test_review_targets_server_and_requires_two_actions(tmp_path, paired):
     playwright = pytest.importorskip("playwright.sync_api")

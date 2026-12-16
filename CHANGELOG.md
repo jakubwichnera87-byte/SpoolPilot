@@ -7,6 +7,7 @@
 - Review the destination, inventory in grams and record counts before restoring JSON on Windows, Raspberry Pi or Android. Server previews run on a temporary SQLite copy. A changed backup, newer data or a busy printer stops confirmation.
 - Preserve printer links, print dates, slicer settings and plate objects in portable server backups. Reject conflicting spools and protect unsynced Android changes.
 - Restrict server JSON exports to authorized clients and mark exports as private and non-cacheable. TEST builds check for TEST releases manually.
+- Keep existing printers when importing a backup from a PC that only has the sample A1 Mini.
 - Build and verify the portable Windows ZIP, separate Android TEST package, Pi server and web client from one Git revision.
 
 See the [migration guide](README.md#moving-to-test-1004) before removing a previous TEST APK.

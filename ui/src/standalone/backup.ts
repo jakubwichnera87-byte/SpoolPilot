@@ -64,7 +64,10 @@ export function phoneBackup(bundle: PersistedSnapshot): PersistedSnapshot {
     ...sp, remaining_g: Math.max(0, Number((sp.label_weight - sp.weight_used).toFixed(2))),
   }));
   const split = splitAndDedupeSpools(list);
-  const printer = bundle.printer_config ?? (bundle.printer?.serial_number ? bundle.printer : undefined);
+  // An unconfigured PC exports a sample printer solely for its dashboard.
+  const placeholder = bundle.has_configured_printer === false && !bundle.printers_list?.length;
+  const printer = placeholder ? undefined :
+    bundle.printer_config ?? (bundle.printer?.serial_number ? bundle.printer : undefined);
   // A file must never install a pairing key, redirect the client or replay live printer telemetry.
   return {
     ...(inventory ? { spools: split.active, archived_spools: split.archived } : {}),
@@ -79,7 +82,7 @@ export function phoneBackup(bundle: PersistedSnapshot): PersistedSnapshot {
     drying_logs: bundle.drying_logs ?? bundle.dryingLogs,
     settings: bundle.settings,
     printer_config: printer,
-    printers_list: bundle.printers_list ?? (printer ? [printer] : undefined),
+    printers_list: placeholder ? undefined : bundle.printers_list ?? (printer ? [printer] : undefined),
     cloud: bundle.cloud,
     deleted_cloud_task_ids: bundle.deleted_cloud_task_ids,
     active_print_filament: null,

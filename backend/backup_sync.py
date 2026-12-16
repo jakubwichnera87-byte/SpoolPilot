@@ -1050,7 +1050,9 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: b
         if isinstance(parsed.get("printers_list"), list)
         else (parsed.get("printers") if isinstance(parsed.get("printers"), list) else [])
     )
-    if not printers_in and isinstance(parsed.get("printer"), dict) and (
+    # PC exports include a sample A1 Mini for the dashboard even before setup.
+    # Using that placeholder would delete actual printers on the destination.
+    if not printers_in and parsed.get("has_configured_printer") is not False and isinstance(parsed.get("printer"), dict) and (
         parsed["printer"].get("name") or parsed["printer"].get("ip_address") or parsed["printer"].get("model")
     ):
         printers_in = [parsed["printer"]]
