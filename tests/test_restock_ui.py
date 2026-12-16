@@ -14,6 +14,52 @@ ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = json.loads((ROOT / "tests/fixtures/restock.json").read_text())
 
 
+def test_phone_build_mixed_order_and_search_notes():
+    pw = pytest.importorskip("playwright.sync_api")
+    with pw.sync_playwright() as runtime:
+        browser = runtime.chromium.launch()
+        page = browser.new_page(viewport={"width":320,"height":700}, offline=True)
+        bundle = {**SAMPLE, "shopping_items": [{"id":9, "brand":"Lab", "color_name":"Blue", "material":"PETG", "qty":1}]}
+        page.add_init_script('''window.NativeBridge = {
+            loadState: () => JSON.stringify(''' + json.dumps(bundle) + '''),
+            saveStateAsync: s => {window.name=s}, startMqtt: () => {}
+        };''')
+        page.goto((ROOT / "android/assets/www/index.html").as_uri())
+        page.set_default_timeout(7000)
+        tid = page.get_by_test_id
+        tid("mob-nav-spools").click()
+        tid("spools-sub-shopping").click()
+        tid("order-add").click()
+        tid("order-color").fill("Sunrise")
+        tid("order-spool_qty").fill("99")
+        assert tid("order-save").is_disabled()
+        tid("order-spool_qty").fill("2")
+        tid("order-refill_qty").fill("3")
+        tid("order-notes").fill("Sklep 24")
+        assert "5000 g" in tid("order-total").inner_text().replace("\u00a0","")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+        tid("order-save").click()
+        tid("order-search").fill("sklep")
+        assert tid("shopping-item").count() == 1
+        assert "Sunrise" in tid("shopping-item").inner_text()
+        saved = page.evaluate("JSON.parse(localStorage.spoolpilot_v10_pending_ops).at(-1).payload.shop_data")
+        assert all(saved[k] == v for k, v in SAMPLE["mixed_order"].items())
+        tid("delivery-open").click()
+        tid("delivery-spools").fill("3")
+        assert tid("delivery-save").is_disabled()
+        tid("delivery-spools").fill("1")
+        tid("delivery-refills").fill("1")
+        assert "2000 g" in tid("delivery-preview").inner_text()
+        assert page.get_by_role("dialog").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        tid("delivery-save").click()
+        assert "×3" in tid("shopping-item").inner_text()
+        ops = page.evaluate("JSON.parse(localStorage.spoolpilot_v10_pending_ops)")
+        assert [o["kind"] for o in ops] == ["shop_add", "spool_create", "spool_create"]
+        assert ops[0]["payload"]["shop_data"]["refill_qty"] == 2
+        assert [o["payload"]["spool_data"]["is_refill"] for o in ops[1:]] == [False, True]
+        browser.close()
+
+
 @pytest.mark.parametrize("offline", [True, False])
 def test_threshold_and_one_click_purchase(tmp_path, offline):
     pw = pytest.importorskip("playwright.sync_api")

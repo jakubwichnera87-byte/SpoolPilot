@@ -1,4 +1,6 @@
 {
+  "delivery": {"count":2,"refill_count":1,"expected_qty":5,"expected_refill_qty":3},
+  "mixed_order": {"material":"PLA","color_name":"Sunrise","note":"Sklep 24","spool_qty":2,"refill_qty":3,"qty":5,"label_weight":1000},
   "settings": {"language": "pl", "low_spool_threshold_g": 100, "material_reserves_g": {"PLA": 300, "PETG": 0}},
   "spools": [
     {"id": 13, "brand": "Workshop", "material": "PLA", "subtype": "Silk", "color_name": "Dune", "rgba": "D3AA4FFF", "label_weight": 750, "core_weight": 170, "weight_used": 600.49, "remaining_g": 149.51, "cost_per_kg": 68, "is_refill": true},

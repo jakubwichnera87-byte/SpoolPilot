@@ -162,7 +162,8 @@ async def _add_shopping_item(payload: ShoppingItemIn, header_op_id: str | None =
             )
             item_id = int(cur_i.lastrowid)
         if eff_op_id:
-            await conn.execute("INSERT OR IGNORE INTO processed_sync_ops (op_id) VALUES (?)", (eff_op_id,))
+            await conn.execute("INSERT INTO processed_sync_ops (op_id,created_shop_id) VALUES (?,?)",
+                               (eff_op_id, item_id))
         await conn.commit()
         cur_r = await conn.execute("SELECT * FROM shopping_list WHERE id = ?", (item_id,))
         out = _serialize_shop_item(await cur_r.fetchone())
@@ -239,9 +240,14 @@ async def patch_shopping_item(item_id: int, payload: ShoppingItemPatch):
 
 
 @router.delete("/api/shopping-list/{item_id}")
-async def delete_shopping_item(item_id: int):
+async def delete_shopping_item(item_id: int, expected_qty: int | None = None, expected_refill_qty: int | None = None):
     conn = await get_db()
     try:
+        if expected_qty is not None:
+            await conn.execute("BEGIN IMMEDIATE")
+            row = await (await conn.execute("SELECT * FROM shopping_list WHERE id = ?", (item_id,))).fetchone()
+            if row and (int(row["qty"]) != expected_qty or _row_refill_qty(row) != expected_refill_qty):
+                raise HTTPException(status_code=412, detail="Shopping quantities changed, review before deleting")
         await conn.execute("DELETE FROM shopping_list WHERE id = ?", (item_id,))
         await conn.commit()
     finally:
@@ -252,7 +258,7 @@ async def delete_shopping_item(item_id: int):
 
 @router.post("/api/shopping-list/{item_id}/to-stock")
 async def shopping_item_to_stock(item_id: int, payload: ShoppingToStockRequest | None = None):
-    return await _transfer_to_stock(item_id, payload)
+    return await _transfer_to_stock(item_id, payload, (payload.op_id or "").strip() if payload else "")
 
 
 async def _transfer_to_stock(item_id: int, payload: ShoppingToStockRequest | None,
@@ -262,6 +268,14 @@ async def _transfer_to_stock(item_id: int, payload: ShoppingToStockRequest | Non
     conn = await get_db()
     try:
         await conn.execute("BEGIN IMMEDIATE")
+        if op_id:
+            receipt = await (await conn.execute(
+                "SELECT stock_map_json FROM processed_sync_ops WHERE op_id = ?", (op_id,)
+            )).fetchone()
+            if receipt:
+                await conn.rollback()
+                mapping = json.loads(receipt["stock_map_json"] or "{}")
+                return {"ok": True, "deduplicated": True, "stock_map": {int(k): int(v) for k, v in mapping.items()}}
         cur = await conn.execute("SELECT * FROM shopping_list WHERE id = ?", (item_id,))
         row = await cur.fetchone()
         if not row:
@@ -271,6 +285,9 @@ async def _transfer_to_stock(item_id: int, payload: ShoppingToStockRequest | Non
         tot_qty = max(1, int(row["qty"] or 1))
         rq = _row_refill_qty(row)
         sq = max(0, tot_qty - rq)
+        if payload and ((payload.expected_qty is not None and payload.expected_qty != tot_qty) or
+                        (payload.expected_refill_qty is not None and payload.expected_refill_qty != rq)):
+            raise HTTPException(status_code=412, detail="Shopping quantities changed, review before receiving")
         req_count = tot_qty if (payload is None or payload.count is None) else min(tot_qty, max(1, int(payload.count)))
         if temp_ids is not None and (len(temp_ids) != req_count or len(set(temp_ids)) != req_count
                                      or any(sid >= 0 for sid in temp_ids)):
@@ -280,7 +297,14 @@ async def _transfer_to_stock(item_id: int, payload: ShoppingToStockRequest | Non
 
         # Decide which rolls are fulfilled in this batch (with-spool vs refill)
         flags_to_create: list[int] = []
-        if payload is not None and payload.is_refill is not None:
+        if payload is not None and payload.refill_count is not None:
+            take_rq = payload.refill_count
+            take_sq = req_count - take_rq
+            if take_rq > rq or not 0 <= take_sq <= sq or (payload.count and payload.count > tot_qty):
+                raise HTTPException(status_code=422, detail="Delivery exceeds outstanding quantity")
+            flags_to_create = [0] * take_sq + [1] * take_rq
+            new_rq = rq - take_rq
+        elif payload is not None and payload.is_refill is not None:
             flags_to_create = [1 if payload.is_refill else 0] * req_count
             new_rq = max(0, min(remaining_qty, rq - (req_count if payload.is_refill else 0)))
         else:
@@ -305,8 +329,8 @@ async def _transfer_to_stock(item_id: int, payload: ShoppingToStockRequest | Non
             item_deleted = True
         else:
             await conn.execute(
-                "UPDATE shopping_list SET qty = ?, refill_qty = ?, is_refill = ? WHERE id = ?",
-                (remaining_qty, new_rq, 1 if new_rq > 0 else 0, item_id),
+                "UPDATE shopping_list SET qty = ?, refill_qty = ?, is_refill = ?, updated_at = datetime('now') WHERE id = ?",
+                (remaining_qty, new_rq, int(new_rq == remaining_qty), item_id),
             )
             item_deleted = False
 
@@ -345,12 +369,12 @@ async def _transfer_to_stock(item_id: int, payload: ShoppingToStockRequest | Non
                 refill_added += 1
             else:
                 with_spool_added += 1
-        if op_id and temp_ids:
+        if op_id:
             # Commit the receipt together with the stock. A timeout cannot lose the
             # IDs needed by pending weighing and assignment operations.
             await conn.execute(
                 "INSERT INTO processed_sync_ops(op_id,stock_map_json) VALUES (?,?)",
-                (op_id, json.dumps(dict(zip(temp_ids, new_ids)))),
+                (op_id, json.dumps(dict(zip(temp_ids or [], new_ids)))),
             )
         await conn.commit()
     finally:

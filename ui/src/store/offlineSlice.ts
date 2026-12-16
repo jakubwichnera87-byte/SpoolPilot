@@ -1,5 +1,6 @@
 import { editService, type ServiceDraft } from "../standalone/serviceHistory";
 import { appendNote } from "../standalone/sync";
+import { delivery, orderParts, splitOrder } from "../standalone/restock";
 import { dryerClock } from "../standalone/dryer";
 import { manualRecord, type ManualPrint } from "../standalone/manualPrint";
 import { annotateUsage, historyLinkPayload } from "../standalone/spoolHistory";
@@ -89,13 +90,15 @@ export interface OfflineActions {
     color_name: string;
     rgba: string;
     quantity: number;
+    refill_qty?: number;
+    receipt?: string;
     is_refill?: boolean;
     label_weight?: number;
     source_spool_id?: number;
     only_if_missing?: boolean;
     notes?: string;
   }) => void;
-  applyLocalShopToStock: (itemId: number) => void;
+  applyLocalShopToStock: (itemId: number, received?: { spools: number; refills: number }) => void;
   applyLocalShopDelete: (itemId: number) => void;
   applyLocalRepair: (preview: RepairPreviewResponse) => void;
   applyLocalPrinterSave: (printer: Partial<PrinterConfig> & { serial_number: string; clear_lan?: boolean }) => void;
@@ -654,9 +657,12 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       const hx = String(draft.rgba || "#00AE42").replace(/^#/, "").toUpperCase();
       const rgbaNorm = hx.length === 6 ? `${hx}FF` : hx;
       const qty = Math.min(99, Math.max(1, Math.trunc(Number(draft.quantity || 1))));
+      const refills = draft.refill_qty ?? (draft.is_refill ? qty : 0);
+      const split = splitOrder(qty - refills, refills);
+      if (!split) throw new Error("Invalid order quantity");
       const weight = draft.label_weight ?? 1000;
       const tempId = temporaryIdAllocator(get().shoppingItems)();
-      enqueuePendingOp("shop_add", {
+      const op = newPendingOp("shop_add", {
         client_temp_id: tempId,
         shop_data: {
           brand: draft.brand,
@@ -664,30 +670,31 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           subtype: draft.subtype,
           color_name: draft.color_name,
           rgba: rgbaNorm,
-          qty,
+          ...split,
           label_weight: weight,
           source_spool_id: draft.source_spool_id,
           only_if_missing: draft.only_if_missing,
-          is_refill: Boolean(draft.is_refill),
           note: draft.notes || "",
         },
       });
+      if (draft.receipt) op.id = draft.receipt;
+      const pending = requirePendingOps();
+      if (pending.some(row => row.id === op.id)) return;
+      savePendingOps([...pending, op]);
       set((s) => {
         const created: ShoppingItem = {
           id: tempId,
+          creation_op_id: op.id,
           brand: draft.brand,
           material: draft.material,
           subtype: draft.subtype,
           color_name: draft.color_name,
           rgba: rgbaNorm,
           hex: `#${hx.slice(0, 6)}`,
-          qty,
+          ...split,
           quantity: qty,
           label_weight: weight,
           source_spool_id: draft.source_spool_id,
-          refill_qty: draft.is_refill ? qty : 0,
-          spool_qty: draft.is_refill ? 0 : qty,
-          is_refill: Boolean(draft.is_refill),
           bought: false,
           note: draft.notes || "",
           notes: draft.notes || "",
@@ -700,15 +707,16 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       get().persistSnapshot();
     },
 
-    applyLocalShopToStock: (itemId) => {
+    applyLocalShopToStock: (itemId, received) => {
       const s = get();
       const item = s.shoppingItems.find((it) => it.id === itemId);
-      if (!item) return;
-      const qty = Math.max(1, Number(item.qty ?? item.quantity ?? 1));
-      const defaultCostKg = Number(s.settings.default_cost_per_kg || 60);
+      if (!item) throw new Error("Missing shopping item");
+      const batch = delivery(item, received);
+      if (!batch) throw new Error("Invalid delivery");
+      const { qty, refill_qty: refills } = batch.take;
+      const defaultCostKg = Number(s.settings.default_cost_per_kg ?? 60);
       const source = [...s.spools, ...s.archivedSpools].find(sp => sp.id === item.source_spool_id);
       const label = item.label_weight ?? 1000;
-      const refills = Math.min(qty, Math.max(0, item.refill_qty ?? (item.is_refill ? qty : 0)));
       const rgba = (item.rgba || item.hex || "00AE42FF").replace(/^#/, "").slice(0, 8).toUpperCase();
       const nextId = temporaryIdAllocator([...s.spools, ...s.archivedSpools]);
       const addedSpools: Spool[] = Array.from({ length: qty }, (_, i) => ({
@@ -729,10 +737,12 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         is_refill: i >= qty - refills,
         archived: false,
       }));
-      if (itemId > 0) {
-        enqueuePendingOp("shop_to_stock", { shop_item_id: itemId, stock_temp_ids: addedSpools.map(sp => sp.id) });
+      const pendingAdd = requirePendingOps().find(o => o.kind === "shop_add" && o.payload?.client_temp_id === itemId);
+      if (itemId > 0 || pendingAdd?.submitted || (!pendingAdd && item.creation_op_id)) {
+        enqueuePendingOp("shop_to_stock", { shop_item_id: itemId, stock_temp_ids: addedSpools.map(sp => sp.id),
+          shop_data: batch.request, shop_op_id: itemId < 0 ? item.creation_op_id || pendingAdd?.id : undefined });
       } else {
-        cancelLocalShoppingAdd(itemId, addedSpools.map(sp => newPendingOp("spool_create", {
+        const creates = addedSpools.map(sp => newPendingOp("spool_create", {
           client_temp_id: sp.id,
           spool_data: {
             brand: sp.brand,
@@ -745,10 +755,17 @@ export function createOfflineSlice<T extends OfflineSliceState>(
             cost_per_kg: sp.cost_per_kg,
             is_refill: sp.is_refill,
           },
-        })));
+        }));
+        if (batch.rest && pendingAdd) {
+          const data = pendingAdd.payload.shop_data as Record<string, unknown>;
+          creates.unshift({ ...pendingAdd, payload: { ...pendingAdd.payload, shop_data: { ...data, ...batch.rest } } });
+        }
+        cancelLocalShoppingAdd(itemId, creates);
       }
+      const remaining = batch.rest ? { ...item, ...batch.rest, quantity: batch.rest.qty } : null;
       set((cur) => ({
-        shoppingItems: cur.shoppingItems.filter((it) => it.id !== itemId),
+        shoppingItems: remaining ? cur.shoppingItems.map(it => it.id === itemId ? remaining : it)
+          : cur.shoppingItems.filter(it => it.id !== itemId),
         spools: [...addedSpools, ...cur.spools],
         pendingOpsCount: loadPendingOps().length,
       }) as Partial<T>);
@@ -756,8 +773,12 @@ export function createOfflineSlice<T extends OfflineSliceState>(
     },
 
     applyLocalShopDelete: (itemId) => {
-      if (itemId > 0) {
-        enqueuePendingOp("shop_del", { shop_item_id: itemId });
+      const item = get().shoppingItems.find(it => it.id === itemId);
+      const pending = requirePendingOps().find(o => o.kind === "shop_add" && o.payload?.client_temp_id === itemId);
+      if (item && (itemId > 0 || pending?.submitted || (!pending && item.creation_op_id))) {
+        const parts = orderParts(item);
+        enqueuePendingOp("shop_del", { shop_item_id: itemId, shop_op_id: itemId < 0 ? item.creation_op_id || pending?.id : undefined,
+          shop_data: { expected_qty: parts.qty, expected_refill_qty: parts.refills } });
       } else {
         cancelLocalShoppingAdd(itemId);
       }

@@ -443,6 +443,7 @@ export interface MaintenanceLog {
 
 export interface ShoppingItem {
   id: number;
+  creation_op_id?: string;
   source_spool_id?: number | null;
   label_weight?: number;
   refill_qty?: number;
@@ -633,6 +634,7 @@ export interface RepairPreviewResponse {
 
 export interface PendingMobileOp {
   id: string;
+  submitted?: boolean;
   kind: string;
   ts: string;
   payload: Record<string, unknown>;

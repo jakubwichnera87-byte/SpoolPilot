@@ -27,10 +27,11 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
-import { apiClient } from "../platform/transport";
+import { apiClient, newPendingOp } from "../platform/transport";
+import { delivery, orderParts, splitOrder } from "../standalone/restock";
 import { Modal } from "../components/Modal";
 import { FilamentCatalogPicker } from "../components/FilamentCatalogPicker";
-import type { Spool } from "../types/domain";
+import type { ShoppingItem, Spool } from "../types/domain";
 
 type SpoolsSubTab = "catalog" | "inventory" | "drying" | "shopping";
 
@@ -148,11 +149,21 @@ export const SpoolsScreen: React.FC = () => {
     subtype: "Basic",
     color_name: "",
     rgba: "#00AE42",
-    quantity: 1,
     label_weight: 1000,
-    estimated_price_pln: 80,
-    is_refill: true,
+    spool_qty: 0,
+    refill_qty: 1,
+    notes: "",
   });
+  const [shopSaving, setShopSaving] = useState(false);
+  const [shopReceipt, setShopReceipt] = useState("");
+  const [shoppingSearch, setShoppingSearch] = useState("");
+  const [deliveryForm, setDeliveryForm] = useState<{
+    item: ShoppingItem; spools: number; refills: number; receipt: string;
+  } | null>(null);
+  const preview = deliveryForm && delivery(deliveryForm.item, deliveryForm);
+  const split = splitOrder(newShop.spool_qty, newShop.refill_qty);
+  const visibleOrder = shoppingItems.filter(it => [it.brand, it.material, it.subtype, it.color_name, it.note, it.notes]
+    .filter(Boolean).join(" ").toLowerCase().includes(shoppingSearch.trim().toLowerCase()));
 
   useEffect(() => {
     if (catalogColors.length === 0) void refreshCatalogs();
@@ -525,54 +536,60 @@ export const SpoolsScreen: React.FC = () => {
 
   const handleAddShoppingItem = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (shopSaving || !split) return;
+    setShopSaving(true);
     try {
+      const draft = { ...newShop, ...split, quantity: split.qty, notes: newShop.notes.trim() };
       if (transportMode === "android_standalone") {
-        applyLocalShopAdd({
-          brand: newShop.brand,
-          material: newShop.material,
-          subtype: newShop.subtype,
-          color_name: newShop.color_name,
-          rgba: newShop.rgba,
-          quantity: Number(newShop.quantity || 1),
-          label_weight: newShop.label_weight,
-          is_refill: Boolean(newShop.is_refill),
+        applyLocalShopAdd({ ...draft, receipt: shopReceipt });
+      } else {
+        const hx = newShop.rgba.replace(/^#/, "").toUpperCase();
+        await apiClient.request("/api/shopping-list", {
+          method: "POST",
+          body: { ...draft, op_id: shopReceipt, color_hex: swatchHex(newShop.rgba), rgba: hx.length === 6 ? hx + "FF" : hx },
         });
-        setShopModalOpen(false);
-        addToast(t("common.saved"), "success");
-        return;
+        await refreshShopping();
       }
-      const hx = newShop.rgba.replace(/^#/, "").toUpperCase();
-      await apiClient.request("/api/shopping-list", {
-        method: "POST",
-        body: {
-          ...newShop,
-          qty: Number(newShop.quantity || 1),
-          color_hex: swatchHex(newShop.rgba),
-          rgba: hx.length === 6 ? hx + "FF" : hx,
-        },
-      });
       setShopModalOpen(false);
+      setShoppingSearch("");
+      setNewShop({ ...newShop, notes: "", spool_qty: 0, refill_qty: 1 });
       addToast(t("common.saved"), "success");
-      await refreshShopping();
     } catch (err) {
-      addToast(err instanceof Error ? err.message : t("common.error"), "error");
-    }
+      addToast(transportMode === "android_standalone" ? t("set.storage_error") :
+        err instanceof Error ? err.message : t("common.error"), "error");
+    } finally { setShopSaving(false); }
   };
 
-  const handleShopToStock = async (itemId: number) => {
+  const handleShopToStock = async (item: ShoppingItem) => {
+    const form = deliveryForm?.item.id === item.id ? deliveryForm : undefined;
+    const batch = delivery(item, form);
+    if (!batch || shopSaving) return;
+    setShopSaving(true);
     try {
       if (transportMode === "android_standalone") {
-        applyLocalShopToStock(itemId);
-        addToast(t("stock.stocked"), "success");
-        return;
+        const current = useAppStore.getState().shoppingItems.find(it => it.id === item.id);
+        if (!current || orderParts(current).qty !== batch.request.expected_qty ||
+            orderParts(current).refills !== batch.request.expected_refill_qty) {
+          setDeliveryForm(null);
+          addToast(t("delivery.changed"), "error");
+          return;
+        }
+        applyLocalShopToStock(item.id, form);
+      } else {
+        await apiClient.request(`/api/shopping-list/${item.id}/to-stock`, { method: "POST",
+          body: { ...batch.request, op_id: form?.receipt || newPendingOp("shop_to_stock", {}).id } });
+        await refreshShopping();
+        await refreshAll(true);
       }
-      await apiClient.request(`/api/shopping-list/${itemId}/to-stock`, { method: "POST", body: {} });
-      addToast(t("common.saved"), "success");
-      await refreshShopping();
-      await refreshAll(true);
-    } catch {
-      addToast(t(transportMode === "android_standalone" ? "set.storage_error" : "common.error"), "error");
-    }
+      setDeliveryForm(null);
+      addToast(t("stock.stocked"), "success");
+    } catch (error) {
+      if ([404, 412].includes((error as { status?: number })?.status ?? 0)) {
+        setDeliveryForm(null);
+        addToast(t("delivery.changed"), "error");
+        await refreshShopping();
+      } else addToast(t(transportMode === "android_standalone" ? "set.storage_error" : "common.error"), "error");
+    } finally { setShopSaving(false); }
   };
 
   const handleDeleteShoppingItem = async (itemId: number) => {
@@ -663,7 +680,8 @@ export const SpoolsScreen: React.FC = () => {
           {subTab === "shopping" && (
             <button
               type="button"
-              onClick={() => setShopModalOpen(true)}
+              data-testid="order-add"
+              onClick={() => { setShopReceipt(newPendingOp("shop_add", {}).id); setShopModalOpen(true); }}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-bambu-500 hover:bg-bambu-600 text-white"
             >
               <Plus className="w-4 h-4" />
@@ -1015,13 +1033,16 @@ export const SpoolsScreen: React.FC = () => {
           <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
             <div className="flex flex-wrap justify-between items-center gap-2">
               <h3 className="font-bold text-sm">{t("spools.shop_manual")}</h3>
-              <CsvDownload data={{ kind: "shopping", rows: shoppingItems.filter(it => !it.bought) }} />
+              <CsvDownload data={{ kind: "shopping", rows: visibleOrder.filter(it => !it.bought) }} />
             </div>
-            {shoppingItems.length === 0 ? (
-              <div className="text-xs text-slate-400 py-6 text-center">{t("stock.empty")}</div>
+            {(shoppingItems.length > 1 || shoppingSearch) && <input type="search" value={shoppingSearch}
+              placeholder={t("order.find")} aria-label={t("order.find")} onChange={event => setShoppingSearch(event.target.value)}
+              data-testid="order-search" className="w-full px-3 py-2 text-sm rounded-xl bg-slate-100 dark:bg-cockpit-card" />}
+            {visibleOrder.length === 0 ? (
+              <div className="text-xs text-slate-400 py-6 text-center">{t(shoppingSearch ? "order.noMatch" : "stock.empty")}</div>
             ) : (
               <div className="space-y-2">
-                {shoppingItems.map((it) => {
+                {visibleOrder.map((it) => {
                   const qtyVal = Number(it.qty ?? it.quantity ?? 1);
                   const swatch = swatchHex(it.hex || it.rgba);
                   return (
@@ -1039,7 +1060,7 @@ export const SpoolsScreen: React.FC = () => {
                           <div className="text-sm font-semibold truncate">
                             {it.brand} {it.material} {it.subtype} — {it.color_name} (×{qtyVal})
                           </div>
-                          <div className="text-xs text-slate-400 font-mono">
+                          <div className="text-xs text-slate-400 font-mono break-words">
                             {it.refill_qty && it.spool_qty
                               ? `${t("stock.refills")} ×${it.refill_qty} · ${t("stock.withSpool")} ×${it.spool_qty}`
                               : it.is_refill ? t("spools.shop_refill") : t("spools.shop_with_spool")}
@@ -1049,11 +1070,18 @@ export const SpoolsScreen: React.FC = () => {
                           </div>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {!it.bought && qtyVal > 1 && <button type="button" disabled={shopSaving}
+                          onClick={() => setDeliveryForm({ item: it, spools: orderParts(it).spools ? 1 : 0,
+                            refills: orderParts(it).spools ? 0 : 1, receipt: newPendingOp("shop_to_stock", {}).id })}
+                          data-testid="delivery-open" className="rounded-lg px-2 py-1.5 text-xs font-semibold bg-slate-200 dark:bg-slate-700">
+                          {t("delivery.partial")}
+                        </button>}
                         {!it.bought && (
                           <button
                             type="button"
-                            onClick={() => void handleShopToStock(it.id)}
+                            disabled={shopSaving}
+                            onClick={() => void handleShopToStock(it)}
                             data-testid="shopping-to-stock"
                             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400 text-xs font-semibold"
                           >
@@ -1578,8 +1606,39 @@ export const SpoolsScreen: React.FC = () => {
         )}
       </Modal>
 
+      <Modal open={!!deliveryForm} title={t("delivery.partial")} maxWidthClass="max-w-sm"
+        onClose={() => { if (!shopSaving) setDeliveryForm(null); }}>
+        {deliveryForm && <form className="space-y-4 text-sm" onSubmit={event => {
+          event.preventDefault();
+          void handleShopToStock(deliveryForm.item);
+        }}>
+          <div className="font-semibold break-words">
+            {deliveryForm.item.brand} {deliveryForm.item.material} {deliveryForm.item.subtype} · {deliveryForm.item.color_name}
+          </div>
+          {(["spools", "refills"] as const).map(field => {
+            const max = orderParts(deliveryForm.item)[field];
+            return max > 0 && <label key={field} className="flex items-center justify-between gap-2">
+              <span>{t(field === "spools" ? "stock.withSpool" : "stock.refills")} (≤ {max})</span>
+              <input type="number" required min={0} max={max} inputMode="numeric" data-testid={"delivery-" + field}
+                value={deliveryForm[field]} disabled={shopSaving}
+                onChange={event => setDeliveryForm({ ...deliveryForm, [field]: Number(event.target.value) })}
+                className="w-20 px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border" />
+            </label>;
+          })}
+          <div role="status" data-testid="delivery-preview" className="rounded-xl p-3 bg-bambu-500/10 space-y-1">
+            {preview ? <>
+              <p className="font-semibold">+{preview.take.qty} · {round2(preview.take.qty * (deliveryForm.item.label_weight ?? 1000))} g</p>
+              <p className="text-xs">{t("delivery.remaining")} · {t("stock.withSpool")} ×{preview.rest?.spool_qty ?? 0}
+                {" · "}{t("stock.refills")} ×{preview.rest?.refill_qty ?? 0}</p>
+            </> : t("delivery.invalid")}
+          </div>
+          <button type="submit" data-testid="delivery-save" disabled={shopSaving || !preview}
+            className="w-full rounded-xl px-3 py-2 font-semibold bg-bambu-500 text-white disabled:opacity-40">{t("spools.shop_to_stock")}</button>
+        </form>}
+      </Modal>
+
       {/* Add Shopping Item Modal */}
-      <Modal open={shopModalOpen} title={t("spools.shop_add")} onClose={() => setShopModalOpen(false)} maxWidthClass="max-w-xl">
+      <Modal open={shopModalOpen} title={t("spools.shop_add")} onClose={() => { if (!shopSaving) setShopModalOpen(false); }} maxWidthClass="max-w-xl">
         <form onSubmit={(e) => void handleAddShoppingItem(e)} className="space-y-3 text-sm">
           <FilamentCatalogPicker
             colors={catalogColors}
@@ -1598,25 +1657,25 @@ export const SpoolsScreen: React.FC = () => {
               })
             }
           />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 min-w-0">
             <input
               placeholder={t("spools.brand")}
               value={newShop.brand}
               onChange={(e) => setNewShop({ ...newShop, brand: e.target.value })}
-              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              className="min-w-0 w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             />
             <input
               placeholder={t("spools.material")}
               value={newShop.material}
               onChange={(e) => setNewShop({ ...newShop, material: e.target.value })}
-              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              className="min-w-0 w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             />
             <input
               required
               placeholder={t("spools.color_name")}
-              value={newShop.color_name}
+              data-testid="order-color" value={newShop.color_name}
               onChange={(e) => setNewShop({ ...newShop, color_name: e.target.value })}
-              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+              className="min-w-0 w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
             />
             <input
               type="color"
@@ -1626,30 +1685,30 @@ export const SpoolsScreen: React.FC = () => {
             />
           </div>
           <div className="grid grid-cols-2 gap-3 text-xs">
-            <label>{t("stock.weight")}
+            <label className="col-span-2">{t("stock.weight")}
               <input type="number" min={50} max={10000} required step="any"
                 value={newShop.label_weight || ""} onChange={e => setNewShop({ ...newShop, label_weight: Number(e.target.value) })}
                 className="block w-full mt-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border" />
             </label>
-            <label>{t("stock.rolls")}
-              <input type="number" min={1} max={99} required
-                value={newShop.quantity || ""} onChange={e => setNewShop({ ...newShop, quantity: Number(e.target.value) })}
+            {(["spool_qty", "refill_qty"] as const).map(field => <label key={field} className="min-w-0">
+              {t(field === "spool_qty" ? "stock.withSpool" : "stock.refills")}
+              <input type="number" min={0} max={99} inputMode="numeric" data-testid={"order-" + field}
+                value={newShop[field] || ""} placeholder="0" onChange={e => setNewShop({ ...newShop, [field]: Number(e.target.value) })}
                 className="block w-full mt-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border" />
-            </label>
+            </label>)}
           </div>
-          <label className="inline-flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={newShop.is_refill}
-              onChange={(e) => setNewShop({ ...newShop, is_refill: e.target.checked })}
-            />
-            {t("spools.shop_refill")}
+          {split ? <p role="status" data-testid="order-total" className="text-sm font-semibold">
+            {t("stock.rolls")} · {split.qty} · {(split.qty * newShop.label_weight).toLocaleString(lang)} g
+          </p> : <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{t("order.limit")}</p>}
+          <label className="block text-xs">{t("order.notes")}
+            <input maxLength={300} data-testid="order-notes" value={newShop.notes} onChange={e => setNewShop({ ...newShop, notes: e.target.value })}
+              className="w-full mt-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border" />
           </label>
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setShopModalOpen(false)} className="px-4 py-2 rounded-xl text-xs bg-slate-200 dark:bg-cockpit-card">
+            <button type="button" disabled={shopSaving} onClick={() => setShopModalOpen(false)} className="px-4 py-2 rounded-xl text-xs bg-slate-200 dark:bg-cockpit-card">
               {t("common.cancel")}
             </button>
-            <button type="submit" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
+            <button type="submit" disabled={!split || shopSaving} data-testid="order-save" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
               {t("common.save")}
             </button>
           </div>

@@ -276,6 +276,16 @@ export const pl: Record<I18nKey, string> = {
   "mount.free": "Tylko dostępne szpule",
   "mount.moved": "Przypisanie zmieniło się. Odśwież listę i sprawdź ponownie.",
 
+  "order.find": "Szukaj produktu lub notatki",
+  "order.notes": "Notatka do zakupu",
+  "order.noMatch": "Nie znaleziono pasujących zakupów.",
+  "order.limit": "Podaj łącznie od 1 do 99 sztuk.",
+
+  "delivery.partial": "Część dostawy",
+  "delivery.remaining": "Zostanie na liście",
+  "delivery.invalid": "Sprawdź liczbę szpul i wkładów.",
+  "delivery.changed": "Lista zakupów się zmieniła. Sprawdź ilości przed odbiorem.",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

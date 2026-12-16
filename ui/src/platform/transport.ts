@@ -616,6 +616,11 @@ export class ApiClient {
     const ops = requirePendingOps();
     if (ops.length === 0) return { applied: 0, remaining: 0 };
     if (ops.some(op => !op.id)) throw new Error("MISSING_OFFLINE_RECEIPT");
+    // Once an add has left the phone its contents are immutable. If the response is
+    // lost, a subsequent delivery must reference the original receipt on the PC.
+    if (ops.some(o => o.kind === "shop_add" && !o.submitted)) {
+      savePendingOps(ops.map(o => o.kind === "shop_add" ? { ...o, submitted: true } : o));
+    }
 
     const pairing = this.pairing;
     const wireOps = ops.map((o) => ({

@@ -27,7 +27,10 @@ function Limits({ close }: { close: () => void }) {
       const limits = validateLimits(Object.fromEntries(Object.entries(values)
         .filter(([, v]) => v !== "").map(([k, v]) => [k, Number(v)])));
       const patch = { material_reserves_g: limits };
-      if (offline) await update(patch);
+      if (offline) {
+        await update(patch);
+        if (useAppStore.getState().settings.material_reserves_g !== limits) throw new Error("Storage unavailable");
+      }
       else {
         const response = await apiClient.request<typeof patch>("/api/settings", { method: "PATCH", body: patch });
         if (!response?.material_reserves_g) throw new Error("Missing material limits");

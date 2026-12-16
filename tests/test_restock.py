@@ -11,6 +11,52 @@ from tests.test_v10_mobile_sync_ops_roundtrip import _setup_isolated_db
 SAMPLE = json.loads((Path(__file__).parent / "fixtures/restock.json").read_text())
 
 
+def test_offline_mixed_split_survives_replay_and_transfer(tmp_path, monkeypatch):
+    _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as api:
+        body = {"ops": [{"kind": "shop_add", "op_id": "mixed", "shop_data": SAMPLE["mixed_order"]}]}
+        assert api.post("/api/mobile/sync-ops", json=body).json()["applied"] == 1
+        assert api.post("/api/mobile/sync-ops", json=body).json()["skipped_duplicates"] == 1
+        row, = api.get("/api/backup/export-json").json()["shopping_items"]
+        assert row["refill_qty"] == 3 and row["qty"] == 5
+        result = api.post(f"/api/shopping-list/{row['id']}/to-stock", json={}).raise_for_status().json()
+        assert result["refill_added"] == 3 and result["with_spool_added"] == 2
+
+
+def test_partial_deliveries_check_snapshot_and_replay_through_receipt(tmp_path, monkeypatch):
+    _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as api:
+        add = {"kind": "shop_add", "op_id": "original", "shop_data": SAMPLE["mixed_order"]}
+        sync = "/api/mobile/sync-ops"
+        api.post(sync, json={"ops": [add]}).raise_for_status()
+        item, = api.get("/api/shopping-list").json()["items"]
+        path = f"/api/shopping-list/{item['id']}/to-stock"
+        invalid = dict(SAMPLE["delivery"], count=4, refill_count=1)
+        assert api.post(path, json=invalid).status_code == 422
+        take = {"kind": "shop_to_stock", "op_id": "first", "shop_item_id": -10, "shop_op_id": "original",
+                "shop_data": SAMPLE["delivery"], "stock_temp_ids": [-11, -12]}
+        result = api.post(sync, json={"ops": [add, take]}).raise_for_status().json()
+        assert result["skipped_duplicates"] == result["applied"] == 1
+        assert set(result["id_map"]) == {"-11", "-12"}
+        replay = api.post(sync, json={"ops": [take]}).raise_for_status().json()
+        assert replay["id_map"] == result["id_map"] and replay["skipped_duplicates"] == 1
+        item, = api.get("/api/shopping-list").json()["items"]
+        assert item["qty"] == 3 and item["refill_qty"] == 2 and not item["is_refill"]
+        assert api.post(path, json=SAMPLE["delivery"]).status_code == 412
+        delete = {"op_id": "stale", "kind": "shop_del", "shop_op_id": "original",
+                  "shop_data": SAMPLE["delivery"]}
+        assert api.post(sync, json={"ops": [delete]}).json()["rejected_op_ids"] == ["stale"]
+        pc = dict(count=1, refill_count=0, expected_qty=3, expected_refill_qty=2, op_id="second")
+        assert api.post(path, json=pc).json()["remaining_qty"] == 2
+        assert api.post(path, json=pc).json()["deduplicated"]
+        item, = api.get("/api/shopping-list").json()["items"]
+        assert item["qty"] == 2 and item["is_refill"]
+        assert api.post(path, json={}).json()["deleted"]
+        rolls = api.get("/api/spools").json()
+        assert len(rolls) == 5 and sum(bool(s["is_refill"]) for s in rolls) == 3
+        assert api.post(sync, json={"ops": [take]}).json()["id_map"] == result["id_map"]
+
+
 def test_limits_apply_to_combined_stock_and_survive_export_and_sync(tmp_path, monkeypatch):
     _setup_isolated_db(tmp_path, monkeypatch)
     with TestClient(app) as api:

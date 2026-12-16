@@ -1,11 +1,13 @@
 import manual from "../../../../tests/fixtures/manual_print.json";
+import restock from "../../../../tests/fixtures/restock.json";
+import { splitOrder } from "../restock";
 import weighFixture from "../../../../tests/fixtures/precision_accounting_v2.json";
 import batch from "../../../../tests/fixtures/repeat_batch.json";
 import { estimatedGross } from "../accountingLocal";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import telemetry from "../../../../tests/fixtures/mqtt_ams_telemetry.json";
 import tasks from "../../../../tests/fixtures/cloud_tasks_grams.json";
-import { ApiClient, enqueuePendingOp, loadPendingOps } from "../../platform/transport";
+import { ApiClient, enqueuePendingOp, loadPendingOps, savePendingOps } from "../../platform/transport";
 import { createOfflineSlice, type OfflineSliceState } from "../../store/offlineSlice";
 import { processNativeEvent, type NativeEventStoreContext } from "../../store/nativeEventHandler";
 import { DEFAULT_LIVE, DEFAULT_SETTINGS } from "../../store/storeHelpers";
@@ -274,6 +276,40 @@ it.each(["applyLocalShopDelete", "applyLocalShopToStock"] as const)("cancels the
   app.applyLocalShopAdd({ brand: "User", material: "PLA", subtype: "", color_name: "Test", rgba: "FFFFFFFF", quantity: 2 });
   app[action](app.state.shoppingItems[0]!.id);
   expect(loadPendingOps().map(op => op.kind)).toEqual(action === "applyLocalShopDelete" ? [] : ["spool_create", "spool_create"]);
+});
+
+it("keeps refill and full-roll quantities in a mixed order", () => {
+  const app = setup();
+  const order = restock.mixed_order;
+  expect(splitOrder(0, 0)).toBeNull();
+  expect(splitOrder(80, 20)).toBeNull();
+  expect(splitOrder(2.4, 1)).toBeNull();
+  const draft = { ...order, quantity: order.qty, brand: "User", subtype: "", rgba: "FFFFFFFF", receipt: "shop" };
+  app.applyLocalShopAdd(draft);
+  app.applyLocalShopAdd(draft);
+  expect(app.state.shoppingItems).toHaveLength(1);
+  expect(loadPendingOps()[0]?.payload.shop_data).toMatchObject({ qty: 5, refill_qty: 3, spool_qty: 2 });
+  app.applyLocalShopToStock(app.state.shoppingItems[0]!.id);
+  expect(loadPendingOps().filter(op => (op.payload.spool_data as Spool).is_refill)).toHaveLength(3);
+  expect(loadPendingOps()).toHaveLength(5);
+});
+
+it("keeps the original add intact after a lost response and links both partial deliveries to its receipt", () => {
+  const app = setup();
+  const order = restock.mixed_order;
+  app.applyLocalShopAdd({ ...order, quantity: order.qty, brand: "User", subtype: "", rgba: "FFFFFFFF", receipt: "orig" });
+  const pending = { ...loadPendingOps()[0]!, submitted: true };
+  savePendingOps([pending]);
+  const id = app.state.shoppingItems[0]!.id;
+  expect(() => app.applyLocalShopToStock(id, { spools: 3, refills: 1 })).toThrow();
+  app.applyLocalShopToStock(id, { spools: 1, refills: 1 });
+  expect(app.state.shoppingItems[0]).toMatchObject({ qty: 3, quantity: 3, spool_qty: 1, refill_qty: 2, is_refill: false });
+  expect(loadPendingOps()[0]).toEqual(pending);
+  expect(loadPendingOps()[1]?.payload).toMatchObject({ shop_data: restock.delivery, shop_op_id: "orig" });
+  savePendingOps([]);
+  app.applyLocalShopToStock(id);
+  expect(app.state.shoppingItems).toHaveLength(0);
+  expect(loadPendingOps()[0]?.payload).toMatchObject({ shop_op_id: "orig", shop_data: { count: 3, refill_count: 2 } });
 });
 
 it("discovers AMS bays without a PC bundle and persists a new assignment only once", () => {

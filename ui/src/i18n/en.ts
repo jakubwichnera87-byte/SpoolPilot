@@ -274,6 +274,16 @@ export const en = {
   "mount.free": "Only available rolls",
   "mount.moved": "The assignment changed. Refresh the list and review it again.",
 
+  "order.find": "Search products or notes",
+  "order.notes": "Shopping note",
+  "order.noMatch": "No matching purchases.",
+  "order.limit": "Enter 1 to 99 units in total.",
+
+  "delivery.partial": "Partial delivery",
+  "delivery.remaining": "Still on the list",
+  "delivery.invalid": "Check the number of rolls and refills.",
+  "delivery.changed": "The shopping list changed. Check the quantities before receiving.",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

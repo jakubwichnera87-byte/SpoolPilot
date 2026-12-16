@@ -2,6 +2,28 @@ import type { AppSettings, ShoppingItem, Spool } from "../types/domain";
 
 export type MaterialLimits = Record<string, number>;
 
+export function splitOrder(withSpool: number, refills: number) {
+  const qty = withSpool + refills;
+  if (!Number.isInteger(withSpool) || !Number.isInteger(refills) || withSpool < 0 ||
+      refills < 0 || qty < 1 || qty > 99) return null;
+  return { qty, spool_qty: withSpool, refill_qty: refills, is_refill: qty === refills };
+}
+
+export function orderParts(item: ShoppingItem) {
+  const qty = item.qty ?? item.quantity ?? 1;
+  const refills = item.refill_qty ?? (item.is_refill ? qty : 0);
+  return { qty, refills, spools: qty - refills };
+}
+
+export function delivery(item: ShoppingItem, received: { spools: number; refills: number } = orderParts(item)) {
+  const { qty, spools, refills } = orderParts(item);
+  const take = splitOrder(received.spools, received.refills);
+  if (!take || take.spool_qty > spools || take.refill_qty > refills) return null;
+  const rest = splitOrder(spools - take.spool_qty, refills - take.refill_qty);
+  const request = { expected_qty: qty, expected_refill_qty: refills, count: take.qty, refill_count: take.refill_qty };
+  return { take, rest, request };
+}
+
 export function validateLimits(value: unknown): MaterialLimits {
   if (!value || Array.isArray(value) || typeof value !== "object" || Object.keys(value).length > 128) {
     throw new Error("Invalid material limits");

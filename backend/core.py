@@ -3851,7 +3851,11 @@ def _shop_key(brand: Any, material: Any, subtype: Any, color: Any) -> str:
     return "|".join(str(x or "").strip().lower() for x in (brand, material, subtype, color))
 
 class ShoppingToStockRequest(BaseModel):
-    count: int | None = Field(default=None, ge=1, le=50)
+    count: int | None = Field(default=None, ge=1, le=99)
+    refill_count: int | None = Field(default=None, ge=0, le=99)
+    expected_qty: int | None = Field(default=None, ge=1, le=99)
+    expected_refill_qty: int | None = Field(default=None, ge=0, le=99)
+    op_id: str | None = Field(default=None, max_length=160)
     prefer_refill: bool | None = None
     brand: str | None = Field(default=None, max_length=80)
     material: str | None = Field(default=None, max_length=60)
@@ -3980,6 +3984,7 @@ class MobilePendingOp(BaseModel):
     maint_data: dict[str, Any] | None = None
     print_data: dict[str, Any] | None = None
     shop_item_id: int | None = None
+    shop_op_id: str | None = None
     shop_count: int | None = None
     stock_temp_ids: list[int] | None = None
     shop_data: dict[str, Any] | None = None
@@ -4613,8 +4618,25 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 skipped_duplicates += 1
                 continue
 
-            # A phone can star or delete an offline manual entry before its
-            # first sync. Resolve its creation receipt, never its negative id.
+            if op.kind in ("shop_del", "shop_to_stock") and op.shop_op_id:
+                # The shopping request may have committed just before losing the response.
+                lookup = await get_db()
+                try:
+                    prior = await (await lookup.execute(
+                        "SELECT created_shop_id FROM processed_sync_ops WHERE op_id = ?", (op.shop_op_id,)
+                    )).fetchone()
+                finally:
+                    await lookup.close()
+                if not prior:
+                    if op_id:
+                        unapplied_op_ids.append(op_id)
+                    continue
+                if not prior["created_shop_id"]:
+                    await _mark_op_processed(op_id)
+                    skipped_stale += 1
+                    continue
+                op = op.model_copy(update={"shop_item_id": int(prior["created_shop_id"])})
+
             if op.kind in ("maint_done", "maint_patch") and op.maint_op_id:
                 # The receipt, unlike a phone's temporary ID, is stable across retries and restarts.
                 lookup = await get_db()
@@ -5166,6 +5188,10 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     int(op.shop_item_id), ShoppingToStockRequest(**req_dict) if req_dict else None,
                     op_id, op.stock_temp_ids,
                 )
+                if purchase.get("deduplicated"):
+                    temp_id_map.update(purchase["stock_map"])
+                    skipped_duplicates += 1
+                    continue
                 if op.stock_temp_ids:
                     temp_id_map.update(zip(op.stock_temp_ids, purchase["spool_ids"]))
                     batch_created_spools.update(purchase["spool_ids"])
@@ -5185,6 +5211,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     subtype=sd_in.get("subtype") or "", color_name=sd_in.get("color_name") or "",
                     color_hex=sd_in.get("rgba") or sd_in.get("color_hex") or "#00AE42",
                     qty=max(1, min(99, int(sd_in.get("qty") or sd_in.get("quantity") or 1))),
+                    refill_qty=sd_in.get("refill_qty"), spool_qty=sd_in.get("spool_qty"),
                     label_weight=sd_in.get("label_weight", 1000), source_spool_id=source_id,
                     is_refill=bool(sd_in.get("is_refill")), note=sd_in.get("note") or sd_in.get("notes") or "",
                     only_if_missing=sd_in.get("only_if_missing") is True, op_id=op_id,
@@ -5197,7 +5224,8 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 continue
             elif op.kind == "shop_del" and op.shop_item_id:
                 if int(op.shop_item_id) > 0:
-                    await delete_shopping_item(int(op.shop_item_id))
+                    data = op.shop_data or {}
+                    await delete_shopping_item(int(op.shop_item_id), data.get("expected_qty"), data.get("expected_refill_qty"))
                     applied += 1
                 else:
                     skipped_duplicates += 1
