@@ -428,6 +428,7 @@ class SpoolCreate(BaseModel):
     spoolman_id: int | None = None
     client_uuid: str | None = None
     ean_barcode: str | None = None
+    storage_location: str | None = Field(default=None, max_length=120)
     nozzle_temp_min: int | None = None
     nozzle_temp_max: int | None = None
     nozzle_temp: int | None = None
@@ -532,6 +533,7 @@ class SpoolUpdate(BaseModel):
     notes: str | None = None
     archived: int | None = None
     ean_barcode: str | None = None
+    storage_location: str | None = Field(default=None, max_length=120)
     nozzle_temp_min: int | None = None
     nozzle_temp_max: int | None = None
     nozzle_temp: int | None = None
@@ -1211,6 +1213,7 @@ def _serialize_spool(
         "spoolman_id": int(row["spoolman_id"]) if ("spoolman_id" in row_keys and row["spoolman_id"] is not None) else None,
         "client_uuid": row["client_uuid"] if "client_uuid" in row_keys else None,
         "ean_barcode": (row["ean_barcode"] or "") if "ean_barcode" in row_keys else "",
+        "storage_location": (row["storage_location"] or "") if "storage_location" in row_keys else "",
         "nozzle_temp_min": row["nozzle_temp_min"] if "nozzle_temp_min" in row_keys else None,
         "nozzle_temp_max": row["nozzle_temp_max"] if "nozzle_temp_max" in row_keys else None,
         "nozzle_temp": nozzle_temp_val,

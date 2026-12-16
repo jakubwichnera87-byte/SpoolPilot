@@ -229,6 +229,13 @@ export const en = {
   "restore.materials": "Changes by material",
   "restore.materialHint": "Active rolls and grams remaining before and after restoring.",
 
+  "shelf.location": "Storage location",
+  "shelf.example": "e.g. Rack A, shelf 3",
+  "shelf.barcode": "Product code / EAN",
+  "shelf.empty": "No location assigned",
+  "shelf.notes": "Spool notes",
+  "shelf.filter": "Filter by this location",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",
@@ -309,7 +316,7 @@ export const en = {
   "spools.sub_drying": "Drying",
   "spools.sub_shopping": "Shopping",
   "spools.add_spool": "Add Spool",
-  "spools.search_placeholder": "Brand, material, color or #spool",
+  "spools.search_placeholder": "Brand, color, location, EAN, #ID…",
   "spools.show_archived": "Show Archived",
   "spools.check_duplicates": "Duplicates",
   "spools.repair_accounting": "Repair Accounting",

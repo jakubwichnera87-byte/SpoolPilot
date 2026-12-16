@@ -29,7 +29,7 @@ function checkSpool(sp: Spool) {
       !Number.isFinite(sp.label_weight) || sp.label_weight <= 0 ||
       !Number.isFinite(sp.weight_used) || sp.weight_used < 0 ||
       (sp.core_weight != null && (!Number.isFinite(sp.core_weight) || sp.core_weight < 0)) ||
-      [sp.brand, sp.rgba, sp.color_name, sp.subtype].some(s => s != null && typeof s !== "string") ||
+      [sp.brand, sp.rgba, sp.color_name, sp.subtype, sp.storage_location, sp.ean_barcode].some(s => s != null && typeof s !== "string") ||
       (sp.dryer_active && typeof sp.dryer_active.started_at !== "string")) {
     throw new Error("Invalid spool");
   }

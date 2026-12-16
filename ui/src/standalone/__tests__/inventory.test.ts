@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import fixture from "../../../../tests/fixtures/restock.json";
-import { initialFilter, stockList, type StockFilter } from "../inventory";
+import { initialFilter, shelfNames, stockList, type StockFilter } from "../inventory";
+import shelf from "../../../../tests/fixtures/roll_shelf.json";
 import type { SlotView, Spool } from "../../types/domain";
 
 const rolls: Spool[] = fixture.spools.map(sp => ({
@@ -10,6 +11,14 @@ const slots: SlotView[] = [{ ams_id: 0, slot_id: 1, title: "A2", spool_id: 13, s
 const cfg = { ...fixture.settings, default_cost_per_kg: 50 };
 const list = (patch: Partial<StockFilter>, spools = rolls) => stockList(spools, slots, null, cfg, { ...initialFilter, ...patch });
 const ids = (patch: Partial<StockFilter>) => list(patch).rows.map(r => r.sp.id);
+
+it("filters by shelf including empty locations without confusing shelf 2 and shelf 20", () => {
+  const rows = [...rolls.map(r => r.id === 13 ? { ...r, ...shelf } : r),
+    { ...rolls[0]!, id: 33, storage_location: shelf.storage_location + "0" }];
+  expect(shelfNames(rows)).toEqual([shelf.storage_location, shelf.storage_location + "0"]);
+  expect(list({ location: shelf.storage_location }, rows).rows.map(r => r.sp.id)).toEqual([13]);
+  expect(list({ location: "" }, rows).rows.map(r => r.sp.id)).toEqual([14, 15, 16]);
+});
 
 it("calculates filtered active totals in centigrams and excludes the archive from valuation", () => {
   const snapshot = JSON.stringify(rolls);

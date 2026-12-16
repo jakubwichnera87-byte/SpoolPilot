@@ -33,6 +33,8 @@ export interface BackupPreview {
 
 export interface Spool {
   id: number;
+  storage_location?: string;
+  ean_barcode?: string;
   brand: string;
   material: string;
   subtype: string;

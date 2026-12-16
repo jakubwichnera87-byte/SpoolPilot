@@ -6,14 +6,15 @@ import { initialFilter, stockFilters, stockOrder, type StockFilter, type StockLi
 
 const control = "mt-1 w-full min-w-0 px-2 py-2 rounded-lg text-xs bg-white dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border";
 
-export function StockFilters({ filter, change, list, materials }: {
+export function StockFilters({ filter, change, list, materials, locations }: {
+  locations: string[];
   filter: StockFilter; change: (next: StockFilter) => void; list: StockList; materials: string[];
 }) {
   const t = useAppStore(s => s.t);
   const lang = useAppStore(s => s.settings.language);
   const threshold = useAppStore(s => s.settings.low_spool_threshold_g);
   const [open, setOpen] = useState(false);
-  const enabled = filter.status !== "any" || !!filter.minimum || !!filter.material || filter.order !== "normal";
+  const enabled = filter.status !== "any" || !!filter.minimum || !!filter.material || filter.order !== "normal" || filter.location !== undefined;
   const fmt = (n: number) => n.toLocaleString(lang, { maximumFractionDigits: 2 });
   return <section className="space-y-3 rounded-xl p-3 border border-slate-200 dark:border-cockpit-border bg-white dark:bg-cockpit-panel text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -62,6 +63,15 @@ export function StockFilters({ filter, change, list, materials }: {
           {stockOrder.map(id => <option key={id} value={id}>{t(`inv.${id}`)}</option>)}
         </select>
       </label>
+      {(locations.length > 0 || filter.location !== undefined) && <label className="min-w-0 col-span-2">{t("shelf.location")}
+        <select className={control} data-testid="inv-location" value={filter.location === undefined ? "" : ":" + filter.location}
+          onChange={e => change({ ...filter, location: e.target.value ? e.target.value.slice(1) : undefined })}>
+          <option value="">{t("inv.any")}</option>
+          <option value=":">{t("shelf.empty")}</option>
+          {locations.map(name => <option key={name} value={":" + name}>{name}</option>)}
+          {filter.location && !locations.includes(filter.location) && <option value={":" + filter.location}>{filter.location}</option>}
+        </select>
+      </label>}
       <div className="col-span-full leading-relaxed text-slate-600 dark:text-slate-400">{t("inv.hint")}</div>
     </div>}
     {!list.valid && <p role="alert" className="text-red-600 dark:text-red-300">{t("inv.invalid")}</p>}

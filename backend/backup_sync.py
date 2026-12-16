@@ -1234,12 +1234,12 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: b
                     INSERT INTO spools (
                         id, brand, material, subtype, color_name, rgba, label_weight, core_weight, weight_used,
                         grams_used_since_last_weigh, last_weighed_at,
-                        cost_per_kg, is_rfid, tag_uid, tray_uuid, client_uuid, ean_barcode, is_refill,
+                        cost_per_kg, is_rfid, tag_uid, tray_uuid, client_uuid, ean_barcode, storage_location, is_refill,
                         nozzle_temp_min, nozzle_temp_max, nozzle_temp, bed_temp, flow_ratio, pa_k, diameter_mm,
                         notes, archived, last_used_at, last_dried_at, last_dried_hours, last_dried_temp, dry_interval_days,
                         drying_snoozed_until, drying_started_at, drying_until, drying_target_temp,
                         cloud_spool_id, spoolman_id, density_g_cm3, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
                     """,
                     (
                         sp_id_val,
@@ -1259,6 +1259,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: b
                         str(sp.get("tray_uuid") or "") or None,
                         str(sp.get("client_uuid") or "") or None,
                         str(sp.get("ean_barcode") or "") or None,
+                        str(sp.get("storage_location") or "").strip() or None,
                         1 if sp.get("is_refill") else 0,
                         _opt_int(sp.get("nozzle_temp_min")),
                         _opt_int(sp.get("nozzle_temp_max")),

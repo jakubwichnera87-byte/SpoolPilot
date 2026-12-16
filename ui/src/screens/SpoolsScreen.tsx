@@ -8,7 +8,7 @@ import { Reel } from "../components/Reel";
 import { Restock } from "../components/Restock";
 import { StockFilters } from "../components/StockFilters";
 import { CsvDownload } from "../components/CsvDownload";
-import { initialFilter, stockList } from "../standalone/inventory";
+import { initialFilter, shelfNames, stockList } from "../standalone/inventory";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Plus,
@@ -177,12 +177,14 @@ export const SpoolsScreen: React.FC = () => {
     if (!q) return base;
     if (/^#-?\d+$/.test(q) && q.length !== 7) return base.filter(s => "#" + s.id === q);
     return base.filter((s) =>
-      `${swatchHex(s.rgba)} #${s.id} ${s.brand} ${s.material} ${s.subtype} ${s.color_name} ${s.notes || ""}`.toLowerCase().includes(q),
+      [swatchHex(s.rgba), "#" + s.id, s.brand, s.material, s.subtype, s.color_name, s.notes, s.storage_location,
+        s.ean_barcode].filter(Boolean).join(" ").toLowerCase().includes(q),
     );
   }, [spools, archivedSpools, showArchived, search, dryerNow, settings, transportMode]);
 
   const materials = useMemo(() => [...new Set([...spools, ...archivedSpools]
     .map(sp => sp.material.trim().toUpperCase()).filter(Boolean))].sort(), [spools, archivedSpools]);
+  const locations = useMemo(() => shelfNames([...spools, ...archivedSpools]), [spools, archivedSpools]);
   const inventory = useMemo(() => stockList(displayedSpools, slots, active, settings, inventoryFilter),
     [displayedSpools, slots, active, settings, inventoryFilter]);
 
@@ -230,6 +232,8 @@ export const SpoolsScreen: React.FC = () => {
       flow_ratio: editSpool.flow_ratio ? Number(editSpool.flow_ratio) : null,
       pa_k: editSpool.pa_k ?? null,
       notes: String(editSpool.notes || ""),
+      storage_location: editSpool.storage_location?.trim() || "",
+      ean_barcode: editSpool.ean_barcode?.trim() || "",
     };
 
     try {
@@ -687,6 +691,7 @@ export const SpoolsScreen: React.FC = () => {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t("spools.search_placeholder")}
+                data-testid="roll-search"
                 className="w-full pl-9 pr-3 py-2 rounded-xl text-sm bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border focus:outline-none focus:border-bambu-500"
               />
             </div>
@@ -701,7 +706,7 @@ export const SpoolsScreen: React.FC = () => {
             </label>
           </div>
 
-          <StockFilters filter={inventoryFilter} change={setInventoryFilter} list={inventory} materials={materials} />
+          <StockFilters filter={inventoryFilter} change={setInventoryFilter} list={inventory} materials={materials} locations={locations} />
           {inventory.rows.length === 0 ? (
             <div className="rounded-2xl p-10 text-center bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-sm text-slate-400">
               {t("spools.empty_state")}
@@ -755,6 +760,14 @@ export const SpoolsScreen: React.FC = () => {
                         </div>
                       </div>
 
+                      {sp.storage_location && <button type="button" className="max-w-full text-xs font-medium text-left
+                        rounded-lg px-2 py-1 bg-slate-100 dark:bg-cockpit-card [overflow-wrap:anywhere]"
+                        data-testid="shelf-name" title={t("shelf.filter")}
+                        aria-pressed={inventoryFilter.location === sp.storage_location.trim()}
+                        onClick={() => setInventoryFilter({ ...inventoryFilter,
+                          location: inventoryFilter.location === sp.storage_location?.trim() ? undefined : sp.storage_location?.trim() })}>
+                        {t("shelf.location")} · {sp.storage_location}
+                      </button>}
                       <div className="space-y-1">
                         <div className="flex justify-between text-xs font-mono tabular-nums">
                           <span>
@@ -794,6 +807,7 @@ export const SpoolsScreen: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => openEditSpool(sp)}
+                        data-testid="roll-edit"
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
@@ -1231,6 +1245,25 @@ export const SpoolsScreen: React.FC = () => {
                   className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border" />
                 <span className="block text-xs text-slate-500 dark:text-slate-400">{t("dry.intervalHint")}</span>
               </label>
+              <label className="space-y-1 col-span-2 min-w-0">
+                <span className="text-xs text-slate-500 dark:text-slate-400">{t("shelf.location")}</span>
+                <input type="text" list="roll-shelves" maxLength={120} data-testid="roll-location" value={editSpool.storage_location ?? ""}
+                  placeholder={t("shelf.example")} onChange={e => setEditSpool({ ...editSpool, storage_location: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border" />
+                <datalist id="roll-shelves">{locations.map(name => <option key={name} value={name} />)}</datalist>
+              </label>
+              <label className="space-y-1 col-span-2 min-w-0">
+                <span className="text-xs text-slate-500 dark:text-slate-400">{t("shelf.barcode")}</span>
+                <input type="text" data-testid="roll-barcode" value={editSpool.ean_barcode ?? ""} autoComplete="off"
+                  onChange={e => setEditSpool({ ...editSpool, ean_barcode: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border" />
+              </label>
+              <label className="space-y-1 col-span-2 min-w-0">
+                <span className="text-xs text-slate-500 dark:text-slate-400">{t("shelf.notes")}</span>
+                <textarea rows={2} data-testid="roll-notes" value={editSpool.notes ?? ""}
+                  onChange={e => setEditSpool({ ...editSpool, notes: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border" />
+              </label>
               <label className="space-y-1 col-span-2">
                 <span className="text-xs text-slate-400">{t("spools.pa_k")}</span>
                 <input
@@ -1275,7 +1308,7 @@ export const SpoolsScreen: React.FC = () => {
                 <button type="button" onClick={() => setEditSpool(null)} className="px-4 py-2 rounded-xl text-xs font-medium bg-slate-200 dark:bg-cockpit-card">
                   {t("common.cancel")}
                 </button>
-                <button type="submit" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
+                <button type="submit" data-testid="roll-save" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
                   {t("common.save")}
                 </button>
               </div>

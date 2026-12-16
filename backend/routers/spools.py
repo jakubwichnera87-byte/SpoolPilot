@@ -206,9 +206,9 @@ async def create_spool(payload: SpoolCreate):
                 label_weight, core_weight, weight_used, cost_per_kg,
                 dry_interval_days, is_rfid, tray_uuid, tag_uid, notes,
                 cloud_spool_id, spoolman_id, client_uuid,
-                ean_barcode, nozzle_temp_min, nozzle_temp_max, nozzle_temp,
+                ean_barcode, storage_location, nozzle_temp_min, nozzle_temp_max, nozzle_temp,
                 bed_temp, flow_ratio, pa_k, diameter_mm, density_g_cm3
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 eff_brand,
@@ -229,6 +229,7 @@ async def create_spool(payload: SpoolCreate):
                 payload.spoolman_id,
                 (payload.client_uuid or "").strip() or None,
                 (payload.ean_barcode or "").strip() or None,
+                (payload.storage_location or "").strip() or None,
                 payload.nozzle_temp_min,
                 payload.nozzle_temp_max,
                 payload.nozzle_temp,
@@ -363,6 +364,7 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
                 notes = ?,
                 archived = ?,
                 ean_barcode = ?,
+                storage_location = ?,
                 nozzle_temp_min = ?,
                 nozzle_temp_max = ?,
                 nozzle_temp = ?,
@@ -388,6 +390,7 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
                 payload.notes if payload.notes is not None else row["notes"],
                 (1 if payload.archived else 0) if payload.archived is not None else row["archived"],
                 ean_val,
+                (payload.storage_location.strip() or None) if payload.storage_location is not None else row["storage_location"],
                 nozzle_min_val,
                 nozzle_max_val,
                 nozzle_val,
@@ -1539,7 +1542,7 @@ async def merge_duplicate_spools(payload: SpoolMergeRequest):
             """UPDATE spools
                SET brand = ?, subtype = ?, color_name = ?, weight_used = ?,
                    tray_uuid = ?, tag_uid = ?, is_rfid = ?, cloud_spool_id = ?,
-                   cost_per_kg = ?, notes = ?, updated_at = datetime('now')
+                   cost_per_kg = ?, notes = ?, storage_location = ?, ean_barcode = ?, updated_at = datetime('now')
                WHERE id = ?""",
             (
                 keep_brand,
@@ -1552,6 +1555,8 @@ async def merge_duplicate_spools(payload: SpoolMergeRequest):
                 eff_cid,
                 eff_cost,
                 eff_notes,
+                keep_row["storage_location"] or merge_row["storage_location"],
+                keep_row["ean_barcode"] or merge_row["ean_barcode"],
                 keep_id,
             ),
         )

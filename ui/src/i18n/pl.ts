@@ -231,6 +231,13 @@ export const pl: Record<I18nKey, string> = {
   "restore.materials": "Zmiany według materiału",
   "restore.materialHint": "Liczba aktywnych szpul i pozostałe gramy przed przywróceniem i po nim.",
 
+  "shelf.location": "Miejsce przechowywania",
+  "shelf.example": "np. Regał A, półka 3",
+  "shelf.barcode": "Kod produktu / EAN",
+  "shelf.empty": "Bez przypisanego miejsca",
+  "shelf.notes": "Notatki o szpuli",
+  "shelf.filter": "Filtruj według tego miejsca",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",
@@ -311,7 +318,7 @@ export const pl: Record<I18nKey, string> = {
   "spools.sub_drying": "Suszenie",
   "spools.sub_shopping": "Zakupy",
   "spools.add_spool": "Dodaj szpulę",
-  "spools.search_placeholder": "Marka, materiał, kolor lub #szpuli",
+  "spools.search_placeholder": "Marka, kolor, miejsce, EAN, #ID…",
   "spools.show_archived": "Pokaż archiwalne",
   "spools.check_duplicates": "Duplikaty",
   "spools.repair_accounting": "Napraw zużycie",
