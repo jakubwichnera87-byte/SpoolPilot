@@ -77,6 +77,7 @@ const labels = new Map<string, I18nKey>([
   ["history_link", "sync.link"], ["cloud_task_spool_map", "sync.link"], ["print_del", "sync.deletePrint"],
   ["print_manual", "sync.newPrint"], ["shop_add", "sync.shopAdd"], ["shop_del", "sync.shopDelete"],
   ["print_fav", "sync.favorite"],
+  ["print_note", "printNotes.add"],
   ["shop_to_stock", "sync.purchase"], ["repair_accounting", "sync.accounting"], ["printer_save", "sync.printer"],
   ["settings_patch", "sync.settings"],
 ]);
@@ -84,4 +85,11 @@ const labels = new Map<string, I18nKey>([
 // Deliberately omit payloads (including printer access codes), raw error details and pairing keys.
 export function queueRows(ops: PendingMobileOp[]) {
   return ops.map(({ id, ts, kind }) => ({ id, ts: Date.parse(ts), label: labels.get(kind) ?? "sync.other" as I18nKey }));
+}
+
+export function appendNote(notes: string | undefined, text: string) {
+  const old = notes ?? "";
+  const note = text.trim();
+  if (!note || note.length > 4000) throw new Error("Invalid note");
+  return old + (old && !old.endsWith("\n") ? "\n" : "") + note;
 }

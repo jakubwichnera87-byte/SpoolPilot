@@ -22,6 +22,19 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it("queues exactly one new note on a pending print and never deducts more filament", () => {
+  const { state, addLocalPrint, addLocalPrintNote } = setup();
+  state.spools = [manual.spool];
+  addLocalPrint({ ...manual.draft, status: "failed" });
+  const job = state.prints[0]!;
+  addLocalPrintNote(job, manual.later_note, "note-1");
+  addLocalPrintNote(job, manual.later_note, "note-1");
+  expect(state.prints[0]?.notes).toEqual(manual.draft.notes + "\n" + manual.later_note);
+  expect(state.spools[0]?.weight_used).toBe(manual.expected.weight_used);
+  expect(loadPendingOps()).toHaveLength(2);
+  expect(loadPendingOps()[1]?.payload.print_op_id).toBe(job.manual_op_id);
+});
+
 it("keeps measured inventory intact for earlier manual entries", () => {
   const { state, addLocalPrint } = setup();
   const { last_weighed_at, completed_at } = manual.historical;

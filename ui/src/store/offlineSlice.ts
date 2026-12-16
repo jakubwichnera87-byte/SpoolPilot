@@ -1,4 +1,5 @@
 import { editService, type ServiceDraft } from "../standalone/serviceHistory";
+import { appendNote } from "../standalone/sync";
 import { dryerClock } from "../standalone/dryer";
 import { manualRecord, type ManualPrint } from "../standalone/manualPrint";
 import { annotateUsage, historyLinkPayload } from "../standalone/spoolHistory";
@@ -76,6 +77,7 @@ export interface OfflineActions {
   applyLocalDrySnooze: (spoolId: number, days: number) => void;
   linkLocalHistory: (job: PrintJob, index: number, spool?: Spool) => void;
   setLocalFavorite: (job: PrintJob, value: boolean) => void;
+  addLocalPrintNote: (job: PrintJob, text: string, receipt: string) => void;
   addLocalPrint: (draft: ManualPrint, operationId?: string) => void;
   applyLocalDeletePrint: (printId: number) => void;
   saveLocalService: (draft: ServiceDraft, existing: number | undefined, receipt: string) => void;
@@ -510,6 +512,28 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           },
         } as Partial<T>;
       });
+      get().persistSnapshot();
+    },
+
+    addLocalPrintNote: (job, text, receipt) => {
+      const current = get().prints.find(p => p.id === job.id);
+      if (!current || current.title !== job.title || current.cloud_task_id !== job.cloud_task_id ||
+        current.manual_op_id !== job.manual_op_id) throw new Error("Print changed");
+      const task = job.cloud_task_id && String(job.cloud_task_id) !== "0" ? String(job.cloud_task_id) : undefined;
+      const notes = appendNote(current.notes, text);
+      if (job.id > 0 || task || job.manual_op_id) {
+        const ops = requirePendingOps();
+        if (ops.some(op => op.id === receipt)) return;
+        const op = newPendingOp("print_note", {
+          print_id: job.id > 0 ? job.id : undefined, print_op_id: job.id < 0 ? job.manual_op_id : undefined,
+          cloud_task_id: task, notes: text.trim(), print_data: { title: job.title },
+        });
+        savePendingOps([...ops, { ...op, id: receipt }]);
+      }
+      set(s => ({
+        prints: s.prints.map(p => p === current ? { ...p, notes } : p),
+        pendingOpsCount: loadPendingOps().length,
+      } as Partial<T>));
       get().persistSnapshot();
     },
 

@@ -257,6 +257,12 @@ export const pl: Record<I18nKey, string> = {
   "series.stop": "Zakończ ważenie",
   "series.close": "Zamknij",
 
+  "printNotes.add": "Dopisz uwagę",
+  "printNotes.filter": "Tylko z notatką",
+  "printNotes.hint": "Dopisz ustawienia, przyczynę przerwania lub wskazówki do powtórki.",
+  "printNotes.error": "Nie udało się potwierdzić zapisu. Sprawdź połączenie i spróbuj ponownie.",
+  "printNotes.local": "Ta pozycja jest dostępna tylko na tym urządzeniu.",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

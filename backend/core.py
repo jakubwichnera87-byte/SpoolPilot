@@ -726,6 +726,12 @@ class PrinterSpeedRequest(BaseModel):
 class PrinterActionRequest(BaseModel):
     action: str  # "pause", "resume", "stop"
 
+class PrintNoteRequest(BaseModel):
+    note: str = Field(min_length=1, max_length=4000)
+    op_id: str = Field(min_length=1, max_length=160)
+    title: str | None = None
+
+
 class PrintPatchRequest(BaseModel):
     is_favorite: bool | None = None
     notes: str | None = None
@@ -4113,6 +4119,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
         _update_maintenance_item,
     )
     from .routers.prints import (
+        _append_print_note,
         _save_manual_print,
         delete_print,
         quick_deduct_cancelled_print,
@@ -4595,7 +4602,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     continue
                 op = op.model_copy(update={"maint_id": int(prior["created_maintenance_id"])})
 
-            if op.kind in ("print_del", "print_fav") and op.print_op_id:
+            if op.kind in ("print_del", "print_fav", "print_note") and op.print_op_id:
                 c_manual = await get_db()
                 try:
                     prior = await (await c_manual.execute(
@@ -4965,6 +4972,18 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 )
                 _ = qd_res
                 applied += 1
+            elif op.kind == "print_note" and (op.print_id or op.cloud_task_id):
+                result = await _append_print_note(
+                    op.print_id, PrintNoteRequest(note=op.notes or "", op_id=op_id, title=(op.print_data or {}).get("title")),
+                    task=str(op.cloud_task_id or "").strip(),
+                )
+                if result.get("waiting"):
+                    unapplied_op_ids.append(op_id)
+                elif result.get("deduplicated"):
+                    skipped_duplicates += 1
+                else:
+                    applied += 1
+                continue
             elif op.kind == "print_fav" and op.is_favorite is not None and (op.print_id or op.cloud_task_id):
                 # An imported mobile print can have a different local row id.
                 # Prefer the stable task id, or match the local id and its original title.
@@ -6613,6 +6632,7 @@ __all__ = [
     "PrinterSpeedRequest",
     "PrinterActionRequest",
     "PrintPatchRequest",
+    "PrintNoteRequest",
     "MaintenancePerformRequest",
     "MaintenanceCreateRequest",
     "PrinterHoursOffsetRequest",

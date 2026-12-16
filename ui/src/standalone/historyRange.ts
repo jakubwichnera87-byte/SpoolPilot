@@ -2,7 +2,7 @@ import type { PrintJob } from "../types/domain";
 import { isCompleted } from "./printPlanning";
 
 type DateFields = Pick<PrintJob, "completed_at" | "created_at" | "started_at">;
-export type HistoryFilter = { from: string; to: string; printer: string };
+export type HistoryFilter = { from: string; to: string; printer: string; withNotes?: boolean };
 export const allHistory: HistoryFilter = { from: "", to: "", printer: "" };
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -29,6 +29,7 @@ export function recentDays(days: 1 | 7 | 30, now = new Date()) {
 }
 
 export function matchesHistory(job: PrintJob, filter: HistoryFilter) {
+  if (filter.withNotes && !job.notes?.trim()) return false;
   if (filter.printer && String(job.printer_id ?? "none") !== filter.printer) return false;
   if (!filter.from && !filter.to) return true;
   const day = printTime(job).slice(0, 10);

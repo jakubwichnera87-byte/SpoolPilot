@@ -255,6 +255,12 @@ export const en = {
   "series.stop": "End session",
   "series.close": "Close",
 
+  "printNotes.add": "Append note",
+  "printNotes.filter": "With notes only",
+  "printNotes.hint": "Add settings, the reason a print stopped or tips for the next run.",
+  "printNotes.error": "Could not confirm the save. Check the connection and try again.",
+  "printNotes.local": "This entry is only available on this device.",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

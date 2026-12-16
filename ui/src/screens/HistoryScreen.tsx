@@ -2,6 +2,7 @@ import { ManualPrintModal } from "../components/ManualPrintModal";
 import { CsvDownload } from "../components/CsvDownload";
 import { ServiceLog } from "../components/ServiceLog";
 import { HistoryRange } from "../components/HistoryRange";
+import { PrintNote } from "../components/PrintNote";
 import { allHistory, matchesHistory, printTime } from "../standalone/historyRange";
 import { forPrinter, serviceProgress } from "../standalone/serviceHistory";
 import { CorrectUsage, HistoryAssignment } from "../components/HistoryAssignment";
@@ -635,7 +636,7 @@ export const HistoryScreen: React.FC = () => {
                     {/* Per-slot Precision Accounting v2 Debug Breakdown + Correction Controls */}
                     {expanded && (
                       <div className="px-4 pb-4 pt-2 border-t border-slate-200 dark:border-cockpit-border bg-slate-50/70 dark:bg-cockpit-card/50 space-y-2.5">
-                        {p.notes && <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-xs leading-relaxed">{p.notes}</p>}
+                        <PrintNote job={p} />
                         {recordedOnly && <p className="text-xs text-slate-600 dark:text-slate-300">{t("manual.savedOnly")}</p>}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">

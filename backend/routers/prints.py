@@ -859,10 +859,51 @@ async def list_prints(
         await conn.close()
 
 
+async def _append_print_note(print_id: int | None, payload: PrintNoteRequest, *, task: str = ""):
+    """Append in one transaction so concurrent workshop notes never overwrite one another."""
+    note, receipt = payload.note.strip(), payload.op_id.strip()
+    if not note or not receipt:
+        raise HTTPException(status_code=422, detail="A note and receipt are required")
+    conn = await get_db()
+    try:
+        await conn.execute("BEGIN IMMEDIATE")
+        previous = await conn.execute("SELECT 1 FROM processed_sync_ops WHERE op_id = ?", (receipt,))
+        if await previous.fetchone():
+            return {"ok": True, "deduplicated": True}
+        if task and task != "0":
+            cur = await conn.execute("SELECT id, notes FROM prints WHERE cloud_task_id = ? LIMIT 2", (task,))
+            rows = await cur.fetchall()
+            if not rows:
+                return {"waiting": True}
+            if len(rows) != 1:
+                raise HTTPException(status_code=409, detail="Ambiguous print")
+            row = rows[0]
+        else:
+            cur = await conn.execute("SELECT id, title, notes FROM prints WHERE id = ?", (print_id,))
+            row = await cur.fetchone()
+            if not row or (payload.title is not None and row["title"] != payload.title):
+                raise HTTPException(status_code=404, detail="Print not found")
+        old = row["notes"] or ""
+        merged = old + ("\n" if old and not old.endswith("\n") else "") + note
+        await conn.execute("UPDATE prints SET notes = ? WHERE id = ?", (merged, row["id"]))
+        await conn.execute("INSERT INTO processed_sync_ops (op_id) VALUES (?)", (receipt,))
+        await conn.commit()
+        await hub.broadcast("refresh")
+        return {"ok": True}
+    finally:
+        await conn.close()
+
+
+@router.post("/api/prints/{print_id}/notes")
+async def append_print_note(print_id: int, payload: PrintNoteRequest):
+    return await _append_print_note(print_id, payload)
+
+
 @router.patch("/api/prints/{print_id}")
 async def patch_print(print_id: int, payload: PrintPatchRequest):
     conn = await get_db()
     try:
+        await conn.execute("BEGIN IMMEDIATE")
         # A star toggled during a live print must not rewrite concurrent usage or status.
         if payload.model_fields_set == {"is_favorite"} and payload.is_favorite is not None:
             await conn.execute("UPDATE prints SET is_favorite = ? WHERE id = ?", (int(payload.is_favorite), print_id))

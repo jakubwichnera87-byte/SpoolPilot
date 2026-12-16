@@ -22,7 +22,7 @@ export function HistoryRange({ source, rows, filter, onChange, partial }: Props)
   const current = useAppStore(s => s.dashboard?.printer_config);
   const ids = useMemo(() => Array.from(new Set(source.map(p => p.printer_id ?? null))), [source]);
   const totals = useMemo(() => historyTotals(rows), [rows]);
-  const active = !!(filter.from || filter.to || filter.printer);
+  const active = !!(filter.from || filter.to || filter.printer || filter.withNotes);
   const invalid = !!filter.to && filter.from > filter.to;
   const money = (value: number) => value.toLocaleString(language,
     { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " PLN";
@@ -46,7 +46,7 @@ export function HistoryRange({ source, rows, filter, onChange, partial }: Props)
         <span className="min-w-0 [overflow-wrap:anywhere]">
           {t("range.title")}
           {active && <span className="block mt-1 text-emerald-700 dark:text-emerald-400 font-normal">
-            {[filter.printer && printerName(filter.printer === "none" ? null : Number(filter.printer)),
+            {[filter.withNotes && t("printNotes.filter"), filter.printer && printerName(filter.printer === "none" ? null : Number(filter.printer)),
               (filter.from || filter.to) && (filter.from || "…") + " – " + (filter.to || "…")].filter(Boolean).join(" · ")}
           </span>}
         </span>
@@ -78,6 +78,11 @@ export function HistoryRange({ source, rows, filter, onChange, partial }: Props)
           </select>
         </label>
       </div>
+      <label className="flex items-center gap-2 text-xs">
+        <input type="checkbox" className="accent-bambu-500" data-testid="notes-only" checked={!!filter.withNotes}
+          onChange={event => onChange({ ...filter, withNotes: event.target.checked })} />
+        {t("printNotes.filter")}
+      </label>
       {invalid ? <p role="alert" className="text-red-600 dark:text-red-300">{t("range.invalid")}</p> :
         <div data-testid="range-summary" className="space-y-2">
           <div className="flex flex-wrap gap-x-4 gap-y-1">

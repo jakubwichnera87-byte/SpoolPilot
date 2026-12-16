@@ -79,6 +79,33 @@ def test_backfill_before_last_weigh_and_different_printer(tmp_path, monkeypatch)
             assert db.execute("SELECT weight_used FROM spools WHERE id=?", (sid,)).fetchone()[0] == 334.59
 
 
+def test_note_merge_retry_and_match_on_printer_history(tmp_path, monkeypatch):
+    path = _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as api:
+        sid = api.post("/api/spools", json=DATA["spool"]).json()["id"]
+        create = dict(kind="print_manual", op_id="job", print_data={**DATA["draft"], "spool_id": sid})
+        append = dict(kind="print_note", op_id="phone", print_op_id="job", notes=DATA["later_note"])
+        def sync(*ops):
+            return api.post("/api/mobile/sync-ops", json={"ops": list(ops)}).raise_for_status().json()
+        assert sync(append)["unapplied_op_ids"] == ["phone"]
+        assert sync(create)["applied"] == 1
+        job, = api.get("/api/prints").json()["items"]
+        route = f"/api/prints/{job['id']}/notes"
+        desktop = {"op_id": "desktop", "note": "Na komputerze"}
+        api.post(route, json=desktop).raise_for_status()
+        assert sync(append)["applied"] == 1
+        assert sync(append)["skipped_duplicates"] == 1
+        assert api.post(route, json=desktop).json()["deduplicated"]
+        assert api.post(route, json={"op_id": "blank", "note": "  "}).status_code == 422
+        assert api.post(route, json={"op_id": "wrong", "title": "Another", "note": "xx"}).status_code == 404
+        missing = dict(kind="print_note", op_id="missing", cloud_task_id="other", print_id=job["id"], notes="x")
+        assert sync(missing)["unapplied_op_ids"] == ["missing"]
+        restored, = api.get("/api/backup/export-json").json()["prints"]
+        assert restored["notes"] == "\n".join([DATA["draft"]["notes"], "Na komputerze", DATA["later_note"]])
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT grams_used FROM spool_usage_logs").fetchall() == [(DATA["draft"]["filament_grams"],)]
+
+
 def test_manual_retry_when_ack_is_lost_after_commit(tmp_path, monkeypatch):
     from backend.core import hub
     path = _setup_isolated_db(tmp_path, monkeypatch)
@@ -177,6 +204,16 @@ def test_record_on_phone_and_reconnect_once(tmp_path):
         assert before["prints"][0]["is_favorite"]
         assert before["spools"][0]["weight_used"] == 635.08
         assert page.evaluate("JSON.parse(localStorage.spoolpilot_v10_pending_ops).length") == 2
+        tid("btn-expand-print").click()
+        tid("append-note").click()
+        tid("print-note-input").fill(DATA["later_note"])
+        tid("print-note-save").click()
+        pw.expect(tid("print-notes")).to_contain_text("Sprawdź PEI")
+        tid("history-range").click()
+        tid("notes-only").check()
+        tid("input-history-search").fill("sprawdź")
+        assert tid("history-print-row").count() == 1
+        assert page.evaluate("JSON.parse(localStorage.spoolpilot_v10_pending_ops).length") == 3
         page.context.set_offline(False)
         page.evaluate("pair => localStorage.setItem('spoolpilot_v10_pairing', JSON.stringify(pair))", pairing)
         page.reload()
@@ -185,7 +222,7 @@ def test_record_on_phone_and_reconnect_once(tmp_path):
         stored = api.get("/api/backup/export-json").json()
         assert len(stored["prints"]) == 1
         assert stored["prints"][0]["is_favorite"]
-        assert stored["prints"][0]["notes"] == "Check first layer"
+        assert stored["prints"][0]["notes"] == "Check first layer\n" + DATA["later_note"]
         assert stored["spools"][0]["weight_used"] == 635.08
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
         browser.close()
