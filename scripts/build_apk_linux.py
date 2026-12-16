@@ -239,7 +239,9 @@ def _resolve_git_short_sha() -> str:
 def _inject_build_meta_into_staged_html(staged_html_path: Path, channel: str = "stable") -> tuple[str, str]:
     manifest_ver = _read_manifest_version_name()
     short_sha = _resolve_git_short_sha()
-    norm_ch = "alpha" if str(channel or "").strip().lower() == "alpha" else "stable"
+    norm_ch = str(channel or "").strip().lower()
+    if norm_ch not in {"test", "alpha", "stable"}:
+        norm_ch = "stable"
     html_src = staged_html_path.read_text(encoding="utf-8")
     updated, n_ver = re.subn(
         r'(const\s+MOB_APP_VERSION\s*=\s*[^;\n]*?)"[0-9]+\.[0-9]+\.[0-9]+[^"]*"',
@@ -363,6 +365,8 @@ def build_apk_linux(
 
             staged_html = staged_assets / "www" / "index.html"
             apk_channel = "alpha" if "alpha" in output_apk.name.lower() else "stable"
+            if output_apk.name.lower() == "spoolpilot-test.apk":
+                apk_channel = "test"
             inj_ver, inj_sha = _inject_build_meta_into_staged_html(staged_html, channel=apk_channel)
             print(f"Injected build metadata into staged index.html: MOB_APP_VERSION={inj_ver!r}, MOB_BUILD_SHA={inj_sha!r}, MOB_BUILD_CHANNEL={apk_channel!r}")
 

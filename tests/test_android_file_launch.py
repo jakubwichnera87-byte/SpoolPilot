@@ -77,11 +77,12 @@ def test_retain_ams_plan_for_same_job_only():
             start: {filament: 1, ams_id: 0, slot_id: 0}, schedule: [
             {filament: 2, layer: 4, remaining_min: 21, ams_id: 0, slot_id: 1, slot_label: 'A2'},
             {filament: 1, layer: 6, remaining_min: 15, ams_id: 0, slot_id: 0, slot_label: 'A1'}]};
-          window.onNativeBackupRestored(JSON.stringify({spools: [spool],
+          localStorage.setItem("spoolpilot_v10_snapshot", JSON.stringify({snapshot_saved_ms: Date.now()+1000, spools: [spool],
             slots: [{title:'A1', ams_id: 0, slot_id: 0, spool_id: 1, spool}],
             dashboard:{printer, printer_config: {serial_number:'P1',name:'Lab'}},
             active_print_filament: {spool_id: 1, next_color_change: plan}}));
         }""")
+        page.reload()
         bar = page.get_by_test_id("color-change-timeline")
         bar.wait_for()
         def send(serial, **frame):

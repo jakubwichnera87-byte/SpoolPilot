@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   evaluateReleaseUpdate,
   extractReleaseBuildSha,
+  latestTestRelease,
   shasMatch,
 } from "../updaterCheck";
 import { saveLocalSnapshot, loadLocalSnapshot, loadPairingConfig } from "../../platform/transport";
@@ -22,6 +23,22 @@ function createMemoryStorage() {
 }
 
 describe("Updater Check — Zero False Positives", () => {
+  it("only compares published TEST tags, even when stable or alpha have a newer date", () => {
+    const installed = { tag_name: "test-10.0.4-bbbbbbb", prerelease: true, published_at: "2026-12-10" };
+    const next = { ...installed, tag_name: "test-10.0.4-ccccccc", published_at: "2026-12-11" };
+    const other = [
+      { ...next, tag_name: "alpha-latest" }, { ...next, tag_name: "v12.0.0", prerelease: false },
+      { ...next, tag_name: "test-11.0.0-aaaaaaa", draft: true },
+      { ...next, tag_name: "test-10.0.5-aaaaaaa/x" },
+    ];
+    expect(latestTestRelease(other, "10.0.4", "bbbbbbb")).toBeNull();
+    const list = [...other, installed, next];
+    expect(latestTestRelease(list, "10.0.4", "bbbbbbb")?.newer).toBe(true);
+    expect(latestTestRelease(list, "10.0.4", "ccccccc")?.current).toBe(true);
+    expect(latestTestRelease(list, "10.0.5", "ddddddd")?.newer).toBe(false);
+    expect(latestTestRelease(list, "10.0.4", "")?.newer).toBe(false);
+    expect(latestTestRelease(list, "10.0.3", "ccccccc")?.newer).toBe(true);
+  });
   it("reports up-to-date when installed Alpha SHA matches alpha-latest", () => {
     const res = evaluateReleaseUpdate({
       channel: "alpha",

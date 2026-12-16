@@ -33,6 +33,7 @@ import { RepairAccountingModal } from "../components/settings/RepairAccountingMo
 import { DebugLogsModal } from "../components/settings/DebugLogsModal";
 import { ConnectionDiagnosticModal } from "../components/settings/ConnectionDiagnosticModal";
 import { RemoteClientCard } from "../components/settings/RemoteClientCard";
+import { TestUpdates } from "../components/settings/TestUpdates";
 import {
   standaloneCloudLogin,
   standaloneCloudVerify,
@@ -76,7 +77,6 @@ export const SettingsScreen: React.FC = () => {
   const setStandaloneCloudSession = useAppStore((s) => s.setStandaloneCloudSession);
   const clearStandaloneCloudSession = useAppStore((s) => s.clearStandaloneCloudSession);
   const importFullCloudHistory = useAppStore((s) => s.importFullCloudHistory);
-  const hydrateFromBundle = useAppStore((s) => s.hydrateFromBundle);
   const disconnectPc = useAppStore((s) => s.disconnectPc);
   const refreshAll = useAppStore((s) => s.refreshAll);
   const addToast = useAppStore((s) => s.addToast);
@@ -115,7 +115,7 @@ export const SettingsScreen: React.FC = () => {
     clientBuild.channel === "alpha" ? "alpha" : normalizeUpdateChannel(settings.update_channel),
   );
   const [installedBuildSha, setInstalledBuildSha] = useState<string>(clientBuild.sha);
-  const [installedChannel, setInstalledChannel] = useState<UpdateChannel>(clientBuild.channel);
+  const [installedChannel, setInstalledChannel] = useState(clientBuild.channel);
   const [updateMsg, setUpdateMsg] = useState<string>("");
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [updateApkUrl, setUpdateApkUrl] = useState<string>("");
@@ -201,7 +201,8 @@ export const SettingsScreen: React.FC = () => {
           installed_sha?: string;
         }>("/api/updater/status")
         .then((r) => {
-          if (r.installed_channel) setInstalledChannel(normalizeUpdateChannel(r.installed_channel));
+          if (r.installed_channel === "test") setInstalledChannel("test");
+          else if (r.installed_channel) setInstalledChannel(normalizeUpdateChannel(r.installed_channel));
           if (r.installed_sha) setInstalledBuildSha(String(r.installed_sha));
           if (r.update_channel) setUpdateChannel(normalizeUpdateChannel(r.update_channel));
         })
@@ -517,6 +518,9 @@ export const SettingsScreen: React.FC = () => {
         const st = useAppStore.getState();
         json = JSON.stringify(
           {
+            app_name: "SpoolPilot",
+            backup_version: clientBuild.version,
+            deleted_cloud_task_ids: st.deletedCloudTaskIds,
             spools: st.spools,
             archived_spools: st.archivedSpools,
             prints: st.prints,
@@ -533,7 +537,7 @@ export const SettingsScreen: React.FC = () => {
         const bundle = await apiClient.request<Record<string, unknown>>("/api/backup/export-json");
         json = JSON.stringify(bundle, null, 2);
       }
-      const fname = `SpoolPilot_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+      const fname = `SpoolPilot_Backup_${new Date().toISOString().slice(0, 19).replace(/:/g, "-")}Z.json`;
       const nb = getNativeBridge();
       if (nb && typeof nb.saveExportViaSafPicker === "function") {
         nb.saveExportViaSafPicker(fname, "application/json", json);
@@ -574,16 +578,7 @@ export const SettingsScreen: React.FC = () => {
     e.target.value = "";
     if (!file) return;
     try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as Record<string, unknown>;
-      if (transportMode === "android_standalone") {
-        hydrateFromBundle(parsed, { persist: true, startMqtt: true });
-        addToast(t("common.saved"), "success");
-      } else {
-        await apiClient.request("/api/backup/import", { method: "POST", body: parsed });
-        addToast(t("common.saved"), "success");
-        await refreshAll(false);
-      }
+      useAppStore.setState({ backupFile: await file.text() });
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
     }
@@ -611,7 +606,7 @@ export const SettingsScreen: React.FC = () => {
         body: { path: backupPath },
       });
       addToast(t("common.saved"), "success");
-      await refreshAll(false);
+      await useAppStore.getState().reloadAfterRestore();
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
     } finally {
@@ -633,6 +628,7 @@ export const SettingsScreen: React.FC = () => {
   };
 
   const handleCheckUpdates = async () => {
+    if (clientBuild.channel === "test" || installedChannel === "test") return;
     try {
       const targetChannel: UpdateChannel = updateChannel;
       if (transportMode === "android_standalone") {
@@ -680,7 +676,7 @@ export const SettingsScreen: React.FC = () => {
 
       const apkUrl = String(res.apk_download_url || res.assets?.android_apk?.url || "");
       const relSha = String(res.build_sha || "").trim();
-      const curVer = String(res.current_version || clientBuild.version || "10.0.3");
+      const curVer = String(res.current_version || clientBuild.version || "10.0.4");
 
       // On Android Paired, compare the PHONE's installed APK SHA/version against the GitHub release (not the PC's!)
       let isUpdateAvail = Boolean(res.update_available);
@@ -1546,9 +1542,11 @@ export const SettingsScreen: React.FC = () => {
           <HardDrive className="w-4 h-4 text-sky-400" />
           {t("set.section_backup")}
         </h2>
+        <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">{t("restore.private")}</p>
 
         <input
           ref={backupInputRef}
+          data-testid="backup-file"
           type="file"
           accept=".json,application/json"
           className="hidden"
@@ -1584,6 +1582,9 @@ export const SettingsScreen: React.FC = () => {
             {t("set.debug_view")}
           </button>
 
+          {clientBuild.channel === "test" || installedChannel === "test" ? (
+            <TestUpdates version={clientBuild.version} sha={installedBuildSha} />
+          ) : <>
           <select
             aria-label={t("set.updater_channel")}
             data-testid="select-update-channel"
@@ -1619,6 +1620,7 @@ export const SettingsScreen: React.FC = () => {
               {installedBuildSha ? ` (${installedBuildSha})` : ""}
             </span>
           )}
+          </>}
 
           {transportMode !== "android_standalone" && (
             <button

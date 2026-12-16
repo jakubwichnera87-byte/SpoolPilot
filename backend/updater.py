@@ -109,7 +109,7 @@ def get_installed_build_info(current_version: str, base_dir: Path | None = None)
                         continue
                     return {
                         "version": raw_ver or str(current_version).strip(),
-                        "channel": normalize_channel(raw.get("channel")),
+                        "channel": "test" if raw.get("channel") == "test" else normalize_channel(raw.get("channel")),
                         "commit_sha": str(raw.get("commit_sha") or raw.get("build_sha") or "").strip().lower()[:12],
                         "built_at": str(raw.get("built_at") or "").strip(),
                     }

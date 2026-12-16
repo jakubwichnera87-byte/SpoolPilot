@@ -129,6 +129,22 @@ def test_get_installed_build_info_reads_build_info_json(isolated_env, tmp_path: 
     assert info_alpha["built_at"] == "2026-11-28T18:30:00Z"
 
 
+def test_portable_test_build_cannot_install_another_channel(isolated_env, tmp_path, monkeypatch):
+    from backend import updater, main
+    from backend.routers import settings
+
+    (tmp_path / "build_info.json").write_text(json.dumps({"channel": "test", "commit_sha": "abcdef1"}))
+    info = updater.get_installed_build_info(main.app.version, base_dir=tmp_path)
+    assert info["channel"] == "test"
+    monkeypatch.setattr(settings, "get_installed_build_info", lambda _: info)
+    with TestClient(main.app) as client:
+        assert client.get("/api/updater/status").json()["update_channel"] == "test"
+        for channel in ("alpha", "stable"):
+            result = client.get("/api/updater/check", params={"channel": channel, "force": True}).json()
+            assert result["manual_update"] and not result["update_available"]
+            assert client.post("/api/updater/install-windows", json={"channel": channel}).status_code == 409
+
+
 def test_p0_url_allowlist_blocks_dot_segments_encoded_traversal_and_redirect_hops(isolated_env, tmp_path: Path):
     """P0 regression: dot-segment, encoded traversal, port/userinfo, and unsafe redirect hops are blocked."""
     _, _, _, updater = isolated_env

@@ -2,7 +2,14 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md)
 
-Wszystkie istotne zmiany w SpoolPilot (kanał Stable) są udokumentowane w tym pliku.
+## [10.0.4 TEST] - 2026-12-16
+
+- Przed przywróceniem kopii JSON na Windows, Raspberry Pi lub Androidzie można sprawdzić miejsce zapisu, masę filamentu i liczbę rekordów. Serwer wykonuje próbę na tymczasowej kopii SQLite. Zmiana pliku lub danych i rozpoczęcie druku blokują zapis.
+- Kopie serwera zachowują powiązania wydruków z drukarkami, daty utworzenia, ustawienia slicera i listy obiektów. Import wykrywa sprzeczne wpisy szpul i chroni niewysłane zmiany na telefonie.
+- Serwer wymaga uprawnień do pobrania kopii JSON i zabrania jej buforowania. Ręczne sprawdzanie aktualizacji w TEST wyszukuje wydania tego kanału.
+- Paczki Windows, Android, Raspberry Pi i interfejs WWW powstają z jednej wersji kodu. Procedura wydania sprawdza uruchomienie programu z ZIP na Windows.
+
+Przed usunięciem poprzedniego APK przeczytaj [instrukcję przenoszenia danych](docs/releases/v10.0.4.md).
 
 ## [10.0.1] - 2026-12-15
 

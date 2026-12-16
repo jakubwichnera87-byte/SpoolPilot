@@ -1,0 +1,109 @@
+import type { PersistedSnapshot } from "../store/storeHelpers";
+import type { BackupCounts, Spool } from "../types/domain";
+import { splitAndDedupeSpools } from "../store/storeHelpers";
+
+function object(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+export function readBackup(raw: string): PersistedSnapshot {
+  const bundle: unknown = JSON.parse(raw.replace(/^\uFEFF/, ""));
+  if (!object(bundle) || !["spools", "archived_spools", "prints"].some(k => Array.isArray(bundle[k]))) {
+    throw new Error("Missing inventory or history");
+  }
+  for (const key of ["spools", "archived_spools", "archivedSpools", "prints", "slots", "maintenance_items",
+    "maintenance", "shopping_items", "shoppingItems", "drying_logs", "dryingLogs", "printers_list", "printers"]) {
+    if (!(key in bundle)) continue;
+    const rows = bundle[key];
+    if (!Array.isArray(rows) || rows.some(r => !object(r) || !Object.keys(r).length)) throw new Error(key);
+  }
+  for (const key of ["settings", "printer_config", "printer", "cloud", "dashboard"]) {
+    if (bundle[key] != null && !object(bundle[key])) throw new Error(key);
+  }
+  return bundle as PersistedSnapshot;
+}
+
+function checkSpool(sp: Spool) {
+  if (!Number.isSafeInteger(sp.id) || !sp.id || typeof sp.material !== "string" || !sp.material.trim() ||
+      !Number.isFinite(sp.label_weight) || sp.label_weight <= 0 ||
+      !Number.isFinite(sp.weight_used) || sp.weight_used < 0 ||
+      (sp.core_weight != null && (!Number.isFinite(sp.core_weight) || sp.core_weight < 0)) ||
+      [sp.brand, sp.rgba, sp.color_name, sp.subtype].some(s => s != null && typeof s !== "string") ||
+      (sp.dryer_active && typeof sp.dryer_active.started_at !== "string")) {
+    throw new Error("Invalid spool");
+  }
+}
+
+/** Accept both PC's mirrored archive and Android's separate active and archived arrays. */
+export function phoneBackup(bundle: PersistedSnapshot): PersistedSnapshot {
+  const rows = new Map<number, Spool>();
+  const archived = new Set<number>();
+  for (const sp of bundle.spools ?? []) {
+    checkSpool(sp);
+    if (rows.has(sp.id)) throw new Error("Duplicate spool");
+    rows.set(sp.id, sp);
+  }
+  for (const sp of bundle.archived_spools ?? bundle.archivedSpools ?? []) {
+    checkSpool(sp);
+    const copy = rows.get(sp.id);
+    if (archived.has(sp.id) || (copy && (!copy.archived || JSON.stringify(copy) !== JSON.stringify(sp)))) {
+      throw new Error("Conflicting archive");
+    }
+    archived.add(sp.id);
+    rows.set(sp.id, { ...sp, archived: true });
+  }
+  const ids = new Set<number>();
+  for (const print of bundle.prints ?? []) {
+    if (!Number.isSafeInteger(print.id) || ids.has(print.id) || typeof print.title !== "string" ||
+        (print.slot_breakdown != null && (!Array.isArray(print.slot_breakdown) ||
+          print.slot_breakdown.some(row => !object(row))))) throw new Error("Invalid print");
+    ids.add(print.id);
+  }
+  const inventory = bundle.spools || bundle.archived_spools || bundle.archivedSpools;
+  const list = [...rows.values()].map(sp => ({
+    ...sp, remaining_g: Math.max(0, Number((sp.label_weight - sp.weight_used).toFixed(2))),
+  }));
+  const split = splitAndDedupeSpools(list);
+  const printer = bundle.printer_config ?? (bundle.printer?.serial_number ? bundle.printer : undefined);
+  // A file must never install a pairing key, redirect the client or replay live printer telemetry.
+  return {
+    ...(inventory ? { spools: split.active, archived_spools: split.archived } : {}),
+    slots: bundle.slots?.map(slot => {
+      const id = slot.spool_id ?? slot.spool?.id ?? null;
+      if (id != null && inventory && !rows.has(id)) throw new Error("Unknown spool");
+      return { ...slot, spool: null, spool_id: id };
+    }) ?? (inventory ? [] : undefined),
+    prints: bundle.prints,
+    maintenance_items: bundle.maintenance_items ?? bundle.maintenance,
+    shopping_items: bundle.shopping_items ?? bundle.shoppingItems,
+    drying_logs: bundle.drying_logs ?? bundle.dryingLogs,
+    settings: bundle.settings,
+    printer_config: printer,
+    printers_list: bundle.printers_list ?? (printer ? [printer] : undefined),
+    cloud: bundle.cloud,
+    deleted_cloud_task_ids: bundle.deleted_cloud_task_ids,
+    active_print_filament: null,
+  };
+}
+
+export function phoneCounts(state: PersistedSnapshot): BackupCounts {
+  const active = state.spools ?? [];
+  return {
+    active: active.length,
+    archived: state.archived_spools?.length ?? 0,
+    remaining_g: Number(active.reduce((sum, sp) => sum + Math.max(0, sp.label_weight - sp.weight_used), 0).toFixed(2)),
+    prints: state.prints?.length ?? 0,
+    shopping_list: state.shopping_items?.length ?? 0,
+    spool_drying_logs: state.drying_logs?.length ?? 0,
+    maintenance_items: state.maintenance_items?.length ?? 0,
+    printers: state.printers_list?.length ?? 0,
+  };
+}
+
+export function phonePreview(current: PersistedSnapshot, next: PersistedSnapshot) {
+  const merged = { ...current };
+  for (const [k, value] of Object.entries(next)) {
+    if (value !== undefined) Object.assign(merged, { [k]: value });
+  }
+  return { before: phoneCounts(current), after: phoneCounts(merged) };
+}

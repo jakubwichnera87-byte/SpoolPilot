@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import { Shell } from "./components/Shell";
+import { BackupRestoreModal } from "./components/settings/BackupRestoreModal";
 import { DashboardScreen } from "./screens/DashboardScreen";
 import { SpoolsScreen } from "./screens/SpoolsScreen";
 import { HistoryScreen } from "./screens/HistoryScreen";
@@ -9,6 +10,7 @@ import { useAppStore } from "./store/useAppStore";
 
 export const App: React.FC = () => {
   const activeTab = useAppStore((s) => s.activeTab);
+  const backupFile = useAppStore((s) => s.backupFile);
   const boot = useAppStore((s) => s.boot);
 
   useEffect(() => {
@@ -22,6 +24,7 @@ export const App: React.FC = () => {
       {activeTab === "history" && <HistoryScreen />}
       {activeTab === "gcode" && <GcodeWizardScreen />}
       {activeTab === "settings" && <SettingsScreen />}
+      {backupFile !== null && <BackupRestoreModal raw={backupFile} />}
     </Shell>
   );
 };

@@ -394,7 +394,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
       {/* Toasts */}
       {toasts.length > 0 && (
-        <div className="fixed bottom-20 md:bottom-5 right-4 z-50 flex flex-col gap-2 max-w-sm">
+        <div aria-live="polite" className="pointer-events-none fixed bottom-20 md:bottom-5 right-4 z-50 flex flex-col gap-2 max-w-[min(24rem,calc(100vw-2rem))]">
           {toasts.map((toast) => (
             <div
               key={toast.id}
@@ -411,8 +411,8 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
               ) : (
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
               )}
-              <span className="flex-1">{toast.text}</span>
-              <button type="button" onClick={() => dismissToast(toast.id)} className="opacity-70 hover:opacity-100">
+              <span className="flex-1 min-w-0 break-words">{toast.text}</span>
+              <button type="button" aria-label={t("common.close")} onClick={() => dismissToast(toast.id)} className="pointer-events-auto opacity-70 hover:opacity-100">
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>

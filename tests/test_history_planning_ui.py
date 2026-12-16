@@ -36,6 +36,7 @@ def test_standalone_history_assignment_and_planner_survive_reload():
         page.goto((ROOT / "android/assets/www/index.html").as_uri())
         tid("screen-dashboard").wait_for()
         page.evaluate("d => window.onNativeBackupRestored(JSON.stringify(d))", snapshot)
+        tid("restore-apply").click()
         payload = json.loads((ROOT / "tests/fixtures/mqtt_ams_telemetry.json").read_text())["material_conflict"]
         page.evaluate("d => window.onNativeMqttMessage(JSON.stringify(d))", payload)
         tid("slot-warning").first.wait_for()
@@ -123,6 +124,7 @@ def test_standalone_dryer_after_sleep_and_cancellation():
         page.goto((ROOT / "android/assets/www/index.html").as_uri())
         tid("screen-dashboard").wait_for()
         page.evaluate("d => window.onNativeBackupRestored(JSON.stringify(d))", snapshot)
+        tid("restore-apply").click()
         tid("mob-nav-spools").click()
         for attempt in range(2):
             tid("spools-sub-inventory").click()

@@ -3,6 +3,23 @@ export type Language = "en" | "pl";
 export type ThemeMode = "dark" | "light";
 export type TransportMode = "pc_local" | "android_paired" | "android_standalone";
 
+export interface BackupCounts {
+  active: number;
+  archived: number;
+  remaining_g: number;
+  prints: number;
+  printers: number;
+  shopping_list: number;
+  spool_drying_logs: number;
+  maintenance_items: number;
+}
+
+export interface BackupPreview {
+  before: BackupCounts;
+  after: BackupCounts;
+  revision: string;
+}
+
 export interface Spool {
   id: number;
   brand: string;

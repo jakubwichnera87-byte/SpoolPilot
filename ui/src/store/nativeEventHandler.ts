@@ -13,7 +13,7 @@ import { enqueuePendingOp, loadPendingOps, temporaryIdAllocator } from "../platf
 import { parseBambuMqttPayload, resolveTrayNowToSlot } from "../standalone/mqttEngine";
 import { matchOrCreateBambuRfidSpool } from "../standalone/rfidAutoAdd";
 import { computeStandaloneActiveSpoolInfo, type CloudTaskPayload } from "../standalone/cloudSync";
-import { findBestNonRfidSpoolMatch, type CloudSessionSnapshot, type PersistedSnapshot } from "./storeHelpers";
+import { findBestNonRfidSpoolMatch, type CloudSessionSnapshot } from "./storeHelpers";
 
 export interface NativeEventStoreContext {
   activeTab: TabId;
@@ -34,7 +34,7 @@ export interface NativeEventStoreContext {
   claimQrPairing: (rawQrOrUrl: string) => Promise<boolean>;
   refreshAll: (silent?: boolean) => Promise<void>;
   syncBambuCloudStandalone: () => Promise<boolean>;
-  hydrateFromBundle: (bundle: PersistedSnapshot, opts?: { persist?: boolean; startMqtt?: boolean }) => void;
+  backupFile: string | null;
 }
 
 type StoreSet<T> = (partial: Partial<T> | ((state: T) => Partial<T>)) => void;
@@ -383,17 +383,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
       break;
     }
     case "backup_restored": {
-      try {
-        const parsed = JSON.parse(ev.json) as PersistedSnapshot;
-        if (parsed && (Array.isArray(parsed.spools) || Array.isArray(parsed.prints))) {
-          st.hydrateFromBundle(parsed, { persist: true, startMqtt: true });
-          st.addToast("Backup restored", "success");
-        } else {
-          st.addToast("Invalid backup JSON", "error");
-        }
-      } catch {
-        st.addToast("Invalid backup JSON", "error");
-      }
+      if (st.backupFile === null) set({ backupFile: ev.json } as Partial<T>);
       break;
     }
     default:

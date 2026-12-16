@@ -1,0 +1,106 @@
+name: Build and verify TEST release draft
+
+on:
+  push:
+    tags: ["test-[0-9]*"]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require the version and revision of the test branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/test" --jq .sha)" = "$GITHUB_SHA"
+          test "$GITHUB_REF_NAME" = "test-$(jq -r .version ui/package.json)-${GITHUB_SHA:0:7}"
+          if git ls-files | grep -E '(\.db$|\.sqlite|\.keystore$|\.jks$|seed_bundle\.json$|^data/|^ui/node_modules/)'; then
+            exit 1
+          fi
+          gh release download test-10.0.3-5c280dc -p SpoolPilot-Windows-x64-test.zip -D "$RUNNER_TEMP"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Test and build both clients
+        working-directory: ui
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build:all
+      - name: Check portable backups and assemble release assets
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m pip install -r requirements-pi.txt pytest pytest-asyncio
+          python -m pytest -q tests/test_restore_preview.py tests/test_mobile_backup_links.py tests/test_golden_fixtures_parity.py tests/test_alpha_updater.py
+          python scripts/build_test_release.py --runtime "$RUNNER_TEMP/SpoolPilot-Windows-x64-test.zip" --output "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: test-release
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    needs: package
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: test-release
+      - name: Start the actual portable Windows build on an empty database
+        shell: pwsh
+        run: |
+          Expand-Archive -Path SpoolPilot-Windows-x64-test.zip -DestinationPath .
+          Set-Location SpoolPilot-test
+          $env:SPOOLPILOT_DATA_DIR = Join-Path $env:RUNNER_TEMP "smoke-test"
+          $env:SPOOLPILOT_NO_AUTO_CONNECT = "1"
+          & .\runtime\python.exe desktop_app.py --smoke-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $check = Get-Content "$env:SPOOLPILOT_DATA_DIR\smoke_test_result.json" -Raw | ConvertFrom-Json
+          if (-not $check.ok) { throw "Windows smoke test failed" }
+
+  draft:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: test-release
+      - name: Attach verified files to an unpublished TEST pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag \
+            --draft --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "SpoolPilot TEST ${GITHUB_REF_NAME#test-}" --notes-file Raport.md \
+            SpoolPilot-Windows-x64-test.zip SpoolPilot-Raspberry-Pi-test.tar.gz \
+            SpoolPilot-test.apk SpoolPilot-webui-test.tar.gz SpoolPilot-test-source.zip \
+            Raport.md Raspberry-Pi.md SHA256SUMS.txt

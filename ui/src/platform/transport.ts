@@ -211,7 +211,7 @@ export function enqueuePendingOp(kind: string, payload: Record<string, unknown>)
   return op;
 }
 
-export function saveLocalSnapshot(data: unknown): boolean {
+export function saveLocalSnapshot(data: unknown, synchronous = false): boolean {
   let json: string;
   try {
     json = JSON.stringify({ ...(data as object), snapshot_saved_ms: Date.now() });
@@ -224,7 +224,7 @@ export function saveLocalSnapshot(data: unknown): boolean {
   try {
     const nb = getNativeBridge();
     // If native storage is the only copy, wait for the write result.
-    if (!saved && nb?.saveState) return nb.saveState(json) !== false;
+    if ((!saved || synchronous) && nb?.saveState) return nb.saveState(json) !== false || saved;
     if (nb?.saveStateAsync) nb.saveStateAsync(json);
     else if (nb?.saveState) return nb.saveState(json) !== false || saved;
     else return saved;

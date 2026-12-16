@@ -113,17 +113,9 @@ async def trigger_backup_now(payload: BackupRunPayload | None = None):
 @router.get("/api/backup/export-json")
 async def export_portable_json_bundle(request: Request, lang: str = ""):
     """Exports a portable SpoolPilot `.json` bundle compatible with PC <-> Android Companion offline sync."""
-    bundle = await _build_mobile_standalone_bundle(port=_resolve_server_port(request), lang=lang, full_export=True)
     if not await _request_has_pair_auth(request):
-        _redact_bundle_account_secrets(bundle)
-        for plist_key in ("printers_list", "printers"):
-            for p_item in (bundle.get(plist_key) or []):
-                if isinstance(p_item, dict):
-                    p_item["access_code"] = ""
-                    p_item["api_key"] = ""
-        if isinstance(bundle.get("printer"), dict):
-            bundle["printer"]["access_code"] = ""
-            bundle["printer"]["api_key"] = ""
+        raise HTTPException(status_code=403, detail="Local or paired access required.")
+    bundle = await _build_mobile_standalone_bundle(port=_resolve_server_port(request), lang=lang, full_export=True)
     bundle["backup_version"] = _get_app_version()
     bundle["app_name"] = "SpoolPilot"
     bundle["printers"] = bundle.get("printers_list") or []
@@ -132,8 +124,68 @@ async def export_portable_json_bundle(request: Request, lang: str = ""):
     return Response(
         content=content.encode("utf-8"),
         media_type="application/json; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="SpoolPilot_Backup_{ts}.json"'},
+        headers={"Content-Disposition": f'attachment; filename="SpoolPilot_Backup_{ts}.json"',
+                 "Cache-Control": "private, no-store"},
     )
+
+
+def _restore_idle() -> bool:
+    return str(hub.state.get("gcode_state") or "").upper() not in ("RUNNING", "PREPARE", "PAUSE", "SLICING")
+
+
+def _check_restore_idle() -> None:
+    if not _restore_idle():
+        raise HTTPException(
+            status_code=409,
+            detail="A print is in progress. Restore the backup after the print has finished, so its filament usage is not written to the wrong record.",
+        )
+
+
+async def _refresh_after_restore() -> None:
+    await hub.reload_active_printer_meta()
+    await hub.refresh_prefs()
+    await hub.force_reconnect()
+    await hub.broadcast("refresh")
+
+
+@router.post("/api/backup/preview-json")
+@router.post("/api/backup/apply-json")
+async def checked_json_restore(request: Request):
+    """Separate routes keep a preview from ever triggering an import on older servers."""
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Local or paired access required.")
+    preview = request.url.path.endswith("/preview-json")
+    if not preview:
+        _check_restore_idle()
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="Expected application/json.")
+    payload = bytearray()
+    async for chunk in request.stream():
+        if len(payload) + len(chunk) > 256 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Backup payload exceeds 256 MB safety limit.")
+        payload.extend(chunk)
+    # Native Android HTTP only supports Bearer authentication, not custom headers.
+    try:
+        body = json.loads(payload)
+        if not isinstance(body, dict) or not isinstance(body.get("bundle"), dict):
+            raise ValueError
+        raw = json.dumps(body["bundle"], ensure_ascii=False, allow_nan=False, sort_keys=True).encode()
+    except (ValueError, RecursionError):
+        raise HTTPException(status_code=400, detail="Invalid JSON backup.")
+    revision = body.get("revision") if not preview else None
+    del body, payload
+    if not preview:
+        if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
+            raise HTTPException(status_code=409, detail="Preview the backup before restoring.")
+        _check_restore_idle()
+    result = await restore_backup_from_bytes_or_path(
+        raw_bytes=raw, filename="import.json", preview=preview, revision=revision, can_apply=_restore_idle,
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=409 if result.get("stale") else 400, detail=result.get("error"))
+    if not preview:
+        await _refresh_after_restore()
+    return result
 
 
 @router.post("/api/backup/import")
@@ -149,12 +201,8 @@ async def restore_database_backup(request: Request, path: str | None = None, for
     # Restoring swaps the whole database. During a print the live session still points at its own `prints` row id —
     # in the restored DB that id can be a different print, so the finish would write to (and deduct grams for) the
     # wrong record. Make the user wait until the print ends (or explicitly force it).
-    gstate_now = str(hub.state.get("gcode_state") or "").upper()
-    if not force and gstate_now in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
-        raise HTTPException(
-            status_code=409,
-            detail="A print is in progress. Restore the backup after the print has finished, so its filament usage is not written to the wrong record.",
-        )
+    if not force:
+        _check_restore_idle()
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
@@ -205,10 +253,7 @@ async def restore_database_backup(request: Request, path: str | None = None, for
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("error") or "Database import/restore failed.")
 
-    await hub.reload_active_printer_meta()
-    await hub.refresh_prefs()
-    await hub.force_reconnect()
-    await hub.broadcast("refresh")
+    await _refresh_after_restore()
     return res
 
 
@@ -565,6 +610,13 @@ async def api_updater_check(force: bool = False, channel: str | None = None):
     finally:
         await conn.close()
     build_info = get_installed_build_info(_get_app_version())
+    if build_info["channel"] == "test":
+        # TEST is distributed as a portable ZIP and a distinct Android application.
+        return {
+            "ok": True, "skipped": True, "auto_check_updates": False, "update_available": False,
+            "current_version": _get_app_version(), "installed_channel": "test", "update_channel": "test",
+            "installed_sha": build_info["commit_sha"], "manual_update": True,
+        }
     if channel is not None:
         active_channel = normalize_channel(channel)
     elif build_info["channel"] == "alpha" and not user_explicit_ch:
@@ -612,7 +664,7 @@ async def api_updater_status():
     return {
         "ok": True,
         "current_version": _get_app_version(),
-        "update_channel": eff_channel,
+        "update_channel": "test" if build_info["channel"] == "test" else eff_channel,
         "installed_channel": build_info["channel"],
         "installed_sha": build_info["commit_sha"],
         "data_dir_hash": data_dir_hash,
@@ -694,6 +746,8 @@ async def api_test_remote_server(payload: dict[str, Any], request: Request):
 async def api_updater_install_windows(request: Request, payload: UpdaterInstallRequest | None = None):
     if not _pairing_allowed(request):
         raise HTTPException(status_code=403, detail="Windows installer updates can only be triggered from the local PC.")
+    if get_installed_build_info(_get_app_version())["channel"] == "test":
+        raise HTTPException(status_code=409, detail="Use a portable TEST release for this installation.")
     req = payload or UpdaterInstallRequest()
     if req.channel is not None:
         active_channel = normalize_channel(req.channel)

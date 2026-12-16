@@ -9,7 +9,7 @@ export type UpdateChannel = "stable" | "alpha";
 export interface InstalledClientBuild {
   version: string;
   sha: string;
-  channel: UpdateChannel;
+  channel: UpdateChannel | "test";
 }
 
 export interface GitHubReleasePayload {
@@ -19,6 +19,7 @@ export interface GitHubReleasePayload {
   target_commitish?: string;
   published_at?: string;
   prerelease?: boolean;
+  draft?: boolean;
   html_url?: string;
   assets?: Array<{
     name?: string;
@@ -112,13 +113,32 @@ export function getInstalledClientBuild(): InstalledClientBuild {
   }>;
   const nb = getNativeBridge();
   const nativeVer = nb && typeof nb.getAppVersion === "function" ? String(nb.getAppVersion() || "").trim() : "";
-  const version = String(meta.version || nativeVer || "10.0.3")
+  const version = String(meta.version || nativeVer || "10.0.4")
     .trim()
     .replace(/^[vV]/, "");
   const rawSha = String(meta.sha || "").trim().toLowerCase();
   const sha = rawSha && rawSha !== "dev" ? rawSha.slice(0, 12) : "";
-  const channel = normalizeUpdateChannel(meta.channel);
+  const channel = meta.channel === "test" ? "test" : normalizeUpdateChannel(meta.channel);
   return { version, sha, channel };
+}
+
+// TEST has its own package ID and portable ZIP. Only offer the corresponding release page.
+export function latestTestRelease(releases: GitHubReleasePayload[], version: string, sha: string) {
+  const candidates = releases.flatMap(rel => {
+    const tag = rel?.tag_name ?? "";
+    const match = /^test-(\d+\.\d+\.\d+)-([0-9a-f]{7,40})$/.exec(tag);
+    if (!match || rel.draft || !rel.prerelease || !rel.published_at) return [];
+    const published = Date.parse(rel.published_at);
+    if (!Number.isFinite(published)) return [];
+    return [{ tag, version: match[1]!, sha: match[2]!, published }];
+  });
+  candidates.sort((a, b) => compareSemver(b.version, a.version) || b.published - a.published);
+  const latest = candidates[0];
+  if (!latest) return null;
+  const same = candidates.find(row => shasMatch(row.sha, sha) && compareSemver(row.version, version) === 0);
+  const diff = compareSemver(latest.version, version);
+  const newer = diff > 0 || (diff === 0 && !!same && latest.published > same.published);
+  return { ...latest, newer, current: diff === 0 && shasMatch(sha, latest.sha) };
 }
 
 export function evaluateReleaseUpdate(params: {

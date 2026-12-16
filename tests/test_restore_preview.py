@@ -1,0 +1,116 @@
+import json
+import sqlite3
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend.core import hub
+from backend.main import app
+from tests.test_v10_mobile_sync_ops_roundtrip import _setup_isolated_db
+
+PREVIEW = "/api/backup/preview-json"
+APPLY = "/api/backup/apply-json"
+BUNDLE = json.loads((Path(__file__).parent / "fixtures/backup_preview.json").read_text())
+
+
+def test_preview_isolated_apply_exactly_reviewed_data(tmp_path, monkeypatch):
+    db = _setup_isolated_db(tmp_path, monkeypatch)
+    safety = db.parent / "pre_restore_safety.db"
+    with sqlite3.connect(db) as conn, TestClient(app) as client:
+        conn.execute("INSERT INTO spools (material, weight_used) VALUES ('ABS', 120)")
+        conn.commit()
+        preview = client.post(PREVIEW, json={"bundle": BUNDLE})
+        assert preview.is_success, preview.text
+        plan = preview.json()
+        assert plan["before"]["remaining_g"] == 880
+        assert plan["after"]["active"] == plan["after"]["archived"] == 1
+        assert plan["after"]["remaining_g"] == 876.55
+        assert plan["after"]["prints"] == plan["after"]["shopping_list"] == plan["after"]["spool_drying_logs"] == 1
+        assert "Jade" not in preview.text and "safety_backup_path" not in preview.text
+        assert not safety.exists()
+        assert conn.execute("SELECT material FROM spools").fetchall() == [("ABS",)]
+        req = {"bundle": BUNDLE, "revision": plan["revision"]}
+        assert client.post(APPLY, json={"bundle": BUNDLE}).status_code == 409
+        assert client.post(APPLY, json={**req, "bundle": {**BUNDLE, "prints": []}}).status_code == 409
+        monkeypatch.setitem(hub.state, "gcode_state", "PAUSE")
+        assert client.post(APPLY, json=req).status_code == 409
+        monkeypatch.setitem(hub.state, "gcode_state", "IDLE")
+        conn.execute("UPDATE spools SET weight_used=121")
+        conn.commit()
+        assert client.post(APPLY, json=req).status_code == 409
+        assert not safety.exists()
+        req["revision"] = client.post(PREVIEW, json={"bundle": BUNDLE}).json()["revision"]
+        applied = client.post(APPLY, json=req)
+        assert applied.is_success, applied.text
+        assert client.post(APPLY, json=req).status_code == 409
+        assert conn.execute("SELECT material, weight_used, core_weight FROM spools WHERE archived=0").fetchone() == ("PLA", 123.45, 0)
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        with sqlite3.connect(safety) as copy:
+            assert copy.execute("SELECT material, weight_used FROM spools").fetchall() == [("ABS", 121)]
+        exported = client.get("/api/backup/export-json").json()
+        again = client.post(PREVIEW, json={"bundle": exported})
+        assert again.is_success, again.text
+        assert again.json()["before"] == again.json()["after"]
+        assert client.post(PREVIEW, json={"bundle": {"path": str(safety)}}).status_code == 400
+
+
+def test_malformed_backup_cannot_replace_rows_or_safety_copy(tmp_path, monkeypatch):
+    db = _setup_isolated_db(tmp_path, monkeypatch)
+    safety = db.parent / "pre_restore_safety.db"
+    safety.write_bytes(b"untouched")
+    with TestClient(app) as client:
+        for data in ({"spools": [None]}, {"spools": [{}]}, {"spools": [1]}, {"spools": {}},
+                     {"spools": [{"id": 2}, {"id": 2}]}, {"prints": ["oops"]},
+                     {**BUNDLE, "archived_spools": [{"id": 9, "material": "different"}]}):
+            assert client.post(PREVIEW, json={"bundle": data}).status_code == 400
+            assert client.post("/api/backup/import", json=data).status_code == 400
+        assert safety.read_bytes() == b"untouched"
+
+
+def test_preview_does_not_run_migrations_and_preserves_printer_and_slicer_details(tmp_path, monkeypatch):
+    db = _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as client, sqlite3.connect(db) as conn:
+        conn.execute("""INSERT INTO prints (printer_id, title, settings_json, objects_json, created_at)
+                        VALUES (1, 'Mixed plate', '{"layer_height":0.2}', '[{"id":2}]', '2026-01-02')""")
+        conn.commit()
+        backup = client.get("/api/backup/export-json")
+        assert "no-store" in backup.headers["cache-control"]
+        bundle = backup.json()
+        conn.execute("DELETE FROM prints")
+        conn.execute("DELETE FROM color_catalog")
+        conn.commit()
+        review = client.post(PREVIEW, json={"bundle": bundle})
+        assert review.is_success, review.text
+        assert conn.execute("SELECT COUNT(*) FROM color_catalog").fetchone()[0] == 0
+        result = client.post(APPLY, json={"bundle": bundle, "revision": review.json()["revision"]})
+        assert result.is_success, result.text
+        pid, settings, objects, created = conn.execute(
+            "SELECT printer_id, settings_json, objects_json, created_at FROM prints").fetchone()
+        assert (pid, json.loads(settings), json.loads(objects), created) == (1, {"layer_height": 0.2}, [{"id": 2}], "2026-01-02")
+
+
+def test_print_start_during_import_rolls_back_the_transaction(tmp_path, monkeypatch):
+    from backend.backup_sync import _import_json_bundle_sync
+
+    db = _setup_isolated_db(tmp_path, monkeypatch)
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO spools (material, weight_used) VALUES ('ABS', 120)")
+        conn.commit()
+        payload = json.dumps(BUNDLE).encode()
+        plan = _import_json_bundle_sync(payload, db, preview=True)
+        idle = iter([True, False])
+        result = _import_json_bundle_sync(payload, db, revision=plan["revision"], can_apply=lambda: next(idle))
+        assert result["stale"] and not result["ok"]
+        assert conn.execute("SELECT material FROM spools").fetchall() == [("ABS",)]
+        assert conn.execute("SELECT COUNT(*) FROM prints").fetchone()[0] == 0
+
+
+def test_unpaired_lan_has_no_backup_access(tmp_path, monkeypatch):
+    import backend.main as main
+    _setup_isolated_db(tmp_path, monkeypatch)
+    monkeypatch.delenv("SPOOLPILOT_ALLOW_LAN_UI", raising=False)
+    monkeypatch.setattr(main, "_is_local_request", lambda request: False)
+    with TestClient(app) as client:
+        assert client.get("/api/backup/export-json").status_code == 403
+        for path in (PREVIEW, APPLY):
+            assert client.post(path, json={"bundle": BUNDLE}).status_code == 403

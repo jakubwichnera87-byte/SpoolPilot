@@ -64,7 +64,6 @@ _REMOTE_PUBLIC_API_GET_PATHS = frozenset(
         "/api/dryers/active",
         "/api/cloud/devices",
         "/api/downloads/info",
-        "/api/backup/export-json",
     }
 )
 

@@ -5,15 +5,18 @@ Database Restore & Polish Excel CSV (`utf-8-sig`) Export Engine for BambuSpool v
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import csv
 import ctypes
 import hashlib
+import hmac
 import io
 import json
 import logging
 import math
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -23,7 +26,7 @@ import zipfile
 import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -921,7 +924,39 @@ def _restore_db_sync(
         staged_db.unlink(missing_ok=True)
 
 
-def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, Any]:
+_PREVIEW_KEY = secrets.token_bytes(32)
+
+
+def _restore_revision(conn: sqlite3.Connection, payload: bytes, settings: dict) -> str:
+    """Bind the preview to this process, this file and the records at risk of replacement."""
+    digest = hmac.new(_PREVIEW_KEY, hashlib.sha256(payload).digest(), hashlib.sha256)
+    for table in ("spools", "printers", "slot_assignments", "prints", "spool_usage_logs",
+                  "spool_drying_logs", "maintenance_items", "maintenance_logs", "shopping_list"):
+        digest.update(table.encode())
+        for row in conn.execute(f"SELECT * FROM {table} ORDER BY rowid"):
+            digest.update(repr(tuple(row)).encode())
+    # Background sync updates unrelated timestamps even while the dialog is open.
+    for key, value in conn.execute("SELECT key, value FROM settings ORDER BY key"):
+        if key in settings:
+            digest.update(repr((key, value)).encode())
+    return digest.hexdigest()
+
+
+def _restore_counts(conn: sqlite3.Connection) -> dict[str, int | float]:
+    active, archived, remaining = conn.execute("""
+        SELECT COUNT(*) FILTER (WHERE NOT archived), COUNT(*) FILTER (WHERE archived),
+               COALESCE(SUM(MAX(0, label_weight - weight_used)) FILTER (WHERE NOT archived), 0)
+        FROM spools
+    """).fetchone()
+    result = {"active": active, "archived": archived, "remaining_g": round(remaining, 2)}
+    for table in ("prints", "printers", "shopping_list", "spool_drying_logs", "maintenance_items"):
+        result[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    return result
+
+
+def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: bool = False,
+                             revision: str | None = None,
+                             can_apply: Callable[[], bool] | None = None) -> dict[str, Any]:
     """Validates and atomically imports a portable SpoolPilot `.json` bundle (PC <-> Android)."""
     try:
         parsed = json.loads(raw_bytes.decode("utf-8-sig"))
@@ -930,6 +965,20 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
 
     if not isinstance(parsed, dict):
         return {"ok": False, "error": "Invalid SpoolPilot JSON backup: root must be a JSON object."}
+
+    # Do not let a malformed list trigger DELETE and then silently skip every row.
+    for key in ("spools", "archived_spools", "prints", "printers", "printers_list", "slots",
+                "slot_assignments", "shopping_items", "shopping_list", "drying_logs", "spool_drying_logs",
+                "spool_usage_logs", "maintenance_items", "maintenance_logs"):
+        if key in parsed and (not isinstance(parsed[key], list)
+                              or any(not isinstance(item, dict) or not item for item in parsed[key])):
+            return {"ok": False, "error": f"Invalid backup section: {key}"}
+    if "settings" in parsed and not isinstance(parsed["settings"], dict):
+        return {"ok": False, "error": "Invalid backup settings."}
+    if (preview or revision is not None) and not any(
+        isinstance(parsed.get(key), list) for key in ("spools", "archived_spools", "prints")
+    ):
+        return {"ok": False, "error": "Missing inventory or history."}
 
     has_known = any(
         isinstance(parsed.get(k), (list, dict))
@@ -963,25 +1012,38 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
 
     raw_spools_in = parsed.get("spools") if isinstance(parsed.get("spools"), list) else []
     raw_arch_in = parsed.get("archived_spools") if isinstance(parsed.get("archived_spools"), list) else []
+    if preview or revision is not None:
+        for sp in (*raw_spools_in, *raw_arch_in):
+            if not isinstance(sp.get("material"), str) or not sp["material"].strip():
+                return {"ok": False, "error": "Missing spool material."}
+            for key in ("label_weight", "weight_used", "remaining_g", "core_weight"):
+                if key in sp and sp[key] is not None:
+                    value = _opt_float(sp[key])
+                    if value is None or value < 0 or (key == "label_weight" and value == 0):
+                        return {"ok": False, "error": "Invalid spool weight."}
+        if any(not isinstance(p.get("title"), str) for p in parsed.get("prints", [])):
+            return {"ok": False, "error": "Missing print title."}
     spools_in: list[dict[str, Any]] = []
-    seen_spool_ids: set[int] = set()
+    seen_spool_ids: dict[int, dict] = {}
     for sp in raw_spools_in:
-        if not isinstance(sp, dict):
-            continue
         sid_v = _opt_int(sp.get("id"), None)
         if sid_v is not None and sid_v > 0:
             if sid_v in seen_spool_ids:
-                continue
-            seen_spool_ids.add(sid_v)
+                return {"ok": False, "error": "Duplicate spool ID in backup."}
+            seen_spool_ids[sid_v] = sp
         spools_in.append(sp)
+    archived_ids: set[int] = set()
     for sp in raw_arch_in:
-        if not isinstance(sp, dict):
-            continue
         sid_v = _opt_int(sp.get("id"), None)
         if sid_v is not None and sid_v > 0:
+            if sid_v in archived_ids:
+                return {"ok": False, "error": "Duplicate archived spool ID in backup."}
+            archived_ids.add(sid_v)
             if sid_v in seen_spool_ids:
-                continue
-            seen_spool_ids.add(sid_v)
+                # Full PC exports also list their archived rows in the main spools array.
+                if sp == seen_spool_ids[sid_v] and sp.get("archived"):
+                    continue
+                return {"ok": False, "error": "Conflicting archived spool ID in backup."}
         spools_in.append({**sp, "archived": 1})
     printers_in = (
         parsed.get("printers_list")
@@ -996,25 +1058,29 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
     orders_in = parsed.get("orders") if isinstance(parsed.get("orders"), list) else []
     settings_in = parsed.get("settings") if isinstance(parsed.get("settings"), dict) else {}
 
-    # 1. Safety backup of current DB before atomic import
     safety_path = get_data_dir() / "pre_restore_safety.db"
-    if live_db_path.is_file() and live_db_path.stat().st_size > 0:
-        cur_live: sqlite3.Connection | None = None
-        saf_conn: sqlite3.Connection | None = None
-        try:
-            cur_live = sqlite3.connect(str(live_db_path), timeout=15.0)
-            saf_conn = sqlite3.connect(str(safety_path))
-            cur_live.backup(saf_conn)
-        finally:
-            if saf_conn is not None:
-                saf_conn.close()
-            if cur_live is not None:
-                cur_live.close()
-
-    conn = sqlite3.connect(str(live_db_path), timeout=20.0)
+    # Run the real importer on an anonymous temporary SQLite database during preview.
+    # This leaves the live database and its last safety copy available to other users.
+    conn = sqlite3.connect("" if preview else str(live_db_path), timeout=20.0)
     try:
+        if preview:
+            with contextlib.closing(sqlite3.connect(live_db_path.as_uri() + "?mode=ro", uri=True)) as source:
+                source.backup(conn)
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute("BEGIN IMMEDIATE")
+        if preview or revision is not None:
+            current = _restore_revision(conn, raw_bytes, settings_in)
+            if preview:
+                before = _restore_counts(conn)
+            elif not hmac.compare_digest(current, revision):
+                return {"ok": False, "stale": True, "error": "Data changed. Preview the backup again."}
+        if not preview:
+            if can_apply is not None and not can_apply():
+                return {"ok": False, "stale": True, "error": "Printer is busy."}
+            # Hold the writer reservation across comparison, safety snapshot and import.
+            with (contextlib.closing(sqlite3.connect(live_db_path)) as source,
+                  contextlib.closing(sqlite3.connect(safety_path)) as safety):
+                source.backup(safety)
         imported_printers = 0
         imported_spools = 0
         imported_prints = 0
@@ -1087,7 +1153,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 )
                 imported_printers += 1
 
-    # Offline Android creates temporary negative IDs. Preserve the relationships
+        # Offline Android creates temporary negative IDs. Preserve the relationships
         # using the actual SQLite IDs, including on a second restore into a nonempty DB.
         mobile_ids: dict[int, int] = {}
 
@@ -1358,8 +1424,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         status, source, filament_grams, planned_grams, purge_grams, filament_type, filament_color,
                         cost_pln, duration_seconds, layer_height, total_layers, energy_kwh, energy_cost_pln,
                         thumbnail_file, photo_file, started_at, completed_at, notes, is_favorite,
-                        grams_deducted, slot_breakdown_json, makerworld_url, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+                        grams_deducted, slot_breakdown_json, makerworld_url, settings_json, objects_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
                     """,
                     (
                         _opt_int(pr.get("printer_id")),
@@ -1391,6 +1457,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         gd_val,
                         str(sb_raw) if sb_raw is not None else None,
                         str(pr.get("makerworld_url") or "") or None,
+                        json.dumps(pr["settings"], ensure_ascii=False) if isinstance(pr.get("settings"), dict) else None,
+                        json.dumps(pr["objects"], ensure_ascii=False) if isinstance(pr.get("objects"), list) else None,
                         pr.get("created_at"),
                     ),
                 )
@@ -1685,6 +1753,12 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     ),
                 )
 
+        if preview:
+            return {"ok": True, "before": before, "after": _restore_counts(conn), "revision": current}
+        # A print can start while waiting for the backup lock or importing a large history.
+        if can_apply is not None and not can_apply():
+            conn.rollback()
+            return {"ok": False, "stale": True, "error": "Printer is busy."}
         conn.commit()
         tot_pr = int(conn.execute("SELECT COUNT(*) FROM printers").fetchone()[0] or 0)
         tot_sp = int(conn.execute("SELECT COUNT(*) FROM spools").fetchone()[0] or 0)
@@ -1712,6 +1786,10 @@ async def restore_backup_from_bytes_or_path(
     raw_bytes: bytes | None = None,
     filename: str = "",
     source_path: str | Path | None = None,
+    *,
+    preview: bool = False,
+    revision: str | None = None,
+    can_apply: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Validates and restores a SpoolPilot `.zip`, `.db`, or `.json` backup, then runs schema migrations."""
     async with _get_backup_lock():
@@ -1726,12 +1804,18 @@ async def restore_backup_from_bytes_or_path(
         if probe_bytes is None and is_json_file and src_p is not None and src_p.is_file():
             probe_bytes = src_p.read_bytes()
         if probe_bytes is not None and (is_json_file or probe_bytes.lstrip()[:1] == b"{"):
-            await init_db()
-            res = await loop.run_in_executor(None, _import_json_bundle_sync, probe_bytes, live_db)
-            if res.get("ok"):
+            # The checked routes use the running server's initialized schema. Do not execute
+            # startup repairs on the live database just to display a preview.
+            if not preview and revision is None:
+                await init_db()
+            res = await asyncio.to_thread(_import_json_bundle_sync, probe_bytes, live_db,
+                                          preview=preview, revision=revision, can_apply=can_apply)
+            if res.get("ok") and not preview:
                 await init_db()
             return res
 
+        if preview or revision is not None:
+            return {"ok": False, "error": "Expected a JSON backup."}
         res = await loop.run_in_executor(None, _restore_db_sync, raw_bytes, filename, src_p, live_db)
         if res.get("ok"):
             await init_db()

@@ -35,7 +35,7 @@ def build(output: Path) -> None:
             info.mode = 0o755 if path.suffix == ".sh" else 0o644
             with path.open("rb") as src:
                 archive.addfile(info, src)
-        data = json.dumps({"commit_sha":revision, "channel":"alpha","variant":"test-pi"}).encode()
+        data = json.dumps({"commit_sha":revision, "channel":"test","variant":"test-pi"}).encode()
         info = tarfile.TarInfo(f"{FOLDER}/build_info.json")
         info.size = len(data)
         archive.addfile(info, io.BytesIO(data))

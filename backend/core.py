@@ -6,7 +6,7 @@ import sys
 
 from . import pi_server
 
-APP_VERSION = "10.0.3"
+APP_VERSION = "10.0.4"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -1472,6 +1472,7 @@ def _serialize_print(row: Any, spools_by_id: dict[int, Any] | None = None) -> di
     row_keys = set(row.keys())
     return {
         "id": int(row["id"]),
+        "printer_id": row["printer_id"] if "printer_id" in row_keys else None,
         "title": row["title"],
         "filename": row["filename"] or "",
         "status": row["status"] or "completed",
@@ -1502,6 +1503,7 @@ def _serialize_print(row: Any, spools_by_id: dict[int, Any] | None = None) -> di
         "slot_breakdown": breakdown,
         "settings": _json_or(row["settings_json"] if "settings_json" in row_keys else None, None),
         "objects": _json_or(row["objects_json"] if "objects_json" in row_keys else None, []),
+        "created_at": row["created_at"],
         "started_at": row["started_at"],
         "completed_at": row["completed_at"] or row["created_at"],
     }

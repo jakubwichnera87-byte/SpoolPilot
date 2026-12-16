@@ -1,0 +1,16 @@
+{
+  "app_name": "SpoolPilot",
+  "spools": [
+    {"id": -44, "brand": "Lab", "material": "PLA", "color_name": "Jade", "rgba": "00AE42FF", "label_weight": 1000, "core_weight": 0, "weight_used": 123.45, "remaining_g": 876.55},
+    {"id": 9, "brand": "Lab", "material": "PETG", "label_weight": 500, "weight_used": 494, "remaining_g": 6, "archived": true}
+  ],
+  "archived_spools": [
+    {"id": 9, "brand": "Lab", "material": "PETG", "label_weight": 500, "weight_used": 494, "remaining_g": 6, "archived": true}
+  ],
+  "prints": [
+    {"id": 12, "title": "Sample", "status": "completed", "filament_grams": 12.5, "duration_seconds": 780, "slot_breakdown": [{"spool_id": -44, "grams": 12.5}]}
+  ],
+  "slots": [{"title": "A1", "ams_id": 0, "slot_id": 0, "spool_id": -44, "manual_lock": true}],
+  "drying_logs": [{"id": 5, "spool_id": -44, "dried_at": "2026-12-01 09:00:00", "duration_hours": 3, "temp_c": 50}],
+  "shopping_items": [{"id": -4, "material": "PLA", "source_spool_id": -44, "qty": 2}]
+}

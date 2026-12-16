@@ -94,6 +94,7 @@ interface AppState extends OfflineActions {
   pairing: PairingConfig;
   desktopRemoteInfo: DesktopRemoteInfo | null;
   pendingOpsCount: number;
+  backupFile: string | null;
   dashboard: DashboardPayload | null;
   live: LivePrinterState;
   spools: Spool[];
@@ -144,7 +145,8 @@ interface AppState extends OfflineActions {
   disconnectPc: () => void;
   hydrateFromBundle: (bundle: PersistedSnapshot, opts?: { persist?: boolean; startMqtt?: boolean }) => void;
   handleNativeEvent: (ev: BufferedNativeEvent) => void;
-  persistSnapshot: () => void;
+  persistSnapshot: (synchronous?: boolean) => boolean;
+  reloadAfterRestore: () => Promise<void>;
 }
 
 const emittedCloudHintKeys = new Set<string>();
@@ -166,6 +168,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   pairing: apiClient.getPairing(),
   desktopRemoteInfo: null,
   pendingOpsCount: loadPendingOps().length,
+  backupFile: null,
   dashboard: null,
   live: DEFAULT_LIVE,
   spools: [],
@@ -381,7 +384,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  persistSnapshot: () => {
+  persistSnapshot: (synchronous = false) => {
     const s = get();
     const prCfg = s.dashboard?.printer_config ?? null;
     const printersList = s.dashboard?.printers_list ?? (prCfg ? [prCfg] : []);
@@ -427,7 +430,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       pc_pair_token: s.pairing.pairToken,
       android_conn_mode: s.pairing.connectionMode,
     };
-    const saved = saveLocalSnapshot(snap);
+    const saved = saveLocalSnapshot(snap, synchronous);
     if (!saved && apiClient.isAndroidEnv() && !s.toasts.some(toast => toast.text === s.t("set.storage_error"))) {
       s.addToast(s.t("set.storage_error"), "error");
     }
@@ -461,6 +464,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         // ignore widget bridge errors
       }
     }
+    return saved;
+  },
+
+  reloadAfterRestore: async () => {
+    // A normal dashboard refresh merges recent prints, which would retain removed jobs.
+    const s = get();
+    await s.refreshAll(false);
+    await Promise.all([s.refreshSpools(true), s.refreshPrints(), s.refreshMaintenance(),
+      s.refreshShopping(), s.refreshDryingLogs()]);
   },
 
   handleNativeEvent: (ev: BufferedNativeEvent) => {
@@ -599,6 +611,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     attachAndroidBridgeHandler({
       onEvent: (ev) => get().handleNativeEvent(ev),
       onAndroidBack: () => {
+        if (get().backupFile !== null) {
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+          return true;
+        }
         if (get().qrScannerOpen) {
           set({ qrScannerOpen: false });
           return true;

@@ -29,7 +29,7 @@ def main():
             raw = raw.replace("app.bambuspool", "app.bambuspool.test")
             raw = raw.replace('name="app_name">SpoolPilot<', 'name="app_name">SpoolPilot TEST<')
             path.write_text(raw, encoding="utf-8")
-        artifact = stage / "dist/SpoolPilot-test-alpha.apk"
+        artifact = stage / "dist/SpoolPilot-test.apk"
         artifact.parent.mkdir()
         subprocess.run([sys.executable, str(builder), "--output", str(artifact)], cwd=stage, env=env, check=True)
         shutil.copyfile(artifact, out)
