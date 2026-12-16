@@ -443,7 +443,8 @@ async def verify_native_lan(session: NativeCdpSession, artifacts_dir: Path, andr
         pct = str(case[phase]) + "%"
         await session.wait_for(
             "document.querySelector('main').innerText.includes('NativeLanJob') && "
-            f"document.querySelector('main').innerText.includes('{pct}')", timeout=10.0,
+            f"document.querySelector('main').innerText.includes('{pct}')",
+            timeout=18.0 if phase == "silent" else 10.0,
         )
         measurements[phase] = round(1000 * (time.monotonic() - start))
         print(f"[LAN-{platform}] {phase} -> {pct} on dashboard in {measurements[phase]} ms", flush=True)
@@ -507,6 +508,13 @@ async def verify_native_lan(session: NativeCdpSession, artifacts_dir: Path, andr
         printer.state.update(mc_percent=case["retry"], layer_num=83)
         await expect_progress("retry", start)
         assert len(withheld) == 2
+        # Simulate lost Wi-Fi with no socket close or network-change event.
+        # Only a new MQTT session can deliver this progress to the dashboard.
+        printer.publish_report = send_full
+        start = time.monotonic()
+        printer.silence_clients()
+        printer.state.update(mc_percent=case["silent"], layer_num=89)
+        await expect_progress("silent", start)
         assert not session.page_errors and not session.console_errors, (session.page_errors, session.console_errors)
         assert not session.http_errors, session.http_errors
         await session.screenshot(artifacts_dir / f"{platform}_lan_recovered.png")

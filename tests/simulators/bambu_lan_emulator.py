@@ -690,6 +690,15 @@ class BambuLanPrinterEmulator:
             except OSError:
                 pass
 
+    def silence_clients(self) -> None:
+        """Stop all traffic on existing connections without sending a TCP close.
+
+        Reader threads still own their sockets. A fresh subscription can receive
+        reports normally, but the old sockets no longer get frames or PINGRESP.
+        """
+        with self._lock:
+            self._clients.clear()
+
     def set_authorization_lock(self, locked: bool) -> None:
         with self._lock:
             self.authorization_control_locked = locked
@@ -839,6 +848,9 @@ class BambuLanPrinterEmulator:
             tls_sock.settimeout(30.0)
             while not self._stop_ev.is_set():
                 p_first, p_body = _read_mqtt_packet(tls_sock)
+                with self._lock:
+                    if tls_sock not in self._clients:
+                        continue
                 ptype = p_first >> 4
                 if ptype == 8:  # SUBSCRIBE
                     pkt_id = p_body[:2]

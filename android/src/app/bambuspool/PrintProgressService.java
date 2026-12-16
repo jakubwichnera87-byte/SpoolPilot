@@ -1184,7 +1184,9 @@ public class PrintProgressService extends Service {
                 return false;
             }
             if (!isCurrentWorker() || myGen != workerGen) return false;
-            sock.setSoTimeout(90_000); // allow watchdog PING and PUSHALL before timing out
+            // A sleeping LAN printer can be quiet but its broker still answers
+            // PINGREQ. Allow two missed pings before replacing a silent socket.
+            sock.setSoTimeout(isCloudBroker ? 90_000 : 12_000);
             mqttSocket = sock;
 
             final long sessionConnectMs = System.currentTimeMillis();
@@ -1239,7 +1241,7 @@ public class PrintProgressService extends Service {
                     }
                     while (running && myGen == workerGen && mqttSocket == activeSock && !activeSock.isClosed()) {
                         try {
-                            Thread.sleep(16000);
+                            Thread.sleep(isCloudBroker ? 16_000L : 5_000L);
                             if (!running || myGen != workerGen || mqttSocket != activeSock || activeSock.isClosed()) break;
                             synchronized (out) {
                                 out.write(new byte[]{(byte) 0xC0, 0x00});

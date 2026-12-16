@@ -3362,7 +3362,9 @@ class PrinterHub:
         client.on_disconnect = on_disconnect
         client.on_message = on_message
 
-        keepalive_sec = 20 if mode == "lan" else 30
+        # A Wi-Fi route can vanish without a FIN/RST. Paho detects a missing
+        # PINGRESP after roughly two keepalive intervals on an idle link.
+        keepalive_sec = 5 if mode == "lan" else 30
         opening = loop.run_in_executor(None, lambda: client.connect(host, port, keepalive=keepalive_sec))
         changed = asyncio.create_task(self._reconnect_event.wait())
 
