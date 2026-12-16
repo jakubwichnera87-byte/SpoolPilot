@@ -165,6 +165,15 @@ def test_golden_ams_backup_runout_parity():
 
 
 
+def test_mqtt_report_recognition():
+    from backend.printer_hub import has_printer_reading
+
+    cases = _load("mqtt_ams_telemetry.json")["report_recognition"]
+    for group, expected in (("accept", True), ("ignore", False)):
+        for frame in cases[group]:
+            assert has_printer_reading(frame.get("print")) is expected, frame
+
+
 def test_mqtt_partial_job_sequence(tmp_path, monkeypatch):
     import asyncio
     from backend import db

@@ -20,6 +20,7 @@ export interface ParsedTrayTelemetry {
 }
 
 export interface ParsedMqttUpdate {
+  hasReading: boolean;
   livePatch: Partial<LivePrinterState>;
   trays: ParsedTrayTelemetry[];
   activeAmsId: number | null;
@@ -80,24 +81,36 @@ export function resolveTrayNowToSlot(trayNow: number | string | null | undefined
   return { amsId: Math.floor(n / 4), slotId: n % 4 };
 }
 
+function validNumber(value: unknown): boolean {
+  return (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) &&
+    Number.isFinite(Number(value));
+}
+
+function isReading(pr: Record<string, unknown>): boolean {
+  if (typeof pr.gcode_state === "string" && pr.gcode_state.trim()) return true;
+  if ([pr.nozzle_temper, pr.bed_temper, pr.mc_percent, pr.layer_num].some(validNumber)) return true;
+  return [pr.ams, pr.vt_tray].some(v => v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length > 0);
+}
+
 export function parseBambuMqttPayload(rawPayload: unknown): ParsedMqttUpdate | null {
   if (!rawPayload || typeof rawPayload !== "object") return null;
   const root = rawPayload as Record<string, unknown>;
   const pr = (root.print && typeof root.print === "object" ? root.print : root) as Record<string, unknown>;
 
-  const livePatch: Partial<LivePrinterState> = { online: true, mqtt_connected: true };
-  if (typeof pr.gcode_state === "string" && pr.gcode_state) {
-    livePatch.gcode_state = pr.gcode_state.toUpperCase();
+  const hasReading = isReading(pr);
+  const livePatch: Partial<LivePrinterState> = {};
+  if (typeof pr.gcode_state === "string" && pr.gcode_state.trim()) {
+    livePatch.gcode_state = pr.gcode_state.trim().toUpperCase();
   }
   const speed = Number(pr.spd_lvl);
   if ([1, 2, 3, 4].includes(speed)) livePatch.speed_level = speed;
-  if (pr.mc_percent !== undefined) livePatch.progress_pct = Math.min(100, Math.max(0, asNum(pr.mc_percent, 0)));
-  if (pr.layer_num !== undefined) livePatch.current_layer = asNum(pr.layer_num, 0);
+  if (validNumber(pr.mc_percent)) livePatch.progress_pct = Math.min(100, Math.max(0, asNum(pr.mc_percent, 0)));
+  if (validNumber(pr.layer_num)) livePatch.current_layer = asNum(pr.layer_num, 0);
   if (pr.total_layer_num !== undefined) livePatch.total_layers = asNum(pr.total_layer_num, 0);
   if (pr.mc_remaining_time !== undefined) livePatch.remaining_minutes = asNum(pr.mc_remaining_time, 0);
-  if (pr.nozzle_temper !== undefined) livePatch.nozzle_temp = asNum(pr.nozzle_temper, 0);
+  if (validNumber(pr.nozzle_temper)) livePatch.nozzle_temp = asNum(pr.nozzle_temper, 0);
   if (pr.nozzle_target_temper !== undefined) livePatch.nozzle_target = asNum(pr.nozzle_target_temper, 0);
-  if (pr.bed_temper !== undefined) livePatch.bed_temp = asNum(pr.bed_temper, 0);
+  if (validNumber(pr.bed_temper)) livePatch.bed_temp = asNum(pr.bed_temper, 0);
   if (pr.bed_target_temper !== undefined) livePatch.bed_target = asNum(pr.bed_target_temper, 0);
   if (pr.chamber_temper !== undefined) livePatch.chamber_temp = asNum(pr.chamber_temper, 0);
   if (typeof pr.subtask_name === "string") livePatch.subtask_name = pr.subtask_name;
@@ -140,6 +153,10 @@ export function parseBambuMqttPayload(rawPayload: unknown): ParsedMqttUpdate | n
     if (parsedExt) trays.push(parsedExt);
   }
 
-  if (Object.keys(livePatch).length === 2 && !trays.length) return null;
-  return { livePatch, trays, activeAmsId, activeSlotId };
+  if (hasReading) {
+    livePatch.online = true;
+    livePatch.mqtt_connected = true;
+    livePatch.awaiting_report = false;
+  } else if (!Object.keys(livePatch).length && !trays.length) return null;
+  return { hasReading, livePatch, trays, activeAmsId, activeSlotId };
 }

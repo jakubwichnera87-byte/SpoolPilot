@@ -176,12 +176,15 @@ describe("Shared Golden Fixtures Parity (TS <-> Python)", () => {
     const fx = loadFixture<{
       ams_printing_payload: unknown;
       initial_link: { ack_only: unknown; version_only: unknown };
+      report_recognition: { ignore: unknown[]; accept: unknown[] };
       external_spool_active_payload: unknown;
     }>("mqtt_ams_telemetry.json");
 
     const parsedAms = parseBambuMqttPayload(fx.ams_printing_payload);
     expect(parseBambuMqttPayload(fx.initial_link.ack_only)).toBeNull();
     expect(parseBambuMqttPayload(fx.initial_link.version_only)).toBeNull();
+    for (const raw of fx.report_recognition.ignore) expect(parseBambuMqttPayload(raw)?.hasReading ?? false).toBe(false);
+    for (const raw of fx.report_recognition.accept) expect(parseBambuMqttPayload(raw)?.hasReading).toBe(true);
     expect(parsedAms).not.toBeNull();
     expect(parsedAms?.livePatch.gcode_state).toBe("RUNNING");
     expect(parsedAms?.livePatch.progress_pct).toBe(21);

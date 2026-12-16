@@ -63,7 +63,9 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
       // Connecting to a broker is not proof that the printer is reporting.
       set((s) => ({
         live: {
-          ...s.live, mqtt_connected: ev.connected, online: ev.connected && s.live.online,
+          ...s.live, mqtt_connected: ev.connected || !!ev.waiting, online: ev.connected && s.live.online,
+          awaiting_report: !!ev.waiting || (ev.connected && !s.live.online),
+          printer_online: ev.connected && s.live.online,
           lan_connected: ev.connected && /\bLAN\b/i.test(ev.detail),
           cloud_mqtt_connected: ev.connected && /cloud/i.test(ev.detail),
         },
@@ -84,7 +86,14 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
         if (serial && source && serial !== source) return;
         const json = JSON.parse(ev.payload) as unknown;
         const parsed = parseBambuMqttPayload(json);
-        if (!parsed) return;
+        if (!parsed || (!parsed.hasReading && !st.live.online)) return;
+        if (parsed.hasReading) {
+          // Replaying the latest frame on resume must preserve its original age.
+          const received = ev.receivedMs && Number.isFinite(ev.receivedMs) && ev.receivedMs > 0
+            ? ev.receivedMs : Date.now();
+          parsed.livePatch.last_report_ms = received;
+          parsed.livePatch.printer_online = true;
+        }
 
         const curSpools = [...st.spools];
         const curSlots = [...st.slots];

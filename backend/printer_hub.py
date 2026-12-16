@@ -512,6 +512,20 @@ def _float_or_none(val: Any) -> float | None:
     return round(fv, 1) if math.isfinite(fv) else None
 
 
+def has_printer_reading(report: Any) -> bool:
+    """Only real readings confirm the printer is reporting, never an ACK or version."""
+    if not isinstance(report, dict):
+        return False
+    state = report.get("gcode_state")
+    if isinstance(state, str) and state.strip():
+        return True
+    if any(_float_or_none(report.get(k)) is not None for k in (
+        "mc_percent", "nozzle_temper", "bed_temper", "layer_num",
+    )):
+        return True
+    return any(isinstance(report.get(k), dict) and report[k] for k in ("ams", "vt_tray"))
+
+
 def _k_value(val: Any) -> float | None:
     """Pressure advance K (needs 3 decimals, unlike temperatures)."""
     try:
@@ -710,6 +724,8 @@ class PrinterHub:
             "connected": False,
             "printer_online": False,
             "broker_connected": False,
+            "awaiting_report": False,
+            "last_report_ms": None,
             "lan_connected": False,
             "cloud_mqtt_connected": False,
             "cloud_device_online": None,
@@ -1101,6 +1117,8 @@ class PrinterHub:
                     "connected": False,
                     "printer_online": False,
                     "broker_connected": False,
+                    "awaiting_report": False,
+                    "last_report_ms": None,
                     "lan_connected": False,
                     "cloud_mqtt_connected": False,
                     "cloud_device_online": None,
@@ -3151,6 +3169,7 @@ class PrinterHub:
 
                 self._set_printer_online(drv.driver_type, now_iso=now_iso, broadcast=False)
                 self.state["last_message_at"] = now_iso
+                self.state["last_report_ms"] = int(time.time() * 1000)
                 if tel.firmware_version:
                     self.state["firmware_version"] = tel.firmware_version
 
@@ -3317,14 +3336,8 @@ class PrinterHub:
             session_meta["connect_mono"] = time.monotonic()
             cl.subscribe(f"device/{serial}/report", qos=0)
             self._request_initial_push(cl, serial)
-            if mode == "lan":
-                # Direct LAN MQTT connects to the printer itself, proving the printer is powered ON.
-                session_meta["last_rx_mono"] = time.monotonic()
-                _safe_call_soon(lambda: _is_current_session(cl) and self._mark_connected(mode))
-            else:
-                # Bambu Cloud MQTT broker accepts connections even when the printer is powered OFF!
-                # Keep printer_online=False until an actual report arrives from the printer.
-                _safe_call_soon(lambda: _is_current_session(cl) and self._mark_broker_connected(mode))
+            # Authentication can succeed before a subscription delivers any readings.
+            _safe_call_soon(lambda: _is_current_session(cl) and self._mark_broker_connected(mode))
 
         def on_disconnect(cl: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _props: Any = None) -> None:
             rc_str = str(reason_code).lower()
@@ -3342,17 +3355,11 @@ class PrinterHub:
                 return
             if not isinstance(data, dict):
                 return
-            report = data.get("print")
-            if isinstance(report, dict) or isinstance(data.get("info"), dict):
+            if has_printer_reading(data.get("print")):
                 now_m = time.monotonic()
                 session_meta["last_rx_mono"] = now_m
                 self._last_rx_mono = now_m
-                # Command acknowledgements and firmware replies can arrive before
-                # push_status. Keep retrying until the dashboard has usable data.
-                if isinstance(report, dict) and any(report.get(k) is not None for k in (
-                    "gcode_state", "mc_percent", "nozzle_temper", "bed_temper", "layer_num", "ams", "vt_tray"
-                )):
-                    session_meta["has_state"] = True
+                session_meta["has_state"] = True
             _safe_call_soon(
                 lambda d=data, c=cl, sn=serial: _is_current_session(c)
                 and asyncio.create_task(self._handle_mqtt_payload(d, source_client=c, source_serial=sn))
@@ -3585,6 +3592,7 @@ class PrinterHub:
         self.state["connected"] = True
         self.state["printer_online"] = True
         self.state["broker_connected"] = True
+        self.state["awaiting_report"] = False
         self.state["lan_connected"] = mode == "lan" or mode not in ("cloud_mqtt", "disconnected", "cloud_standby", "")
         self.state["cloud_mqtt_connected"] = mode == "cloud_mqtt"
         if mode == "cloud_mqtt":
@@ -3629,6 +3637,7 @@ class PrinterHub:
         self.state["connected"] = False
         self.state["printer_online"] = False
         self.state["broker_connected"] = bool(keep_broker)
+        self.state["awaiting_report"] = False
         self.state["lan_connected"] = False
         self.state["cloud_mqtt_connected"] = False
         if keep_broker:
@@ -3686,20 +3695,17 @@ class PrinterHub:
 
     def _mark_broker_connected(self, mode: str) -> None:
         self.state["broker_connected"] = True
-        if not self.state.get("printer_online"):
-            self.state["connection_mode"] = "cloud_standby"
-            self.state["gcode_state"] = "OFFLINE"
-            self.state["state_pl"] = self._state_label("OFFLINE")
-            self.state["stage_pl"] = (
-                "Sprawdzanie statusu drukarki (Cloud)…" if self._is_pl() else "Checking printer status (Cloud)…"
-            )
+        self.state["awaiting_report"] = True
+        # A periodic Cloud -> LAN handover can start with the old session still
+        # marked online. Don't apply its status to the new transport.
+        self.state["connected"] = self.state["printer_online"] = False
+        self.state["lan_connected"] = self.state["cloud_mqtt_connected"] = False
+        self.state["connection_mode"] = "lan_standby" if mode == "lan" else "cloud_standby"
+        self.state["stage_pl"] = "Oczekiwanie na dane drukarki…" if self._is_pl() else "Waiting for printer data…"
         try:
             self._spawn_bg_task(self.broadcast("state"), name="broadcast-state")
         except RuntimeError:
             pass
-
-    def _mark_connected(self, mode: str) -> None:
-        self._set_printer_online(mode, broadcast=True)
 
     def _mark_disconnected(self) -> None:
         self._set_printer_offline(keep_broker=False, broadcast=True)
@@ -3831,10 +3837,10 @@ class PrinterHub:
     async def _handle_mqtt_payload_locked(self, data: dict[str, Any]) -> None:
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         self.state["last_message_at"] = now_iso
-        self.state["last_seen"] = now_iso
-
-        has_printer_payload = isinstance(data.get("print"), dict) or isinstance(data.get("info"), dict)
-        if has_printer_payload:
+        reading = has_printer_reading(data.get("print"))
+        if reading:
+            self.state["last_report_ms"] = int(time.time() * 1000)
+            self.state["last_seen"] = now_iso
             # If the printer returns after being offline for >60s, treat the first telemetry packet as a re-attach
             # so a print that started while offline does not trigger a fake "Print Started" or wipe live progress.
             offline_dur = (
@@ -3863,8 +3869,9 @@ class PrinterHub:
                         )
                         if mod.get("name") == "ota":
                             break
-            await self.broadcast("state")
-            return
+            if not reading:
+                await self.broadcast("state")
+                return
 
         # Live detection of Bambu Authorization Control MQTT command rejection
         # (result=fail with verify/authorization reason or err_code=84033547)
@@ -3879,6 +3886,9 @@ class PrinterHub:
         # Detect HMS_0500_0500_0001_0007 ("MQTT command verification failed") directly from telemetry
         if _hms_has_mqtt_verify_failed(pr.get("hms")):
             await self.mark_mqtt_write_blocked("hms_0500_0500_0001_0007")
+
+        if not reading and not self.state.get("printer_online"):
+            return
 
         if "nozzle_temper" in pr:
             self.state["nozzle_temp"] = _float_or_none(pr.get("nozzle_temper")) or 0.0

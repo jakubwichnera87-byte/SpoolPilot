@@ -1,4 +1,5 @@
 import { MountPicker } from "../components/MountPicker";
+import { ReportAge } from "../components/ReportAge";
 import { slotIssue, slotReading } from "../standalone/slotCheck";
 import React, { useState } from "react";
 import {
@@ -222,7 +223,7 @@ export const DashboardScreen: React.FC = () => {
   const stock = activeSpool?.now_remaining_g ?? activeSpool?.spool_live_g ?? activeSpool?.remaining_now_g;
   const hasReel = !!(activeSpool?.spool_name || activeSpool?.spool_label);
   const progress = Math.max(0, Math.min(100, Math.round(live.progress_pct || 0)));
-  const status = !live.online ? t("status.offline") : isPrinting
+  const status = live.awaiting_report ? t("link.wait") : !live.online ? t("status.offline") : isPrinting
     ? t("status.printing") : isPaused ? t("status.paused") : t("status.idle");
 
   return (
@@ -246,10 +247,11 @@ export const DashboardScreen: React.FC = () => {
 
       <section className={hasReel ? "monitor with-reel" : "monitor"}>
         <article className="job">
-          <div className="job-head">
+          <div className="job-head flex-wrap">
             <div className={`job-state ${!live.online ? "offline" : isPaused ? "paused" : isPrinting ? "running" : ""}`}>
               <span />{status}
             </div>
+              {live.last_report_ms ? <ReportAge stamp={live.last_report_ms} /> : null}
               {typeof live.chamber_temp === "number" && live.chamber_temp > 0 && (
                 <span className="text-[11px] font-normal text-sky-400">
                   {t("dash.chamber")} {Math.round(live.chamber_temp)}°C

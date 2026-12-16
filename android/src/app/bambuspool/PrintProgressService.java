@@ -57,7 +57,7 @@ public class PrintProgressService extends Service {
 
     public interface UiTelemetryListener {
         void onStatus(String status, String modeLabel);
-        void onMqttPayload(String topic, String rawJson);
+        void onMqttPayload(String topic, String rawJson, long receivedMs);
         void onAccessCodeRefreshed(String serial, String newAccessCode);
         default void onWifiReconnected() {}
     }
@@ -103,9 +103,11 @@ public class PrintProgressService extends Service {
     private static final class TelemetryFrame {
         final String topic;
         final String json;
-        TelemetryFrame(String topic, String json) {
+        final long receivedMs;
+        TelemetryFrame(String topic, String json, long receivedMs) {
             this.topic = topic;
             this.json = json;
+            this.receivedMs = receivedMs;
         }
     }
     private volatile TelemetryFrame lastTelemetry;
@@ -231,7 +233,7 @@ public class PrintProgressService extends Service {
         TelemetryFrame cached = lastTelemetry;
         UiTelemetryListener l = uiListener;
         if (l != null && cached != null && cached.topic.equals("device/" + serial + "/report")) {
-            try { l.onMqttPayload(cached.topic, cached.json); } catch (Exception ignored) {}
+            try { l.onMqttPayload(cached.topic, cached.json, cached.receivedMs); } catch (Exception ignored) {}
         }
         if (!serial.isEmpty()) publishRequestAsync(serial, PUSHALL_PAYLOAD);
     }
@@ -1196,19 +1198,9 @@ public class PrintProgressService extends Service {
             activeConnModeLabel = modeLabel;
             lastConnDiag = "Connected via " + modeLabel + " (" + host + ":" + port + ")";
 
-            if (!isCloudBroker) {
-                // Direct LAN MQTT connects to the printer itself, proving it is powered ON.
-                printerOnline = true;
-                lastPrinterDataMs = sessionConnectMs;
-                if ("OFFLINE".equals(gcodeState)) gcodeState = "IDLE";
-                persistSnapshotAndUpdateWidget();
-                if (isCurrentWorker() && myGen == workerGen) notifyUiStatus("connected", modeLabel);
-            } else {
-                // Cloud MQTT broker accepts TCP/CONNACK even when the printer is powered OFF!
-                // Wait for a real printer report packet before confirming ONLINE.
-                printerOnline = false;
-                if (isCurrentWorker() && myGen == workerGen) notifyUiStatus("broker_connected", modeLabel);
-            }
+            // Neither LAN nor cloud login proves that the report topic works.
+            printerOnline = false;
+            if (isCurrentWorker() && myGen == workerGen) notifyUiStatus("broker_connected", modeLabel);
 
             final SSLSocket activeSock = sock;
             final String sessionSn = sn;
@@ -1407,29 +1399,37 @@ public class PrintProgressService extends Service {
         }
     }
 
+    private static boolean hasPrinterReading(JSONObject pr) {
+        if (pr == null) return false;
+        Object state = pr.opt("gcode_state");
+        if (state instanceof String && !((String) state).trim().isEmpty()) return true;
+        for (String key : new String[]{"mc_percent", "nozzle_temper", "bed_temper", "layer_num"}) {
+            if (Double.isFinite(pr.optDouble(key, Double.NaN))) return true;
+        }
+        JSONObject ams = pr.optJSONObject("ams");
+        JSONObject tray = pr.optJSONObject("vt_tray");
+        return (ams != null && ams.length() > 0) || (tray != null && tray.length() > 0);
+    }
+
     private void handleIncomingTelemetry(String topic, String jsonStr, AtomicBoolean receivedState) {
+        long receivedMs = System.currentTimeMillis();
         UiTelemetryListener l = uiListener;
         if (l != null) {
-            try { l.onMqttPayload(topic, jsonStr); } catch (Exception ignored) {}
+            try { l.onMqttPayload(topic, jsonStr, receivedMs); } catch (Exception ignored) {}
         }
 
         try {
             JSONObject root = new JSONObject(jsonStr);
             JSONObject pr = root.optJSONObject("print");
-            JSONObject infoObj = root.optJSONObject("info");
-            if (pr == null && infoObj == null) return;
             // Version replies and command acknowledgements must not suppress the
             // next pushall or replace the last usable dashboard frame on resume.
-            if (pr != null && (!pr.isNull("gcode_state") || !pr.isNull("mc_percent")
-                    || !pr.isNull("nozzle_temper") || !pr.isNull("bed_temper")
-                    || !pr.isNull("layer_num") || !pr.isNull("ams") || !pr.isNull("vt_tray"))) {
-                lastTelemetry = new TelemetryFrame(topic, jsonStr);
-                receivedState.set(true);
-            }
+            if (!hasPrinterReading(pr)) return;
+            lastTelemetry = new TelemetryFrame(topic, jsonStr, receivedMs);
+            receivedState.set(true);
 
             boolean cameOnline = !printerOnline;
             printerOnline = true;
-            lastPrinterDataMs = System.currentTimeMillis();
+            lastPrinterDataMs = receivedMs;
             if (cameOnline) {
                 if ("OFFLINE".equals(gcodeState)) gcodeState = "IDLE";
                 notifyUiStatus("connected", (activeConnModeLabel != null && !activeConnModeLabel.isEmpty()) ? activeConnModeLabel : "MQTT");
@@ -1437,11 +1437,6 @@ public class PrintProgressService extends Service {
                     try { promoteForeground(buildWatchNotification()); } catch (Exception ignored) {}
                 }
             }
-            if (pr == null) {
-                if (cameOnline) persistSnapshotAndUpdateWidget();
-                return;
-            }
-
             boolean changed = cameOnline;
             boolean stateJustChanged = cameOnline;
             if (printerDataStale) {

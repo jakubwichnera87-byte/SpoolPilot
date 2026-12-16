@@ -67,8 +67,8 @@ export interface NativeBridgeApi {
 }
 
 export type BufferedNativeEvent =
-  | { type: "mqtt_message"; topic: string; payload: string }
-  | { type: "mqtt_status"; connected: boolean; detail: string }
+  | { type: "mqtt_message"; topic: string; payload: string; receivedMs?: number }
+  | { type: "mqtt_status"; connected: boolean; detail: string; waiting?: boolean }
   | { type: "cloud_auth_failed"; reason: string }
   | { type: "qr_scanned"; raw: string }
   | { type: "open_qr_scanner" }
@@ -311,17 +311,18 @@ export function registerAndroidBridgeCallbacks(): void {
 
   // 2. MQTT callbacks
   // Accept both legacy onNativeMqttMessage(rawJson) and the serial-scoped (topic, payload).
-  w.onNativeMqttMessage = (first: string, second?: string) => {
+  w.onNativeMqttMessage = (first: string, second?: string, receivedMs?: number) => {
     if (second === undefined) {
       enqueueOrDispatch({ type: "mqtt_message", topic: "", payload: String(first || "") });
     } else {
-      enqueueOrDispatch({ type: "mqtt_message", topic: String(first || ""), payload: String(second || "") });
+      enqueueOrDispatch({ type: "mqtt_message", topic: String(first || ""), payload: String(second || ""), receivedMs });
     }
   };
   w.onNativeMqttStatus = (connected: boolean | string, detail?: string) => {
     const low = String(connected).toLowerCase();
     const isConn = connected === true || low === "connected" || low === "true" || low === "online";
-    enqueueOrDispatch({ type: "mqtt_status", connected: isConn, detail: String(detail || connected || "") });
+    enqueueOrDispatch({ type: "mqtt_status", connected: isConn, detail: String(detail || connected || ""),
+      ...(low === "broker_connected" ? { waiting: true } : {}) });
   };
   w.onNativeCloudAuthFailed = (reason?: string) => {
     enqueueOrDispatch({ type: "cloud_auth_failed", reason: String(reason || "auth_failed") });

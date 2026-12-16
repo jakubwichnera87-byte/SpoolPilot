@@ -237,7 +237,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
               }`}
             >
               <span className={`w-1.5 h-1.5 rounded-full ${live.online ? "bg-emerald-400 animate-pulse" : "bg-slate-400"}`} />
-              {live.online ? t("status.online") : t("status.offline")}
+              {live.awaiting_report ? t("link.wait") : live.online ? t("status.online") : t("status.offline")}
             </span>
           </div>
 

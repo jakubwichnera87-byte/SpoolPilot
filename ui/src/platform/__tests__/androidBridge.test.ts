@@ -28,7 +28,7 @@ describe("Synchronous Android Java->JS Bridge (Hardening #2 & MainActivity Contr
 
     // Simulate MainActivity firing events BEFORE React createRoot finishes
     w.onNativeMqttStatus!("connected", "cloud");
-    // Exact 1-arg MainActivity.java MQTT callback signature
+    // Older builds call the bridge with only the raw frame.
     w.onNativeMqttMessage!('{"print":{"gcode_state":"RUNNING"}}');
     w.openQrScannerModal!();
     w.mobTab!("spools");
@@ -52,6 +52,19 @@ describe("Synchronous Android Java->JS Bridge (Hardening #2 & MainActivity Contr
       payload: '{"print":{"gcode_state":"RUNNING"}}',
     });
     expect(w.handleAndroidBack!()).toBe(true);
+  });
+
+  it("preserves broker standby and the original frame timestamp across startup", () => {
+    registerAndroidBridgeCallbacks();
+    const w = globalThis as unknown as Record<string, (...args: unknown[]) => unknown>;
+    w.onNativeMqttStatus!("broker_connected", "LAN");
+    w.onNativeMqttMessage!("device/A/report", "{}", 50123);
+    const events: BufferedNativeEvent[] = [];
+    attachAndroidBridgeHandler({ onEvent: ev => events.push(ev), onAndroidBack: () => false });
+    expect(events).toEqual([
+      { type: "mqtt_status", connected: false, waiting: true, detail: "LAN" },
+      { type: "mqtt_message", topic: "device/A/report", payload: "{}", receivedMs: 50123 },
+    ]);
   });
 
   it("matches exact MainActivity.java 5-arg httpRequestAsync and 2-arg JSON __onNativeHttpAsync", async () => {

@@ -305,6 +305,10 @@ export const pl: Record<I18nKey, string> = {
   // Statusy połączenia
   "status.online": "Online",
   "status.offline": "Offline",
+  "link.wait": "Czekam na dane",
+  "link.last": "Ostatni odczyt z drukarki",
+  "link.reading": "Wiek odczytu",
+  "link.clock": "Sprawdź zegar",
   "status.printing": "Drukowanie",
   "status.paused": "Wstrzymano",
   "status.idle": "Bezczynna",

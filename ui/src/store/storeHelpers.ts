@@ -297,7 +297,7 @@ export function normalizeLiveState(
   explicitActiveFilament?: ActivePrintFilament | null,
 ): LivePrinterState {
   const merged = { ...base, ...(incoming || {}) };
-  const isOnline = Boolean(
+  const isOnline = !incoming?.awaiting_report && Boolean(
     incoming?.online ??
       incoming?.printer_online ??
       incoming?.connected ??

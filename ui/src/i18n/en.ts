@@ -303,6 +303,10 @@ export const en = {
   // Connection & status badges
   "status.online": "Online",
   "status.offline": "Offline",
+  "link.wait": "Waiting for data",
+  "link.last": "Last printer report",
+  "link.reading": "Report age",
+  "link.clock": "Check clock",
   "status.printing": "Printing",
   "status.paused": "Paused",
   "status.idle": "Idle",

@@ -285,6 +285,23 @@ it("waits for a fresh printer report after broker reconnection", () => {
   expect(state.live.online).toBe(true);
 });
 
+it("keeps the original age when replaying a cached report and ignores ACKs", () => {
+  const { state, emit } = setup();
+  const topic = "report";
+  const receivedMs = Date.now() - 15000;
+  const payload = JSON.stringify(telemetry.ams_printing_payload);
+  emit({ type: "mqtt_status", connected: false, waiting: true, detail: "LAN" });
+  for (const frame of telemetry.report_recognition.ignore) {
+    emit({ type: "mqtt_message", topic, payload: JSON.stringify(frame) });
+  }
+  expect(state.live).toMatchObject({ online: false, awaiting_report: true });
+  emit({ type: "mqtt_message", topic, payload, receivedMs });
+  expect(state.live).toMatchObject({ online: true, awaiting_report: false, last_report_ms: receivedMs });
+  emit({ type: "mqtt_message", topic, payload: JSON.stringify(telemetry.initial_link.ack_only) });
+  emit({ type: "mqtt_message", topic, payload, receivedMs });
+  expect(state.live.last_report_ms).toBe(receivedMs);
+});
+
 it("does not move the old printer's slot or telemetry to the new serial", () => {
   const { state, emit, mqtt, applyLocalPrinterSave, applyLocalSlotAssign } = setup();
   applyLocalPrinterSave({ serial_number: "TEST1" });

@@ -5,6 +5,21 @@
     "ack_only": {"print": {"command": "pushall", "sequence_id": "9", "result": "success"}},
     "version_only": {"info": {"command": "get_version", "module": [{"name": "ota", "sw_ver": "01.00.00.00"}]}}
   },
+  "report_recognition": {
+    "ignore": [
+      {"print": {}}, {"print": {"command": "pushall", "result": "success"}},
+      {"info": {"command": "get_version"}}, {"print": {"nozzle_temper": null}},
+      {"print": {"gcode_state": "  "}}, {"print": {"ams": {}}},
+      {"print": {"mc_percent": false}}, {"print": {"layer_num": "not a number"}},
+      {"print": {"vt_tray": []}}, {"print": {"bed_temper": "NaN"}}
+    ],
+    "accept": [
+      {"print": {"nozzle_temper": 0}}, {"print": {"mc_percent": "0"}},
+      {"print": {"gcode_state": "IDLE"}}, {"print": {"ams": {"tray_now": "255"}}},
+      {"print": {"vt_tray": {"tray_type": "PETG", "tray_color": "123456FF"}}},
+      {"info": {"command": "get_version"}, "print": {"bed_temper": "24.5"}}
+    ]
+  },
   "mount_review": {
     "tray_type":"PLA", "tray_color":"D3AA4FFF", "tag_uid":"AB235567",
     "other_mount":{"printer_id":12,"name":"Garaż","label":"A1"}

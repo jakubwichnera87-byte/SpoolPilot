@@ -277,6 +277,8 @@ export interface LivePrinterState {
   printer_online?: boolean;
   connected?: boolean;
   broker_connected?: boolean;
+  awaiting_report?: boolean;
+  last_report_ms?: number | null;
   lan_connected?: boolean;
   cloud_mqtt_connected?: boolean;
   connection_mode?: string;
