@@ -1,3 +1,4 @@
+import manual from "../../../../tests/fixtures/manual_print.json";
 import weighFixture from "../../../../tests/fixtures/precision_accounting_v2.json";
 import batch from "../../../../tests/fixtures/repeat_batch.json";
 import { estimatedGross } from "../accountingLocal";
@@ -406,4 +407,35 @@ it.each(weighFixture.weigh_cases)("preserves gross weight to 0.01g for $gross wi
   state.spools[0]!.grams_used_since_last_weigh = 10;
   applyLocalSpoolUpdate(1, { weight_used: 18.21 });
   expect(state.spools[0]!.grams_used_since_last_weigh).toBe(0);
+});
+
+it("records a failed print on the phone and keeps subsequent changes linked to its receipt", () => {
+  const { state, addLocalPrint, setLocalFavorite, applyLocalDeletePrint } = setup();
+  state.spools = [manual.spool];
+  state.settings = { ...DEFAULT_SETTINGS, ...manual.settings, language: "pl" };
+  addLocalPrint({ ...manual.draft, status: "failed" });
+  const result = state.prints[0]!;
+  expect(state.spools[0]).toMatchObject({ weight_used: manual.expected.weight_used, remaining_g: manual.expected.remaining_g });
+  expect(result).toMatchObject({
+    duration_seconds: manual.expected.duration_seconds, energy_kwh: manual.expected.energy_kwh,
+    cost_pln: manual.expected.cost_pln, energy_cost_pln: manual.expected.energy_cost_pln, grams_deducted: true,
+  });
+  setLocalFavorite(result, true);
+  applyLocalDeletePrint(result.id);
+  const ops = loadPendingOps();
+  expect(ops.map(op => op.kind)).toEqual(["print_manual", "print_fav", "print_del"]);
+  expect(ops.slice(1).map(op => op.payload.print_op_id)).toEqual([ops[0]!.id, ops[0]!.id]);
+  expect(state.spools[0]?.weight_used).toBe(manual.expected.weight_used);
+});
+
+it("keeps local balances intact on invalid input or a failed queue write", () => {
+  const { state, addLocalPrint } = setup();
+  const draft = { ...manual.draft, status: "completed" as const, spool_id: 1 };
+  expect(() => addLocalPrint({ ...draft, spool_id: 999 })).toThrow();
+  expect(() => addLocalPrint({ ...draft, filament_grams: NaN })).toThrow();
+  expect(() => addLocalPrint({ ...draft, title: " " })).toThrow();
+  vi.stubGlobal("NativeBridge", { savePendingOps: () => false, loadPendingOps: () => "[]" });
+  expect(() => addLocalPrint(draft)).toThrow();
+  expect(state.spools[0]?.weight_used).toBe(965);
+  expect(state.prints).toEqual([]);
 });

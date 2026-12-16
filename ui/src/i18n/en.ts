@@ -90,6 +90,17 @@ export const en = {
 
   "sync.favorite": "Change print favorites",
 
+  "manual.none": "No inventory deduction",
+  "manual.after": "Remaining after logging",
+  "manual.over": "Usage exceeds stock by",
+  "manual.result": "Print outcome",
+  "manual.done": "Completed",
+  "manual.failed": "Failed",
+  "manual.cancelled": "Cancelled",
+  "manual.notes": "Notes (optional)",
+  "manual.hint": "Enter actual usage. It will be deducted from the selected roll even for a failed print. Only add prints that were not recorded automatically.",
+  "manual.error": "Save unconfirmed. Check print history and available device storage.",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

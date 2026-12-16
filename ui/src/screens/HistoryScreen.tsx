@@ -1,3 +1,4 @@
+import { ManualPrintModal } from "../components/ManualPrintModal";
 import { CorrectUsage, HistoryAssignment } from "../components/HistoryAssignment";
 import { RepeatPlan } from "../components/PrintPlanning";
 import { canRepeat, isCompleted } from "../standalone/printPlanning";
@@ -126,13 +127,6 @@ export const HistoryScreen: React.FC = () => {
   const [addMaintOpen, setAddMaintOpen] = useState(false);
   const [newMaint, setNewMaint] = useState({ name: "", interval_hours: 100, description: "" });
   const [manualPrintOpen, setManualPrintOpen] = useState(false);
-  const [manualForm, setManualForm] = useState({
-    title: "",
-    spool_id: "",
-    filament_grams: "25",
-    duration_minutes: "60",
-    status: "completed",
-  });
   const [offsetOpen, setOffsetOpen] = useState(false);
   const [hoursOffsetInput, setHoursOffsetInput] = useState("");
 
@@ -227,33 +221,6 @@ export const HistoryScreen: React.FC = () => {
     }
     try {
       await apiClient.request(`/api/prints/${printId}`, { method: "DELETE" });
-      addToast(t("common.saved"), "success");
-      await refreshPrints();
-      await refreshAll(true);
-    } catch (err) {
-      addToast(err instanceof Error ? err.message : t("common.error"), "error");
-    }
-  };
-
-  const handleAddManualPrint = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const sid = manualForm.spool_id ? Number(manualForm.spool_id) : null;
-      const chosen = sid ? spools.find((s) => s.id === sid) : null;
-      await apiClient.request("/api/prints/manual", {
-        method: "POST",
-        body: {
-          title: manualForm.title.trim(),
-          spool_id: sid,
-          filament_grams: Number(manualForm.filament_grams || 0),
-          duration_minutes: Number(manualForm.duration_minutes || 0),
-          status: manualForm.status,
-          filament_type: chosen?.material || "PLA",
-          filament_color: chosen?.color_name || "",
-        },
-      });
-      setManualPrintOpen(false);
-      setManualForm({ title: "", spool_id: "", filament_grams: "25", duration_minutes: "60", status: "completed" });
       addToast(t("common.saved"), "success");
       await refreshPrints();
       await refreshAll(true);
@@ -418,7 +385,7 @@ export const HistoryScreen: React.FC = () => {
           ))}
         </div>
 
-        {subTab === "prints" && transportMode !== "android_standalone" && (
+        {subTab === "prints" && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -429,16 +396,18 @@ export const HistoryScreen: React.FC = () => {
               <Plus className="w-3.5 h-3.5" />
               {t("hist.add_manual")}
             </button>
-            <button
-              type="button"
-              data-testid="btn-import-full-cloud-history"
-              disabled={importingCloudHistory}
-              onClick={() => void importFullCloudHistory()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-bambu-500/15 hover:bg-bambu-500/25 disabled:opacity-50 text-bambu-400 border border-bambu-500/30"
-            >
-              <CloudDownload className="w-4 h-4" />
-              {importingCloudHistory ? t("hist.importing_cloud") : t("hist.import_cloud_full")}
-            </button>
+            {transportMode !== "android_standalone" && (
+              <button
+                type="button"
+                data-testid="btn-import-full-cloud-history"
+                disabled={importingCloudHistory}
+                onClick={() => void importFullCloudHistory()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-bambu-500/15 hover:bg-bambu-500/25 disabled:opacity-50 text-bambu-400 border border-bambu-500/30"
+              >
+                <CloudDownload className="w-4 h-4" />
+                {importingCloudHistory ? t("hist.importing_cloud") : t("hist.import_cloud_full")}
+              </button>
+            )}
           </div>
         )}
 
@@ -624,6 +593,7 @@ export const HistoryScreen: React.FC = () => {
                     {/* Per-slot Precision Accounting v2 Debug Breakdown + Correction Controls */}
                     {expanded && (
                       <div className="px-4 pb-4 pt-2 border-t border-slate-200 dark:border-cockpit-border bg-slate-50/70 dark:bg-cockpit-card/50 space-y-2.5">
+                        {p.notes && <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-xs leading-relaxed">{p.notes}</p>}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                             {t("hist.breakdown")}
@@ -876,68 +846,7 @@ export const HistoryScreen: React.FC = () => {
       )}
 
       {correcting && <CorrectUsage job={correcting} close={() => setCorrecting(null)} />}
-      {/* Add Manual Print Modal */}
-      <Modal open={manualPrintOpen} title={t("hist.add_manual")} onClose={() => setManualPrintOpen(false)}>
-        <form onSubmit={(e) => void handleAddManualPrint(e)} className="space-y-3 text-sm">
-          <label className="block space-y-1">
-            <span className="text-xs text-slate-400">{t("hist.manual_title")}</span>
-            <input
-              required
-              value={manualForm.title}
-              onChange={(e) => setManualForm({ ...manualForm, title: e.target.value })}
-              placeholder={t("hist.manual_title_placeholder")}
-              className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
-            />
-          </label>
-          <label className="block space-y-1">
-            <span className="text-xs text-slate-400">{t("hist.manual_spool")}</span>
-            <select
-              value={manualForm.spool_id}
-              onChange={(e) => setManualForm({ ...manualForm, spool_id: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
-            >
-              <option value="">—</option>
-              {spools.map((sp) => (
-                <option key={sp.id} value={sp.id}>
-                  {sp.id > 0 ? `#${sp.id}` : "Offline"} {sp.brand} {sp.material} {sp.subtype} — {sp.color_name} ({Math.round(sp.remaining_g)} g)
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1">
-              <span className="text-xs text-slate-400">{t("hist.manual_grams")}</span>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                required
-                value={manualForm.filament_grams}
-                onChange={(e) => setManualForm({ ...manualForm, filament_grams: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border font-mono"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-xs text-slate-400">{t("hist.manual_minutes")}</span>
-              <input
-                type="number"
-                min="0"
-                value={manualForm.duration_minutes}
-                onChange={(e) => setManualForm({ ...manualForm, duration_minutes: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border font-mono"
-              />
-            </label>
-          </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setManualPrintOpen(false)} className="px-4 py-2 rounded-xl text-xs bg-slate-200 dark:bg-cockpit-card">
-              {t("common.cancel")}
-            </button>
-            <button type="submit" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
-              {t("common.save")}
-            </button>
-          </div>
-        </form>
-      </Modal>
+      {manualPrintOpen && <ManualPrintModal close={() => setManualPrintOpen(false)} />}
 
       {/* Edit Motohours Offset Modal */}
       <Modal open={offsetOpen} title={t("hist.hours_offset_btn")} onClose={() => setOffsetOpen(false)}>

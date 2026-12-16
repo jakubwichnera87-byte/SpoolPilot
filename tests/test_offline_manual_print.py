@@ -1,0 +1,159 @@
+"""Manual print mobile receipts and dependent changes before the first reconnect."""
+import json
+from pathlib import Path
+import sqlite3
+
+from fastapi.testclient import TestClient
+
+from backend.main import app
+from tests.test_v10_mobile_sync_ops_roundtrip import _setup_isolated_db
+
+DATA = json.loads((Path(__file__).parent / "fixtures/manual_print.json").read_text())
+
+
+def test_manual_offline_reconnect_then_star_and_remove(tmp_path, monkeypatch):
+    path = _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as api:
+        api.patch("/api/settings", json=DATA["settings"]).raise_for_status()
+        stock = {"kind": "spool_create", "op_id": "roll", "client_temp_id": -77, "spool_data": DATA["spool"]}
+        print_op = {"kind": "print_manual", "op_id": "manual-1", "ts": "2026-03-04T20:01:02Z",
+                    "print_data": {**DATA["draft"], "spool_id": -77}}
+        fav = {"kind": "print_fav", "op_id": "fav1", "print_op_id": "manual-1", "is_favorite": True}
+        delete = {"kind": "print_del", "op_id": "delete1", "print_op_id": "manual-1"}
+
+        def sync(*ops):
+            return api.post("/api/mobile/sync-ops", json={"ops": list(ops)}).raise_for_status().json()
+
+        assert sync(fav, print_op)["unapplied_op_ids"] == ["fav1", "manual-1"]
+        ack = sync(stock, print_op, fav)
+        assert ack["applied"] == 3, ack
+        assert sync(stock, print_op, fav)["skipped_duplicates"] == 3
+        sid = ack["id_map"]["-77"]
+        jobs = api.get("/api/prints").json()["items"]
+        assert len(jobs) == 1
+        job = jobs[0]
+        assert job["is_favorite"] and job["completed_at"] == "2026-03-04 20:01:02"
+        assert job["status"] == "failed" and job["notes"] == DATA["draft"]["notes"]
+        assert job["slot_breakdown"][0]["spool_id"] == sid
+        for key in ["energy_kwh", "energy_cost_pln", "duration_seconds", "cost_pln"]:
+            assert job[key] == DATA["expected"][key]
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT grams_used FROM spool_usage_logs").fetchall() == [(34.59,)]
+        assert sync(delete)["applied"] == 1
+        assert sync(print_op, delete)["skipped_duplicates"] == 2
+        assert not api.get("/api/prints").json()["items"]
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT weight_used FROM spools WHERE id=?", (sid,)).fetchone()[0] == DATA["expected"]["weight_used"]
+            assert not db.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_manual_retry_when_ack_is_lost_after_commit(tmp_path, monkeypatch):
+    from backend.core import hub
+    path = _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as api:
+        sid = api.post("/api/spools", json=DATA["spool"]).json()["id"]
+        payload = {"ops": [{"kind": "print_manual", "op_id": "lost-manual",
+                            "print_data": {**DATA["draft"], "spool_id": sid}}]}
+        previous = hub.broadcast
+
+        async def offline(*args, **kwargs):
+            raise OSError("Connection lost after commit")
+
+        monkeypatch.setattr(hub, "broadcast", offline)
+        try:
+            api.post("/api/mobile/sync-ops", json=payload)
+        except OSError:
+            pass
+        monkeypatch.setattr(hub, "broadcast", previous)
+        assert api.post("/api/mobile/sync-ops", json=payload).json()["skipped_duplicates"] == 1
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT COUNT(*) FROM prints").fetchone()[0] == 1
+            assert db.execute("SELECT COUNT(*) FROM spool_usage_logs").fetchone()[0] == 1
+
+
+def test_paired_fallback_uses_same_receipt_as_offline_retry(tmp_path, monkeypatch):
+    path = _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as api:
+        sid = api.post("/api/spools", json={**DATA["spool"], "cost_per_kg": 0}).json()["id"]
+        draft = {**DATA["draft"], "spool_id": sid, "op_id": "manual-retry"}
+        first = api.post("/api/prints/manual", json=draft).raise_for_status().json()
+        retry = api.post("/api/prints/manual", json=draft).raise_for_status().json()
+        assert retry["deduplicated"] and first["id"] == retry["id"]
+        assert first["print"]["cost_pln"] == 0
+        op = {"kind": "print_manual", "op_id": draft["op_id"], "print_data": draft}
+        assert api.post("/api/mobile/sync-ops", json={"ops": [op]}).json()["skipped_duplicates"] == 1
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT COUNT(*) FROM spool_usage_logs").fetchone()[0] == 1
+
+
+def test_offline_queue_and_lan_fallback_race_for_one_receipt(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    path = _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as api, ThreadPoolExecutor(max_workers=3) as pool:
+        sid = api.post("/api/spools", json=DATA["spool"]).json()["id"]
+        for i in range(5):
+            draft = {**DATA["draft"], "spool_id": sid, "op_id": f"manual-{i}"}
+            ops = [{"kind": "print_manual", "op_id": draft["op_id"], "print_data": draft}]
+            online = pool.submit(api.post, "/api/prints/manual", json=draft)
+            sync = pool.submit(api.post, "/api/mobile/sync-ops", json={"ops": ops})
+            retry = pool.submit(api.post, "/api/prints/manual", json=draft)
+            responses = [req.result().raise_for_status().json() for req in (online, retry)]
+            assert responses[0]["id"] == responses[1]["id"]
+            ack = sync.result().raise_for_status().json()
+            assert sum(int(not row.get("deduplicated")) for row in responses) + ack["applied"] == 1
+            assert ack["skipped_duplicates"] + ack["applied"] == 1
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT COUNT(*) FROM prints").fetchone()[0] == 5
+            assert db.execute("SELECT COUNT(*) FROM spool_usage_logs").fetchone()[0] == 5
+
+
+def test_record_on_phone_and_reconnect_once(tmp_path):
+    import httpx
+    import pytest
+    from urllib.parse import parse_qs, urlsplit
+    from tests._cdp_browser import AndroidStaticServer, IsolatedSpoolPilotServer
+
+    pw = pytest.importorskip("playwright.sync_api")
+    with IsolatedSpoolPilotServer(tmp_path) as server, AndroidStaticServer() as mobile, \
+            httpx.Client(base_url=server.base_url, trust_env=False) as api, pw.sync_playwright() as runtime:
+        key = parse_qs(urlsplit(api.get("/api/mobile/pair-info").json()["pair_url"]).query)["t"][0]
+        pairing = {"pcBaseUrl": server.base_url, "pairToken": key, "connectionMode": "auto"}
+        stock = DATA["spool"]
+        snapshot = {"settings": DATA["settings"], "spools": [stock], "prints": []}
+        api.post("/api/backup/import", json=snapshot).raise_for_status()
+        browser = runtime.chromium.launch()
+        page = browser.new_page(viewport={"width": 320, "height": 690})
+        page.set_default_timeout(9000)
+        page.add_init_script('localStorage.spoolpilot_v10_snapshot ??= JSON.stringify(' + json.dumps(snapshot) + ')')
+        page.goto(mobile.index_url)
+        page.context.set_offline(True)
+        tid = page.get_by_test_id
+        tid("mob-nav-history").click()
+        tid("btn-add-manual-print").click()
+        dialog = page.get_by_role("dialog")
+        tid("manual-title").fill("Shelf bracket")
+        tid("manual-spool").select_option("13")
+        tid("manual-grams").fill("34.59")
+        tid("manual-duration").fill("75")
+        tid("manual-outcome").select_option("failed")
+        tid("manual-notes").fill("Check first layer")
+        assert "114,92 g" in tid("manual-balance").inner_text()
+        tid("save-manual-print").click()
+        dialog.wait_for(state="detached")
+        tid("print-favorite").click()
+        before = page.evaluate("JSON.parse(localStorage.spoolpilot_v10_snapshot)")
+        assert before["prints"][0]["is_favorite"]
+        assert before["spools"][0]["weight_used"] == 635.08
+        assert page.evaluate("JSON.parse(localStorage.spoolpilot_v10_pending_ops).length") == 2
+        page.context.set_offline(False)
+        page.evaluate("pair => localStorage.setItem('spoolpilot_v10_pairing', JSON.stringify(pair))", pairing)
+        page.reload()
+        page.wait_for_function("() => JSON.parse(localStorage.spoolpilot_v10_snapshot).prints[0]?.id > 0")
+        assert page.evaluate("localStorage.spoolpilot_v10_pending_ops") == "[]"
+        stored = api.get("/api/backup/export-json").json()
+        assert len(stored["prints"]) == 1
+        assert stored["prints"][0]["is_favorite"]
+        assert stored["prints"][0]["notes"] == "Check first layer"
+        assert stored["spools"][0]["weight_used"] == 635.08
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+        browser.close()

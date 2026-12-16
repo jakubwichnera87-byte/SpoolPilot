@@ -1,4 +1,5 @@
 import { dryerClock } from "../standalone/dryer";
+import { manualRecord, type ManualPrint } from "../standalone/manualPrint";
 import { annotateUsage, historyLinkPayload } from "../standalone/spoolHistory";
 import type {
   AppSettings,
@@ -72,6 +73,7 @@ export interface OfflineActions {
   applyLocalDrySnooze: (spoolId: number, days: number) => void;
   linkLocalHistory: (job: PrintJob, index: number, spool?: Spool) => void;
   setLocalFavorite: (job: PrintJob, value: boolean) => void;
+  addLocalPrint: (draft: ManualPrint, operationId?: string) => void;
   applyLocalDeletePrint: (printId: number) => void;
   applyLocalPerformMaint: (maintId: number) => void;
   applyLocalShopAdd: (draft: {
@@ -465,11 +467,36 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       get().persistSnapshot();
     },
 
+    addLocalPrint: (draft, operationId) => {
+      const current = get();
+      const id = temporaryIdAllocator(current.prints)();
+      const spool = current.spools.find(sp => sp.id === draft.spool_id);
+      const op = newPendingOp("print_manual", { print_data: draft });
+      if (operationId) op.id = operationId;
+      const { print, updated } = manualRecord(draft, spool, current.settings, op.ts, id, op.id);
+      savePendingOps([...loadPendingOps(), op]);
+      set(s => {
+        const spools = updated ? s.spools.map(sp => sp.id === updated.id ? updated : sp) : s.spools;
+        const prints = [print, ...s.prints];
+        const slots = updated ? hydrateSlotSpools(s.slots, spools) : s.slots;
+        return {
+          prints, spools, slots, totalPrintsCount: Math.max(s.totalPrintsCount || 0, s.prints.length) + 1,
+          pendingOpsCount: loadPendingOps().length,
+          dashboard: s.dashboard && {
+            ...s.dashboard, slots, recent_prints: prints.slice(0, 20),
+            stats: computeStatsFromPrints(prints, spools, s.dashboard.printer_config || null),
+          },
+        } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
     setLocalFavorite: (job, value) => {
       if (!get().prints.includes(job)) throw new Error("Print changed");
       const task = job.cloud_task_id && String(job.cloud_task_id) !== "0" ? String(job.cloud_task_id) : undefined;
-      if (job.id > 0 || task) enqueuePendingOp("print_fav", {
+      if (job.id > 0 || task || job.manual_op_id) enqueuePendingOp("print_fav", {
         print_id: job.id > 0 ? job.id : undefined,
+        print_op_id: job.id < 0 ? job.manual_op_id : undefined,
         cloud_task_id: task,
         is_favorite: value,
         print_data: { title: job.title },
@@ -484,8 +511,9 @@ export function createOfflineSlice<T extends OfflineSliceState>(
     applyLocalDeletePrint: (printId) => {
       const target = get().prints.find((p) => p.id === printId);
       const cloudTid = target?.cloud_task_id ? String(target.cloud_task_id) : undefined;
-      enqueuePendingOp("print_del", {
+      if (printId > 0 || target?.manual_op_id || cloudTid) enqueuePendingOp("print_del", {
         print_id: printId > 0 ? printId : undefined,
+        print_op_id: printId < 0 ? target?.manual_op_id : undefined,
         cloud_task_id: cloudTid,
       });
       set((s) => {
@@ -497,6 +525,10 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         return {
           prints: nextPrints,
           totalPrintsCount: Math.max(0, nextPrints.length),
+          dashboard: s.dashboard && {
+            ...s.dashboard, recent_prints: nextPrints.slice(0, 20),
+            stats: computeStatsFromPrints(nextPrints, s.spools, s.dashboard.printer_config || null),
+          },
           deletedCloudTaskIds: nextDeleted,
           pendingOpsCount: loadPendingOps().length,
         } as Partial<T>;

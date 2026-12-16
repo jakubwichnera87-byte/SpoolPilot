@@ -3488,6 +3488,7 @@ class AmsSyncNowRequest(BaseModel):
 
 class ManualPrintCreateRequest(BaseModel):
     title: str
+    op_id: str | None = Field(default=None, max_length=160)
     spool_id: int | None = None
     filament_grams: float = 0.0
     duration_minutes: float = 0.0
@@ -3544,7 +3545,7 @@ async def _insert_manual_print_record(
 
     if sp_row is not None:
         sp_ser = _serialize_spool(sp_row, default_cost_kg, None, settings)
-        unit_cost = float(sp_ser.get("effective_cost_per_kg") or sp_ser.get("cost_per_kg") or default_cost_kg)
+        unit_cost = float(sp_ser.get("effective_cost_per_kg", default_cost_kg))
         fil_cost = round((grams / 1000.0) * unit_cost, 2)
         fil_type = f"{sp_row['material']} {sp_row['subtype'] or ''}".strip() or (payload.filament_type or "PLA")
         fil_col = hex6(sp_row["rgba"]) if sp_row["rgba"] else (payload.filament_color or "#00AE42")
@@ -3880,6 +3881,7 @@ class MobilePendingOp(BaseModel):
     client_uuid: str | None = None
     cloud_spool_id: int | None = None
     print_id: int | None = None
+    print_op_id: str | None = None
     cloud_task_id: str | None = None
     is_favorite: bool | None = None
     is_refill: bool | None = None
@@ -4084,7 +4086,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
         update_maintenance_item,
     )
     from .routers.prints import (
-        create_manual_print,
+        _save_manual_print,
         delete_print,
         quick_deduct_cancelled_print,
     )
@@ -4545,6 +4547,26 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 skipped_duplicates += 1
                 continue
 
+            # A phone can star or delete an offline manual entry before its
+            # first sync. Resolve its creation receipt, never its negative id.
+            if op.kind in ("print_del", "print_fav") and op.print_op_id:
+                c_manual = await get_db()
+                try:
+                    prior = await (await c_manual.execute(
+                        "SELECT created_print_id FROM processed_sync_ops WHERE op_id = ?", (op.print_op_id,)
+                    )).fetchone()
+                finally:
+                    await c_manual.close()
+                if not prior:
+                    if op_id:
+                        unapplied_op_ids.append(op_id)
+                    continue
+                if not prior["created_print_id"]:
+                    await _mark_op_processed(op_id)
+                    skipped_stale += 1
+                    continue
+                op = op.model_copy(update={"print_id": int(prior["created_print_id"]), "cloud_task_id": None})
+
             # Remap any client_temp_id created earlier in this same batch!
             eff_spool_id = temp_id_map.get(op.spool_id, op.spool_id) if op.spool_id is not None else None
             eff_temp_val = op.target_temp_c if op.target_temp_c is not None else (int(op.temp_c) if op.temp_c is not None else None)
@@ -4947,10 +4969,15 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                         pass
                 if op.ts and not pdata.get("completed_at"):
                     pdata["completed_at"] = str(op.ts)
-                await create_manual_print(
-                    ManualPrintCreateRequest(**{k: v for k, v in pdata.items() if k in ManualPrintCreateRequest.model_fields})
+                saved_manual = await _save_manual_print(
+                    ManualPrintCreateRequest(**{k: v for k, v in pdata.items() if k in ManualPrintCreateRequest.model_fields}),
+                    op_id=op_id,
                 )
-                applied += 1
+                if saved_manual.get("deduplicated"):
+                    skipped_duplicates += 1
+                else:
+                    applied += 1
+                continue  # The creation receipt is committed alongside the debit.
             elif op.kind == "print_del" and (op.print_id or op.cloud_task_id):
                 target_del_pid: int | None = None
                 c_pd = await get_db()

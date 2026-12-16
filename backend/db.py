@@ -364,6 +364,7 @@ CREATE TABLE IF NOT EXISTS dismissed_recommendations (
 CREATE TABLE IF NOT EXISTS processed_sync_ops (
     op_id TEXT PRIMARY KEY,
     stock_map_json TEXT,
+    created_print_id INTEGER REFERENCES prints(id) ON DELETE SET NULL,
     processed_at TEXT DEFAULT (datetime('now'))
 );
 
@@ -423,7 +424,10 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("created_at", "TEXT"),
         ("updated_at", "TEXT"),
     ],
-    "processed_sync_ops": [("stock_map_json", "TEXT")],
+    "processed_sync_ops": [
+        ("stock_map_json", "TEXT"),
+        ("created_print_id", "INTEGER REFERENCES prints(id) ON DELETE SET NULL"),
+    ],
     "spools": [
         ("brand", "TEXT DEFAULT 'Bambu Lab'"),
         ("subtype", "TEXT DEFAULT ''"),

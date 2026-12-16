@@ -92,6 +92,17 @@ export const pl: Record<I18nKey, string> = {
 
   "sync.favorite": "Zmiana ulubionych wydruków",
 
+  "manual.none": "Bez odjęcia z magazynu",
+  "manual.after": "Po odjęciu zostanie",
+  "manual.over": "Zużycie przekracza zapas o",
+  "manual.result": "Wynik wydruku",
+  "manual.done": "Ukończony",
+  "manual.failed": "Nieudany",
+  "manual.cancelled": "Przerwany",
+  "manual.notes": "Notatka (opcjonalna)",
+  "manual.hint": "Wpisz faktyczne zużycie. Odliczymy je z wybranej szpuli także przy nieudanym wydruku. Dodaj tylko wydruk, którego nie zarejestrowano automatycznie.",
+  "manual.error": "Brak potwierdzenia zapisu. Sprawdź historię i dostępną pamięć urządzenia.",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

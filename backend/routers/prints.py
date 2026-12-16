@@ -946,15 +946,43 @@ async def patch_print(print_id: int, payload: PrintPatchRequest):
         await conn.close()
 
 
-@router.post("/api/prints/manual")
-async def create_manual_print(payload: ManualPrintCreateRequest):
+async def _save_manual_print(payload: ManualPrintCreateRequest, op_id: str = ""):
     conn = await get_db()
     try:
-        serialized = await _insert_manual_print_record(conn, payload)
+        await conn.execute("BEGIN IMMEDIATE")
+        if op_id:
+            cur = await conn.execute("SELECT created_print_id FROM processed_sync_ops WHERE op_id = ?", (op_id,))
+            previous = await cur.fetchone()
+            if previous:
+                cur = await conn.execute("SELECT * FROM prints WHERE id = ?", (previous["created_print_id"],))
+                existing = await cur.fetchone()
+                if not existing:
+                    raise HTTPException(status_code=409, detail="This entry was already handled")
+                saved = _serialize_print(existing, await _load_spools_lookup(conn))
+                return {"ok": True, "deduplicated": True, "id": saved["id"], "print": saved}
+        if payload.spool_id is not None:
+            cur = await conn.execute("SELECT id FROM spools WHERE id = ?", (payload.spool_id,))
+            if not await cur.fetchone():
+                raise HTTPException(status_code=404, detail="Spool not found")
+        serialized = await _insert_manual_print_record(conn, payload, commit=False)
+        if op_id:
+            # Record the operation before broadcasting. A lost response must
+            # not duplicate either the history entry or its inventory debit.
+            await conn.execute("INSERT INTO processed_sync_ops(op_id,created_print_id) VALUES (?,?)",
+                               (op_id, serialized["id"]))
+        await conn.commit()
+    except Exception:
+        await conn.rollback()
+        raise
     finally:
         await conn.close()
     await hub.broadcast("refresh")
     return {"ok": True, "id": serialized["id"], "print": serialized}
+
+
+@router.post("/api/prints/manual")
+async def create_manual_print(payload: ManualPrintCreateRequest):
+    return await _save_manual_print(payload, (payload.op_id or "").strip())
 
 
 @router.get("/api/prints/{print_id}/download-3mf")

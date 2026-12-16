@@ -58,6 +58,10 @@ def test_standalone_history_assignment_and_planner_survive_reload():
         assign.locator("select").select_option("6")
         assign.get_by_role("button").click()
         tid("history-print-row").wait_for(state="detached")
+        # A file: reload need not preserve Chromium's localStorage namespace.
+        # Check both copies, then exercise a cold start with only the native file.
+        assert page.evaluate("localStorage.spoolpilot_v10_snapshot === NativeBridge.loadState()")
+        page.evaluate("localStorage.removeItem('spoolpilot_v10_snapshot')")
         page.reload()
         tid("screen-dashboard").wait_for()
         tid("mob-nav-spools").click()
@@ -65,7 +69,7 @@ def test_standalone_history_assignment_and_planner_survive_reload():
         assert "Sunflower Yellow" in page.get_by_role("dialog").inner_text()
         assert tid("usage-row").count() == 2
         assert "63.70 g" in tid("usage-summary").inner_text()
-        stored = page.evaluate("JSON.parse(localStorage.spoolpilot_v10_snapshot)")
+        stored = page.evaluate("JSON.parse(NativeBridge.loadState())")
         assert stored["spools"][0]["remaining_g"] == 110
         item = stored["prints"][1]["slot_breakdown"][0]
         assert item["spool_id"] is None and item["history_spool_id"] == 6
