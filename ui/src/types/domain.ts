@@ -285,6 +285,7 @@ export interface LivePrinterState {
   connection_mode?: string;
   gcode_state: string;
   subtask_name: string;
+  subtask_id?: string;
   progress_pct: number;
   current_layer: number;
   total_layers: number;

@@ -3967,12 +3967,19 @@ class PrinterHub:
                 self.state["finish_ready_to_clear"] = False
                 self._cleared_subtask = ""
 
-        # Immediately zero stale previous-print metrics when transitioning to a fresh print job
+        # A partial start frame can arrive before the full snapshot. Another job
+        # can start without the previous FINISH ever reaching our MQTT client.
+        next_sid = str(pr.get("subtask_id") or "").strip()
+        old_sid = str(self.state.get("subtask_id") or "").strip()
+        changed_id = next_sid not in ("", "0") and old_sid not in ("", "0") and next_sid != old_sid
         if (
-            incoming_gstate in ("PREPARE", "RUNNING")
+            incoming_gstate in ("PREPARE", "RUNNING", "PAUSE")
             and self._initial_state_seen
-            and self._last_gcode_state in ("IDLE", "FINISH", "FAILED", "OFFLINE")
+            and (self._last_gcode_state in ("IDLE", "FINISH", "FAILED") or changed_id)
         ):
+            self.state["subtask_name"] = ""
+            self.state["gcode_file"] = ""
+            self.state["subtask_id"] = ""
             self.state["progress_pct"] = 0
             self.state["current_layer"] = 0
             self.state["total_layers"] = 0

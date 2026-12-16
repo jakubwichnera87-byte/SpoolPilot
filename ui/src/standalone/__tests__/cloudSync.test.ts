@@ -33,6 +33,14 @@ function makeSlot(spool: Spool): SlotView {
 }
 
 describe("standalone cloudSync offline helpers", () => {
+  it("ignores an older job still marked running when printing the same model twice", () => {
+    const old = { id: 73, title: "Gear", status: 1, weight: 67 };
+    const next = { id: 74, title: "Gear", status: 1, weight: 18 };
+    expect(findRunningCloudTask([old], "Gear", "74")).toBeNull();
+    expect(findRunningCloudTask([old, next], "Gear", "74")).toBe(next);
+    expect(findRunningCloudTask([old], "Gear", "0")).toBe(old);
+  });
+
   it("finds actively running task by status=1 or falls back to subtaskName match", () => {
     const tasks = [
       { id: 101, title: "Old_Bench", status: 2, weight: 15 },

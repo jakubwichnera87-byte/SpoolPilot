@@ -39,8 +39,19 @@ def test_range_on_phone(zone, expected):
         if zone == "Europe/Warsaw":
             assert "30,03 g" in tid("range-summary").inner_text()
             assert "1,29 PLN" in tid("range-summary").inner_text()
+        tid("range-comparison").locator("summary").click()
+        assert "2026-03-28" in tid("range-comparison").inner_text()
+        if zone == "Europe/Warsaw":
+            assert not tid("range-previous").count()
+        else:
+            assert "30,01 g" in tid("range-previous").inner_text()
+            assert "+7,01 g" in tid("range-previous").inner_text()
+            assert "PLN" not in tid("range-previous").inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
         tid("filter-favorites").click()
         assert rows.count() == int(1 in expected)
+        if zone == "America/New_York":
+            assert "-30,01 g" in tid("range-previous").inner_text()
         tid("range-clear").click()
         assert rows.count() == 1
         tid("filter-favorites").click()

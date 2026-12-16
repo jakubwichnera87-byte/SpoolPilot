@@ -28,6 +28,22 @@ export function recentDays(days: 1 | 7 | 30, now = new Date()) {
   return { from: localDay(first), to: localDay(now) };
 }
 
+// Both inputs are local calendar labels. Count whole calendar days in UTC so
+// neither DST changes nor the user's time zone move a comparison boundary.
+export function previousPeriod(filter: HistoryFilter): HistoryFilter | null {
+  const day = 86_400_000;
+  const parse = (label: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(label)) return NaN;
+    const value = Date.parse(label + "T00:00:00Z");
+    return Number.isFinite(value) && new Date(value).toISOString().slice(0, 10) === label ? value : NaN;
+  };
+  const from = parse(filter.from);
+  const to = parse(filter.to);
+  const start = from - (to - from + day);
+  if (!Number.isFinite(start) || to < from || start < Date.parse("0001-01-01T00:00:00Z")) return null;
+  return { ...filter, from: new Date(start).toISOString().slice(0, 10), to: new Date(from - day).toISOString().slice(0, 10) };
+}
+
 export function matchesHistory(job: PrintJob, filter: HistoryFilter) {
   if (filter.withNotes && !job.notes?.trim()) return false;
   if (filter.printer && String(job.printer_id ?? "none") !== filter.printer) return false;

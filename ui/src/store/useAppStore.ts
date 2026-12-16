@@ -1193,7 +1193,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const tasks = allTasks.filter(task => !serial || !task.deviceId || String(task.deviceId).trim().toUpperCase() === serial);
       if (tasks.length === 0) return false;
       const runningTask = ["RUNNING", "PAUSE", "PREPARE"].includes(cur.live.gcode_state)
-        ? findRunningCloudTask(tasks, cur.live.subtask_name) : null;
+        ? findRunningCloudTask(tasks, cur.live.subtask_name, cur.live.subtask_id) : null;
       const nextLive: LivePrinterState = { ...cur.live };
       const buildCurrentSlotSpoolMap = (slotList: SlotView[]): Record<string, number> => {
         const m: Record<string, number> = {};

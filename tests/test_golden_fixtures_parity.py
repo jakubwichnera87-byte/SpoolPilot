@@ -195,6 +195,25 @@ def test_mqtt_partial_job_sequence(tmp_path, monkeypatch):
     asyncio.run(simulate())
 
 
+def test_partial_frames_between_identically_named_jobs(tmp_path, monkeypatch):
+    import asyncio
+    from backend import db
+    from backend.printer_hub import PrinterHub
+
+    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
+
+    async def simulate():
+        await db.init_db()
+        machine = PrinterHub()
+        for case in _load("mqtt_ams_telemetry.json")["consecutive_jobs"]:
+            await machine._handle_mqtt_payload({"print": case["print"]})
+            values = [machine.state[k] for k in ("progress_pct", "current_layer", "total_layers", "remaining_minutes")]
+            assert values == case["expected"], case["print"]
+        await machine.wait_for_finalizations(timeout=3)
+
+    asyncio.run(simulate())
+
+
 def test_complete_offline_catalog():
     from scripts.export_builtin_catalog import TARGET, catalog
     assert json.loads(TARGET.read_text(encoding="utf-8")) == catalog()

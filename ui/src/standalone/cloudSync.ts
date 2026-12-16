@@ -169,8 +169,14 @@ export function computeStandaloneActiveSpoolInfo(params: {
 export function findRunningCloudTask(
   tasks: CloudTaskPayload[],
   subtaskName?: string,
+  subtaskId?: string,
 ): CloudTaskPayload | null {
   if (!Array.isArray(tasks) || tasks.length === 0) return null;
+  // A stale task can stay "running" in the cloud after the next job starts.
+  // Never apply it to a new, identified job, even if the titles are identical.
+  if (subtaskId && subtaskId !== "0") {
+    return tasks.find(t => String(t.id) === subtaskId && [0, 1].includes(Number(t.status))) ?? null;
+  }
   // Bambu Cloud status=1 is actively running/printing
   const running = tasks.find((t) => Number(t.status) === 1);
   if (running) return running;

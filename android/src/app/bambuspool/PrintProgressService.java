@@ -137,6 +137,7 @@ public class PrintProgressService extends Service {
     };
     private volatile String lastState = "IDLE";
     private volatile String lastNonOfflineState = "IDLE";
+    private volatile String lastSubtaskId = "";
     private final java.util.concurrent.atomic.AtomicInteger alertSeq = new java.util.concurrent.atomic.AtomicInteger(2000);
     private volatile long lastUiNotifMs = 0;
 
@@ -1456,9 +1457,23 @@ public class PrintProgressService extends Service {
             String rawState = pr.has("gcode_state") ? MqttHelper.optStr(pr, "gcode_state", "").toUpperCase(Locale.ROOT) : "";
             boolean isClearedFinish = plateCleared && ("FINISH".equals(rawState) || (rawState.isEmpty() && "IDLE".equals(gcodeState)));
             if (!isClearedFinish) {
+                String id = MqttHelper.optStr(pr, "subtask_id", "").trim();
+                boolean newId = !id.isEmpty() && !"0".equals(id) && !lastSubtaskId.isEmpty()
+                        && !"0".equals(lastSubtaskId) && !lastSubtaskId.equals(id);
+                boolean starting = "PREPARE".equals(rawState) || "RUNNING".equals(rawState) || "PAUSE".equals(rawState);
+                if (starting && (newId || "IDLE".equals(lastNonOfflineState)
+                        || "FINISH".equals(lastNonOfflineState) || "FAILED".equals(lastNonOfflineState))) {
+                    pct = etaMin = layer = totLayers = 0;
+                    jobName = lastSubtaskId = "";
+                }
+                if (!id.isEmpty()) lastSubtaskId = id;
                 if (pr.has("mc_percent")) { pct = pr.optInt("mc_percent", pct); changed = true; }
                 if (pr.has("mc_remaining_time")) { etaMin = pr.optInt("mc_remaining_time", etaMin); changed = true; }
                 if (pr.has("layer_num")) { layer = pr.optInt("layer_num", layer); changed = true; }
+                if ("PREPARE".equals(rawState.isEmpty() ? gcodeState : rawState)) {
+                    if (pct >= 99) pct = 0;
+                    if (pct == 0 && layer > 1) layer = 0;
+                }
                 if (pr.optInt("total_layer_num", 0) > 0) { totLayers = pr.optInt("total_layer_num", totLayers); changed = true; }
                 String subName = MqttHelper.optStr(pr, "subtask_name", "").trim();
                 if (!subName.isEmpty()) { jobName = subName; changed = true; }

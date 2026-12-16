@@ -114,6 +114,9 @@ export function parseBambuMqttPayload(rawPayload: unknown): ParsedMqttUpdate | n
   if (pr.bed_target_temper !== undefined) livePatch.bed_target = asNum(pr.bed_target_temper, 0);
   if (pr.chamber_temper !== undefined) livePatch.chamber_temp = asNum(pr.chamber_temper, 0);
   if (typeof pr.subtask_name === "string") livePatch.subtask_name = pr.subtask_name;
+  if (pr.subtask_id != null && (typeof pr.subtask_id === "number" || typeof pr.subtask_id === "string")) {
+    livePatch.subtask_id = String(pr.subtask_id).trim();
+  }
 
   const trays: ParsedTrayTelemetry[] = [];
   let activeAmsId: number | null = null;

@@ -272,6 +272,15 @@ it("retains the active slot across partial frames until unload and resets stale 
   expect(state.live).toMatchObject({ progress_pct: 0, remaining_minutes: 0, current_layer: 0, total_layers: 0 });
 });
 
+it("does not apply the previous job's last counters to a new print of the same model", () => {
+  const { state, emit } = setup();
+  for (const { print, expected } of telemetry.consecutive_jobs) {
+    emit({ type: "mqtt_message", topic: "report", payload: JSON.stringify({ print }) });
+    const job = state.live;
+    expect([job.progress_pct, job.current_layer, job.total_layers, job.remaining_minutes]).toEqual(expected);
+  }
+});
+
 it("waits for a fresh printer report after broker reconnection", () => {
   const { state, mqtt, emit } = setup();
   mqtt();

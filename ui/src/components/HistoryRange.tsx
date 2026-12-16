@@ -9,12 +9,13 @@ type Props = {
   rows: PrintJob[];
   filter: HistoryFilter;
   onChange: (value: HistoryFilter) => void;
+  preceding: { filter: HistoryFilter; rows: PrintJob[] } | null;
   partial: boolean;
 };
 
 const field = "block w-full min-w-0 max-w-full mt-1 rounded-xl p-2 text-sm bg-slate-100 dark:bg-cockpit-card";
 const chip = "rounded-lg px-3 py-2 font-semibold bg-slate-100 dark:bg-cockpit-card";
-export function HistoryRange({ source, rows, filter, onChange, partial }: Props) {
+export function HistoryRange({ source, rows, filter, onChange, partial, preceding }: Props) {
   const [open, setOpen] = useState(false);
   const t = useAppStore(s => s.t);
   const language = useAppStore(s => s.settings.language);
@@ -22,10 +23,19 @@ export function HistoryRange({ source, rows, filter, onChange, partial }: Props)
   const current = useAppStore(s => s.dashboard?.printer_config);
   const ids = useMemo(() => Array.from(new Set(source.map(p => p.printer_id ?? null))), [source]);
   const totals = useMemo(() => historyTotals(rows), [rows]);
+  const previous = useMemo(() => preceding ? historyTotals(preceding.rows) : null, [preceding]);
   const active = !!(filter.from || filter.to || filter.printer || filter.withNotes);
   const invalid = !!filter.to && filter.from > filter.to;
   const money = (value: number) => value.toLocaleString(language,
     { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " PLN";
+  const compare = (label: string, value: number, before: number, unit = "", digits = 0) => {
+    const delta = Number((value - before).toFixed(digits));
+    return <tr>
+      <th scope="row" className="text-left font-medium py-1.5">{label}</th>
+      <td>{before.toLocaleString(language, { maximumFractionDigits: digits })}{unit}</td>
+      <td className="font-semibold">{delta > 0 ? "+" : ""}{delta.toLocaleString(language, { maximumFractionDigits: digits })}{unit}</td>
+    </tr>;
+  };
   const printerName = (id: number | null) => {
     if (id === null) return t("range.unknown");
     const name = printers?.find(p => p.id === id)?.name || (current?.id === id && current.name);
@@ -97,6 +107,32 @@ export function HistoryRange({ source, rows, filter, onChange, partial }: Props)
             </div>)}
           </dl>
           {totals.partial > 0 && <p className="text-amber-700 dark:text-amber-300">{t("range.missing")} {totals.partial}</p>}
+          {preceding && previous && !partial && <details className="border-t border-slate-200 dark:border-cockpit-border pt-2"
+            data-testid="range-comparison">
+            <summary className="cursor-pointer font-semibold py-1">
+              {t("range.compare")}
+              <span className="block font-normal mt-1">{preceding.filter.from} – {preceding.filter.to}</span>
+            </summary>
+            {!preceding.rows.length ? <p>{t("range.prevEmpty")}</p> : <>
+              <table className="w-full table-fixed tabular-nums text-right [overflow-wrap:anywhere]" data-testid="range-previous">
+                <thead><tr>
+                  <th scope="col" className="text-left">{t("range.matches")}</th>
+                  <th scope="col">{t("range.before")}</th>
+                  <th scope="col">{t("range.delta")}</th>
+                </tr></thead>
+                <tbody>
+                  {compare(t("range.jobs"), rows.length, preceding.rows.length)}
+                  {compare(t("range.failureRate"), totals.failed, previous.failed)}
+                  {compare(t("range.consumption"), totals.grams, previous.grams, " g", 2)}
+                  {compare(t("range.duration"), totals.seconds / 3600, previous.seconds / 3600, " h", 2)}
+                  {compare(t("range.power"), totals.kwh, previous.kwh, " kWh", 3)}
+                  {!previous.partial && !totals.partial && compare(t("range.total"), totals.total, previous.total, " PLN", 2)}
+                </tbody>
+              </table>
+              {!!(previous.partial || totals.partial) && <p className="text-amber-700 dark:text-amber-300">{t("range.skipCosts")}</p>}
+              <p className="mt-1 text-slate-600 dark:text-slate-400">{t("range.scope")}</p>
+            </>}
+          </details>}
         </div>}
     </div>
     {partial && <p className="px-4 pb-3 text-amber-700 dark:text-amber-300">{t("range.partial")} {source.length}</p>}

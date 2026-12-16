@@ -248,18 +248,27 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
         }
 
         const prevState = String(st.live.gcode_state || "").toUpperCase();
-        const freshJob = ["FINISH", "FAILED", "IDLE", "OFFLINE"].includes(prevState)
-          && ["PREPARE", "RUNNING"].includes(parsed.livePatch.gcode_state ?? "");
+        const previousId = st.live.subtask_id;
+        const id = parsed.livePatch.subtask_id;
+        const changedId = id && id !== "0" && previousId && previousId !== "0" && previousId !== id;
+        const freshJob = (changedId || ["FINISH", "FAILED", "IDLE"].includes(prevState))
+          && ["PREPARE", "RUNNING", "PAUSE"].includes(parsed.livePatch.gcode_state ?? "");
         const nextLive: LivePrinterState = {
           ...st.live,
           ...(freshJob ? {
             progress_pct: 0, current_layer: 0, total_layers: 0, remaining_minutes: 0,
-            plate_needs_clearing: false, subtask_name: "", cover_url: "",
+            plate_needs_clearing: false, subtask_name: "", subtask_id: "", cover_url: "",
           } : {}),
           ...parsed.livePatch,
         };
         const nextState = String(nextLive.gcode_state || "").toUpperCase();
+        // A new PREPARE may still contain the previous job's last counters.
+        if (nextState === "PREPARE") {
+          if (nextLive.progress_pct >= 99) nextLive.progress_pct = 0;
+          if (!nextLive.progress_pct && nextLive.current_layer > 1) nextLive.current_layer = 0;
+        }
         const terminal = ["FINISH", "FAILED", "IDLE"].includes(nextState);
+        if (terminal) nextLive.remaining_minutes = 0;
         if (st.transportMode === "android_standalone") {
           const { amsId, slotId } = resolveTrayNowToSlot(nextLive.active_tray);
           nextLive.active_print_filament = (nextState === "RUNNING" || nextState === "PAUSE") && amsId !== null

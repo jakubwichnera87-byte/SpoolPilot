@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import fixture from "../../../../tests/fixtures/history_range.json";
-import { allHistory, historyTotals, matchesHistory, printTime, recentDays } from "../historyRange";
+import { allHistory, historyTotals, matchesHistory, previousPeriod, printTime, recentDays } from "../historyRange";
 
 it("works in local calendar dates across month, leap and daylight saving boundaries", () => {
   expect(recentDays(7, new Date(2024, 2, 5))).toEqual({ from: "2024-02-28", to: "2024-03-05" });
@@ -13,6 +13,16 @@ it("works in local calendar dates across month, leap and daylight saving boundar
   expect(matchesHistory(undated, { ...allHistory, to: "2026-03-31" })).toBe(false);
   expect(fixture.prints.filter(job => matchesHistory(job, {
     printer: "8", from: "2026-03-27", to: "2026-03-30" })).map(job => job.id)).toEqual([1, 2, 3]);
+});
+
+it("compares adjacent inclusive calendar ranges and preserves printer and note filters", () => {
+  for (const [from, to, start, end] of fixture.periods) {
+    expect(previousPeriod({ from: from!, to: to!, printer: "11", withNotes: true }))
+      .toEqual({ from: start, to: end, printer: "11", withNotes: true });
+  }
+  for (const from of ["", "invalid", "2026-02-29", "2026-03-09", "0001-01-01"]) {
+    expect(previousPeriod({ from, to: "2026-03-08", printer: "" })).toBeNull();
+  }
 });
 
 it("counts each matching print once, including cancellations and legacy energy costs", () => {
