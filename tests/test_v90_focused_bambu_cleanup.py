@@ -19,14 +19,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_v90_cross_file_version_parity():
-    assert app.version == "9.5.6"
+    assert app.version == "9.5.7"
     desk = (REPO_ROOT / "desktop_app.py").read_text(encoding="utf-8")
-    assert re.search(r'APP_VERSION\s*=\s*"9\.5\.6"', desk)
+    assert re.search(r'APP_VERSION\s*=\s*"9\.5\.7"', desk)
     iss = (REPO_ROOT / "installer.iss").read_text(encoding="utf-8")
-    assert re.search(r'#define\s+AppVersion\s+"9\.5\.6"', iss)
+    assert re.search(r'#define\s+AppVersion\s+"9\.5\.7"', iss)
     man = (REPO_ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
-    assert 'android:versionName="9.5.6"' in man
-    assert 'android:versionCode="207"' in man
+    assert 'android:versionName="9.5.7"' in man
+    assert 'android:versionCode="208"' in man
     assert "android.permission.NFC" not in man
 
 

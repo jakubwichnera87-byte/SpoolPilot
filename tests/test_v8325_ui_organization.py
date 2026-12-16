@@ -87,9 +87,10 @@ def test_pc_dashboard_settings_and_modals_organization():
     assert "set.rates_card_title" in html
     assert "card.dataset.settingsCat" in js
 
-    # Modals: 1-Click Bambu Cloud import bar replaces removed LAN IP/Access Code guide fold in #modal-add-printer
+    # Modals: 1-Click Bambu Cloud import bar + optional LAN-Only IP/Access Code in #modal-add-printer
     assert 'id="btn-wiz-cloud-import"' in html
-    assert 'id="add-pr-ip"' not in html
+    assert 'id="add-pr-ip"' in html
+    assert 'id="add-pr-code"' in html
 
 
 def test_bambu_3d_tips_expanded_to_15_categories_pc_and_android():

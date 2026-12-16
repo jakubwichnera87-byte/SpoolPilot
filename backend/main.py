@@ -60,6 +60,7 @@ from .bambu_cloud import (
     EXTERNAL_SLOT_ID,
     clear_cloud_session_expired,
     color_distance,
+    extract_uid_from_jwt,
     fetch_cloud_breakdown_for_print,
     get_bound_devices,
     get_cloud_slicer_settings,
@@ -70,6 +71,7 @@ from .bambu_cloud import (
     mark_cloud_session_expired,
     normalize_rgba,
     parse_iso,
+    refresh_printer_access_code_from_cloud,
     sync_cloud_filament_manager,
     sync_cloud_tasks,
     validate_and_get_uid,
@@ -334,7 +336,7 @@ async def lifespan(_app: FastAPI):
         await hub.stop()
 
 
-app = FastAPI(title="SpoolPilot", version="9.5.6", lifespan=lifespan)
+app = FastAPI(title="SpoolPilot", version="9.5.7", lifespan=lifespan)
 # CORS: only the app's own UIs may read API responses cross-origin. Android WebView loads
 # file:///android_asset/www/index.html (which sends Origin: null) or https://appassets.androidplatform.net.
 # Sensitive mutations & secret endpoints still require loopback or paired Bearer/X-SpoolPilot-Token auth.
@@ -10306,7 +10308,12 @@ async def get_mobile_cloud_session(request: Request):
     conn = await get_db()
     try:
         token = await get_setting(conn, "bambu_cloud_token") or ""
-        uid = await get_setting(conn, "bambu_cloud_uid") or ""
+        uid = (await get_setting(conn, "bambu_cloud_uid") or "").strip()
+        if token and not uid:
+            uid = extract_uid_from_jwt(token)
+            if uid:
+                await set_setting(conn, "bambu_cloud_uid", uid)
+                await conn.commit()
         email = await get_setting(conn, "bambu_cloud_email") or ""
         region = await get_setting(conn, "bambu_cloud_region", "global") or "global"
     finally:
@@ -10382,6 +10389,17 @@ async def cloud_save_manual_token(payload: CloudTokenPayload, request: Request):
     return {"status": "ok", "uid": v.get("uid"), "imported_printers": imported}
 
 
+@app.post("/api/cloud/refresh-access-code")
+async def trigger_refresh_access_code(request: Request):
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(status_code=403, detail="Local PC access or paired mobile token required.")
+    res = await refresh_printer_access_code_from_cloud()
+    if res.get("updated"):
+        await hub.reload_active_printer_meta()
+        await hub.force_reconnect()
+    return res
+
+
 async def _auto_import_bound_cloud_printers(token: str, region: str) -> int:
     """1-click Bambu Cloud Onboarding: auto-import any bound Bambu printers missing from local DB."""
     if not token:
@@ -10396,14 +10414,25 @@ async def _auto_import_bound_cloud_printers(token: str, region: str) -> int:
     imported = 0
     conn = await get_db()
     try:
-        existing_rows = await (await conn.execute("SELECT id, serial_number, is_active FROM printers")).fetchall()
-        existing_sns = {str(r["serial_number"] or "").strip().upper() for r in existing_rows if r["serial_number"]}
+        existing_rows = await (await conn.execute("SELECT id, serial_number, access_code, is_active FROM printers")).fetchall()
+        existing_by_sn = {str(r["serial_number"] or "").strip().upper(): r for r in existing_rows if r["serial_number"]}
         has_active = any(int(r["is_active"] or 0) == 1 for r in existing_rows)
+        updated_existing = False
         for d in devs:
             if not isinstance(d, dict):
                 continue
             sn = str(d.get("dev_id") or d.get("serial_number") or "").strip()
-            if not sn or sn.upper() in existing_sns:
+            dev_code = str(d.get("dev_access_code") or d.get("access_code") or "").strip()
+            if not sn:
+                continue
+            if sn.upper() in existing_by_sn:
+                ex_row = existing_by_sn[sn.upper()]
+                if dev_code and not str(ex_row["access_code"] or "").strip():
+                    await conn.execute(
+                        "UPDATE printers SET access_code = ?, updated_at = datetime('now') WHERE id = ?",
+                        (dev_code, int(ex_row["id"])),
+                    )
+                    updated_existing = True
                 continue
             name = str(d.get("name") or f"Bambu {sn[-4:]}").strip() or f"Bambu {sn[-4:]}"
             model = detect_model_from_cloud_device(d) or "A1"
@@ -10413,11 +10442,12 @@ async def _auto_import_bound_cloud_printers(token: str, region: str) -> int:
             make_active = 1 if (not has_active and imported == 0) else 0
             cur = await conn.execute(
                 """INSERT INTO printers (name, brand, driver_type, model, serial_number, ip_address, access_code, ams_type, ams_count, bed_x, bed_y, bed_z, avg_watts, is_active)
-                   VALUES (?, 'Bambu Lab', 'bambu', ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, 'Bambu Lab', 'bambu', ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     name,
                     model,
                     sn,
+                    dev_code,
                     ams_type,
                     ams_count,
                     int(spec.get("bed_x") or 256),
@@ -10432,9 +10462,9 @@ async def _auto_import_bound_cloud_printers(token: str, region: str) -> int:
                 await _seed_default_maintenance_if_empty(conn, int(pid), model, 0.0)
                 if make_active:
                     has_active = True
-            existing_sns.add(sn.upper())
+            existing_by_sn[sn.upper()] = {"id": pid, "serial_number": sn, "access_code": dev_code}
             imported += 1
-        if imported:
+        if imported or updated_existing:
             await conn.commit()
     finally:
         await conn.close()
@@ -10444,7 +10474,7 @@ async def _auto_import_bound_cloud_printers(token: str, region: str) -> int:
 async def _save_cloud_token(token: str, email: str, region: str, uid: str | None = None) -> int:
     if not uid:
         v = await validate_and_get_uid(token, region)
-        uid = v.get("uid") or ""
+        uid = str(v.get("uid") or "").strip() or extract_uid_from_jwt(token)
     conn = await get_db()
     try:
         await set_setting(conn, "bambu_cloud_token", token)
@@ -10460,6 +10490,10 @@ async def _save_cloud_token(token: str, email: str, region: str, uid: str | None
     hub.state["cloud_session_error"] = ""
     clear_cloud_session_expired()
     imported = await _auto_import_bound_cloud_printers(token, region)
+    try:
+        await refresh_printer_access_code_from_cloud()
+    except Exception as exc:
+        logger.debug("Post-login access code refresh skipped: %s", exc)
     await hub.force_reconnect()
     return imported
 

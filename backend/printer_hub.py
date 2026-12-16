@@ -35,15 +35,19 @@ from .bambu_cloud import (
     _norm_title,
     clear_cloud_session_expired,
     color_distance,
+    extract_uid_from_jwt,
     get_bound_devices,
     get_cloud_mqtt_host,
     hex6,
     mark_cloud_session_expired,
     normalize_rgba,
     parse_iso,
+    refresh_printer_access_code_from_cloud,
     resolve_spool_for_slot,
     sync_cloud_tasks,
+    validate_and_get_uid,
 )
+from .bambu_ftp import download_print_3mf
 from .bambu_hardware import (
     AMS_HT_BASE_ID,
     EXTERNAL_AMS_ID_2,
@@ -84,20 +88,6 @@ from .gcode_analysis import (
 from .threemf import Parsed3MF, compute_partial_slot_grams, parse_3mf_file
 
 logger = logging.getLogger(__name__)
-
-
-async def download_print_3mf(
-    *,
-    ip_address: str = "",
-    access_code: str = "",
-    subtask_name: str = "",
-    gcode_file: str = "",
-    dest_dir: Path | None = None,
-    **_kwargs: Any,
-) -> Path | None:
-    """No-op in 100% Bambu Cloud edition (FTPS LAN download removed in v9.2).
-    Kept as a hook for unit tests and local/Cloud 3MF providers."""
-    return None
 
 
 def _safe_float_pref(prefs: dict[str, Any] | None, key: str, default: float) -> float:
@@ -2723,7 +2713,7 @@ class PrinterHub:
         return str(self._seq_id)
 
     def _request_initial_push(self, client: mqtt.Client, serial: str) -> None:
-        topic = f"device/{serial}/request"
+        topic = f"device/{str(serial or '').strip().upper()}/request"
         try:
             client.publish(
                 topic,
@@ -2794,11 +2784,42 @@ class PrinterHub:
                 await asyncio.sleep(5.0)
                 continue
 
+            ip = (printer["ip_address"] or "").strip()
+            access_code = (printer["access_code"] or "").strip()
             serial = printer["serial_number"].strip()
-            cloud_token = settings.get("bambu_cloud_token") or ""
-            cloud_uid = settings.get("bambu_cloud_uid") or ""
-            region = settings.get("bambu_cloud_region") or "global"
-            if cloud_token and cloud_uid and not self._stop_event.is_set() and not self._reconnect_event.is_set():
+            lan_port = int(self.state.get("port") or 8883)
+            cloud_token = (settings.get("bambu_cloud_token") or "").strip()
+            cloud_uid = (settings.get("bambu_cloud_uid") or "").strip()
+            region = (settings.get("bambu_cloud_region") or "global").strip() or "global"
+
+            # Self-heal missing Bambu Cloud UID when a Cloud token is saved (JWT decode or API lookup)
+            if cloud_token and not cloud_uid and not self._stop_event.is_set() and not self._reconnect_event.is_set():
+                resolved_uid = extract_uid_from_jwt(cloud_token)
+                if not resolved_uid:
+                    try:
+                        v = await validate_and_get_uid(cloud_token, region)
+                        if v.get("valid") and v.get("uid"):
+                            resolved_uid = str(v["uid"]).strip()
+                    except Exception as exc:
+                        logger.debug("Cloud UID self-heal lookup failed: %s", exc)
+                if resolved_uid:
+                    cloud_uid = resolved_uid
+                    try:
+                        conn_u = await get_db()
+                        try:
+                            await set_setting(conn_u, "bambu_cloud_uid", cloud_uid)
+                            await conn_u.commit()
+                        finally:
+                            await conn_u.close()
+                    except Exception as exc:
+                        logger.debug("Failed to persist recovered bambu_cloud_uid: %s", exc)
+
+            has_cloud = bool(cloud_token and cloud_uid)
+            has_lan = bool(ip and access_code)
+            should_try_lan = not has_cloud
+
+            # 1. Default mode: Bambu Cloud MQTT (switches to LAN-Only automatically if printer is offline in Cloud but reachable on LAN)
+            if has_cloud and not self._stop_event.is_set() and not self._reconnect_event.is_set():
                 rc_reason = await self._run_single_mqtt_session(
                     host=get_cloud_mqtt_host(region),
                     port=8883,
@@ -2807,6 +2828,8 @@ class PrinterHub:
                     serial=serial,
                     mode="cloud_mqtt",
                     max_duration_sec=None,
+                    lan_probe_host=(ip if has_lan else ""),
+                    lan_probe_port=lan_port,
                 )
                 if self._stop_event.is_set():
                     break
@@ -2819,16 +2842,54 @@ class PrinterHub:
                     self.state["cloud_session_error"] = err_msg
                     mark_cloud_session_expired(err_msg)
                     logger.warning("Bambu Cloud MQTT auth rejected — marked session expired.")
+                    should_try_lan = has_lan
+                elif rc_reason in ("lan_only_detected", "connect_error"):
+                    auth_fail_streak = 0
+                    should_try_lan = has_lan
                 else:
                     auth_fail_streak = 0
-            else:
+
+            # 2. Automatic LAN-Only MQTT (when printer is detected in LAN-Only mode, Cloud is unreachable, or no Cloud login is configured)
+            if has_lan and should_try_lan and not self._stop_event.is_set() and not self._reconnect_event.is_set():
+                rc_reason = await self._run_single_mqtt_session(
+                    host=ip,
+                    port=lan_port,
+                    username="bblp",
+                    password=access_code,
+                    serial=serial,
+                    mode="lan",
+                )
+                if self._stop_event.is_set():
+                    break
+                if self._reconnect_event.is_set():
+                    continue
+                if rc_reason == "auth_failed":
+                    auth_fail_streak += 1
+                    logger.warning("LAN MQTT auth rejected on %s — verify 8-char Access Code.", ip)
+                    if cloud_token:
+                        refreshed = await refresh_printer_access_code_from_cloud()
+                        if refreshed.get("updated"):
+                            auth_fail_streak = 0
+                            continue
+                else:
+                    auth_fail_streak = 0
+            elif not has_cloud and not has_lan:
                 auth_fail_streak = 0
+                self.state["lan_error"] = (
+                    "Sign in to Bambu Cloud (default) or configure printer LAN IP + Access Code for LAN-Only mode."
+                    if not cloud_token
+                    else "Bambu Cloud UID missing — please sign in to Bambu Cloud again."
+                )
 
             if self._mqtt_client is None and self.state.get("printer_online"):
                 self._mark_disconnected()
 
             if not self._stop_event.is_set() and not self._reconnect_event.is_set():
-                wait_sec = 60.0 if self.state.get("cloud_session_expired") else (5.0 if auth_fail_streak < 3 else 15.0)
+                wait_sec = (
+                    60.0
+                    if (self.state.get("cloud_session_expired") and not has_lan)
+                    else (5.0 if auth_fail_streak < 3 else 15.0)
+                )
                 try:
                     await asyncio.wait_for(self._reconnect_event.wait(), timeout=wait_sec)
                 except asyncio.TimeoutError:
@@ -2996,6 +3057,26 @@ class PrinterHub:
                 logger.debug("REST driver wait_for_finalizations timed out/failed: %s", exc)
         return self.state
 
+    async def _is_lan_mqtt_reachable(self, host: str, port: int = 8883, timeout: float = 2.0) -> bool:
+        """Non-blocking TCP reachability check on printer LAN MQTT port to detect LAN-Only mode."""
+        clean_host = str(host or "").strip()
+        if not clean_host:
+            return False
+        loop = asyncio.get_running_loop()
+
+        def _probe() -> bool:
+            import socket as _sock
+            try:
+                with _sock.create_connection((clean_host, int(port or 8883)), timeout=timeout):
+                    return True
+            except Exception:
+                return False
+
+        try:
+            return bool(await loop.run_in_executor(None, _probe))
+        except Exception:
+            return False
+
     async def _run_single_mqtt_session(
         self,
         host: str,
@@ -3005,6 +3086,8 @@ class PrinterHub:
         serial: str,
         mode: str,
         max_duration_sec: float | None = None,
+        lan_probe_host: str = "",
+        lan_probe_port: int = 8883,
     ) -> str:
         disconnected_ev = asyncio.Event()
         exit_reason = {"reason": "disconnected"}
@@ -3033,8 +3116,10 @@ class PrinterHub:
                 except RuntimeError:
                     pass
 
+        topic_serial = str(serial or "").strip().upper()
+
         def _is_current_session(cl: mqtt.Client) -> bool:
-            return cl is self._mqtt_client and str(self.state.get("serial_number") or "") == str(serial or "")
+            return cl is self._mqtt_client and str(self.state.get("serial_number") or "").strip().upper() == topic_serial
 
         def on_connect(cl: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _props: Any = None) -> None:
             if not _is_current_session(cl):
@@ -3046,15 +3131,28 @@ class PrinterHub:
                 rc_str = str(reason_code).lower()
                 if "not authorized" in rc_str or "bad user" in rc_str or rc_val in (4, 5, 134, 135):
                     exit_reason["reason"] = "auth_failed"
+                    if mode == "lan":
+                        self.state["lan_error"] = (
+                            "LAN MQTT: błędny Access Code (sprawdź 8-znakowy kod na ekranie drukarki)"
+                            if self._is_pl()
+                            else "LAN MQTT auth rejected — verify 8-char Access Code on printer screen"
+                        )
+                    else:
+                        self.state["lan_error"] = (
+                            "Bambu Cloud MQTT: sesja wygasła — zaloguj się ponownie"
+                            if self._is_pl()
+                            else "Bambu Cloud MQTT auth rejected — please sign in again"
+                        )
                 else:
                     exit_reason["reason"] = f"rc_{rc_val}"
+                    self.state["lan_error"] = f"{mode.upper()} MQTT error: {reason_code}"
                 _safe_call_soon(disconnected_ev.set)
                 return
 
-            logger.info("Connected to %s broker for printer %s (%s:%d)", mode.upper(), serial, host, port)
+            logger.info("Connected to %s broker for printer %s (%s:%d)", mode.upper(), topic_serial, host, port)
             session_meta["connect_mono"] = time.monotonic()
-            cl.subscribe(f"device/{serial}/report", qos=0)
-            self._request_initial_push(cl, serial)
+            cl.subscribe(f"device/{topic_serial}/report", qos=0)
+            self._request_initial_push(cl, topic_serial)
             if mode == "lan":
                 # Direct LAN MQTT connects to the printer itself, proving the printer is powered ON.
                 session_meta["last_rx_mono"] = time.monotonic()
@@ -3063,6 +3161,13 @@ class PrinterHub:
                 # Bambu Cloud MQTT broker accepts connections even when the printer is powered OFF!
                 # Keep printer_online=False until an actual report arrives from the printer.
                 _safe_call_soon(lambda: _is_current_session(cl) and self._mark_broker_connected(mode))
+
+        def on_subscribe(cl: mqtt.Client, _userdata: Any, _mid: Any, _reason_codes: Any, _props: Any = None) -> None:
+            if not _is_current_session(cl):
+                return
+            # Re-send pushall once broker confirms SUBACK so Cloud MQTT never drops the initial reply.
+            if float(session_meta["last_rx_mono"] or 0.0) <= 0.0:
+                self._request_initial_push(cl, topic_serial)
 
         def on_disconnect(cl: mqtt.Client, _userdata: Any, _flags: Any, reason_code: Any, _props: Any = None) -> None:
             rc_str = str(reason_code).lower()
@@ -3087,6 +3192,7 @@ class PrinterHub:
             )
 
         client.on_connect = on_connect
+        client.on_subscribe = on_subscribe
         client.on_disconnect = on_disconnect
         client.on_message = on_message
 
@@ -3094,7 +3200,14 @@ class PrinterHub:
         self._active_mqtt_mode = mode
         keepalive_sec = 20 if mode == "lan" else 30
         try:
-            await loop.run_in_executor(None, lambda: client.connect(host, port, keepalive=keepalive_sec))
+            def _connect_blocking() -> None:
+                if mode == "lan":
+                    import socket as _sock
+                    with _sock.create_connection((host, port), timeout=4.0):
+                        pass
+                client.connect(host, port, keepalive=keepalive_sec)
+
+            await loop.run_in_executor(None, _connect_blocking)
             if self._mqtt_client is not client or self._stop_event.is_set() or self._reconnect_event.is_set():
                 await self._disconnect_mqtt_async(client)
                 return "reconnecting" if self._reconnect_event.is_set() else "disconnected"
@@ -3103,14 +3216,15 @@ class PrinterHub:
             await self._disconnect_mqtt_async(client)
             raise
         except Exception as exc:
-            logger.debug("MQTT connect to %s:%d (%s) failed: %s", host, port, mode, exc)
-            self.state["lan_error"] = str(exc) if mode == "lan" else self.state.get("lan_error")
+            logger.warning("MQTT connect to %s:%d (%s) failed: %s", host, port, mode, exc)
+            self.state["lan_error"] = f"{mode.upper()}: {exc}"
             await self._disconnect_mqtt_async(client)
             return "connect_error"
 
         async def _staleness_watchdog() -> None:
             cloud_checked_initial = False
             last_cloud_api_probe_mono = 0.0
+            last_lan_probe_mono = 0.0
             while not disconnected_ev.is_set() and not self._stop_event.is_set() and not self._reconnect_event.is_set():
                 await asyncio.sleep(5.0)
                 if not _is_current_session(client):
@@ -3124,8 +3238,12 @@ class PrinterHub:
 
                 if mode == "cloud_mqtt":
                     if not is_on:
-                        # No telemetry reply within 12s of Cloud broker connect -> printer is powered off
-                        if last_rx <= 0.0 and (now_m - conn_m) >= 12.0 and not cloud_checked_initial:
+                        # Early follow-up pushall at 5s in case initial pushall raced with broker routing
+                        if last_rx <= 0.0 and (now_m - conn_m) >= 5.0 and float(session_meta["last_probe_mono"] or 0.0) <= 0.0:
+                            session_meta["last_probe_mono"] = now_m
+                            self._request_initial_push(client, serial)
+                        # No telemetry reply within 12s of Cloud broker connect -> check Cloud API & detect LAN-Only mode
+                        elif last_rx <= 0.0 and (now_m - conn_m) >= 12.0 and not cloud_checked_initial:
                             cloud_checked_initial = True
                             last_cloud_api_probe_mono = now_m
                             cloud_on = await self._check_cloud_device_online(serial, password, host)
@@ -3133,6 +3251,20 @@ class PrinterHub:
                             if not _is_current_session(client):
                                 return
                             if float(session_meta["last_rx_mono"] or 0.0) <= 0.0:
+                                if lan_probe_host and cloud_on is not True:
+                                    last_lan_probe_mono = time.monotonic()
+                                    if await self._is_lan_mqtt_reachable(lan_probe_host, lan_probe_port):
+                                        logger.info(
+                                            "Printer %s offline in Bambu Cloud but reachable on LAN (%s:%d) — LAN-Only mode detected, switching to LAN MQTT.",
+                                            serial,
+                                            lan_probe_host,
+                                            lan_probe_port,
+                                        )
+                                        exit_reason["reason"] = "lan_only_detected"
+                                        disconnected_ev.set()
+                                        return
+                                self._request_initial_push(client, serial)
+                                session_meta["last_probe_mono"] = time.monotonic()
                                 self._set_printer_offline(
                                     reason=(
                                         "Drukarka wyłączona lub offline (Cloud nasłuchuje)"
@@ -3142,9 +3274,35 @@ class PrinterHub:
                                     keep_broker=True,
                                     broadcast=True,
                                 )
-                        elif (now_m - max(float(session_meta["last_probe_mono"] or 0.0), last_rx, conn_m)) >= 45.0:
-                            session_meta["last_probe_mono"] = now_m
-                            self._request_initial_push(client, serial)
+                        else:
+                            # Fast 15s pushall re-probe while waiting for printer to power on (and LAN-Only detection if configured)
+                            if (now_m - max(float(session_meta["last_probe_mono"] or 0.0), last_rx, conn_m)) >= 15.0:
+                                session_meta["last_probe_mono"] = now_m
+                                self._request_initial_push(client, serial)
+                                if lan_probe_host and (now_m - last_lan_probe_mono) >= 15.0:
+                                    last_lan_probe_mono = now_m
+                                    if await self._is_lan_mqtt_reachable(lan_probe_host, lan_probe_port):
+                                        if float(session_meta["last_rx_mono"] or 0.0) <= last_rx and not self.state.get("printer_online"):
+                                            logger.info(
+                                                "Printer %s detected on LAN (%s:%d) while offline in Cloud — switching to LAN-Only MQTT.",
+                                                serial,
+                                                lan_probe_host,
+                                                lan_probe_port,
+                                            )
+                                            exit_reason["reason"] = "lan_only_detected"
+                                            disconnected_ev.set()
+                                            return
+                            # Every 60s check Cloud REST API; if printer IS online in Cloud yet MQTT is silent, recycle socket
+                            if (now_m - max(last_cloud_api_probe_mono, conn_m)) >= 60.0:
+                                last_cloud_api_probe_mono = now_m
+                                cloud_on = await self._check_cloud_device_online(serial, password, host)
+                                self.state["cloud_device_online"] = cloud_on
+                                if not _is_current_session(client):
+                                    return
+                                if cloud_on is True and (time.monotonic() - float(session_meta["last_rx_mono"] or 0.0)) >= 45.0:
+                                    logger.info("Cloud API reports %s online while MQTT silent — reconnecting Cloud MQTT", serial)
+                                    disconnected_ev.set()
+                                    return
                     else:
                         silent_s = now_m - (last_rx or conn_m)
                         if silent_s >= 45.0 and float(session_meta["last_probe_mono"] or 0.0) < (last_rx or conn_m):
@@ -3158,6 +3316,16 @@ class PrinterHub:
                                 return
                             # Re-check whether a report arrived while querying cloud API
                             if (time.monotonic() - float(session_meta["last_rx_mono"] or conn_m)) >= 60.0 and cloud_on is not True:
+                                if lan_probe_host and await self._is_lan_mqtt_reachable(lan_probe_host, lan_probe_port):
+                                    logger.info(
+                                        "Printer %s disconnected from Cloud but reachable on LAN (%s:%d) — switching to LAN-Only MQTT.",
+                                        serial,
+                                        lan_probe_host,
+                                        lan_probe_port,
+                                    )
+                                    exit_reason["reason"] = "lan_only_detected"
+                                    disconnected_ev.set()
+                                    return
                                 self._set_printer_offline(
                                     reason=(
                                         "Drukarka przeszła w tryb offline (brak odpowiedzi)"
@@ -3167,6 +3335,10 @@ class PrinterHub:
                                     keep_broker=True,
                                     broadcast=True,
                                 )
+                            elif cloud_on is True and (time.monotonic() - float(session_meta["last_rx_mono"] or conn_m)) >= 60.0:
+                                logger.info("Cloud API reports %s online but MQTT stalled — reconnecting Cloud MQTT", serial)
+                                disconnected_ev.set()
+                                return
                 else:
                     # Direct LAN MQTT: probe after 45s silence and force-close half-open socket after 65s
                     silent_s = now_m - (last_rx or conn_m)
@@ -6314,15 +6486,19 @@ class PrinterHub:
             temp_dir.mkdir(parents=True, exist_ok=True)
             thumbs_dir.mkdir(parents=True, exist_ok=True)
 
-            # FTPS SD-card download removed in v9.2 (100% Bambu Cloud edition — hook returns None in production).
+            ip_addr = str(prow["ip_address"] or "").strip() if "ip_address" in prow.keys() else ""
+            acc_code = str(prow["access_code"] or "").strip() if "access_code" in prow.keys() else ""
+            if not ip_addr or not acc_code:
+                return
             dl_path = await download_print_3mf(
-                ip_address=prow["ip_address"] if "ip_address" in prow.keys() else "",
-                access_code=prow["access_code"] if "access_code" in prow.keys() else "",
+                ip_address=ip_addr,
+                access_code=acc_code,
                 subtask_name=sess.subtask_name,
                 gcode_file=sess.gcode_file,
                 dest_dir=temp_dir,
             )
             if not dl_path:
+                logger.info("FTPS .3mf not available on SD card for '%s' — Cloud API sync will handle fallback.", sess.subtask_name)
                 return
 
             m_plate = re.search(r"plate_(\d+)\.gcode", sess.gcode_file or "", re.IGNORECASE)

@@ -33,11 +33,12 @@ def _make_client(tmp_path: Path, monkeypatch):
 
 
 def test_v920_dead_lan_ftp_camera_modules_removed():
-    for rel in ("backend/lan_discovery.py", "backend/bambu_ftp.py", "backend/camera_stream.py"):
-        assert not (ROOT / rel).exists(), f"Dead module {rel} should be deleted in v9.2.0"
+    for rel in ("backend/lan_discovery.py", "backend/camera_stream.py"):
+        assert not (ROOT / rel).exists(), f"Dead module {rel} should remain deleted"
+    assert (ROOT / "backend" / "bambu_ftp.py").exists(), "FTPS .3mf module restored for LAN-Only mode"
     main_src = (ROOT / "backend" / "main.py").read_text(encoding="utf-8")
     hub_src = (ROOT / "backend" / "printer_hub.py").read_text(encoding="utf-8")
-    for dead in ("lan_discovery", "bambu_ftp", "camera_stream", "camera_broadcaster", "/api/printers/discover", "/api/camera/stream"):
+    for dead in ("lan_discovery", "camera_stream", "camera_broadcaster", "/api/printers/discover", "/api/camera/stream"):
         assert dead not in main_src, f"{dead} still referenced in backend/main.py"
         assert dead not in hub_src, f"{dead} still referenced in backend/printer_hub.py"
 
@@ -149,12 +150,8 @@ def test_v920_pc_and_android_ui_100_percent_bambu_cloud_and_widgets():
     rack_w = (ROOT / "android" / "src" / "app" / "bambuspool" / "SpoolRackWidget.java").read_text(encoding="utf-8")
     main_j = (ROOT / "android" / "src" / "app" / "bambuspool" / "MainActivity.java").read_text(encoding="utf-8")
 
-    # PC dead LAN/camera controls removed; new v9.2.0 UI present
+    # PC dead camera/auto-scan controls remain removed; LAN-Only IP/Code + v9.2.0 UI present
     for dead_pc in (
-        'id="inp-pr-ip"',
-        'id="inp-pr-code"',
-        'id="add-pr-ip"',
-        'id="add-pr-code"',
         'id="btn-auto-scan-lan"',
         'id="btn-refresh-access-code"',
         'id="live-camera-panel"',
@@ -162,17 +159,17 @@ def test_v920_pc_and_android_ui_100_percent_bambu_cloud_and_widgets():
         'id="chk-finish-photo"',
     ):
         assert dead_pc not in pc_html, f"Dead control {dead_pc} still in frontend/index.html"
-    for new_pc in ("cloud-session-expired-banner", "cloud-onboarding-banner", "analytics-monthly-balance-card"):
-        assert new_pc in pc_html
+    for present_pc in ('id="inp-pr-ip"', 'id="inp-pr-code"', 'id="add-pr-ip"', 'id="add-pr-code"', "cloud-session-expired-banner", "cloud-onboarding-banner", "analytics-monthly-balance-card"):
+        assert present_pc in pc_html
 
-    # Android dead LAN/camera controls removed; new v9.2.0 UI + QR handoff + Wi-Fi auto-sync present
-    for dead_mob in ('id="cfg-ip"', 'id="cfg-code"', 'id="addp-ip"', 'id="addp-code"', 'id="btn-cfg-test-conn"', 'id="cfg-rest-fields"'):
+    # Android dead REST/camera controls remain removed; LAN-Only IP/Code + v9.2.0 UI + QR handoff + Wi-Fi auto-sync present
+    for dead_mob in ('id="btn-cfg-test-conn"', 'id="cfg-rest-fields"'):
         assert dead_mob not in mob_html, f"Dead control {dead_mob} still in android/assets/www/index.html"
-    for new_mob in ("mob-cloud-expired-banner", "syncCloudSessionFromPc", "onNativeWifiAutoSync", "mob-monthly-balance-card"):
-        assert new_mob in mob_html
+    for present_mob in ('id="cfg-ip"', 'id="cfg-code"', 'id="addp-ip"', 'id="addp-code"', "mob-cloud-expired-banner", "syncCloudSessionFromPc", "onNativeWifiAutoSync", "mob-monthly-balance-card"):
+        assert present_mob in mob_html
 
-    # Android Java: 100% Bambu Cloud MQTT + silent Wi-Fi reconnect + AMS Live 4-slot widget
-    assert "Home Wi-Fi (LAN)" not in pps
+    # Android Java: Hybrid LAN-first + Cloud MQTT fallback + silent Wi-Fi reconnect + AMS Live 4-slot widget
+    assert "Home Wi-Fi (LAN)" in pps
     assert "onWifiReconnected" in pps and "onWifiReconnected" in main_j
     assert "onNativeCloudAuthFailed" in main_j
     assert "spoolpilot://scan" not in rack_w

@@ -16,8 +16,8 @@ def test_android_replays_online_state_and_wakes_offline_backoff_on_attach():
     # Wakes sleeping backoff immediately and requests fresh Cloud pushall instead of tearing down active Cloud socket
     assert "publishRequestAsync(serial, PUSHALL_PAYLOAD);" in src
     assert "long maxBackoffMs = (uiListener != null) ? 10_000L : 60_000L;" in src
-    # Faster Cloud->LAN retry & pushall while offline (25s / 20s instead of 75s / 45s)
-    assert "(now - lastProbeSentMs) >= 20_000L" in src
+    # Faster Cloud->LAN retry & pushall while offline (25s / 15s instead of 75s / 45s)
+    assert "(now - lastProbeSentMs) >= 15_000L" in src
     assert "(now - sessionConnectMs) >= 25_000L" in src
     assert "(now - offlineSinceMs) >= 25_000L" in src
 

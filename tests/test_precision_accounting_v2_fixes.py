@@ -1015,7 +1015,7 @@ def test_android_paired_full_navigation_more_settings_spools_stats_zero_errors()
             page.add_init_script(
                 f"""
                 window.NativeBridge = {{
-                  getAppVersion: () => "9.5.6",
+                  getAppVersion: () => "9.5.7",
                   loadState: () => JSON.stringify({{
                     lan_base_url: "http://192.168.1.50:8090",
                     remote_base_url: "http://100.64.0.1:8090",

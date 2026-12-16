@@ -13,6 +13,7 @@ Handles:
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import math
@@ -192,6 +193,31 @@ def _norm_title(t: str | None) -> str:
     return "".join(ch for ch in s if ch.isalnum())
 
 
+def extract_uid_from_jwt(token: str | None) -> str:
+    """Decode Bambu Cloud JWT payload (offline, no verification) to recover numeric UID if settings lack it."""
+    raw = str(token or "").strip()
+    parts = raw.split(".")
+    if len(parts) < 2:
+        return ""
+    try:
+        payload_b64 = parts[1].replace("-", "+").replace("_", "/")
+        pad = (-len(payload_b64)) % 4
+        if pad:
+            payload_b64 += "=" * pad
+        data = json.loads(base64.b64decode(payload_b64).decode("utf-8", errors="ignore"))
+        if not isinstance(data, dict):
+            return ""
+        for key in ("username", "uid", "user_id", "sub"):
+            val = str(data.get(key) or "").strip()
+            if val.lower().startswith("u_"):
+                val = val[2:].strip()
+            if val and val.isdigit():
+                return val
+    except Exception:
+        return ""
+    return ""
+
+
 async def validate_and_get_uid(token: str, region: str = "global") -> dict[str, Any]:
     if not token:
         return {"valid": False, "error": "No Cloud token"}
@@ -199,11 +225,15 @@ async def validate_and_get_uid(token: str, region: str = "global") -> dict[str, 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.get(url, headers=_headers(token))
+        if resp.status_code in (401, 403):
+            record_cloud_http_status(resp.status_code)
+            return {"valid": False, "error": f"HTTP {resp.status_code}"}
         if resp.status_code == 200:
+            record_cloud_http_status(200)
             data = resp.json()
             if not isinstance(data, dict):
                 return {"valid": False, "error": "Unexpected response format"}
-            uid = str(data.get("uid") or "")
+            uid = str(data.get("uid") or "").strip() or extract_uid_from_jwt(token)
             return {
                 "valid": bool(uid),
                 "uid": uid,
@@ -222,7 +252,11 @@ async def get_bound_devices(token: str, region: str = "global") -> list[dict[str
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.get(url, headers=_headers(token))
+        if resp.status_code in (401, 403):
+            record_cloud_http_status(resp.status_code)
+            return []
         if resp.status_code == 200:
+            record_cloud_http_status(200)
             data = resp.json()
             devices = data.get("devices") if isinstance(data, dict) else []
             if isinstance(devices, list):

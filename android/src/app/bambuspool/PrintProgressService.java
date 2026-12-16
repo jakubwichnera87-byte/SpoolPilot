@@ -104,6 +104,7 @@ public class PrintProgressService extends Service {
     private volatile long lastCloudCodeRefreshMs = 0L;
     private volatile boolean lastLanAuthFailed = false;
     private volatile boolean lastSessionWasAuthFailed = false;
+    private volatile boolean lastSessionLanOnlyDetected = false;
     private volatile String lastSessionError = "";
 
     // Stale-data watchdog: the printer can disappear after a print (smart plug auto-off, sleep, Wi-Fi drop, or a
@@ -954,6 +955,9 @@ public class PrintProgressService extends Service {
 
                 String token = MqttHelper.optStr(cl, "token", "").trim();
                 String uid = MqttHelper.optStr(cl, "uid", "").trim();
+                if (uid.isEmpty() && !token.isEmpty()) {
+                    uid = MqttHelper.extractUidFromJwt(token);
+                }
                 String region = MqttHelper.optStr(cl, "region", "global").trim();
                 if (region.isEmpty()) region = "global";
 
@@ -974,27 +978,74 @@ public class PrintProgressService extends Service {
                 }
 
                 boolean hasCloudCreds = !token.isEmpty() && !uid.isEmpty();
+                boolean canAttemptLan = !ip.isEmpty() && !code.isEmpty() && MqttHelper.canAttemptHost(this, ip);
                 boolean connectedOk = false;
+                boolean shouldTryLan = !hasCloudCreds;
+                String cloudDiag = "";
+                String lanDiag = "";
 
+                // 1. Default mode: Bambu Cloud MQTT (automatically detects LAN-Only mode if printer is offline in Cloud but reachable on LAN)
                 if (isCurrentWorker() && hasCloudCreds) {
                     String cloudHost = ("china".equalsIgnoreCase(region) || "cn".equalsIgnoreCase(region))
                             ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
                     String label = MqttHelper.isOnWifiOrVpn(this) ? "Bambu Cloud MQTT" : "LTE/5G Cloud";
-                    connectedOk = connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 8000, false, false);
-                    if (!connectedOk) {
+                    boolean canRetryLan = canAttemptLan && !lastLanAuthFailed;
+                    connectedOk = connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 8000, canRetryLan, canRetryLan);
+                    if (lastSessionLanOnlyDetected && canAttemptLan) {
+                        shouldTryLan = true;
+                        connectedOk = false;
+                        cloudDiag = "LAN-Only detected";
+                    } else if (!connectedOk) {
                         if (lastSessionWasAuthFailed) {
-                            lastConnDiag = "Bambu Cloud session expired — please sign in again.";
-                            if (isCurrentWorker()) {
-                                notifyUiStatus("auth_failed", lastConnDiag);
+                            cloudDiag = "Bambu Cloud session expired — please sign in again.";
+                            if (isCurrentWorker() && !canAttemptLan) {
+                                notifyUiStatus("auth_failed", cloudDiag);
                             }
+                            shouldTryLan = canAttemptLan;
                         } else {
-                            lastConnDiag = "Cloud " + cloudHost + " -> " + (lastSessionError.isEmpty() ? "unreachable" : lastSessionError);
+                            cloudDiag = "Cloud " + cloudHost + " -> " + (lastSessionError.isEmpty() ? "unreachable" : lastSessionError);
+                            shouldTryLan = canAttemptLan;
                         }
                     }
-                } else if (!hasCloudCreds) {
-                    lastConnDiag = "Not signed in to Bambu Cloud";
-                    if (isCurrentWorker()) {
-                        notifyUiStatus("disconnected", lastConnDiag);
+                }
+
+                // 2. Automatic LAN-Only MQTT (only when LAN-Only mode is detected, Cloud is unavailable, or not signed in to Cloud)
+                if (!connectedOk && shouldTryLan && isCurrentWorker() && canAttemptLan) {
+                    connectedOk = connectAndReadOnce(ip, 8883, "bblp", code, serial, "Home Wi-Fi (LAN)", 4500, false, false);
+                    if (!connectedOk && lastSessionWasAuthFailed && !token.isEmpty() && isCurrentWorker()) {
+                        String refreshed = refreshAccessCodeFromCloudIfNeeded(token, region, serial, true);
+                        if (!refreshed.isEmpty() && !refreshed.equals(code)) {
+                            code = refreshed;
+                            activeCode = refreshed;
+                            overrideCode = refreshed;
+                            lastLanAuthFailed = false;
+                            connectedOk = connectAndReadOnce(ip, 8883, "bblp", code, serial, "Home Wi-Fi (LAN)", 4500, false, false);
+                        }
+                    }
+                    if (!connectedOk) {
+                        lastLanAuthFailed = lastSessionWasAuthFailed;
+                        lanDiag = "LAN " + ip + ":8883 -> " + (lastSessionWasAuthFailed ? "auth_failed (check Access Code)" : (lastSessionError.isEmpty() ? "unreachable" : lastSessionError));
+                    } else {
+                        lastLanAuthFailed = false;
+                    }
+                } else if (!connectedOk && !hasCloudCreds) {
+                    if (ip.isEmpty()) lanDiag = "LAN skipped (no printer IP)";
+                    else if (code.isEmpty()) lanDiag = "LAN skipped (no Access Code)";
+                    else lanDiag = "LAN skipped (not on Wi-Fi/VPN)";
+                }
+
+                if (!connectedOk) {
+                    if (!cloudDiag.isEmpty() && !lanDiag.isEmpty()) {
+                        lastConnDiag = cloudDiag + " | " + lanDiag;
+                    } else if (!cloudDiag.isEmpty()) {
+                        lastConnDiag = cloudDiag;
+                    } else if (!lanDiag.isEmpty()) {
+                        lastConnDiag = lanDiag + (hasCloudCreds ? "" : " | Cloud not signed in");
+                    } else {
+                        lastConnDiag = "Sign in to Bambu Cloud (default) or set LAN IP + Access Code";
+                    }
+                    if (isCurrentWorker() && (!hasCloudCreds || lastLanAuthFailed)) {
+                        notifyUiStatus(lastLanAuthFailed ? "auth_failed" : "disconnected", lastConnDiag);
                     }
                 }
                 if (connectedOk) {
@@ -1122,6 +1173,7 @@ public class PrintProgressService extends Service {
         final int myGen = workerGen;
         final boolean isCloudBroker = host != null && host.toLowerCase(Locale.ROOT).contains("bambulab.com");
         lastSessionWasAuthFailed = false;
+        lastSessionLanOnlyDetected = false;
         lastSessionError = "";
         try {
             sock = MqttHelper.connectTlsWithSni(this, host, port, timeoutMs);
@@ -1151,8 +1203,9 @@ public class PrintProgressService extends Service {
                 return false;
             }
 
-            out.write(MqttHelper.buildSubscribePacket(1, "device/" + sn + "/report"));
-            out.write(MqttHelper.buildPublishPacket("device/" + sn + "/request", "{\"pushing\":{\"sequence_id\":\"1\",\"command\":\"pushall\"}}"));
+            final String topicSn = sn != null ? sn.trim().toUpperCase(Locale.ROOT) : "";
+            out.write(MqttHelper.buildSubscribePacket(1, "device/" + topicSn + "/report"));
+            out.write(MqttHelper.buildPublishPacket("device/" + topicSn + "/request", "{\"pushing\":{\"sequence_id\":\"1\",\"command\":\"pushall\"}}"));
             out.flush();
             mqttSocket = sock;
 
@@ -1178,7 +1231,7 @@ public class PrintProgressService extends Service {
             }
 
             final SSLSocket activeSock = sock;
-            final String sessionSn = sn;
+            final String sessionSn = topicSn;
             Thread pinger = new Thread(new Runnable() {
                 @Override
                 public void run() {
@@ -1201,10 +1254,15 @@ public class PrintProgressService extends Service {
                                     if (!offlineNotifiedThisSession && (now - sessionConnectMs) >= 15_000L) {
                                         offlineNotifiedThisSession = true;
                                         offlineSinceMs = now;
+                                        if (canRetryLan && MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && MqttHelper.isTcpReachable(PrintProgressService.this, activeIp, 8883, 2000)) {
+                                            lastSessionLanOnlyDetected = true;
+                                            try { activeSock.close(); } catch (Exception ignored) {}
+                                            break;
+                                        }
                                         markPrinterOfflineInternal(modeLabel, true, myGen, true);
                                     }
-                                    // Periodically re-probe pushall while offline, and on home Wi-Fi retry LAN every ~25s ONLY if LAN is configured & valid
-                                    if ((now - lastProbeSentMs) >= 20_000L) {
+                                    // Periodically re-probe pushall every 15s while offline, and detect LAN-Only mode if printer answers on local 8883
+                                    if ((now - lastProbeSentMs) >= 15_000L) {
                                         lastProbeSentMs = now;
                                         synchronized (out) {
                                             out.write(MqttHelper.buildPublishPacket("device/" + sessionSn + "/request", PUSHALL_PAYLOAD));
@@ -1212,6 +1270,14 @@ public class PrintProgressService extends Service {
                                         }
                                     }
                                     if (canRetryLan && MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - sessionConnectMs) >= 25_000L) {
+                                        if (MqttHelper.isTcpReachable(PrintProgressService.this, activeIp, 8883, 2000)) {
+                                            lastSessionLanOnlyDetected = true;
+                                            try { activeSock.close(); } catch (Exception ignored) {}
+                                            break;
+                                        }
+                                    }
+                                    // Recycle silent Cloud broker socket every 3 min so a dropped broker subscription self-heals
+                                    if ((now - sessionConnectMs) >= 180_000L) {
                                         try { activeSock.close(); } catch (Exception ignored) {}
                                         break;
                                     }
@@ -1227,11 +1293,16 @@ public class PrintProgressService extends Service {
                                     } else if (silentMs >= 72_000L) {
                                         offlineNotifiedThisSession = true;
                                         offlineSinceMs = now;
+                                        if (canRetryLan && MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && MqttHelper.isTcpReachable(PrintProgressService.this, activeIp, 8883, 2000)) {
+                                            lastSessionLanOnlyDetected = true;
+                                            try { activeSock.close(); } catch (Exception ignored) {}
+                                            break;
+                                        }
                                         markPrinterOfflineInternal(modeLabel, true, myGen, true);
                                     }
                                 } else {
-                                    // Printer went offline mid-session: keep re-probing PUSHALL every 20s & retry LAN every 25s on Wi-Fi if LAN is valid!
-                                    if ((now - lastProbeSentMs) >= 20_000L) {
+                                    // Printer went offline mid-session: keep re-probing PUSHALL every 15s & detect LAN-Only mode if reachable on Wi-Fi!
+                                    if ((now - lastProbeSentMs) >= 15_000L) {
                                         lastProbeSentMs = now;
                                         synchronized (out) {
                                             out.write(MqttHelper.buildPublishPacket("device/" + sessionSn + "/request", PUSHALL_PAYLOAD));
@@ -1239,6 +1310,13 @@ public class PrintProgressService extends Service {
                                         }
                                     }
                                     if (canRetryLan && MqttHelper.isOnWifiOrVpn(PrintProgressService.this) && (now - offlineSinceMs) >= 25_000L) {
+                                        if (MqttHelper.isTcpReachable(PrintProgressService.this, activeIp, 8883, 2000)) {
+                                            lastSessionLanOnlyDetected = true;
+                                            try { activeSock.close(); } catch (Exception ignored) {}
+                                            break;
+                                        }
+                                    }
+                                    if ((now - offlineSinceMs) >= 180_000L) {
                                         try { activeSock.close(); } catch (Exception ignored) {}
                                         break;
                                     }
@@ -1276,7 +1354,17 @@ public class PrintProgressService extends Service {
                 in.readFully(payload);
 
                 int packetType = (hdr >> 4) & 0x0F;
-                if (packetType == 3 && rlen > 2) {
+                if (packetType == 9) {
+                    // SUBACK confirmed by broker — re-send pushall so Cloud MQTT never drops the initial reply!
+                    if (lastPrinterDataMs < sessionConnectMs) {
+                        try {
+                            synchronized (out) {
+                                out.write(MqttHelper.buildPublishPacket("device/" + topicSn + "/request", PUSHALL_PAYLOAD));
+                                out.flush();
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                } else if (packetType == 3 && rlen > 2) {
                     int tlen = ((payload[0] & 0xFF) << 8) | (payload[1] & 0xFF);
                     int offset = 2 + tlen;
                     int qos = (hdr >> 1) & 0x03;

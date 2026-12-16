@@ -1367,15 +1367,16 @@ function renderPrinterLive(pr) {
 
     if (effectiveState === "OFFLINE") {
       $("#live-job-title").textContent = pl ? "🔴 Drukarka offline (wyłączona lub brak połączenia)" : "🔴 Printer offline (powered off or unreachable)";
+      const errNote = pr.lan_error ? ` (${String(pr.lan_error).slice(0, 90)})` : "";
       const offlineDetail = pr.broker_connected
         ? (pl
             ? `Cloud MQTT nasłuchuje${lastSeenTxt ? ` • Ostatnio online: ${lastSeenTxt}` : ""} — status zmieni się automatycznie po włączeniu`
             : `Cloud MQTT listening${lastSeenTxt ? ` • Last seen: ${lastSeenTxt}` : ""} — updates automatically when powered on`)
         : (lastSeenTxt
             ? (pl ? `Ostatnio online: ${lastSeenTxt} • SpoolPilot połączy się automatycznie` : `Last seen: ${lastSeenTxt} • SpoolPilot will reconnect automatically`)
-            : (pl ? "Włącz drukarkę lub sprawdź połączenie Bambu Cloud w Ustawieniach" : "Power on printer or check Bambu Cloud in Settings"));
+            : (pl ? `Włącz drukarkę lub sprawdź IP/Access Code (LAN Only) albo Bambu Cloud w Ustawieniach${errNote}` : `Power on printer or check LAN IP/Access Code or Bambu Cloud in Settings${errNote}`));
       $("#live-job-stage").textContent = offlineDetail;
-      $("#live-job-stage").title = "";
+      $("#live-job-stage").title = pr.lan_error ? String(pr.lan_error) : "";
       $("#live-progress-pct").textContent = "OFF";
       progBar.style.width = "0%";
       $("#live-layers").textContent = "—";
@@ -2816,15 +2817,21 @@ function renderDashboard(data) {
     }
   }
   const onbBan = $("#cloud-onboarding-banner");
+  const lanReady = Boolean(data.printer?.lan_connected || (data.printer_config?.ip_address && data.printer_config?.access_code));
   if (onbBan) {
-    onbBan.classList.toggle("hidden", cloudAuthed);
-    if (!cloudAuthed) {
-      if ($("#cloud-onb-title")) $("#cloud-onb-title").textContent = plB ? "☁️ Połącz konto Bambu Lab (konfiguracja 1 kliknięciem)" : "☁️ Connect Your Bambu Lab Account (1-Click Setup)";
+    onbBan.classList.toggle("hidden", cloudAuthed || lanReady);
+    if (!cloudAuthed && !lanReady) {
+      if ($("#cloud-onb-title")) $("#cloud-onb-title").textContent = plB ? "☁️ Połącz konto Bambu Lab lub skonfiguruj LAN-Only" : "☁️ Connect Your Bambu Lab Account or Set Up LAN-Only";
       if ($("#cloud-onb-sub")) $("#cloud-onb-sub").textContent = plB
-        ? "Zaloguj się raz — SpoolPilot sam wykryje Twoje drukarki Bambu, szpule w AMS i historię druków bez włączania LAN Only."
-        : "Sign in once — SpoolPilot automatically detects your Bambu printers, AMS spools & print history without LAN Only mode.";
+        ? "Zaloguj się przez Bambu Cloud (1 kliknięcie) lub wpisz IP i Access Code drukarki w Ustawieniach dla trybu LAN-Only."
+        : "Sign in via Bambu Cloud (1-click) or enter your printer's LAN IP & Access Code in Settings for LAN-Only mode.";
       if ($("#btn-cloud-onb-connect")) $("#btn-cloud-onb-connect").textContent = plB ? "☁️ Zaloguj przez Bambu Cloud" : "☁️ Sign In with Bambu Cloud";
     }
+  }
+  if ($("#lbl-pr-lan-hint")) {
+    $("#lbl-pr-lan-hint").textContent = plB
+      ? "☁️ Domyślnie używany jest Bambu Cloud. Opcjonalnie wpisz IP i 8-znakowy Access Code z ekranu drukarki — SpoolPilot sam wykryje włączony tryb LAN-Only i przełączy się lokalnie (+ FTPS .3mf)."
+      : "☁️ Bambu Cloud is the default mode. Fill IP + 8-char Access Code optionally — SpoolPilot automatically switches to LAN-Only MQTT whenever your printer has LAN-Only enabled (+ FTPS .3mf).";
   }
   const normPrefSlicer = (raw) => {
     const v = String(raw || "auto").toLowerCase();
@@ -10450,11 +10457,11 @@ function _renderPairModalView() {
     const isGitHubApk = /^https:\/\/github\.com\//i.test(String(_lastPairInfo.apk_url || ""));
     $("#pair-modal-desc").innerHTML = isGitHubApk
       ? (pl
-        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.6.apk</strong> bezpośrednio z GitHub Releases:"
-        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.6.apk</strong> directly from GitHub Releases:")
+        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.7.apk</strong> bezpośrednio z GitHub Releases:"
+        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.7.apk</strong> directly from GitHub Releases:")
       : (pl
-        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.6.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
-        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.6.apk</strong> directly from this PC over Wi-Fi:");
+        ? "Zeskanuj aparatem telefonu, aby pobrać instalator <strong>SpoolPilot-v9.5.7.apk</strong> bezpośrednio z tego komputera przez domowe Wi-Fi:"
+        : "Scan with your phone camera to download <strong>SpoolPilot-v9.5.7.apk</strong> directly from this PC over Wi-Fi:");
     $("#pair-modal-urls").innerHTML = `<div>📥 APK URL: <strong>${esc(_lastPairInfo.apk_url)}</strong></div>`;
   } else {
     $("#pair-modal-qr-img").src = _lastPairInfo.qr_data_uri;

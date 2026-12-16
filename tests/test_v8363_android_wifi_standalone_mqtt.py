@@ -23,10 +23,11 @@ def test_mqtt_helper_binds_wifi_network_for_private_lan_and_scans_all_networks()
 
 def test_print_progress_service_standalone_wifi_lan_timeout_extras_cloud_code_refresh_and_guards():
     src = SERVICE_JAVA.read_text(encoding="utf-8")
-    # 100% Bambu Cloud MQTT broker connection (works identically on Wi-Fi, 4G, and 5G without LAN-Only)
+    # Cloud-default + automatic LAN-Only MQTT detection (Bambu Cloud first; LAN MQTT when LAN-Only detected or Cloud unavailable)
+    assert 'connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 8000, canRetryLan, canRetryLan)' in src
+    assert 'connectAndReadOnce(ip, 8883, "bblp", code, serial, "Home Wi-Fi (LAN)", 4500, false, false)' in src
     assert '"us.mqtt.bambulab.com"' in src
     assert '"cn.mqtt.bambulab.com"' in src
-    assert 'connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 8000, false, false)' in src
     # Intent extras forwarded from MainActivity.startMqtt so stale disk JSON never blocks connection
     assert 'EXTRA_HOST = "app.bambuspool.EXTRA_HOST"' in src
     assert 'EXTRA_PASS = "app.bambuspool.EXTRA_PASS"' in src

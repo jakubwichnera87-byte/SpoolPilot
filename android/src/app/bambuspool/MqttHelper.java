@@ -404,7 +404,7 @@ public final class MqttHelper {
             StringBuilder req = new StringBuilder();
             req.append(method).append(' ').append(pathAndQuery).append(" HTTP/1.1\r\n");
             req.append("Host: ").append(port == 443 ? host : (host + ":" + port)).append("\r\n");
-            req.append("User-Agent: SpoolPilot-Android/9.5.6\r\n");
+            req.append("User-Agent: SpoolPilot-Android/9.5.7\r\n");
             req.append("Accept: application/json\r\n");
             req.append("Accept-Encoding: identity\r\n");
             req.append("Connection: close\r\n");
@@ -741,5 +741,62 @@ public final class MqttHelper {
             } catch (Exception ignored) {}
             return new JSONObject();
         }
+    }
+
+    /** Fast TCP reachability probe on private LAN/VPN to detect a printer running in LAN-Only mode. */
+    public static boolean isTcpReachable(Context ctx, String host, int port, int timeoutMs) {
+        if (host == null) return false;
+        String cleanHost = host.trim();
+        if (cleanHost.isEmpty()) return false;
+        Socket raw = null;
+        try {
+            boolean isPrivateLan = isPrivateLanHost(cleanHost);
+            Network wifiNet = isPrivateLan ? findWifiOrEthernetNetwork(ctx) : null;
+            if (wifiNet != null) {
+                try {
+                    raw = wifiNet.getSocketFactory().createSocket();
+                    raw.connect(new InetSocketAddress(cleanHost, port), timeoutMs);
+                    return true;
+                } catch (Exception ignored) {
+                    if (raw != null) {
+                        try { raw.close(); } catch (Exception ignored2) {}
+                        raw = null;
+                    }
+                }
+            }
+            raw = new Socket();
+            raw.connect(new InetSocketAddress(cleanHost, port), timeoutMs);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (raw != null) {
+                try { raw.close(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    /** Recover numeric Bambu Cloud UID from a JWT access token when store.cloud.uid is missing. */
+    public static String extractUidFromJwt(String token) {
+        if (token == null) return "";
+        String raw = token.trim();
+        int dot1 = raw.indexOf('.');
+        if (dot1 < 0) return "";
+        int dot2 = raw.indexOf('.', dot1 + 1);
+        if (dot2 <= dot1 + 1) return "";
+        try {
+            String b64 = raw.substring(dot1 + 1, dot2).replace('-', '+').replace('_', '/');
+            int pad = (4 - (b64.length() % 4)) % 4;
+            for (int i = 0; i < pad; i++) b64 += "=";
+            byte[] decoded = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+            JSONObject obj = new JSONObject(new String(decoded, StandardCharsets.UTF_8));
+            String[] keys = new String[]{"username", "uid", "user_id", "sub"};
+            for (String k : keys) {
+                String v = optStr(obj, k, "").trim();
+                if (v.toLowerCase(Locale.ROOT).startsWith("u_")) v = v.substring(2).trim();
+                if (!v.isEmpty() && v.matches("^\\d+$")) return v;
+            }
+        } catch (Exception ignored) {}
+        return "";
     }
 }

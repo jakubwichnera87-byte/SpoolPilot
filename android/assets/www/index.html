@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>SpoolPilot v9.5.6 — Universal Mobile Companion</title>
+  <title>SpoolPilot v9.5.7 — Universal Mobile Companion</title>
   <style>
     :root {
       --bg: #0a0e13; --card: #121821; --elev: #18202c; --border: #222d3d; --border-hover: #324258;
@@ -2205,6 +2205,16 @@
           </label>
         </div>
 
+        <div class="grid2">
+          <label class="muted"><span data-i18n="lbl_pr_ip">Printer IP (LAN)</span>
+            <input id="cfg-ip" class="inp" placeholder="e.g. 192.168.1.50" />
+          </label>
+          <label class="muted"><span id="lbl-cfg-code">Access Code (LAN)</span>
+            <input id="cfg-code" class="inp" placeholder="8 chars on printer" />
+          </label>
+        </div>
+        <div class="muted" id="lbl-cfg-lan-hint" style="font-size:0.72rem;margin:-2px 0 6px">☁️ Bambu Cloud is default. Optionally fill IP + Access Code — SpoolPilot automatically switches to LAN-Only MQTT when your printer has LAN-Only enabled.</div>
+
         <!-- BAMBU-SPECIFIC AMS -->
         <div id="cfg-bambu-fields">
           <div class="grid3">
@@ -2424,8 +2434,12 @@
       </div>
       <div id="addp-bambu-box" style="margin-bottom:8px">
         <label class="muted"><span id="lbl-addp-sn">Serial Number (SN)</span><input id="addp-sn" class="inp" placeholder="01P00A..." /></label>
+        <div class="grid2" style="margin-top:6px">
+          <label class="muted"><span id="lbl-addp-ip">IP (LAN)</span><input id="addp-ip" class="inp" placeholder="192.168.1.x" /></label>
+          <label class="muted"><span id="lbl-addp-code">Access Code</span><input id="addp-code" class="inp" placeholder="8 chars" /></label>
+        </div>
       </div>
-      <div class="muted" style="font-size:0.74rem;margin-bottom:8px">☁️ Connects automatically via Bambu Cloud MQTT — no LAN Only mode or Access Code needed.</div>
+      <div class="muted" style="font-size:0.74rem;margin-bottom:8px">📡 LAN-Only: fill IP + Access Code from printer screen. ☁️ Bambu Cloud: leave IP empty &amp; sign in.</div>
       <button type="button" class="btn btn-p" style="width:100%" id="btn-addp-submit" onclick="submitAddPrinterModal()">➕ Add &amp; Activate</button>
     </div>
   </div>
@@ -2620,7 +2634,7 @@
   <script>
     // --- Native Bridge with 100% Non-Blocking Async Web/Desktop Fallbacks (Zero Sync UI Blocks!) ---
     const Bridge = window.NativeBridge || {
-      getAppVersion: () => "9.5.6",
+      getAppVersion: () => "9.5.7",
       loadState: () => localStorage.getItem("bs_mob") || "{}",
       loadBundledColorCatalog: () => "[]",
       saveState: (s) => { try { localStorage.setItem("bs_mob", s); } catch (_) {} return true; },
@@ -3994,7 +4008,7 @@
       box.scrollTop = box.scrollHeight;
     };
     function _buildMobDebugExportText() {
-      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.6";
+      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.7";
       const hdr = [
         "============================================================",
         `SpoolPilot Android Diagnostic Debug Log (v${ver} — Sanitized)`,
@@ -4021,7 +4035,7 @@
     };
     window.exportMobDebugLogs = function () {
       const txt = _buildMobDebugExportText();
-      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.6";
+      const ver = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.7";
       const fname = `SpoolPilot_Android_Debug_v${ver}_${new Date().toISOString().slice(0, 10)}.txt`;
       if (typeof Bridge !== "undefined" && typeof Bridge.saveTextToDownloads === "function") {
         Bridge.saveTextToDownloads(fname, txt, "text/plain");
@@ -6066,6 +6080,8 @@
       setLbl("lbl-st-bak-dropbox", "📦 Dropbox (lokalny folder PC)", "📦 Dropbox (local PC folder)");
       setLbl("lbl-st-bak-mega", "🔴 MEGA (lokalny folder PC)", "🔴 MEGA (local PC folder)");
       setLbl("lbl-cfg-sn", "Numer seryjny (SN)", "Serial Number (SN)");
+      setLbl("lbl-cfg-code", "Kod dostępu (Access Code LAN)", "Access Code (LAN)");
+      setLbl("lbl-cfg-lan-hint", "☁️ Domyślnie używany jest Bambu Cloud. Opcjonalnie wpisz IP i 8-znakowy Access Code — SpoolPilot sam wykryje włączony tryb LAN-Only i przełączy się lokalnie.", "☁️ Bambu Cloud is default. Optionally fill IP + Access Code — SpoolPilot automatically switches to LAN-Only MQTT when your printer has LAN-Only enabled.");
       setLbl("lbl-st-auto-check-upd", "Automatycznie sprawdzaj aktualizacje aplikacji", "Automatically check for app updates");
       const tsHint = document.getElementById("cfg-tailscale-hint");
       if (tsHint) {
@@ -20842,7 +20858,14 @@
     function connectMqttAuto() {
       if (__persistDirty) flushPersistNow();
       if (typeof Bridge !== "undefined" && typeof Bridge.startMqtt === "function") {
-        Bridge.startMqtt("", 8883, "", "", store.printer?.serial_number || "", "Cloud");
+        Bridge.startMqtt(
+          store.printer?.ip_address || "",
+          8883,
+          "bblp",
+          store.printer?.access_code || "",
+          store.printer?.serial_number || "",
+          "Auto"
+        );
       }
     }
 
@@ -22366,12 +22389,12 @@
       connectMqttAuto();
       pollPcExtras();
       vibrateIfEnabled();
-      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.6";
+      const verLbl = typeof MOB_APP_VERSION !== "undefined" ? MOB_APP_VERSION : "9.5.7";
       alert(isMobPl() ? `✅ SpoolPilot v${verLbl} — Synchronizacja z PC ukończona!` : `✅ SpoolPilot v${verLbl} — Synced with PC!`);
     }
 
     // --- v8.2.0 In-App Android APK Auto-Updater (Wi-Fi PC or Direct 4G/5G GitHub API + Stable/Alpha Channels) ---
-    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.6";
+    const MOB_APP_VERSION = (window.NativeBridge && typeof window.NativeBridge.getAppVersion === "function" && window.NativeBridge.getAppVersion()) || "9.5.7";
     const MOB_BUILD_SHA = "";
     const MOB_BUILD_CHANNEL = "stable";
     let mobLatestReleaseInfo = null;

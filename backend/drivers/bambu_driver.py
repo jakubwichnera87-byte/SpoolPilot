@@ -1,8 +1,10 @@
-"""Bambu Lab Cloud MQTT + AMS/RFID driver (Verified)."""
+"""Bambu Lab Hybrid LAN + Cloud MQTT + AMS/RFID driver (Verified)."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import ssl
 from typing import TYPE_CHECKING, Any
 
 logger = logging.getLogger(__name__)
@@ -68,29 +70,114 @@ class BambuPrinterDriver(BasePrinterDriver):
             tel.gcode_file = str(st.get("gcode_file") or "")
             tel.remaining_minutes = int(st.get("remaining_minutes") or 0)
             tel.firmware_version = str(st.get("firmware_version") or "")
-            if not tel.online:
+            if tel.online:
+                return tel
+            if not (self.host and self.access_code):
                 tel.error_message = str(st.get("lan_error") or "Bambu printer offline / MQTT disconnected.")
+                return tel
+
+        # Direct read-only TLS port 8883 reachability + LAN Access Code handshake probe
+        if not self.host:
+            tel.error_message = "Missing Bambu Lab LAN IP address (or sign in to Bambu Cloud)."
+            return tel
+        if not self.access_code:
+            tel.error_message = "Missing 8-character LAN Access Code."
             return tel
 
-        tel.online = False
-        tel.state = "OFFLINE"
-        tel.error_message = "Sign in to Bambu Cloud to receive live printer telemetry."
+        ok, msg = await asyncio.get_running_loop().run_in_executor(None, self._probe_mqtt_tls_sync)
+        tel.online = ok
+        tel.state = "IDLE" if ok else "OFFLINE"
+        tel.error_message = "" if ok else msg
         return tel
+
+    def _probe_mqtt_tls_sync(self) -> tuple[bool, str]:
+        try:
+            import paho.mqtt.client as mqtt
+        except Exception:
+            import socket
+
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            try:
+                with socket.create_connection((self.host, self.port or 8883), timeout=self.timeout_sec) as raw_sock:
+                    with ctx.wrap_socket(raw_sock, server_hostname=self.host):
+                        return True, "TLS 8883 reachable"
+            except Exception as exc:
+                return False, f"Bambu TLS 8883 unreachable: {exc}"
+
+        result_box: dict[str, Any] = {"done": False, "rc": -1, "err": ""}
+        try:
+            client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, protocol=mqtt.MQTTv311)
+        except AttributeError:
+            client = mqtt.Client(protocol=mqtt.MQTTv311)
+
+        client.username_pw_set("bblp", self.access_code)
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        client.tls_set_context(ctx)
+        client.tls_insecure_set(True)
+
+        def on_connect(_c: Any, _u: Any, _f: Any, reason_code: Any, *_args: Any) -> None:
+            rc_val = getattr(reason_code, "value", reason_code)
+            try:
+                result_box["rc"] = int(rc_val)
+            except Exception:
+                result_box["rc"] = 0 if str(reason_code).lower() == "success" else 5
+            result_box["done"] = True
+            try:
+                _c.disconnect()
+            except Exception as exc:
+                logger.debug("Bambu probe disconnect failed: %s", exc)
+
+        client.on_connect = on_connect
+        try:
+            import socket as _sock
+            import time
+
+            t0 = time.monotonic()
+            with _sock.create_connection((self.host, self.port or 8883), timeout=min(self.timeout_sec, 3.0)):
+                pass
+            rem = max(0.5, self.timeout_sec - (time.monotonic() - t0))
+            client.connect_async(self.host, self.port or 8883, keepalive=10)
+            client.loop_start()
+
+            deadline = time.monotonic() + rem
+            while not result_box["done"] and time.monotonic() < deadline:
+                time.sleep(0.08)
+        except Exception as exc:
+            return False, f"Bambu LAN MQTT connection failed: {exc}"
+        finally:
+            try:
+                client.disconnect()
+            except Exception as exc:
+                logger.debug("Bambu probe cleanup disconnect failed: %s", exc)
+            try:
+                client.loop_stop()
+            except Exception as exc:
+                logger.debug("Bambu probe cleanup loop_stop failed: %s", exc)
+
+        if not result_box["done"]:
+            return False, f"Timed out connecting to {self.host}:{self.port or 8883} (check IP, Wi-Fi, or LAN Only mode)."
+        if result_box["rc"] == 0:
+            return True, "Authenticated with Bambu Lab LAN MQTT over TLS 8883."
+        return False, f"Bambu MQTT rejected credentials (code {result_box['rc']} — verify 8-char LAN Access Code)."
 
     async def pause(self) -> tuple[bool, str]:
         if self._hub_matches_printer():
             return await self._hub._bambu_print_action("pause")
-        return False, "Bambu Cloud MQTT session is not active for this printer."
+        return False, "Bambu MQTT session is not active for this printer."
 
     async def resume(self) -> tuple[bool, str]:
         if self._hub_matches_printer():
             return await self._hub._bambu_print_action("resume")
-        return False, "Bambu Cloud MQTT session is not active for this printer."
+        return False, "Bambu MQTT session is not active for this printer."
 
     async def stop(self) -> tuple[bool, str]:
         if self._hub_matches_printer():
             return await self._hub._bambu_print_action("stop")
-        return False, "Bambu Cloud MQTT session is not active for this printer."
+        return False, "Bambu MQTT session is not active for this printer."
 
     async def get_slots(self) -> list[dict[str, Any]]:
         if self._hub_matches_printer():
