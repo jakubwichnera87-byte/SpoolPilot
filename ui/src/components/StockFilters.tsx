@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { CsvDownload } from "./CsvDownload";
+import { SpoolLabels } from "./SpoolLabels";
 import { Scale, SlidersHorizontal, RotateCcw } from "lucide-react";
 import { WeighSeries } from "./WeighSeries";
 import { canWeigh } from "../standalone/weighSeries";
@@ -43,6 +44,7 @@ export function StockFilters({ filter, change, list, materials, locations }: {
         {enabled && <button type="button" className="inline-flex items-center gap-1.5 px-2 py-2 font-semibold"
           data-testid="inv-reset" onClick={() => change(initialFilter)}><RotateCcw size={13} />{t("inv.reset")}</button>}
         <CsvDownload data={{ kind: "inventory", rows: list.rows }} />
+        <SpoolLabels spools={list.rows.map(row => row.sp)} />
         {available.length > 1 && <button type="button" className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-cockpit-border font-semibold"
           data-testid="series-start" onClick={() => setSeries(available.map(r => r.sp))}>
           <Scale size={14} />{t("series.title")} ({available.length})

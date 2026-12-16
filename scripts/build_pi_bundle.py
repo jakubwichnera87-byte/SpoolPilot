@@ -26,6 +26,7 @@ def build(output: Path, *, channel: str = "stable") -> None:
     inputs = [ROOT / name for name in (
         "LICENSE", "requirements-pi.txt", "run_server.py", "docs/RASPBERRY_PI_3B.md",
         "scripts/install_pi.sh", "scripts/pi_control.py", "ui/Manrope-LICENSE.txt", "ui/fflate-LICENSE.txt",
+        "ui/jsQR-LICENSE.txt", "ui/qrcode-generator-LICENSE.txt",
     )]
     inputs.extend(sorted((ROOT / "backend").rglob("*.py")))
     inputs.extend(sorted((ROOT / "assets").glob("bambuspool.*")))

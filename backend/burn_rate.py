@@ -69,8 +69,8 @@ async def enrich_spools_with_burn_rate(
     except (ValueError, TypeError, OverflowError):
         lead_days = 5
     try:
-        raw_cost = float(cfg.get("default_cost_per_kg") or 60.0)
-        default_cost_kg = max(1.0, raw_cost) if math.isfinite(raw_cost) else 60.0
+        raw_cost = float(cfg.get("default_cost_per_kg", 60.0))
+        default_cost_kg = raw_cost if math.isfinite(raw_cost) and raw_cost >= 0 else 60.0
     except (ValueError, TypeError, OverflowError):
         default_cost_kg = 60.0
 

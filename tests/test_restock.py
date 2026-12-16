@@ -11,6 +11,22 @@ from tests.test_v10_mobile_sync_ops_roundtrip import _setup_isolated_db
 SAMPLE = json.loads((Path(__file__).parent / "fixtures/restock.json").read_text())
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("price", [0.0, 0.50, 62.90])
+async def test_user_price_including_free_stock(tmp_path, monkeypatch, price):
+    from backend import burn_rate, db
+    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BAMBUSPOOL_DATA_DIR", str(tmp_path))
+    await db.init_db()
+    conn = await db.get_db()
+    try:
+        rows = [dict(SAMPLE["spools"][-1])]
+        result = await burn_rate.enrich_spools_with_burn_rate(conn, rows, {"default_cost_per_kg": price})
+        assert result["items"][0]["unit_roll_price_pln"] == price
+    finally:
+        await conn.close()
+
+
 def test_offline_mixed_split_survives_replay_and_transfer(tmp_path, monkeypatch):
     _setup_isolated_db(tmp_path, monkeypatch)
     with TestClient(app) as api:

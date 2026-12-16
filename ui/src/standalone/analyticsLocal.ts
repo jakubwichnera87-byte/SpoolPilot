@@ -263,10 +263,10 @@ export function computeLocalRichAnalytics(params: {
   const ms30d = nowMs - 30 * 86400_000;
   const ms60d = nowMs - 60 * 86400_000;
 
-  const defaultCostKg = Number(settings.default_cost_per_kg || 65);
-  const dayRateKwh = Number(settings.energy_cost_per_kwh || 1.15);
-  const nightRateKwh = Number(settings.energy_night_rate_kwh || 0.75);
-  const lowThr = Number(settings.low_spool_threshold_g || 100);
+  const defaultCostKg = Number(settings.default_cost_per_kg ?? 60);
+  const dayRateKwh = Number(settings.energy_cost_per_kwh ?? 1.15);
+  const nightRateKwh = Number(settings.energy_night_rate_kwh ?? 0.75);
+  const lowThr = Number(settings.low_spool_threshold_g ?? 100);
   const wastePctCfg = Number(settings.waste_multiplier_pct || 0);
 
   const spoolById = new Map<number, Spool>();
@@ -378,7 +378,9 @@ export function computeLocalRichAnalytics(params: {
     const g = Math.max(0, Number(p.filament_grams || 0));
     const durS = Math.max(0, Number(p.duration_seconds || 0));
     const hrs = durS / 3600;
-    const fCost = Number(p.cost_pln || (g / 1000) * defaultCostKg);
+    // Use recorded charges only, like the server and the calendar summary.
+    // Today's default price must never reprice a free or incomplete historical row.
+    const fCost = Number(p.cost_pln ?? 0);
     const eCost = Number(p.energy_cost_pln ?? p.energy_pln ?? 0);
     const eKwh = Number(p.energy_kwh || 0);
     const totCost = round2(fCost + eCost);

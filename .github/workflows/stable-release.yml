@@ -299,7 +299,9 @@ jobs:
           # The installed stable app must accept this APK as an in-place update.
           signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
           "$signer" verify --print-certs "dist/SpoolPilot-${TAG}.apk" | tee "$RUNNER_TEMP/cert.txt"
-          grep -Fxq 'Signer #1 certificate SHA-256 digest: 323e64cd6e0d597cb3c950b30c4e6ccadeaaeb961df90e60dc777ea16f1dd946' "$RUNNER_TEMP/cert.txt"
+          # SDK 36 says "Signer #1" and SDK 37 says "V3.0 Signer".
+          digest=$(awk '/certificate SHA-256 digest:/ {print $NF}' "$RUNNER_TEMP/cert.txt" | sort -u)
+          test "$digest" = "323e64cd6e0d597cb3c950b30c4e6ccadeaaeb961df90e60dc777ea16f1dd946"
 
       - name: Upload Android Stable APK Artifact
         uses: actions/upload-artifact@v6

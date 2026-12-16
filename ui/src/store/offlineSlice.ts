@@ -1,3 +1,4 @@
+import { newSpoolIdentity } from "../standalone/spoolLabels";
 import { editService, type ServiceDraft } from "../standalone/serviceHistory";
 import { appendNote } from "../standalone/sync";
 import { delivery, orderParts, splitOrder } from "../standalone/restock";
@@ -116,8 +117,10 @@ export function createOfflineSlice<T extends OfflineSliceState>(
     applyLocalSpoolCreate: (draft) => {
       const tempId = temporaryIdAllocator([...get().spools, ...get().archivedSpools])();
       const labelW = Math.max(1, Number(draft.label_weight || 1000));
+      const identity = newSpoolIdentity();
       const created: Spool = {
         ...draft,
+        client_uuid: identity,
         id: tempId,
         weight_used: 0,
         created_at: new Date().toISOString(),
@@ -128,7 +131,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       };
       enqueuePendingOp("spool_create", {
         client_temp_id: tempId,
-        spool_data: { ...draft },
+        spool_data: { ...draft, client_uuid: identity },
       });
       set((s) => ({
         spools: [created, ...s.spools],

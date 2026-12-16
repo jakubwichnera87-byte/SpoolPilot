@@ -1,4 +1,6 @@
 import { WeighModal } from "../components/WeighModal";
+import { QrScannerModal } from "../components/QrScannerModal";
+import { labelCode, parseLabel } from "../standalone/spoolLabels";
 import { round2 } from "../standalone/accountingLocal";
 import { dryerClock } from "../standalone/dryer";
 import { dryingReview } from "../standalone/dryingPlan";
@@ -13,6 +15,7 @@ import { initialFilter, shelfNames, stockList } from "../standalone/inventory";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Plus,
+  ScanLine,
   Search,
   Scale,
   Edit3,
@@ -101,6 +104,7 @@ export const SpoolsScreen: React.FC = () => {
 
   const [subTab, setSubTab] = useState<SpoolsSubTab>("inventory");
   const [search, setSearch] = useState("");
+  const [scan, setScan] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [inventoryFilter, setInventoryFilter] = useState(initialFilter);
 
@@ -184,6 +188,8 @@ export const SpoolsScreen: React.FC = () => {
     const base = showArchived ? [...current, ...archivedSpools] : current;
     const q = search.trim().toLowerCase();
     if (!q) return base;
+    const label = parseLabel(q);
+    if (label) return base.filter(s => labelCode(s) === label);
     if (/^#-?\d+$/.test(q) && q.length !== 7) return base.filter(s => "#" + s.id === q);
     return base.filter((s) =>
       [swatchHex(s.rgba), "#" + s.id, s.brand, s.material, s.subtype, s.color_name, s.notes, s.storage_location,
@@ -207,7 +213,7 @@ export const SpoolsScreen: React.FC = () => {
       rgba: "00AE42FF",
       label_weight: 1000,
       core_weight: 250,
-      cost_per_kg: 80,
+      cost_per_kg: settings.default_cost_per_kg,
       density_g_cm3: 1.24,
       flow_ratio: null,
       pa_k: null,
@@ -642,6 +648,10 @@ export const SpoolsScreen: React.FC = () => {
                 className="w-full pl-9 pr-3 py-2 rounded-xl text-sm bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border focus:outline-none focus:border-bambu-500"
               />
             </div>
+            <button type="button" data-testid="scan-label" onClick={() => setScan(true)}
+              className="inline-flex gap-1.5 items-center font-semibold text-xs rounded-xl border border-slate-300 dark:border-cockpit-border px-3 py-2">
+              <ScanLine size={16} />{t("labels.scan")}
+            </button>
             <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer select-none">
               <input
                 type="checkbox"
@@ -654,6 +664,14 @@ export const SpoolsScreen: React.FC = () => {
           </div>
 
           <StockFilters filter={inventoryFilter} change={setInventoryFilter} list={inventory} materials={materials} locations={locations} />
+          {scan && <QrScannerModal open spool onClose={() => setScan(false)} onDetected={raw => {
+            const code = parseLabel(raw);
+            if (!code) return;
+            setInventoryFilter(initialFilter);
+            setSearch(code);
+          }} />}
+          {parseLabel(search) && !displayedSpools.length && !showArchived && <p role="status" className="text-sm">{t("labels.noMatch")}</p>}
+          {parseLabel(search) && displayedSpools.length > 1 && <p role="alert" className="text-sm text-amber-600">{t("labels.many")}</p>}
           {inventory.rows.length === 0 ? (
             <div className="rounded-2xl p-10 text-center bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-sm text-slate-400">
               {t("spools.empty_state")}
@@ -1133,7 +1151,7 @@ export const SpoolsScreen: React.FC = () => {
                 <input
                   type="number"
                   step="0.5"
-                  value={editSpool.cost_per_kg ?? 60}
+                  value={editSpool.cost_per_kg ?? settings.default_cost_per_kg}
                   onChange={(e) => setEditSpool({ ...editSpool, cost_per_kg: Number(e.target.value) })}
                   className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
                 />

@@ -98,6 +98,20 @@ describe("Deep 3D Printing Analytics (local standalone parity)", () => {
     },
   ];
 
+  it("keeps a zero price, zero tariff and a disabled low-stock threshold", () => {
+    const report = computeLocalRichAnalytics({
+      prints: [{ ...prints[0]!, cost_pln: 0, energy_cost_pln: 0 }],
+      spools: [{ ...spools[1]!, cost_per_kg: 0 }],
+      settings: { ...DEFAULT_SETTINGS, energy_cost_per_kwh: 0, energy_night_rate_kwh: 0,
+        default_cost_per_kg: 65, low_spool_threshold_g: 0 },
+      now,
+    });
+    expect(report.summary?.filament_cost_pln).toBe(0);
+    expect(report.summary?.combined_cost_pln).toBe(0);
+    expect(report.inventory_valuation?.total_remaining_value_pln).toBe(0);
+    expect(report.inventory_valuation?.low_spools_count).toBe(0);
+  });
+
   it("estimates filament meters accurately by material", () => {
     const pla = estimateFilamentMeters(100, "PLA");
     const abs = estimateFilamentMeters(100, "ABS");

@@ -86,7 +86,8 @@ export const ConnectionDiagnosticModal: React.FC<ConnectionDiagnosticModalProps>
   useEffect(() => {
     setReport(null);
     if (open) void runDiagnostic();
-    return () => { sequence.current++; };
+    const activeRequest = sequence;
+    return () => { activeRequest.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, transportMode, language]);
 

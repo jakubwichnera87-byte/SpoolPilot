@@ -1,0 +1,15 @@
+{
+  "first": {
+    "id": -27, "client_uuid": "b56521bcb29d4dd995e3f63bed960e90", "brand": "Workshop",
+    "material": "PLA", "subtype": "Silk", "color_name": "Zielony", "rgba": "00AE42FF",
+    "label_weight": 1000, "core_weight": 182.3, "weight_used": 20, "remaining_g": 980,
+    "is_rfid": false, "archived": false, "notes": "private-comment", "tag_uid": "private-rfid",
+    "cost_per_kg": 0, "created_at": "2026-02-13T10:59:17.433Z"
+  },
+  "second": {
+    "id": 29, "brand": "Workshop", "material": "PLA", "subtype": "Silk",
+    "color_name": "Zielony", "rgba": "00AE42FF", "label_weight": 1000,
+    "core_weight": 190, "weight_used": 440, "remaining_g": 560, "cost_per_kg": 68,
+    "is_rfid": false, "archived": false, "created_at": "2026-05-30 14:02:48"
+  }
+}
