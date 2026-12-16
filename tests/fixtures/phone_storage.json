@@ -1,4 +1,6 @@
 {
+  "legacy": {"ok":true,"version":"10.0.4"},
+  "current": {"ok":true,"mobile_sync_protocol":2},
   "damaged": ["[", "{}", "[null]", "[{}]", "[{\"kind\":\"slot\",\"payload\":[]}]",
     "[{\"id\":\"a\",\"kind\":\"slot\"},{\"id\":\"a\",\"kind\":\"dry\"}]"],
   "valid": [{"id":"storage-test","kind":"settings_patch","payload":{"settings_data":{"ui_theme":"dark"}},"ts":"2026-03-26T14:00:00Z"}]

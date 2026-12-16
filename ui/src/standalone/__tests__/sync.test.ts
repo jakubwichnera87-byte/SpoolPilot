@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiClient, enqueuePendingOp, loadPendingOps, queueUnreadable, savePendingOps } from "../../platform/transport";
 import storage from "../../../../tests/fixtures/phone_storage.json";
-import { queueRows, type SyncAck } from "../sync";
+import { needsCurrentHost, queueRows, type SyncAck } from "../sync";
 
 function target() {
   const client = new ApiClient();
@@ -18,6 +18,33 @@ beforeEach(() => {
   vi.stubGlobal("NativeBridge", { stopMqtt: vi.fn() });
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it("keeps compatible operations available without letting an old server silently drop new fields", () => {
+  const path = "/api/mobile/sync-ops";
+  expect(needsCurrentHost(path, { ops: [{ kind: "spool_create", spool_data: { brand: "Lab" } }] })).toBe(false);
+  expect(needsCurrentHost(path, { ops: [{ kind: "spool_create", spool_data: { storage_location: "A" } }] })).toBe(true);
+  expect(needsCurrentHost(path, { ops: [{ kind: "settings_patch", settings_data: { material_reserves_g: {} } }] })).toBe(true);
+  expect(needsCurrentHost("/api/slots/assign", { expected_owner_id: 0 })).toBe(true);
+});
+
+it("checks each fallback host before sending and keeps a whole mixed batch after an incompatible reply", async () => {
+  const client = target();
+  client.setPairing({ pcBaseUrl: "http://127.0.0.1:8090", tailscaleUrl: "http://100.64.0.1:8090", pairToken: "test" });
+  enqueuePendingOp("spool_create", { client_temp_id: -43 });
+  enqueuePendingOp("shop_to_stock", { shop_item_id: 1, shop_data: { count: 2, refill_count: 1 } });
+  const initial = loadPendingOps();
+  const network = vi.fn().mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(Response.json(storage.legacy))
+    .mockResolvedValueOnce(Response.json(storage.current)).mockResolvedValueOnce(Response.json({ applied: 2 }));
+  vi.stubGlobal("fetch", network);
+  await expect(client.flushPendingOpsToPc()).rejects.toMatchObject({ status: 426 });
+  expect(network.mock.calls.map(call => call[1].method)).toEqual(["GET", "GET"]);
+  expect(network.mock.calls[0]![1].headers.Authorization).toBeUndefined();
+  expect(loadPendingOps()).toEqual(initial);
+  expect(await client.flushPendingOpsToPc()).toEqual({ applied: 2, remaining: 0 });
+  expect(network.mock.calls[3]![0]).toBe("http://100.64.0.1:8090/api/mobile/sync-ops");
+  expect(loadPendingOps()).toEqual([]);
+});
 
 it.each(storage.damaged)("leaves an unreadable operation store untouched %#", async raw => {
   const client = target();

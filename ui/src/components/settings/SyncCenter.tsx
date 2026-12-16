@@ -16,6 +16,7 @@ export function SyncCenter() {
   const lang = useAppStore(s => s.settings.language);
   const receipt = useAppStore(s => s.syncReceipt);
   const interrupted = useAppStore(s => s.syncInterrupted);
+  const upgrade = useAppStore(s => s.syncUpgradeRequired);
   const refresh = useAppStore(s => s.refreshAll);
   const syncing = useAppStore(s => s.syncing);
   const count = useAppStore(s => s.pendingOpsCount);
@@ -49,8 +50,9 @@ export function SyncCenter() {
       </div>
       {count > 0 && <>
         <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-          {t(!canSend ? "sync.local" : interrupted ? "sync.unconfirmed" : "sync.queueHelp")}
+          {t(!canSend ? "sync.local" : upgrade ? "sync.upgradeHost" : interrupted ? "sync.unconfirmed" : "sync.queueHelp")}
         </p>
+        {canSend && upgrade && <p className="text-xs font-medium" data-testid="sync-upgrade">{t("sync.kept")}</p>}
         <button type="button" className="w-full flex items-center justify-center gap-2 rounded-xl py-3 bg-bambu-500 text-black font-semibold disabled:opacity-60"
           disabled={syncing} data-testid="sync-retry" onClick={() => {
             if (canSend) void refresh(false);

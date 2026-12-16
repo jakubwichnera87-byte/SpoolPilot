@@ -286,6 +286,9 @@ export const pl: Record<I18nKey, string> = {
   "delivery.invalid": "Sprawdź liczbę szpul i wkładów.",
   "delivery.changed": "Lista zakupów się zmieniła. Sprawdź ilości przed odbiorem.",
 
+  "sync.upgradeHost": "Zaktualizuj SpoolPilot na komputerze lub Raspberry Pi do wersji 10.0.5 lub nowszej.",
+  "sync.kept": "Zmiany zostały na telefonie. Po aktualizacji ponów synchronizację.",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

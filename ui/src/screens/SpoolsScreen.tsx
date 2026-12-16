@@ -588,7 +588,8 @@ export const SpoolsScreen: React.FC = () => {
         setDeliveryForm(null);
         addToast(t("delivery.changed"), "error");
         await refreshShopping();
-      } else addToast(t(transportMode === "android_standalone" ? "set.storage_error" : "common.error"), "error");
+      } else if ((error as { status?: number })?.status === 426) addToast(t("sync.upgradeHost"), "error");
+      else addToast(t(transportMode === "android_standalone" ? "set.storage_error" : "common.error"), "error");
     } finally { setShopSaving(false); }
   };
 

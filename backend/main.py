@@ -126,7 +126,7 @@ async def end_pi_session():
 
 @app.get("/api/health")
 async def api_health(request: Request):
-    info = {"ok": True, "title": app.title, "version": app.version}
+    info = {"ok": True, "title": app.title, "version": app.version, "mobile_sync_protocol": 2}
     if pi_server.enabled():
         info.update(pi_server=True, pairing_required=not await _request_has_pair_auth(request))
     return info

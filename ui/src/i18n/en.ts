@@ -284,6 +284,9 @@ export const en = {
   "delivery.invalid": "Check the number of rolls and refills.",
   "delivery.changed": "The shopping list changed. Check the quantities before receiving.",
 
+  "sync.upgradeHost": "Update SpoolPilot on your computer or Raspberry Pi to 10.0.5 or later.",
+  "sync.kept": "Your changes are still on the phone. Retry sync after updating.",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

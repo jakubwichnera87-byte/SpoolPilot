@@ -1,6 +1,29 @@
 import type { PendingMobileOp } from "../types/domain";
 import type { I18nKey } from "../i18n";
 
+// A legacy server silently ignores new fields inside known operations. In particular,
+// partial deliveries would lose their requested split and slot transfers their owner check.
+const changedOperations = new Set([
+  "shop_add", "shop_del", "shop_to_stock", "slot", "dry_snooze", "spool_weigh", "spool_tare",
+  "print_manual", "print_note", "print_fav", "maint_add", "maint_patch", "maint_done",
+]);
+const changedFields = [
+  "expected_owner_id", "expected_weight_used", "storage_location", "dry_interval_days",
+  "material_reserves_g", "print_op_id", "shop_op_id", "refill_count", "only_if_missing",
+];
+function hasNewFields(body: unknown) {
+  return !!body && typeof body === "object" && changedFields.some(key => Object.prototype.hasOwnProperty.call(body, key));
+}
+
+export function needsCurrentHost(path: string, body: unknown) {
+  if (path === "/api/mobile/sync-ops" && body && typeof body === "object" && "ops" in body && Array.isArray(body.ops)) {
+    return body.ops.some(op => changedOperations.has(op.kind) || hasNewFields(op) ||
+      hasNewFields(op.spool_data) || hasNewFields(op.settings_data));
+  }
+  return path.startsWith("/api/shopping-list") || path.startsWith("/api/maintenance") ||
+    path === "/api/prints/manual" || path.endsWith("/calibrate-tare") || hasNewFields(body);
+}
+
 export interface SyncReceipt {
   at: number;
   applied: number;

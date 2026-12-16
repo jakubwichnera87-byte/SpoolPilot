@@ -62,6 +62,42 @@ def test_pending_changes_survive_lost_reply_and_retry(tmp_path):
         browser.close()
 
 
+def test_legacy_server_upgrade_keeps_partial_delivery_on_phone(tmp_path):
+    pw = pytest.importorskip("playwright.sync_api")
+    root = Path(__file__).resolve().parents[1]
+    sample = json.loads((root / "tests/fixtures/restock.json").read_text())
+    old = json.loads((root / "tests/fixtures/phone_storage.json").read_text())["legacy"]
+    with IsolatedSpoolPilotServer(tmp_path) as server, AndroidStaticServer() as mobile, \
+            httpx.Client(base_url=server.base_url, trust_env=False) as api, pw.sync_playwright() as runtime:
+        key = parse_qs(urlsplit(api.get("/api/mobile/pair-info").json()["pair_url"]).query)["t"][0]
+        pairing = {"pcBaseUrl": server.base_url, "pairToken": key, "connectionMode": "auto"}
+        item = api.post("/api/shopping-list", json=sample["mixed_order"]).raise_for_status().json()
+        queue = [{"id": "delivery", "kind": "shop_to_stock", "ts": "2026-03-26T14:00:00Z",
+                  "payload": {"shop_item_id": item["id"], "shop_data": sample["delivery"], "stock_temp_ids": [-31, -32]}}]
+        browser = runtime.chromium.launch()
+        page = browser.new_page(viewport={"width": 320, "height": 685})
+        page.set_default_timeout(6500)
+        snapshot = {"settings": {"language": "pl"}, "spools": [], "prints": []}
+        for k, v in [("pairing", pairing), ("snapshot", snapshot), ("pending_ops", queue)]:
+            page.add_init_script(f'localStorage.setItem("spoolpilot_v10_{k}", JSON.stringify({json.dumps(v)}))')
+        page.route("**/api/health", lambda route: route.fulfill(json=old, headers={"access-control-allow-origin": "*"}))
+        page.goto(mobile.index_url)
+        tid = page.get_by_test_id
+        tid("mobile-pending-ops-badge").click()
+        tid("sync-upgrade").wait_for()
+        assert "10.0.5" in tid("sync-center").inner_text()
+        assert page.evaluate("JSON.parse(localStorage.spoolpilot_v10_pending_ops)") == queue
+        assert api.get("/api/spools").json() == []
+        page.unroute("**/api/health")
+        tid("sync-retry").click()
+        tid("sync-receipt").wait_for()
+        assert page.evaluate("localStorage.spoolpilot_v10_pending_ops") == "[]"
+        assert len(api.get("/api/spools").json()) == 2
+        row, = api.get("/api/shopping-list").json()["items"]
+        assert row["qty"] == 3 and row["refill_qty"] == 2
+        browser.close()
+
+
 def test_unreadable_storage_blocks_replace_and_recovers_without_restart():
     root = Path(__file__).resolve().parents[1]
     data = json.loads((root / "tests/fixtures/phone_storage.json").read_text())

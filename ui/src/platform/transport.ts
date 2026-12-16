@@ -7,7 +7,8 @@
  *    + automatic lossless v9 -> v10 state migration.
  */
 import type { PendingMobileOp, TransportMode } from "../types/domain";
-import { parseQueue, verifySyncReply, type SyncAck, type SyncReceipt } from "../standalone/sync";
+import { needsCurrentHost, parseQueue, verifySyncReply, type SyncAck, type SyncReceipt } from "../standalone/sync";
+import { translate } from "../i18n";
 import { getNativeBridge, isAndroidNativeEnv, nativeHttpRequestAsync } from "./androidBridge";
 
 const PAIRING_STORAGE_KEY = "spoolpilot_v10_pairing";
@@ -580,9 +581,22 @@ export class ApiClient {
     }
 
     let lastErr: unknown = new Error("Network error");
+    const checkHost = method !== "GET" && needsCurrentHost(path, opts?.body);
+    const pairing = this.pairing;
     for (const base of candidates) {
       const url = this.resolveUrl(path, base);
       try {
+        if (checkHost) {
+          // Check the actual destination, including a fallback over Tailscale, before writing.
+          const health = await this.executeHttpOnce<{ mobile_sync_protocol?: number }>(
+            this.resolveUrl("/api/health", base), "GET", { Accept: "application/json" }, "", false, Math.min(4500, timeoutMs),
+          );
+          if (pairing !== this.pairing) throw new Error("SYNC_CONNECTION_CHANGED");
+          if (!Number.isSafeInteger(health?.mobile_sync_protocol) || (health?.mobile_sync_protocol ?? 0) < 2) {
+            const lang = typeof document !== "undefined" && document.documentElement.lang === "pl" ? "pl" : "en";
+            throw Object.assign(new Error(translate(lang, "sync.upgradeHost")), { status: 426 });
+          }
+        }
         const data = await this.executeHttpOnce<T>(url, method, headers, bodyStr, hasBody, timeoutMs);
         this.activeAndroidBase = base;
         this.pcReachable = true;

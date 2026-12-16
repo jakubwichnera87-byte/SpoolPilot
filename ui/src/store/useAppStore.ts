@@ -103,6 +103,7 @@ interface AppState extends OfflineActions {
   syncCenterOpen: boolean;
   syncReceipt: SyncReceipt | null;
   syncInterrupted: boolean;
+  syncUpgradeRequired: boolean;
   backupFile: string | null;
   dashboard: DashboardPayload | null;
   live: LivePrinterState;
@@ -189,6 +190,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   syncCenterOpen: false,
   syncReceipt: null,
   syncInterrupted: false,
+  syncUpgradeRequired: false,
   backupFile: null,
   dashboard: null,
   live: DEFAULT_LIVE,
@@ -765,9 +767,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           if (receipt && receipt !== get().syncReceipt && (receipt.rejected || receipt.stale)) {
             get().addToast(get().t("sync.review"), "error");
           }
-          set({ syncReceipt: receipt, pendingOpsCount: result.remaining, syncInterrupted: false });
-        } catch {
-          set({ syncInterrupted: true, pendingOpsCount: loadPendingOps().length });
+          set({ syncReceipt: receipt, pendingOpsCount: result.remaining, syncInterrupted: false, syncUpgradeRequired: false });
+        } catch (error) {
+          set({ syncInterrupted: true, pendingOpsCount: loadPendingOps().length,
+            syncUpgradeRequired: (error as { status?: number })?.status === 426 });
         }
         if (protectPhoneState()) {
           const wasPaired = get().transportMode === "android_paired";
