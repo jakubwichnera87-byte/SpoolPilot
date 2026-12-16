@@ -182,6 +182,13 @@ def _parse_iso(ts: str | None) -> datetime | None:
 parse_iso = _parse_iso
 
 
+def weighed_after_print(measured_at: str | None, completed_at: str | None) -> bool:
+    """A later scale reading already includes this print. SQLite dates are UTC."""
+    measured = parse_iso(measured_at)
+    finished = parse_iso(completed_at)
+    return bool(measured and finished and measured > finished)
+
+
 def _norm_title(t: str | None) -> str:
     if not t:
         return ""
@@ -1602,8 +1609,12 @@ async def sync_cloud_tasks(
                 dt_start_iso = (
                     _parse_iso(start_str).strftime("%Y-%m-%d %H:%M:%S") if _parse_iso(start_str) else now_iso
                 )
+                # Match the phone's millisecond precision when a weighing and
+                # the end of a print fall within the same UTC second.
                 dt_end_iso = (
-                    _parse_iso(end_str).strftime("%Y-%m-%d %H:%M:%S") if _parse_iso(end_str) else now_iso
+                    dt_e_task.replace(tzinfo=None).isoformat(
+                        sep=" ", timespec="milliseconds" if dt_e_task.microsecond >= 1000 else "seconds"
+                    ) if dt_e_task else now_iso
                 )
                 e_kwh = round((eff_task_dur / 3600.0) * (task_avg_watts / 1000.0), 3) if eff_task_dur > 0 else 0.0
                 e_pln = round(e_kwh * energy_rate, 2) if e_kwh > 0 else 0.0
@@ -1739,8 +1750,8 @@ async def sync_cloud_tasks(
                             cur_lw = await conn.execute("SELECT last_weighed_at FROM spools WHERE id = ?", (sp_id,))
                             row_lw = await cur_lw.fetchone()
                             last_w_at = str(row_lw["last_weighed_at"] or "").strip() if row_lw else ""
-                            weighed_after_print = bool(last_w_at and dt_end_iso and last_w_at > dt_end_iso)
-                            if not weighed_after_print:
+                            already_weighed = weighed_after_print(last_w_at, dt_end_iso)
+                            if not already_weighed:
                                 spools_deducted_any = True
                                 await conn.execute(
                                     """
@@ -1781,7 +1792,7 @@ async def sync_cloud_tasks(
                                     g_used,
                                     entry.get("cost_pln") or 0.0,
                                     status_str,
-                                    "cloud_pre_weigh" if weighed_after_print else "cloud",
+                                    "cloud_pre_weigh" if already_weighed else "cloud",
                                     dt_end_iso,
                                 ),
                             )

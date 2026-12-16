@@ -30,7 +30,7 @@ from typing import Any, Callable
 
 import httpx
 
-from .bambu_cloud import hex6
+from .bambu_cloud import hex6, weighed_after_print
 from .stock_rules import material_reserves
 from .gcode_studio.engine import _get_bambu_studio_root as get_bambu_studio_appdata_dir
 from .db import (
@@ -1356,7 +1356,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: b
                 except Exception:
                     pass
 
-        existing_spool_ids = {int(r[0]) for r in conn.execute("SELECT id FROM spools").fetchall()}
+        last_weigh = {int(r[0]): r[1] for r in conn.execute("SELECT id, last_weighed_at FROM spools")}
+        existing_spool_ids = set(last_weigh)
 
         drying_logs_in = parsed.get("drying_logs") or parsed.get("spool_drying_logs") or []
         if isinstance(drying_logs_in, list) and drying_logs_in:
@@ -1392,6 +1393,14 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: b
                     except Exception:
                         pass
 
+        # A PC backup carries usage receipts. Phone backups may only carry the
+        # breakdown. Match receipts by BOTH original print and remapped reel.
+        usage_logs_in = parsed.get("spool_usage_logs")
+        included_in_weighing = {
+            (_opt_int(log.get("print_id")), _spool_ref(log.get("spool_id")))
+            for log in (usage_logs_in if isinstance(usage_logs_in, list) else [])
+            if isinstance(log, dict) and log.get("source") == "cloud_pre_weigh" and log.get("print_id") is not None
+        }
         print_id_map: dict[int, int] = {}
         synthesized_print_ids: set[int] = set()
         if prints_in:
@@ -1499,11 +1508,15 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: b
                             b_g = _opt_float(b_item.get("grams"), 0.0) or 0.0
                             if b_sid and b_sid in existing_spool_ids and b_g > 0:
                                 synth_any = True
+                                pre_weigh = (
+                                    (old_print_id is not None and (old_print_id, b_sid) in included_in_weighing)
+                                    or (bool(ctid) and weighed_after_print(last_weigh.get(b_sid), pr.get("completed_at")))
+                                )
                                 conn.execute(
                                     """
                                     INSERT INTO spool_usage_logs (
                                         spool_id, print_id, printer_id, print_title, grams_used, cost_pln, status, source, created_at
-                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'import', ?)
+                                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                                     """,
                                     (
                                         b_sid,
@@ -1513,6 +1526,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: b
                                         round(b_g, 2),
                                         round(_opt_float(b_item.get("cost_pln"), 0.0) or 0.0, 2),
                                         st_str,
+                                        "cloud_pre_weigh" if pre_weigh else "import",
                                         log_ts,
                                     ),
                                 )
@@ -1521,7 +1535,6 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: b
                 imported_prints += 1
 
         # Restore explicit spool_usage_logs (both standalone & print-linked rows not already synthesized above)
-        usage_logs_in = parsed.get("spool_usage_logs")
         if isinstance(usage_logs_in, list) and usage_logs_in:
             valid_sp_ids = {int(r[0]) for r in conn.execute("SELECT id FROM spools").fetchall()}
             for ul in usage_logs_in:

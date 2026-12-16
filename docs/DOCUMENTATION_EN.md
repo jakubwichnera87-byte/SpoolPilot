@@ -1,6 +1,6 @@
-# SpoolPilot 20.0.0 · Workshop manual
+# SpoolPilot 20.0.1 · Workshop manual
 
-[Polski](DOKUMENTACJA_PL.md) · [Home](../README.md) · [Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.0) · [Raspberry Pi](RASPBERRY_PI_EN.md)
+[Polski](DOKUMENTACJA_PL.md) · [Home](../README.md) · [Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.1) · [Raspberry Pi](RASPBERRY_PI_EN.md)
 
 [Install and migrate](#install) · [Connect](#connect) · [Android](#phone) · [Dashboard](#live) · [Spools](#stock) · [History](#history) · [G-code](#files) · [Settings and backup](#backup) · [Troubleshooting](#help)
 
@@ -18,8 +18,8 @@ Choose one server for a shared inventory. Two independent servers can each charg
 <a id="install"></a>
 ## Install, verify and migrate
 
-1. Download your file and `SHA256SUMS.txt` from [the same release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.0). Use the named assets. GitHub’s automatic source archives require a separate build.
-2. Check the SHA-256 digest for your exact filename. In PowerShell, run `Get-FileHash .\SpoolPilot_Setup_v20.0.0.exe -Algorithm SHA256` or `Get-FileHash .\SpoolPilot-v20.0.0.apk -Algorithm SHA256`. On Linux, run `sha256sum SpoolPilot-v20.0.0.apk`, substituting the archive name for Pi. Compare all 64 hexadecimal characters. Stop if they differ.
+1. Download your file and `SHA256SUMS.txt` from [the same release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.1). Use the named assets. GitHub’s automatic source archives require a separate build.
+2. Check the SHA-256 digest for your exact filename. In PowerShell, run `Get-FileHash .\SpoolPilot_Setup_v20.0.1.exe -Algorithm SHA256` or `Get-FileHash .\SpoolPilot-v20.0.1.apk -Algorithm SHA256`. On Linux, run `sha256sum SpoolPilot-v20.0.1.apk`, substituting the archive name for Pi. Compare all 64 hexadecimal characters. Stop if they differ.
 3. **Windows 10/11 x64** · Close the previous instance including the tray icon. Run the EXE, choose the installer language and decide whether to start at sign-in. Install the Microsoft Edge WebView2 Runtime if the window cannot start. A portable TEST folder and the installed app can use different databases.
 4. **Android 8+** · Update Android System WebView. Allow APK installation from your chosen file manager only for the installation. Open SpoolPilot and grant notification access if you want alerts. Camera access is optional for QR scanning.
 5. **Raspberry Pi** · Follow the [installation and upgrade procedure](RASPBERRY_PI_EN.md). A Windows update cannot upgrade a Pi.
@@ -113,6 +113,7 @@ Set a dryer timer only after checking the reel and material manufacturer’s saf
 - Search by name, material or note. Filter by printer, result, favourites and date. Dates use the device’s local calendar and include the end date. Undated jobs do not enter a dated range. Load more rows if the app displays a partial-history notice.
 - With both dates set, expand **Compare with the preceding period**. It uses the same filters and the same number of calendar days. With incomplete costs the cost delta is hidden. CSV contains the selected period only. Polish spreadsheets use semicolons and a decimal comma.
 - Expand a print to review slot usage, base grams, density correction, startup, material allowance and AMS losses. Layer-level evidence may come from the sliced file. See [the refill example](COMPARISON.md). For stopped jobs a layer boundary can be an estimate.
+- **Fix Usage (g)** lets you change each reel separately. Suppose a job used 30 g from one reel and 15 g from another. You weighed only the first reel after printing. A correction to 32 g and 12 g changes both history entries. The first reel keeps its measured weight and the second gains 3 g. SpoolPilot compares the finish time with the last weighing. If the cloud record lacks a finish time, check stock manually.
 - Link unassigned usage only after checking the reel ID and the amount already deducted. A manual print with a selected spool can deduct material even for a failed job. Avoid duplicating an automatically captured print. For repeat jobs, review the stock and assignments again.
 - **Analytics** uses stored prices and energy estimates. Configure PLN/kWh rates and day/night hours for G12 or weekend rules for G12w. These are estimates based on recorded usage and power settings. **Service** tracks intervals, completed work and printer hours. Mark a task done after performing it.
 

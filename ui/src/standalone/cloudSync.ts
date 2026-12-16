@@ -4,6 +4,7 @@
  */
 import type { ActivePrintFilament, AppSettings, PrintJob, SlotView, Spool } from "../types/domain";
 import { buildFilamentAccountingBreakdown, classifyRunoutRisk, driftMarginG, gramsSinceWeigh, round2, wasteForMaterial } from "./accountingLocal";
+import { beforeLastWeigh, utcMillis } from "./manualPrint";
 import { slotIssue } from "./slotCheck";
 import { evaluateAmsBackupCoverage } from "./amsBackup";
 
@@ -25,6 +26,7 @@ export interface CloudTaskPayload {
   status?: number;
   weight?: number | string;
   costTime?: number;
+  endTime?: string;
   cover?: string;
   amsDetailMapping?: CloudAmsMappingItem[];
 }
@@ -251,6 +253,8 @@ export function reconcileFinishedCloudTasksOffline(params: {
 
     // As on PC, status 3 gives only the planned weight. Wait for a measured correction.
     const cancelled = stNum === 3;
+    const end = utcMillis(task.endTime);
+    const finished = new Date(Number.isFinite(end) ? end : Date.now()).toISOString();
     const slotEntries = cancelled ? [] : Object.entries(perSlotGrams);
     const breakdownList: NonNullable<PrintJob["slot_breakdown"]> = [];
     let totalDeductedForJob = 0;
@@ -277,7 +281,9 @@ export function reconcileFinishedCloudTasksOffline(params: {
       });
 
       totalDeductedForJob += total_g;
-      if (spIdx >= 0 && nextSpools[spIdx]) {
+      // A delayed Cloud task still belongs in history. Each reel has its
+      // own last weighing, so other slots in the same print may need a debit.
+      if (spIdx >= 0 && nextSpools[spIdx] && !beforeLastWeigh(finished, nextSpools[spIdx].last_weighed_at)) {
         const sp = nextSpools[spIdx]!;
         const newUsed = round2((sp.weight_used || 0) + total_g);
         const sinceWeigh = gramsSinceWeigh(sp);
@@ -314,7 +320,7 @@ export function reconcileFinishedCloudTasksOffline(params: {
       grams_deducted: deductedCount > countBefore,
       filament_grams: cancelled ? 0 : round2(totalDeductedForJob || totalJobG),
       duration_seconds: Math.max(0, Math.round(Number(task.costTime || 0))),
-      completed_at: new Date().toISOString().replace("T", " ").slice(0, 19),
+      completed_at: finished.replace("T", " ").replace(/(?:\.000)?Z$/, ""),
       cover_url: task.cover || null,
       slot_breakdown: breakdownList,
     });

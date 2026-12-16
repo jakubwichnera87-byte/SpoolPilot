@@ -794,7 +794,7 @@ export const pl: Record<I18nKey, string> = {
   "hist.link": "Powiąż szpulę w historii",
   "hist.link_hint": "Wybierz rolkę użytą w tym wydruku. Zapis nie zmienia wagi, kosztu ani slotu AMS. Aby usunąć powiązanie, wybierz „Bez szpuli”.",
   "hist.link_failed": "Nie zapisano powiązania. Odśwież historię i sprawdź szpulę.",
-  "hist.adjust_hint": "Wpisz zużycie każdej szpuli w gramach. Zapis zmieni stany magazynowe o różnicę względem poprzedniego rozliczenia.",
+  "hist.adjust_hint": "Wpisz zużycie każdej szpuli w gramach. Stan zmieni się tylko o różnicę. Jeśli po wydruku zważono szpulę, poprawka zmieni tylko jej historię.",
   "set.storage_error": "Nie zapisano danych telefonu. Sprawdź wolne miejsce i wyeksportuj kopię przed zamknięciem aplikacji.",
   "dash.no_link": "Wykryto filament bez przypisanej szpuli",
   "dash.wrong_material": "Sprawdź materiał w slocie",

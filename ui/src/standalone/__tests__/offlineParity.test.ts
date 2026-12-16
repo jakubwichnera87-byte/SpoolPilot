@@ -556,3 +556,29 @@ it("keeps local balances intact on invalid input or a failed queue write", () =>
   expect(state.spools[0]?.weight_used).toBe(965);
   expect(state.prints).toEqual([]);
 });
+
+it.each(tasks.weigh_dates)("respects each spool's weighing when a Cloud result is late", sample => {
+  const { spool } = setup();
+  const spools = [sample.first, sample.second].map((last_weighed_at, i) => ({
+    ...spool, id: i + 1, weight_used: 120, grams_used_since_last_weigh: last_weighed_at ? 0 : 120, last_weighed_at,
+  }));
+  const args = {
+    tasks: [tasks.delayed_two_color, tasks.delayed_two_color],
+    existingPrints: [{ id: 1, cloud_task_id: "800" } as PrintJob],
+    slots: spools.map((spool, slot_id) => ({ ams_id: 0, slot_id, title: String(slot_id), spool })),
+    spools, wasteMultiplierPct: 0, perPrintOverheadG: 0,
+  };
+  const result = reconcileFinishedCloudTasksOffline(args);
+  expect(result.newPrints).toHaveLength(1);
+  expect(result.newPrints[0]).toMatchObject({ completed_at: "2026-01-01 13:00:00.500", filament_grams: 45 });
+  expect(result.deductedCount).toBe(sample.debit.filter(Boolean).length);
+  expect(result.updatedSpools.map(s => s.weight_used)).toEqual(sample.debit.map(g => 120 + g));
+  expect(result.updatedSpools.map(s => s.grams_used_since_last_weigh)).toEqual(
+    spools.map((s, i) => s.grams_used_since_last_weigh + sample.debit[i]!),
+  );
+  const replay = reconcileFinishedCloudTasksOffline({
+    ...args, existingPrints: result.newPrints, spools: result.updatedSpools,
+  });
+  expect(replay.newPrints).toHaveLength(0);
+  expect(replay.updatedSpools).toEqual(result.updatedSpools);
+});

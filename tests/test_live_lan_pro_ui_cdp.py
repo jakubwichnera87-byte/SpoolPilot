@@ -358,7 +358,7 @@ async def test_live_chromium_cdp_lan_pro_analytics_remote_and_offline_android(tm
               }]
             };
             window.NativeBridge = {
-              getAppVersion: () => "20.0.0",
+              getAppVersion: () => "20.0.1",
               loadState: () => JSON.stringify(initSnap),
               saveState: () => {},
               saveStateAsync: () => {},

@@ -13,10 +13,15 @@ export type ManualPrint = {
   notes: string;
 };
 
+export function utcMillis(value?: string | null): number {
+  if (typeof value !== "string") return NaN;
+  const iso = value.trim().replace(" ", "T");
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(iso)) return NaN;
+  return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : iso + "Z");
+}
+
 export function beforeLastWeigh(finished?: string, measured?: string | null) {
-  if (!finished || !measured) return false;
-  const iso = measured.trim().replace(" ", "T");
-  return Date.parse(finished) < Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : iso + "Z");
+  return utcMillis(finished) < utcMillis(measured);
 }
 
 export function manualRecord(draft: ManualPrint, spool: Spool | undefined, settings: AppSettings,

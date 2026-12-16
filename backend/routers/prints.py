@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from ..bambu_cloud import weighed_after_print
 from ..core import *  # noqa: F401, F403
 from ..services.analytics_extra import compute_extra_analytics
 
@@ -1344,10 +1345,13 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
                     pass
 
         cur_l = await conn.execute(
-            "SELECT spool_id, SUM(grams_used) AS g FROM spool_usage_logs WHERE print_id = ? AND COALESCE(source, '') != 'cloud_pre_weigh' GROUP BY spool_id",
+            "SELECT spool_id, SUM(grams_used) AS g, MAX(source = 'cloud_pre_weigh') AS pre_weigh "
+            "FROM spool_usage_logs WHERE print_id = ? AND spool_id IS NOT NULL GROUP BY spool_id",
             (print_id,),
         )
-        old_by_spool = {int(r["spool_id"]): round(float(r["g"] or 0.0), 2) for r in await cur_l.fetchall() if r["spool_id"] is not None}
+        receipts = await cur_l.fetchall()
+        old_by_spool = {int(r["spool_id"]): round(float(r["g"] or 0.0), 2) for r in receipts}
+        included_in_weighing = {int(r["spool_id"]) for r in receipts if r["pre_weigh"]}
         # Fallback for legacy / pre-ledger restored prints that had grams_deducted=1 without spool_usage_logs rows:
         if not old_by_spool and int(row["grams_deducted"] or 0) == 1:
             for b in old_bd:
@@ -1367,6 +1371,8 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
                 raise HTTPException(status_code=404, detail=f"Spool #{sid} not found.")
             if sr is not None:
                 spools[sid] = sr
+                if weighed_after_print(sr["last_weighed_at"], row["completed_at"]):
+                    included_in_weighing.add(sid)
 
         # Look up current slot assignments for neutral/accurate slot labels when adding a spool not in old_bd
         cur_sa_map: dict[int, tuple[int, int, str]] = {}
@@ -1424,6 +1430,8 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
         changed: dict[int, float] = {}
         if payload.adjust_spools:
             for sid in spools:
+                if sid in included_in_weighing:
+                    continue
                 delta = round(new_by_spool.get(sid, 0.0) - old_by_spool.get(sid, 0.0), 2)
                 if abs(delta) < 0.005:
                     continue
@@ -1438,9 +1446,10 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
                 """
                 INSERT INTO spool_usage_logs (
                     spool_id, print_id, printer_id, print_title, grams_used, cost_pln, status, source, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'correction', ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (b["spool_id"], print_id, row["printer_id"], row["title"], b["grams"], b["cost_pln"], row["status"], log_ts),
+                (b["spool_id"], print_id, row["printer_id"], row["title"], b["grams"], b["cost_pln"], row["status"],
+                 "cloud_pre_weigh" if b["spool_id"] in included_in_weighing else "correction", log_ts),
             )
         new_fil_type = new_bd[0]["filament_type"] if new_bd else row["filament_type"]
         new_fil_col = new_bd[0]["color"] if new_bd else row["filament_color"]
@@ -1543,6 +1552,10 @@ async def delete_print(print_id: int, restore_grams: bool = False):
                 except Exception:
                     pass
             for sid_r, g_val in restore_pairs:
+                weighing = await conn.execute("SELECT last_weighed_at FROM spools WHERE id = ?", (sid_r,))
+                spool = await weighing.fetchone()
+                if not spool or weighed_after_print(spool["last_weighed_at"], row_ct["completed_at"]):
+                    continue
                 restored_any = True
                 await conn.execute(
                     "UPDATE spools SET weight_used = MAX(0, ROUND(weight_used - ?, 2)), grams_used_since_last_weigh = MAX(0, ROUND(COALESCE(grams_used_since_last_weigh, 0.0) - ?, 2)), updated_at = datetime('now') WHERE id = ?",

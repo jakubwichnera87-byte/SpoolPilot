@@ -4,13 +4,14 @@
 
 ## Co sprawdziliśmy
 
-Poniższe wyniki pochodzą z kompilacji rozwojowych prowadzących do wydania 20.0.0. Dotyczą środowiska testowego. Na rzeczywistym sprzęcie znaczenie mają m.in. sieć, wersja oprogramowania drukarki, uprawnienia i ograniczenia pracy w tle.
+Poniższe wyniki pochodzą z kompilacji rozwojowych z serii 20.0. Dotyczą środowiska testowego. Na rzeczywistym sprzęcie znaczenie mają m.in. sieć, wersja oprogramowania drukarki, uprawnienia i ograniczenia pracy w tle.
 
 | Próba | Wynik i zakres |
 | --- | --- |
 | [Windows i Android](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49875892104) | Pulpit pokazał 34% postępu z symulatora po 359 ms w Windows WebView2 i 1271 ms w emulatorze Androida API 34. Po zerwaniu połączenia kolejna wartość pojawiła się odpowiednio po 484 i 1009 ms. To pojedyncze pomiary. |
 | Odzyskiwanie połączenia LAN | Profile A1, A1 Mini i P1S. Opóźnione raporty, potwierdzenia MQTT, przerwa w sieci, wznowienie, restart serwera i powtarzane komunikaty o zakończeniu. Sprawdzamy, czy w historii jest jeden wydruk i czy stan obu szpul się zgadza. |
 | Aktualizacja bazy | Bazy utworzone przez 9.5.8 i TEST 10.0.5. W każdej 800 aktywnych i 200 archiwalnych szpul oraz 2000 wydruków. Po dwóch uruchomieniach zachowały się wpisy, przypisanie szpuli, ceny zerowe i znaki narodowe. SQLite potwierdził spójność. |
+| Ważenie i późna synchronizacja | [Test dwóch szpul](../tests/test_weighed_history.py) korzysta z tych samych [danych](../tests/fixtures/cloud_tasks_grams.json) co test Androida. Sprawdza różne strefy czasowe, korektę po ważeniu i odtworzenie kopii z komputera lub telefonu. |
 | Etykiety | Zapisaliśmy w PDF 100 etykiet na arkuszach A4 i 100 na rolce. Odczytaliśmy obrazy w rozdzielczości 150, 203 i 300 dpi. Zgadzało się 600 z 600 kodów. Na papierze znaczenie mają też skala wydruku, kontrast i ostrość. |
 | G-code | 172 przypadki podglądu dla dziewięciu profili i dwóch języków na wygenerowanych plikach. Przed drukowaniem obejrzyj zmieniony plik w programie do cięcia. |
 | Serwer | Sprawdziliśmy pakiet serwera w emulacji ARM64 oraz współpracę z lokalnymi klientami testowymi. Nośnik danych, Wi-Fi i skutki utraty zasilania wymagają osobnej próby na fizycznym Raspberry Pi. |

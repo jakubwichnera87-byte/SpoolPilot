@@ -2,10 +2,11 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md)
 
-## [20.0.0 Stable] - 2026-12-16
+## [20.0.1 Stable] - 2026-12-17
 
-[Pobieranie i aktualizacja](docs/releases/v20.0.0.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)
+[Pobieranie i aktualizacja](docs/releases/v20.0.1.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)
 
+- Jeśli po wydruku zważysz szpulę, SpoolPilot zachowa wynik ważenia przy późniejszym pobraniu tego wydruku z Bambu Cloud oraz przy korekcie historii. Każdą szpulę sprawdza osobno, także po odtworzeniu kopii JSON.
 - Po zapisaniu profilu program rozpoczyna monitorowanie w sieci lokalnej. Odróżnia aktualny odczyt od potwierdzenia połączenia i ponawia żądanie po ustaniu raportów. Osobno sprawdza dostęp do plików.
 - Szpule można wybierać według długości lub masy, liczby kopii i rezerwy. Dodano zmianę średnicy filamentu oraz etykiety QR na A4 i rolkę 50 × 25 mm z odczytem offline i skrótem z widżetu Androida.
 - Zapis zachowuje równoczesne zmiany różnych pól oraz zerową cenę materiału. Przy konflikcie na wspólnym serwerze można porównać obie wersje.

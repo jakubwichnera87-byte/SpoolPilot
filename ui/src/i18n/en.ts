@@ -792,7 +792,7 @@ export const en = {
   "hist.link": "Link spool in history",
   "hist.link_hint": "Choose the reel used in this print. Weight, cost and AMS slot stay unchanged. Choose Unlinked to remove this association.",
   "hist.link_failed": "Link not saved. Refresh history and check the spool.",
-  "hist.adjust_hint": "Enter grams for each spool. Saving changes stock by the difference from the previous deduction.",
+  "hist.adjust_hint": "Enter grams for each spool. Only the difference changes stock. If you weighed a spool after the print, the correction updates its history only.",
   "set.storage_error": "Phone data could not be saved. Check free space and export a backup before closing the app.",
   "dash.no_link": "Filament detected without an assigned spool",
   "dash.wrong_material": "Check slot material",

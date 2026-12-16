@@ -4,13 +4,14 @@
 
 ## What was measured
 
-The following observations come from development builds on the way to 20.0.0. They describe the test environment. Network speed, firmware, access rights and background restrictions can change results on a real device.
+The following observations come from development builds in the 20.0 series. They describe the test environment. Network speed, firmware, access rights and background restrictions can change results on a real device.
 
 | Check | Observed result and scope |
 | --- | --- |
 | [Windows and Android native run](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49875892104) | A simulated printer reported 34% on the dashboard in 359 ms in Windows WebView2 and 1,271 ms in an Android API 34 emulator. After a socket drop, the next progress value appeared in 484 and 1,009 ms respectively. These are individual samples. |
 | LAN recovery | A1, A1 Mini and P1S profiles with delayed reports, MQTT acknowledgements, network interruption, resume, server restart and repeated finish messages. Check that the job appears once and both reels keep the correct final weights. |
 | Data upgrade | Databases created using 9.5.8 and TEST 10.0.5. Each had 800 active and 200 archived reels plus 2,000 jobs. Two starts preserved the records, assignment, zero prices and non-ASCII names. SQLite integrity checks passed. |
+| Weighing and delayed sync | The [two-reel test](../tests/test_weighed_history.py) shares its [inputs](../tests/fixtures/cloud_tasks_grams.json) with Android. It checks time zone offsets, corrections after weighing and restoring desktop or phone backups. |
 | Labels | Rendered 100 A4 labels and 100 roll labels as PDF, then decoded the rasters at 150, 203 and 300 dpi. All 600 codes matched. Results on paper depend on print scale, contrast and focus. |
 | G-code | Checked 172 preview cases across nine profiles and two interface languages with synthetic files. Inspect modified files in a slicer before printing. |
 | Server | Tested the packaged backend in ARM64 emulation and against local test clients. Physical Pi storage, Wi-Fi and power loss need separate checks. |
