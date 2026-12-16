@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter
 
 from ..bambu_cloud import refresh_printer_access_code_from_cloud
@@ -85,6 +87,19 @@ async def get_mobile_standalone_bundle(request: Request, lang: str = "", full_ex
     return bundle
 
 
+def _mobile_release() -> tuple[str, bool]:
+    """Keep the phone on the same release channel as its packaged server."""
+    version = _get_app_version()
+    build = get_installed_build_info(version)
+    releases = "https://github.com/jakubwichnera87-byte/SpoolPilot/releases"
+    if build.get("channel") == "test":
+        revision = (build.get("commit_sha") or "")[:7]
+        if re.fullmatch(r"[a-f0-9]{7}", revision) and re.fullmatch(r"\d+\.\d+\.\d+", version):
+            return f"{releases}/tag/test-{version}-{revision}", True
+        return releases, True
+    return f"{releases}/latest", False
+
+
 @router.get("/api/mobile/pair-info")
 async def get_mobile_pair_info(request: Request):
     """Generates a 1-scan QR Pairing payload connecting Android (Wi-Fi LAN + optional Tailscale) to this PC."""
@@ -102,7 +117,7 @@ async def get_mobile_pair_info(request: Request):
 
     port = _resolve_server_port(request)
     urls = _build_mobile_pair_urls(port, token)
-    apk_url = "https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest"
+    apk_url, _ = _mobile_release()
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     return {
         "ok": True,
@@ -158,6 +173,7 @@ async def mobile_pair_qr_landing_page(request: Request, lan: str = "", ts: str =
         eff_ts = ts.strip() or urls["tailscale_url"]
     p_name = (pr["name"] or pr["model"]) if pr else "SpoolPilot PC"
     ui_lang = (settings.get("language") or "en").strip()
+    apk_url, test_build = _mobile_release()
     return HTMLResponse(
         render_mobile_pair_landing_page(
             lan_url=eff_lan,
@@ -166,6 +182,8 @@ async def mobile_pair_qr_landing_page(request: Request, lan: str = "", ts: str =
             printer_name=p_name,
             spools_count=sp_cnt,
             lang=ui_lang,
+            apk_url=apk_url,
+            test_build=test_build,
         )
     )
 

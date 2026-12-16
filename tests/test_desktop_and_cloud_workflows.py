@@ -41,6 +41,25 @@ def test_qr_rotate_and_sqlite_file(local, tmp_path):
     assert not list((db.parent/"temp").glob("bambuspool_backup_*.db"))
 
 
+@pytest.mark.parametrize("channel,sha,suffix,package", [
+    ("test", "b43f755e8f20", "/tag/test-{version}-b43f755", "app.bambuspool.test"),
+    ("test", "", "", "app.bambuspool.test"),
+    ("stable", "", "/latest", "app.bambuspool"),
+])
+def test_pairing_camera_targets_the_installed_channel(local, monkeypatch, channel, sha, suffix, package):
+    api, _ = local
+    monkeypatch.setattr(sync, "get_installed_build_info", lambda _v: {"channel": channel, "commit_sha": sha})
+    info = api.get("/api/mobile/pair-info").raise_for_status().json()
+    expected = "https://github.com/jakubwichnera87-byte/SpoolPilot/releases" + suffix.format(version=info["version"])
+    assert info["apk_url"] == expected
+    page = api.get("/pair?" + urlsplit(info["pair_url"]).query).raise_for_status().text
+    assert f'href="{expected}"' in page
+    assert f"package={package};end" in page
+    if channel == "test":
+        assert "package=app.bambuspool;end" not in page
+        assert "/releases/latest" not in page
+
+
 def test_remote_mode_and_bad_server_ports(local, monkeypatch):
     api, _ = local
     url = "/api/desktop/mode"

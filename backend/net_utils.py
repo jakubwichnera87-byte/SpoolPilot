@@ -121,12 +121,19 @@ def render_mobile_pair_landing_page(
     printer_name: str = "3D Printer",
     spools_count: int = 0,
     lang: str = "en",
+    apk_url: str = "https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest",
+    test_build: bool = False,
 ) -> str:
     """Renders the 1-tap Mobile QR Pairing landing page when scanned with Android's system camera."""
     is_pl = str(lang or "en").strip().lower().startswith("pl")
     qs = urlencode({"lan": lan_url, "ts": tailscale_url or "", "t": pair_token})
     deep_link = f"spoolpilot://pair?{qs}"
-    intent_link = f"intent://pair?{qs}#Intent;scheme=spoolpilot;package=app.bambuspool;end"
+    package = "app.bambuspool.test" if test_build else "app.bambuspool"
+    intent_link = f"intent://pair?{qs}#Intent;scheme=spoolpilot;package={package};end"
+    # Both APKs register the same custom scheme. On TEST use an explicit
+    # Android intent so the stable app cannot intercept the pairing attempt.
+    if test_build:
+        deep_link = intent_link
 
     esc_pr = html.escape(printer_name or "SpoolPilot PC", quote=True)
     esc_lan = html.escape(lan_url, quote=True)
@@ -139,6 +146,8 @@ def render_mobile_pair_landing_page(
         else f"PC Server detected: <strong>{esc_pr}</strong> • Spools in inventory: <strong>{spools_count}</strong>"
     )
     btn_pair = "⚡ Połącz automatycznie w aplikacji SpoolPilot" if is_pl else "⚡ Connect Automatically in SpoolPilot App"
+    if test_build:
+        btn_pair = "Otwórz SpoolPilot TEST" if is_pl else "Open SpoolPilot TEST"
     btn_apk = (
         "📥 Pobierz SpoolPilot APK (GitHub Releases)"
         if is_pl
@@ -179,7 +188,7 @@ def render_mobile_pair_landing_page(
       {ts_line}
     </div>
     <a id="btn-deep" class="btn btn-p" href="{html.escape(deep_link, quote=True)}">{btn_pair}</a>
-    <a class="btn" href="https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest" target="_blank" rel="noopener">{btn_apk}</a>
+    <a class="btn" href="{html.escape(apk_url, quote=True)}" target="_blank" rel="noopener noreferrer">{btn_apk}</a>
     <p class="muted" style="margin-top:14px;font-size:0.78rem">{hint}</p>
   </div>
 <script>
@@ -187,6 +196,7 @@ def render_mobile_pair_landing_page(
     window.location.href = {json.dumps(deep_link)};
   }}, 250);
   document.getElementById('btn-deep').addEventListener('click', function() {{
+    if (this.href.startsWith("intent:")) return;
     setTimeout(function() {{
       window.location.href = {json.dumps(intent_link)};
     }}, 600);

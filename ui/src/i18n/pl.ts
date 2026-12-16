@@ -871,6 +871,8 @@ export const pl: Record<I18nKey, string> = {
   "set.support_package_desc": "Oczyszczony pakiet wsparcia (logi, stan bazy, RAM/CPU, diagnostyka — bez haseł i tokenów).",
   "set.pair_sync_now": "Pobierz dane i logowanie Cloud z PC",
   "set.pair_copy_token": "Kopiuj token",
+  "set.pair_copy_manual": "Skopiuj dane parowania ręcznie",
+  "set.pair_copy_hint": "Schowek jest niedostępny. Dotknij pola, aby zaznaczyć tekst, i skopiuj go na swoje urządzenie. Zachowaj te dane dla siebie.",
   "set.updater_channel": "Kanał aktualizacji",
   "set.updater_switch_stable": "Przełącz na Stable",
   // Tryb klienta zdalnego (PC & Android)

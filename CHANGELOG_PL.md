@@ -4,6 +4,7 @@
 
 ## [10.0.5 TEST] - 2026-12-16
 
+- Strona QR otwiera aplikację i wydanie pasujące do serwera TEST. Dostępne jest ręczne kopiowanie tokenu również przy zablokowanym schowku.
 - Zapisanie profilu od razu rozpoczyna połączenie. Program ponawia prośbę o brakujący raport i szybciej wznawia połączenie po powrocie sieci na komputerze, Raspberry Pi i Androidzie.
 - Centrum synchronizacji rozpoznaje zgodność serwera i zachowuje zmiany bez potwierdzenia po zerwaniu połączenia. Podgląd kopii porównuje materiały, ulubione i wpisy serwisowe.
 - Magazyn i AMS obsługują wyszukiwanie po półce, EAN i materiale. Dodano ważenie seryjne, zmianę tary, plan suszenia, progi dla materiałów i częściowe dostawy.

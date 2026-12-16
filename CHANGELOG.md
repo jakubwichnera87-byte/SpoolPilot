@@ -4,6 +4,7 @@
 
 ## [10.0.5 TEST] - 2026-12-16
 
+- The pairing page targets the matching TEST app and release. A selectable field lets you copy pairing details when browser clipboard access is unavailable.
 - Start LAN connections on profile save, request missing status again and recover from short disconnects on PC, Raspberry Pi and Android. Reopen the live dashboard promptly on network return.
 - Add a mobile sync center, check server capabilities and keep unconfirmed edits recoverable across lost responses and restarts. Add material, favorite and service comparisons to backup review.
 - Search inventory and AMS assignments by shelf, EAN and material. Weigh filtered rolls in sequence, calibrate replacement cores, schedule drying reminders and receive partial deliveries with per-material stock thresholds.

@@ -26,7 +26,8 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { apiClient } from "../platform/transport";
-import { getNativeBridge, isAndroidNativeEnv } from "../platform/androidBridge";
+import { getNativeBridge, isAndroidNativeEnv, parseQrPairingUri } from "../platform/androidBridge";
+import { Modal } from "../components/Modal";
 import { QrScannerModal } from "../components/QrScannerModal";
 import { PrinterBindModal } from "../components/settings/PrinterBindModal";
 import { RepairAccountingModal } from "../components/settings/RepairAccountingModal";
@@ -105,6 +106,9 @@ export const SettingsScreen: React.FC = () => {
   const [pcToken, setPcToken] = useState(pairing.pairToken);
   const [pastePairUri, setPastePairUri] = useState("");
   const [pairInfo, setPairInfo] = useState<PairInfoResponse | null>(null);
+  const [manualCopy, setManualCopy] = useState("");
+  const pairLink = pairInfo?.pair_deep_link || pairInfo?.pair_url || "";
+  const copyToken = pairInfo?.token?.trim() || parseQrPairingUri(pairLink)?.token || "";
   const [pairInfoLoading, setPairInfoLoading] = useState(false);
   const [rotatingPair, setRotatingPair] = useState(false);
   const [syncingPcBundle, setSyncingPcBundle] = useState(false);
@@ -232,25 +236,15 @@ export const SettingsScreen: React.FC = () => {
     }
   };
 
-  const handleCopyPairLink = async () => {
-    const link = pairInfo?.pair_deep_link || pairInfo?.pair_url || "";
-    if (!link) return;
+  const copyPairValue = async (value: string) => {
+    if (!value) return;
     try {
-      await navigator.clipboard.writeText(link);
+      await navigator.clipboard.writeText(value);
       addToast(t("gcode.copied"), "success");
     } catch {
-      addToast(link, "info");
-    }
-  };
-
-  const handleCopyPairToken = async () => {
-    const tok = String(pairInfo?.token || "").trim();
-    if (!tok) return;
-    try {
-      await navigator.clipboard.writeText(tok);
-      addToast(t("gcode.copied"), "success");
-    } catch {
-      addToast(tok, "info");
+      // HTTP LAN pages may not have clipboard access. Only show the requested
+      // value on demand, in a selectable field, never in the toast history.
+      setManualCopy(value);
     }
   };
 
@@ -1023,26 +1017,21 @@ export const SettingsScreen: React.FC = () => {
                 {pairInfo.tailscale_url && (
                   <div className="font-mono break-all">Tailscale: {pairInfo.tailscale_url}</div>
                 )}
-                {pairInfo.token && (
-                  <div className="font-mono text-[11px] text-slate-400 break-all">
-                    {t("set.pair_token")}: <span className="text-slate-200">{pairInfo.token}</span>
-                  </div>
-                )}
                 <div className="flex flex-wrap gap-2 pt-1">
                   <button
                     type="button"
                     data-testid="btn-copy-pair-link"
-                    onClick={() => void handleCopyPairLink()}
+                    onClick={() => void copyPairValue(pairLink)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border font-semibold"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     {t("set.pair_copy_link")}
                   </button>
-                  {pairInfo.token && (
+                  {copyToken && (
                     <button
                       type="button"
                       data-testid="btn-copy-pair-token"
-                      onClick={() => void handleCopyPairToken()}
+                      onClick={() => void copyPairValue(copyToken)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border font-semibold"
                     >
                       <KeyRound className="w-3.5 h-3.5" />
@@ -1766,6 +1755,13 @@ export const SettingsScreen: React.FC = () => {
       />
 
       {/* Modular Settings Modals */}
+      <Modal open={!!manualCopy} onClose={() => setManualCopy("")} title={t("set.pair_copy_manual")}>
+        <p className="mb-3 text-sm">{t("set.pair_copy_hint")}</p>
+        <textarea readOnly value={manualCopy} rows={4} data-testid="manual-pair-value"
+          className="w-full rounded-xl border border-slate-400 bg-transparent p-3 font-mono text-sm break-all"
+          aria-label={t("set.pair_copy_manual")} onFocus={e => e.currentTarget.select()}
+          onClick={e => e.currentTarget.select()} />
+      </Modal>
       <RepairAccountingModal open={repairOpen} onClose={() => setRepairOpen(false)} />
       <DebugLogsModal open={logsOpen} onClose={() => setLogsOpen(false)} />
       <PrinterBindModal

@@ -869,6 +869,8 @@ export const en = {
   "set.support_package_desc": "Sanitized diagnostic bundle (logs, DB health, RAM/CPU, connection report — secrets redacted).",
   "set.pair_sync_now": "Sync Data & Cloud Login from PC",
   "set.pair_copy_token": "Copy Token",
+  "set.pair_copy_manual": "Copy pairing details manually",
+  "set.pair_copy_hint": "Clipboard access is unavailable. Tap the field to select the text and copy it to your device. Keep it private.",
   "set.updater_channel": "Update Channel",
   "set.updater_switch_stable": "Switch to Stable",
   // Remote Client Mode (PC & Android)
