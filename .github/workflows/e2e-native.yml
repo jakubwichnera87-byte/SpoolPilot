@@ -149,7 +149,8 @@ jobs:
           api-level: 34
           arch: x86_64
           target: default
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          # Keep the headless emulator independent of the runner's Vulkan stack.
+          emulator-options: -no-snapshot -no-window -gpu off -feature -Vulkan -noaudio -no-boot-anim -memory 2048
           disable-animations: true
           script: bash scripts/run_android_emulator_e2e.sh
 

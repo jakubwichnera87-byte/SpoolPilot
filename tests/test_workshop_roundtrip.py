@@ -74,8 +74,9 @@ def test_two_screens_outage_and_single_debit(machine):
         eventually(lambda: dashboard().get("lan_connected") and dashboard()["progress_pct"] == 70, timeout=40)
         pc.get_by_text("70%", exact=True).first.wait_for()
         phone.context.set_offline(False)
-        phone.reload()
-        phone.get_by_text("70%", exact=True).first.wait_for()
+        # A paired phone should update on network return, before the 10 s poll
+        # and without reloading the WebView or touching the pending queue.
+        phone.get_by_text("70%", exact=True).first.wait_for(timeout=4500)
         emu.simulate_print_progress(percent=90, layer=9, remaining_min=2, tray_now="1")
         eventually(lambda: dashboard()["progress_pct"] == 90)
         emu.simulate_print_finish()

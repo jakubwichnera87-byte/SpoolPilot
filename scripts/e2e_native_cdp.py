@@ -431,11 +431,14 @@ async def verify_native_lan(session: NativeCdpSession, artifacts_dir: Path, andr
         await session.wait_for("!document.querySelector('[data-testid=\"modal-printer-bind\"]')", timeout=8)
         await click(nav + "dashboard")
         await expect_progress("first", start)
-        await session.screenshot(artifacts_dir / f"{platform}_lan_first.png")
+        # Avoid pausing the mobile compositor between the read and cable cut.
+        if not android:
+            await session.screenshot(artifacts_dir / f"{platform}_lan_first.png")
         # No JS telemetry injection. Only a fresh subscription can receive this progress update.
         start = time.monotonic()
         printer.disconnect_clients()
         printer.state.update(mc_percent=case["reconnected"], layer_num=57)
+        print(f"[LAN-{platform}] dropped first socket, waiting for fresh progress", flush=True)
         await expect_progress("reconnected", start)
         if android:
             subprocess.run(["adb", "shell", "input", "keyevent", "3"], check=True, timeout=10)

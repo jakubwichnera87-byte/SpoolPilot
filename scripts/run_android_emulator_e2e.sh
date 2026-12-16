@@ -3,6 +3,10 @@ set -eo pipefail
 
 mkdir -p e2e_artifacts_android
 adb logcat -c
+# Keep the crash buffer on the host even if the simulator itself exits.
+adb logcat -b crash -v brief > e2e_artifacts_android/crashes.txt 2>&1 &
+CRASH_READER=$!
+trap 'kill "$CRASH_READER" 2>/dev/null || true' EXIT
 adb install -r dist/SpoolPilot-e2e-debug.apk
 adb shell pm grant app.bambuspool android.permission.POST_NOTIFICATIONS || true
 adb shell am start -n app.bambuspool/.MainActivity
@@ -45,7 +49,14 @@ set -e
 timeout 15s adb logcat -d > e2e_artifacts_android/logcat.txt || true
 timeout 15s adb exec-out screencap -p > e2e_artifacts_android/emulator_screen.png || true
 
-if grep -E "FATAL EXCEPTION|AndroidRuntime: FATAL" e2e_artifacts_android/logcat.txt; then
+if ! timeout 5s adb get-state | grep -q '^device'; then
+  echo "::error::Android emulator disconnected before the test completed"
+  grep -E 'MemAvailable|MemTotal' /proc/meminfo || true
+  cat /sys/fs/cgroup/memory.events 2>/dev/null || true
+  exit 1
+fi
+
+if grep -E "FATAL EXCEPTION|AndroidRuntime: FATAL" e2e_artifacts_android/{logcat,crashes}.txt; then
   echo "::error::Android FATAL EXCEPTION detected in logcat!"
   exit 1
 fi

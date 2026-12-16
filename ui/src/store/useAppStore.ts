@@ -1,3 +1,4 @@
+import { watchDashboard } from "../platform/dashboardSocket";
 import { updateServiceItems } from "../standalone/serviceHistory";
 import { dryerClock } from "../standalone/dryer";
 import type { SyncReceipt } from "../standalone/sync";
@@ -163,9 +164,8 @@ interface AppState extends OfflineActions {
 const emittedCloudHintKeys = new Set<string>();
 
 let lastCloudPoll = -Infinity;
-let pollingPc = false;
-let wsRef: WebSocket | null = null;
-let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let stopPhoneRefresh: (() => void) | null = null;
+let stopDashboardSocket: (() => void) | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
 // A local edit may be queued while a remote read is in flight.
@@ -674,47 +674,68 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // 5. Open live WebSocket on PC local/remote mode for real-time telemetry updates
     if (!apiClient.isAndroidEnv() && typeof WebSocket !== "undefined") {
-      const connectWs = () => {
+      stopDashboardSocket?.();
+      stopDashboardSocket = watchDashboard(() => {
+        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        const token = apiClient.getDesktopRemoteToken();
+        const query = token ? `?token=${encodeURIComponent(token)}` : "";
+        return new WebSocket(`${proto}//${location.host}/ws${query}`);
+      }, msg => {
         try {
-          const proto = location.protocol === "https:" ? "wss:" : "ws:";
-          const wsTok = apiClient.getDesktopRemoteToken();
-          const wsQs = wsTok ? `?token=${encodeURIComponent(wsTok)}` : "";
-          const ws = new WebSocket(`${proto}//${location.host}/ws${wsQs}`);
-          wsRef = ws;
-          ws.onmessage = (msg) => {
-            try {
-              const data = JSON.parse(String(msg.data)) as {
-                type?: string;
-                printer?: Partial<LivePrinterState>;
-                data?: Partial<LivePrinterState>;
-              };
-              const incomingLive = data.printer ?? data.data;
-              if ((data.type === "state" || data.type === "printer_state") && incomingLive) {
-                set((s) => ({
-                  live: normalizeLiveState(s.live, incomingLive),
-                }));
-              } else if (data.type === "refresh" || data.type === "slots_updated") {
-                void get().refreshAll(true);
-              }
-            } catch {
-              // ignore
-            }
+          const data = JSON.parse(String(msg.data)) as {
+            type?: string;
+            printer?: Partial<LivePrinterState>;
+            data?: Partial<LivePrinterState>;
           };
-          ws.onclose = () => {
-            wsRef = null;
-            if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
-            wsReconnectTimer = setTimeout(connectWs, 4000);
-          };
+          const incomingLive = data.printer ?? data.data;
+          if ((data.type === "state" || data.type === "printer_state") && incomingLive) {
+            set((s) => ({
+              live: normalizeLiveState(s.live, incomingLive),
+            }));
+          } else if (data.type === "refresh" || data.type === "slots_updated") {
+            void get().refreshAll(true);
+          }
         } catch {
           // ignore
         }
-      };
-      connectWs();
+      });
     }
 
     // 6. Periodic gentle background refresh (faster 10s on Android Remote Client / Paired, 20s on Desktop with WS)
     if (pollTimer) clearInterval(pollTimer);
     const pollMs = apiClient.isAndroidEnv() ? 10000 : 20000;
+    let polling = false;
+    let resumePending = false;
+    let stopped = false;
+    const pollDashboard = (resume = false) => {
+      if (stopped || !apiClient.hasPcBaseUrl()) return;
+      if (polling) {
+        // A request sent on the old network may still be timing out.
+        if (resume) resumePending = true;
+        return;
+      }
+      polling = true;
+      void get().refreshAll(true).finally(() => {
+        polling = false;
+        if (resumePending) {
+          resumePending = false;
+          pollDashboard();
+        }
+      });
+    };
+    stopPhoneRefresh?.();
+    if (apiClient.isAndroidEnv() && typeof window !== "undefined" && typeof document !== "undefined") {
+      const resume = () => {
+        if (document.visibilityState === "visible") pollDashboard(true);
+      };
+      window.addEventListener("online", resume);
+      document.addEventListener("visibilitychange", resume);
+      stopPhoneRefresh = () => {
+        stopped = true;
+        window.removeEventListener("online", resume);
+        document.removeEventListener("visibilitychange", resume);
+      };
+    }
     const tickDryers = () => {
       const state = get();
       if (state.transportMode !== "android_standalone") return;
@@ -725,10 +746,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     tickDryers();
     pollTimer = setInterval(() => {
       tickDryers();
-      if (apiClient.hasPcBaseUrl() && !pollingPc) {
-        pollingPc = true;
-        void get().refreshAll(true).finally(() => { pollingPc = false; });
-      }
+      pollDashboard();
       // Cloud may mark a job complete long after FINISH, or when the app was asleep.
       const state = get();
       const interval = Math.max(30, Number(state.settings.cloud_sync_interval_sec) || 60);
@@ -1429,14 +1447,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 }));
 
 export function closeLiveSockets(): void {
-  if (wsRef) {
-    wsRef.close();
-    wsRef = null;
-  }
-  if (wsReconnectTimer) {
-    clearTimeout(wsReconnectTimer);
-    wsReconnectTimer = null;
-  }
+  stopPhoneRefresh?.();
+  stopPhoneRefresh = null;
+  stopDashboardSocket?.();
+  stopDashboardSocket = null;
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
