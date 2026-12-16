@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from .. import pi_server
+from ..stock_rules import stored_reserves
 from ..core import *  # noqa: F401, F403
 
 router = APIRouter()
@@ -303,6 +304,7 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "disable_ams_auto_unload": _bool_set(settings, "disable_ams_auto_unload", False),
                 "prints_since_pei_wash": _int_set(settings, "prints_since_pei_wash", 0),
                 "low_spool_threshold_g": _float_set(settings, "low_spool_threshold_g", 100.0),
+                "material_reserves_g": stored_reserves(settings),
                 "notify_low_spool": _bool_set(settings, "notify_low_spool", True),
                 "per_print_overhead_g": _float_set(settings, "per_print_overhead_g", 1.5),
                 "dynamic_gcode_overhead": _bool_set(settings, "dynamic_gcode_overhead", True),

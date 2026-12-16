@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 
 from . import pi_server
+from .stock_rules import material_reserves, stored_reserves
 
 APP_VERSION = "10.0.4"
 
@@ -3647,6 +3648,7 @@ class QuickDeductPrintRequest(BaseModel):
         return _check_finite_float(v, 0.0, 100000.0, "grams")
 
 class ShoppingItemIn(BaseModel):
+    only_if_missing: bool = False
     brand: str = "Bambu Lab"
     material: str = "PLA"
     subtype: str = ""
@@ -4087,7 +4089,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
         patch_print,
         quick_deduct_cancelled_print,
     )
-    from .routers.shopping import delete_shopping_item, _transfer_to_stock
+    from .routers.shopping import delete_shopping_item, _transfer_to_stock, _add_shopping_item
     from .routers.slots import assign_slot, unassign_slot
     from .routers.spools import (
         clear_drying_logs,
@@ -4977,42 +4979,29 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 applied += 1
             elif op.kind == "shop_add" and isinstance(op.shop_data, dict):
                 sd_in = dict(op.shop_data)
-                eff_brand = str(sd_in.get("brand") or "Bambu Lab").strip() or "Bambu Lab"
-                eff_mat = str(sd_in.get("material") or "PLA").strip() or "PLA"
-                eff_sub = str(sd_in.get("subtype") or "").strip()
-                eff_color = str(sd_in.get("color_name") or "").strip()
-                eff_rgba = normalize_rgba(sd_in.get("rgba") or sd_in.get("color_hex") or "#00AE42")
-                eff_qty = max(1, min(99, int(sd_in.get("qty") or sd_in.get("quantity") or 1)))
-                eff_refill = 1 if bool(sd_in.get("is_refill")) else 0
-                eff_note = str(sd_in.get("note") or sd_in.get("notes") or "").strip()[:300]
-                c_sh = await get_db()
-                try:
-                    cur_ex_sh = await c_sh.execute(
-                        """SELECT id, qty, refill_qty FROM shopping_list
-                           WHERE bought = 0 AND LOWER(brand) = LOWER(?) AND LOWER(material) = LOWER(?)
-                             AND LOWER(subtype) = LOWER(?) AND LOWER(color_name) = LOWER(?)
-                           ORDER BY id DESC LIMIT 1""",
-                        (eff_brand, eff_mat, eff_sub, eff_color),
-                    )
-                    ex_sh = await cur_ex_sh.fetchone()
-                    if ex_sh:
-                        nq = min(99, max(1, int(ex_sh["qty"] or 1)) + eff_qty)
-                        nrq = min(nq, int(ex_sh["refill_qty"] or 0) + (eff_qty if eff_refill else 0))
-                        await c_sh.execute(
-                            "UPDATE shopping_list SET qty = ?, refill_qty = ?, is_refill = ?, updated_at = datetime('now') WHERE id = ?",
-                            (nq, nrq, 1 if (nrq > 0 and nrq == nq) else 0, int(ex_sh["id"])),
-                        )
-                    else:
-                        await c_sh.execute(
-                            """INSERT INTO shopping_list (brand, material, subtype, color_name, rgba, qty, refill_qty, is_refill, bought, note)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)""",
-                            (eff_brand, eff_mat, eff_sub, eff_color, eff_rgba, eff_qty, eff_qty if eff_refill else 0, eff_refill, eff_note),
-                        )
-                    await c_sh.commit()
-                finally:
-                    await c_sh.close()
-                await hub.broadcast("refresh")
-                applied += 1
+                source_id = sd_in.get("source_spool_id")
+                if source_id is not None:
+                    source_id = temp_id_map.get(int(source_id), int(source_id))
+                    if source_id <= 0:
+                        if op_id:
+                            unapplied_op_ids.append(op_id)
+                        continue
+                # Share the same transaction as the web UI, including the idempotency key.
+                item = ShoppingItemIn(
+                    brand=sd_in.get("brand") or "Bambu Lab", material=sd_in.get("material") or "PLA",
+                    subtype=sd_in.get("subtype") or "", color_name=sd_in.get("color_name") or "",
+                    color_hex=sd_in.get("rgba") or sd_in.get("color_hex") or "#00AE42",
+                    qty=max(1, min(99, int(sd_in.get("qty") or sd_in.get("quantity") or 1))),
+                    label_weight=sd_in.get("label_weight", 1000), source_spool_id=source_id,
+                    is_refill=bool(sd_in.get("is_refill")), note=sd_in.get("note") or sd_in.get("notes") or "",
+                    only_if_missing=sd_in.get("only_if_missing") is True, op_id=op_id,
+                )
+                added = await _add_shopping_item(item)
+                if added.get("deduplicated"):
+                    skipped_duplicates += 1
+                else:
+                    applied += 1
+                continue
             elif op.kind == "shop_del" and op.shop_item_id:
                 if int(op.shop_item_id) > 0:
                     await delete_shopping_item(int(op.shop_item_id))
@@ -5119,6 +5108,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     "energy_g12_weekends_enabled",
                     "printer_avg_watts",
                     "low_spool_threshold_g",
+                    "material_reserves_g",
                     "bed_cooled_temp_c",
                     "voice_tts_enabled",
                     "tts_enabled",
@@ -5142,7 +5132,10 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                         if k not in safe_mobile_settings_keys or raw_v is None:
                             continue
                         db_k = key_aliases.get(k, k)
-                        val_str = "true" if raw_v is True else ("false" if raw_v is False else str(raw_v))
+                        if db_k == "material_reserves_g":
+                            val_str = json.dumps(material_reserves(raw_v), sort_keys=True)
+                        else:
+                            val_str = "true" if raw_v is True else ("false" if raw_v is False else str(raw_v))
                         await set_setting(c_set, db_k, val_str)
                         wrote_any = True
                     if wrote_any:
@@ -5459,6 +5452,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
                 "disable_ams_auto_unload": _bool_set(settings, "disable_ams_auto_unload", False),
                 "prints_since_pei_wash": _int_set(settings, "prints_since_pei_wash", 0),
                 "low_spool_threshold_g": _float_set(settings, "low_spool_threshold_g", 100.0),
+                "material_reserves_g": stored_reserves(settings),
                 "notify_low_spool": _bool_set(settings, "notify_low_spool", True),
                 "per_print_overhead_g": _float_set(settings, "per_print_overhead_g", 1.5),
                 "dynamic_gcode_overhead": _bool_set(settings, "dynamic_gcode_overhead", True),

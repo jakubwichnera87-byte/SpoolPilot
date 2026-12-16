@@ -14,7 +14,7 @@ import type {
   Spool,
 } from "../types/domain";
 import { getNativeBridge } from "../platform/androidBridge";
-import { enqueuePendingOp, loadPendingOps, savePendingOps, temporaryIdAllocator, type PairingConfig } from "../platform/transport";
+import { enqueuePendingOp, loadPendingOps, newPendingOp, savePendingOps, temporaryIdAllocator, type PairingConfig } from "../platform/transport";
 import { round2, roundDecimal, computeSelfCalibratedWastePct, gramsSinceWeigh, materialKey, type EmaCalibrationResult } from "../standalone/accountingLocal";
 import {
   DEFAULT_LIVE,
@@ -24,8 +24,10 @@ import {
   type CloudSessionSnapshot,
 } from "./storeHelpers";
 
-function cancelLocalShoppingAdd(itemId: number) {
-  savePendingOps(loadPendingOps().filter(op => op.kind !== "shop_add" || op.payload.client_temp_id !== itemId));
+function cancelLocalShoppingAdd(itemId: number, replacements: ReturnType<typeof newPendingOp>[] = []) {
+  const kept = loadPendingOps().filter(op => op.kind !== "shop_add" || op.payload.client_temp_id !== itemId);
+  // One durable write so a failed multi-roll purchase never queues a partial order.
+  savePendingOps([...kept, ...replacements]);
 }
 
 function detachSpool(s: OfflineSliceState, id: number) {
@@ -79,6 +81,9 @@ export interface OfflineActions {
     rgba: string;
     quantity: number;
     is_refill?: boolean;
+    label_weight?: number;
+    source_spool_id?: number;
+    only_if_missing?: boolean;
     notes?: string;
   }) => void;
   applyLocalShopToStock: (itemId: number) => void;
@@ -507,7 +512,8 @@ export function createOfflineSlice<T extends OfflineSliceState>(
     applyLocalShopAdd: (draft) => {
       const hx = String(draft.rgba || "#00AE42").replace(/^#/, "").toUpperCase();
       const rgbaNorm = hx.length === 6 ? `${hx}FF` : hx;
-      const qty = Math.max(1, Number(draft.quantity || 1));
+      const qty = Math.min(99, Math.max(1, Math.trunc(Number(draft.quantity || 1))));
+      const weight = draft.label_weight ?? 1000;
       const tempId = temporaryIdAllocator(get().shoppingItems)();
       enqueuePendingOp("shop_add", {
         client_temp_id: tempId,
@@ -518,6 +524,9 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           color_name: draft.color_name,
           rgba: rgbaNorm,
           qty,
+          label_weight: weight,
+          source_spool_id: draft.source_spool_id,
+          only_if_missing: draft.only_if_missing,
           is_refill: Boolean(draft.is_refill),
           note: draft.notes || "",
         },
@@ -533,6 +542,10 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           hex: `#${hx.slice(0, 6)}`,
           qty,
           quantity: qty,
+          label_weight: weight,
+          source_spool_id: draft.source_spool_id,
+          refill_qty: draft.is_refill ? qty : 0,
+          spool_qty: draft.is_refill ? 0 : qty,
           is_refill: Boolean(draft.is_refill),
           bought: false,
           note: draft.notes || "",
@@ -552,44 +565,45 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       if (!item) return;
       const qty = Math.max(1, Number(item.qty ?? item.quantity ?? 1));
       const defaultCostKg = Number(s.settings.default_cost_per_kg || 60);
+      const source = [...s.spools, ...s.archivedSpools].find(sp => sp.id === item.source_spool_id);
+      const label = item.label_weight ?? 1000;
+      const refills = Math.min(qty, Math.max(0, item.refill_qty ?? (item.is_refill ? qty : 0)));
+      const rgba = (item.rgba || item.hex || "00AE42FF").replace(/^#/, "").slice(0, 8).toUpperCase();
       const nextId = temporaryIdAllocator([...s.spools, ...s.archivedSpools]);
-      const addedSpools: Spool[] = Array.from({ length: qty }, () => ({
+      const addedSpools: Spool[] = Array.from({ length: qty }, (_, i) => ({
         id: nextId(),
         brand: item.brand || "Bambu Lab",
         material: item.material || "PLA",
         subtype: item.subtype || "",
         color_name: item.color_name || "Filament",
-        rgba: item.rgba || "00AE42FF",
-        label_weight: 1000,
-        core_weight: 250,
-        cost_per_kg: defaultCostKg,
+        rgba: rgba.length === 6 ? rgba + "FF" : rgba,
+        label_weight: label,
+        core_weight: source?.core_weight ?? 250,
+        cost_per_kg: source?.cost_per_kg ?? defaultCostKg,
         weight_used: 0,
-        remaining_g: 1000,
-        theoretical_remaining_g: 1000,
+        remaining_g: label,
+        theoretical_remaining_g: label,
         is_rfid: false,
-        is_refill: Boolean(item.is_refill),
+        is_refill: i >= qty - refills,
         archived: false,
       }));
       if (itemId > 0) {
         enqueuePendingOp("shop_to_stock", { shop_item_id: itemId, stock_temp_ids: addedSpools.map(sp => sp.id) });
       } else {
-        cancelLocalShoppingAdd(itemId);
-        for (const sp of addedSpools) {
-          enqueuePendingOp("spool_create", {
-            client_temp_id: sp.id,
-            spool_data: {
-              brand: sp.brand,
-              material: sp.material,
-              subtype: sp.subtype,
-              color_name: sp.color_name,
-              rgba: sp.rgba,
-              label_weight: sp.label_weight,
-              core_weight: sp.core_weight,
-              cost_per_kg: sp.cost_per_kg,
-              is_refill: sp.is_refill,
-            },
-          });
-        }
+        cancelLocalShoppingAdd(itemId, addedSpools.map(sp => newPendingOp("spool_create", {
+          client_temp_id: sp.id,
+          spool_data: {
+            brand: sp.brand,
+            material: sp.material,
+            subtype: sp.subtype,
+            color_name: sp.color_name,
+            rgba: sp.rgba,
+            label_weight: sp.label_weight,
+            core_weight: sp.core_weight,
+            cost_per_kg: sp.cost_per_kg,
+            is_refill: sp.is_refill,
+          },
+        })));
       }
       set((cur) => ({
         shoppingItems: cur.shoppingItems.filter((it) => it.id !== itemId),

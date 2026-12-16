@@ -560,6 +560,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "auto_clear_finished_after_cooldown": "true",
     "prints_since_pei_wash": "0",
     "low_spool_threshold_g": "100",
+    "material_reserves_g": "{}",
     "notify_low_spool": "true",
     "per_print_overhead_g": "1.5",
     "dynamic_gcode_overhead": "true",

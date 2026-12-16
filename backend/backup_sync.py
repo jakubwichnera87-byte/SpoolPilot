@@ -31,6 +31,7 @@ from typing import Any, Callable
 import httpx
 
 from .bambu_cloud import hex6
+from .stock_rules import material_reserves
 from .gcode_studio.engine import _get_bambu_studio_root as get_bambu_studio_appdata_dir
 from .db import (
     BASE_DIR,
@@ -1660,6 +1661,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: b
                     if low_s not in ("true", "false"):
                         continue
                     val_s = low_s
+                elif sk == "material_reserves_g":
+                    val_s = json.dumps(material_reserves(sv), sort_keys=True)
                 elif sk == "preferred_slicer":
                     low_s = str(sv).strip().lower()
                     if low_s not in ("auto", "bambu", "orca", "prusa", "bambu_studio", "orcaslicer", "prusaslicer", "creality_print"):

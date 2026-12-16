@@ -199,13 +199,17 @@ export function temporaryIdAllocator(items: { id: number }[]) {
   };
 }
 
-export function enqueuePendingOp(kind: string, payload: Record<string, unknown>): PendingMobileOp {
-  const op: PendingMobileOp = {
+export function newPendingOp(kind: string, payload: Record<string, unknown>): PendingMobileOp {
+  return {
     id: `op_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     kind,
     ts: new Date().toISOString(),
     payload,
   };
+}
+
+export function enqueuePendingOp(kind: string, payload: Record<string, unknown>): PendingMobileOp {
+  const op = newPendingOp(kind, payload);
   const ops = loadPendingOps();
   ops.push(op);
   savePendingOps(ops);
@@ -627,6 +631,10 @@ export class ApiClient {
       // A create in the acknowledged batch may have resolved a queued offline spool.
       const payload = { ...op.payload };
       if ("spool_id" in payload) payload.spool_id = remap(payload.spool_id);
+      const shop = payload.shop_data;
+      if (shop && typeof shop === "object" && "source_spool_id" in shop) {
+        payload.shop_data = { ...shop, source_spool_id: remap(shop.source_spool_id) };
+      }
       const print = payload.print_data;
       if (print && typeof print === "object" && "spool_id" in print) {
         payload.print_data = { ...print, spool_id: remap(print.spool_id) };

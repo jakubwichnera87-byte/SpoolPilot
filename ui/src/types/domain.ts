@@ -404,6 +404,10 @@ export interface MaintenanceItem {
 
 export interface ShoppingItem {
   id: number;
+  source_spool_id?: number | null;
+  label_weight?: number;
+  refill_qty?: number;
+  spool_qty?: number;
   brand: string;
   material: string;
   subtype?: string;
@@ -461,6 +465,7 @@ export interface AppSettings {
   energy_g12_weekend_enabled: boolean;
   printer_avg_watts: number;
   low_spool_threshold_g: number;
+  material_reserves_g?: Record<string, number>;
   notify_low_spool: boolean;
   per_print_overhead_g: number;
   dynamic_gcode_overhead: boolean;

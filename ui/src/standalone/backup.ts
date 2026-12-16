@@ -1,6 +1,7 @@
 import type { PersistedSnapshot } from "../store/storeHelpers";
 import type { BackupCounts, Spool } from "../types/domain";
 import { splitAndDedupeSpools } from "../store/storeHelpers";
+import { validateLimits } from "./restock";
 
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -36,6 +37,9 @@ function checkSpool(sp: Spool) {
 
 /** Accept both PC's mirrored archive and Android's separate active and archived arrays. */
 export function phoneBackup(bundle: PersistedSnapshot): PersistedSnapshot {
+  if (bundle.settings?.material_reserves_g !== undefined) {
+    bundle = { ...bundle, settings: { ...bundle.settings, material_reserves_g: validateLimits(bundle.settings.material_reserves_g) } };
+  }
   const rows = new Map<number, Spool>();
   const archived = new Set<number>();
   for (const sp of bundle.spools ?? []) {

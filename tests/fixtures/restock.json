@@ -1,0 +1,10 @@
+{
+  "settings": {"language": "pl", "low_spool_threshold_g": 100, "material_reserves_g": {"PLA": 300, "PETG": 0}},
+  "spools": [
+    {"id": 13, "brand": "Workshop", "material": "PLA", "subtype": "Silk", "color_name": "Dune", "rgba": "D3AA4FFF", "label_weight": 750, "core_weight": 170, "weight_used": 600.49, "remaining_g": 149.51, "cost_per_kg": 68, "is_refill": true},
+    {"id": 14, "brand": "Workshop", "material": "PLA", "subtype": "Silk", "color_name": "Dune", "rgba": "D3AA4FFF", "label_weight": 750, "core_weight": 170, "weight_used": 599.51, "remaining_g": 150.49, "cost_per_kg": 68, "is_refill": true},
+    {"id": 15, "brand": "Workshop", "material": "PLA", "subtype": "Silk", "color_name": "Dune", "rgba": "D3AA4FFF", "label_weight": 750, "core_weight": 170, "weight_used": 0, "remaining_g": 750, "archived": true},
+    {"id": 16, "brand": "Workshop", "material": "PETG", "subtype": "HF", "color_name": "Blue", "rgba": "1561CCFF", "label_weight": 1000, "core_weight": 250, "weight_used": 991, "remaining_g": 9}
+  ],
+  "prints": []
+}

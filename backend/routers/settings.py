@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from ..core import *  # noqa: F401, F403
+from ..stock_rules import material_reserves
 
 router = APIRouter()
 
@@ -305,6 +306,7 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "active_fan_until_bed_cooled",
         "prints_since_pei_wash",
         "low_spool_threshold_g",
+        "material_reserves_g",
         "notify_low_spool",
         "notify_ams_humidity",
         "ams_humidity_alert_pct",
@@ -490,6 +492,12 @@ async def patch_settings(payload: dict[str, Any], request: Request):
             )
         if k in secret_non_empty_keys and str(v).strip() == "":
             continue
+        if k == "material_reserves_g":
+            try:
+                validated_updates.append((k, json.dumps(material_reserves(v), sort_keys=True)))
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            continue
         if k == "cloud_baseline_task_id":
             if isinstance(v, bool):
                 raise HTTPException(status_code=422, detail="Setting 'cloud_baseline_task_id' must be a non-negative integer.")
@@ -597,6 +605,8 @@ async def patch_settings(payload: dict[str, Any], request: Request):
     if "start_with_windows" in payload:
         _apply_windows_autostart_pref(str(payload.get("start_with_windows")).strip().lower() in ("true", "1", "yes", "on"))
     await hub.broadcast("refresh")
+    if "material_reserves_g" in dict(validated_updates):
+        return {"ok": True, "material_reserves_g": json.loads(dict(validated_updates)["material_reserves_g"])}
     return {"ok": True}
 
 

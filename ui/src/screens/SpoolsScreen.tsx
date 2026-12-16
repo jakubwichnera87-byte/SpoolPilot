@@ -3,6 +3,7 @@ import { dryerClock } from "../standalone/dryer";
 import { localUsage, type UsageLog } from "../standalone/spoolHistory";
 import { CatalogBrowser } from "../components/CatalogBrowser";
 import { Reel } from "../components/Reel";
+import { Restock } from "../components/Restock";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Plus,
@@ -125,6 +126,7 @@ export const SpoolsScreen: React.FC = () => {
     color_name: "",
     rgba: "#00AE42",
     quantity: 1,
+    label_weight: 1000,
     estimated_price_pln: 80,
     is_refill: true,
   });
@@ -494,6 +496,7 @@ export const SpoolsScreen: React.FC = () => {
           color_name: newShop.color_name,
           rgba: newShop.rgba,
           quantity: Number(newShop.quantity || 1),
+          label_weight: newShop.label_weight,
           is_refill: Boolean(newShop.is_refill),
         });
         setShopModalOpen(false);
@@ -522,15 +525,15 @@ export const SpoolsScreen: React.FC = () => {
     try {
       if (transportMode === "android_standalone") {
         applyLocalShopToStock(itemId);
-        addToast(t("common.saved"), "success");
+        addToast(t("stock.stocked"), "success");
         return;
       }
       await apiClient.request(`/api/shopping-list/${itemId}/to-stock`, { method: "POST", body: {} });
       addToast(t("common.saved"), "success");
       await refreshShopping();
       await refreshAll(true);
-    } catch (err) {
-      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    } catch {
+      addToast(t(transportMode === "android_standalone" ? "set.storage_error" : "common.error"), "error");
     }
   };
 
@@ -913,6 +916,7 @@ export const SpoolsScreen: React.FC = () => {
       {/* SHOPPING SUBTAB */}
       {subTab === "shopping" && (
         <div className="space-y-4">
+          <Restock />
           {forecast && forecast.items && forecast.items.length > 0 && (
             <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
               <div className="flex items-center justify-between">
@@ -963,7 +967,7 @@ export const SpoolsScreen: React.FC = () => {
           <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
             <h3 className="font-bold text-sm">{t("spools.shop_manual")}</h3>
             {shoppingItems.length === 0 ? (
-              <div className="text-xs text-slate-400 py-6 text-center">Shopping list is empty.</div>
+              <div className="text-xs text-slate-400 py-6 text-center">{t("stock.empty")}</div>
             ) : (
               <div className="space-y-2">
                 {shoppingItems.map((it) => {
@@ -972,7 +976,8 @@ export const SpoolsScreen: React.FC = () => {
                   return (
                     <div
                       key={it.id}
-                      className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex items-center justify-between gap-3"
+                      data-testid="shopping-item"
+                      className="p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border flex flex-wrap items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span
@@ -984,7 +989,10 @@ export const SpoolsScreen: React.FC = () => {
                             {it.brand} {it.material} {it.subtype} — {it.color_name} (×{qtyVal})
                           </div>
                           <div className="text-xs text-slate-400 font-mono">
-                            {it.is_refill ? t("spools.shop_refill") : t("spools.shop_with_spool")}
+                            {it.refill_qty && it.spool_qty
+                              ? `${t("stock.refills")} ×${it.refill_qty} · ${t("stock.withSpool")} ×${it.spool_qty}`
+                              : it.is_refill ? t("spools.shop_refill") : t("spools.shop_with_spool")}
+                            {" · "}{it.label_weight ?? 1000} g
                             {it.estimated_price_pln ? ` • ${Math.round(it.estimated_price_pln)} PLN` : ""}
                             {it.note || it.notes ? ` • ${it.note || it.notes}` : ""}
                           </div>
@@ -995,6 +1003,7 @@ export const SpoolsScreen: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => void handleShopToStock(it.id)}
+                            data-testid="shopping-to-stock"
                             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400 text-xs font-semibold"
                           >
                             <PackageCheck className="w-3.5 h-3.5" />
@@ -1529,6 +1538,18 @@ export const SpoolsScreen: React.FC = () => {
               onChange={(e) => setNewShop({ ...newShop, rgba: e.target.value })}
               className="h-10 w-full rounded-xl"
             />
+          </div>
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <label>{t("stock.weight")}
+              <input type="number" min={50} max={10000} required step="any"
+                value={newShop.label_weight || ""} onChange={e => setNewShop({ ...newShop, label_weight: Number(e.target.value) })}
+                className="block w-full mt-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border" />
+            </label>
+            <label>{t("stock.rolls")}
+              <input type="number" min={1} max={99} required
+                value={newShop.quantity || ""} onChange={e => setNewShop({ ...newShop, quantity: Number(e.target.value) })}
+                className="block w-full mt-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border" />
+            </label>
           </div>
           <label className="inline-flex items-center gap-2 text-xs">
             <input

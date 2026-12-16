@@ -6,6 +6,8 @@ import json
 
 from fastapi import APIRouter
 
+from ..stock_rules import stored_reserves
+
 from ..core import *  # noqa: F401, F403
 
 router = APIRouter()
@@ -36,28 +38,30 @@ async def get_shopping_list():
                 stock_refill_cnt += 1
             else:
                 stock_spool_cnt += 1
-            k = _shop_key(r["brand"], r["material"], r["subtype"], r["color_name"])
+            k = _shop_key(r["brand"] or "Bambu Lab", r["material"], r["subtype"], r["color_name"] or hex6(r["rgba"]))
             rem = max(0.0, float(r["label_weight"] or 1000.0) - float(r["weight_used"] or 0.0))
             g = groups.setdefault(k, {"rem": 0.0, "row": r})
             g["rem"] += rem
         suggestions = []
-        if low_g > 0.0:
-            for k, g in groups.items():
-                r = g["row"]
-                if k in on_list or g["rem"] > max(low_g, 250.0):
-                    continue
-                suggestions.append(
-                    {
-                        "brand": r["brand"] or "",
-                        "material": r["material"] or "",
-                        "subtype": r["subtype"] or "",
-                        "color_name": r["color_name"] or "",
-                        "hex": hex6(r["rgba"]),
-                        "is_refill": bool(r["is_refill"]) if "is_refill" in r.keys() and r["is_refill"] is not None else False,
-                        "remaining_g": round(g["rem"], 1),
-                        "source_spool_id": int(r["id"]),
-                    }
-                )
+        limits = stored_reserves(settings)
+        fallback = max(low_g, 250.0) if low_g > 0 else 0
+        for k, g in groups.items():
+            r = g["row"]
+            threshold = limits.get(str(r["material"] or "").strip().upper(), fallback)
+            if k in on_list or threshold == 0 or round(g["rem"], 2) > threshold:
+                continue
+            suggestions.append({
+                "brand": r["brand"] or "",
+                "material": r["material"] or "",
+                "subtype": r["subtype"] or "",
+                "color_name": r["color_name"] or hex6(r["rgba"]),
+                "hex": hex6(r["rgba"]),
+                "is_refill": bool(r["is_refill"]),
+                "remaining_g": round(g["rem"], 2),
+                "threshold_g": threshold,
+                "label_weight": r["label_weight"],
+                "source_spool_id": int(r["id"]),
+            })
         suggestions.sort(key=lambda x: x["remaining_g"])
         summary = {
             "total_rolls": sum(int(i["qty"]) for i in open_items),
@@ -76,11 +80,15 @@ async def get_shopping_list():
 @router.post("/api/shopping-list")
 async def add_shopping_item(payload: ShoppingItemIn, request: Request):
     """Adds to the list; merges same unbought filament by summing qty and refill_qty so mixed splits live in one row."""
+    return await _add_shopping_item(payload, request.headers.get("x-sync-op-id"))
+
+
+async def _add_shopping_item(payload: ShoppingItemIn, header_op_id: str | None = None):
     eff_qty = payload.quantity if ("quantity" in payload.model_fields_set and payload.quantity is not None and "qty" not in payload.model_fields_set) else payload.qty
     tot_qty, add_rq, add_sq, eff_is_refill = _resolve_shop_split(
         eff_qty, payload.is_refill, payload.refill_qty, payload.spool_qty
     )
-    eff_op_id = (payload.op_id or request.headers.get("x-sync-op-id") or "").strip()
+    eff_op_id = (payload.op_id or header_op_id or "").strip()
     conn = await get_db()
     try:
         bought_int = 1 if payload.bought else 0
@@ -89,14 +97,14 @@ async def add_shopping_item(payload: ShoppingItemIn, request: Request):
         eff_sub = payload.subtype.strip()
         eff_color = payload.color_name.strip()
         eff_note = (payload.note or payload.notes or "").strip()[:300]
+        await conn.execute("BEGIN IMMEDIATE")
         if eff_op_id:
-            await conn.execute("BEGIN IMMEDIATE")
             cur_op = await conn.execute("SELECT op_id FROM processed_sync_ops WHERE op_id = ? LIMIT 1", (eff_op_id,))
             if await cur_op.fetchone():
                 cur_dup = await conn.execute(
                     """SELECT * FROM shopping_list WHERE bought = ? AND LOWER(brand) = LOWER(?) AND LOWER(material) = LOWER(?)
-                       AND LOWER(subtype) = LOWER(?) AND LOWER(color_name) = LOWER(?) ORDER BY id DESC LIMIT 1""",
-                    (bought_int, eff_brand, eff_mat, eff_sub, eff_color),
+                       AND LOWER(subtype) = LOWER(?) AND LOWER(color_name) = LOWER(?) AND label_weight = ? ORDER BY id DESC LIMIT 1""",
+                    (bought_int, eff_brand, eff_mat, eff_sub, eff_color, payload.label_weight),
                 )
                 dup_row = await cur_dup.fetchone()
                 await conn.rollback()
@@ -107,10 +115,15 @@ async def add_shopping_item(payload: ShoppingItemIn, request: Request):
                 return {"ok": True, "deduplicated": True, "op_id": eff_op_id}
         cur = await conn.execute(
             """SELECT * FROM shopping_list WHERE bought = ? AND LOWER(brand) = LOWER(?) AND LOWER(material) = LOWER(?)
-               AND LOWER(subtype) = LOWER(?) AND LOWER(color_name) = LOWER(?) ORDER BY id DESC LIMIT 1""",
-            (bought_int, eff_brand, eff_mat, eff_sub, eff_color),
+               AND LOWER(subtype) = LOWER(?) AND LOWER(color_name) = LOWER(?) AND label_weight = ? ORDER BY id DESC LIMIT 1""",
+            (bought_int, eff_brand, eff_mat, eff_sub, eff_color, payload.label_weight),
         )
         existing = await cur.fetchone()
+        if existing and payload.only_if_missing:
+            if eff_op_id:
+                await conn.execute("INSERT INTO processed_sync_ops (op_id) VALUES (?)", (eff_op_id,))
+            await conn.commit()
+            return {**_serialize_shop_item(existing), "deduplicated": True}
         if existing:
             prev_qty = max(1, int(existing["qty"] or 1))
             prev_rq = _row_refill_qty(existing)
