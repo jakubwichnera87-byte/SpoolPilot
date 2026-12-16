@@ -461,7 +461,11 @@ def build_project_file_command(
     fname = posixpath.basename(str(remote_filename or "").replace("\\", "/").strip())
     if not fname:
         raise ValueError("Remote .3mf filename is required.")
-    plate = max(1, min(32, int(plate_index or 1)))
+    if not fname.lower().endswith(".3mf"):
+        raise ValueError("This print command requires a sliced .3mf project.")
+    plate = int(plate_index)
+    if not 1 <= plate <= 32:
+        raise ValueError("Choose a plate from 1 to 32.")
     clean_dir = str(remote_dir or "/cache").strip().strip("/")
     sd_rel = f"{clean_dir}/{fname}" if clean_dir else fname
     url = f"file:///sdcard/{sd_rel}"

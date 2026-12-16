@@ -1,3 +1,5 @@
+import { inspectLocalFile, printerFamily, studioPrinter, type StudioPlate } from "../standalone/studioFile";
+import { StudioSummary } from "../components/StudioSummary";
 import React, { useEffect, useRef, useState } from "react";
 import {
   FileCode2,
@@ -19,6 +21,7 @@ import { apiClient } from "../platform/transport";
 import { getNativeBridge } from "../platform/androidBridge";
 
 interface WizardPreviewResult {
+  fallback_template?: boolean;
   ok: boolean;
   machine_start_gcode: string;
   machine_end_gcode: string;
@@ -43,6 +46,7 @@ interface WizardCatalogResponse {
 interface PatchFileResult {
   ok?: boolean;
   output_filename?: string;
+  plate_indices?: number[];
   download_token?: string;
   download_url?: string;
   changes?: string[];
@@ -58,6 +62,8 @@ interface FileAnalysisResult {
   ok?: boolean;
   filename?: string;
   analysis?: {
+    plate_indices?: number[];
+    plate_index?: number;
     weight_g?: number;
     total_time?: string;
     cost_pln?: number;
@@ -128,17 +134,6 @@ const ZHOP_PRESETS: Record<ZhopPresetId, { z_hop_height: string; z_hop_type: str
 
 const DEFAULT_MELODY_OPTIONS = ["Fabryczna Bambu", "Cisza (Mute)"];
 
-function matchPrinterDefault(modelHint: string | undefined, available: string[]): string {
-  const hint = String(modelHint || "").trim().toLowerCase();
-  if (hint) {
-    const exact = available.find((p) => p.toLowerCase() === hint);
-    if (exact) return exact;
-    const partial = available.find((p) => p.toLowerCase().includes(hint));
-    if (partial) return partial;
-  }
-  return available[0] || DEFAULT_PRINTER_MODELS[0] || "Bambu Lab A1 mini 0.4 nozzle";
-}
-
 export const GcodeWizardScreen: React.FC = () => {
   const t = useAppStore((s) => s.t);
   const transportMode = useAppStore((s) => s.transportMode);
@@ -153,8 +148,8 @@ export const GcodeWizardScreen: React.FC = () => {
   const [slicerInstalled, setSlicerInstalled] = useState<boolean>(false);
 
   const [config, setConfig] = useState<Record<string, unknown>>({
-    base_printer: matchPrinterDefault(dashboard?.printer_config?.model, DEFAULT_PRINTER_MODELS),
-    profile_name: "Bambu Lab A1 mini 0.4 nozzle - SpoolPilot Wizard",
+    base_printer: studioPrinter(dashboard?.printer_config?.model, DEFAULT_PRINTER_MODELS),
+    profile_name: studioPrinter(dashboard?.printer_config?.model, DEFAULT_PRINTER_MODELS) + " - SpoolPilot Wizard",
     build_plate: "Textured PEI Plate (Teksturowana)",
     ams_load: true,
     flush_amount: "25 mm (Poop Saver)",
@@ -201,7 +196,9 @@ export const GcodeWizardScreen: React.FC = () => {
   const updateWizField = (key: string, val: unknown) => {
     setConfig((prev) => {
       const next: Record<string, unknown> = { ...prev, [key]: val };
-      if (key === "start_melody") {
+      if (key === "base_printer" && prev.profile_name === prev.base_printer + " - SpoolPilot Wizard") {
+        next.profile_name = val + " - SpoolPilot Wizard";
+      } else if (key === "start_melody") {
         next.start_sound = val !== "Cisza (Mute)";
       } else if (key === "end_melody") {
         next.end_sound = val !== "Cisza (Mute)";
@@ -223,6 +220,7 @@ export const GcodeWizardScreen: React.FC = () => {
   };
 
   const [preview, setPreview] = useState<WizardPreviewResult | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [savingSlicer, setSavingSlicer] = useState(false);
 
@@ -233,6 +231,68 @@ export const GcodeWizardScreen: React.FC = () => {
   const [patchResult, setPatchResult] = useState<PatchFileResult | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisResult, setAnalysisResult] = useState<FileAnalysisResult | null>(null);
+
+  const defaultPrice = useAppStore(s => s.settings.default_cost_per_kg);
+  const [rate, setRate] = useState(String(defaultPrice ?? 60));
+  const [plates, setPlates] = useState<StudioPlate[]>([]);
+  const [plate, setPlate] = useState(0);
+  const [reading, setReading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [fileError, setFileError] = useState("");
+  const requestId = useRef(0);
+  const previewId = useRef(0);
+  const invalidRate = rate === "" || !(Number(rate) >= 0 && Number(rate) <= 100000);
+  const printerKey = dashboard?.printer_config?.serial_number;
+  const model = dashboard?.printer_config?.model;
+  const differentPrinter = !!model && (!printerFamily(model) || printerFamily(model) !== printerFamily(String(config.base_printer)));
+  const configStamp = useRef(config);
+  useEffect(() => {
+    configStamp.current = config;
+    setPatchResult(null);
+  }, [config]);
+  useEffect(() => {
+    setPatchResult(null);
+    setAnalysisResult(null);
+    requestId.current++;
+    setReading(false);
+    setPatching(false);
+    setAnalyzing(false);
+  }, [transportMode, printerKey, model]);
+
+  const chooseFile = async (file: File | null) => {
+    const id = ++requestId.current;
+    setSelectedFile(file);
+    setPatchResult(null);
+    setAnalysisResult(null);
+    setFileError("");
+    setPlates([]);
+    setPlate(0);
+    if (!file) return;
+    setReading(true);
+    try {
+      const results = await inspectLocalFile(file);
+      if (id !== requestId.current) return;
+      setPlates(results);
+      setPlate(results[0]?.plate ?? 0);
+    } catch (e) {
+      if (id !== requestId.current) return;
+      const code = e instanceof Error ? e.message : "";
+      setFileError(t(code === "LARGE" ? "gcode.too_large" : code === "UNSLICED" ? "gcode.unsliced" : "gcode.invalid_file"));
+    } finally { if (id === requestId.current) setReading(false); }
+  };
+
+  const filePicker = <input ref={fileInputRef} type="file" accept=".3mf,.gcode" data-testid="gcode-file-input"
+    disabled={patching || sending || analyzing}
+    onChange={e => void chooseFile(e.target.files?.[0] ?? null)}
+    className="block min-w-0 max-w-full text-xs text-slate-600 dark:text-slate-300 file:mr-2 file:py-2 file:px-3 file:rounded-lg file:border file:border-slate-300 dark:file:border-cockpit-border file:bg-slate-200 dark:file:bg-cockpit-card file:text-slate-800 dark:file:text-slate-100 file:text-xs file:font-semibold" />;
+  const fileSummary = <>
+    {reading && <p role="status">{t("gcode.xray_analyzing")}</p>}
+    {fileError && <p role="alert" className="text-sm text-orange-600 dark:text-orange-300">{fileError}</p>}
+    <StudioSummary busy={sending || analyzing || patching} plates={plates} selection={plate} select={n => {
+      setPlate(n);
+      setAnalysisResult(null);
+    }} rate={rate} setRate={v => { setRate(v); setAnalysisResult(null); }} />
+  </>;
 
   // Saved custom wizard templates
   const [templates, setTemplates] = useState<WizardTemplateItem[]>([]);
@@ -267,23 +327,25 @@ export const GcodeWizardScreen: React.FC = () => {
 
   const runPreview = async (cfgToSend: Record<string, unknown>) => {
     if (transportMode === "android_standalone") return;
+    const id = ++previewId.current;
     setLoading(true);
     try {
       const res = await apiClient.request<WizardPreviewResult>("/api/gcode-studio/wizard/preview", {
         method: "POST",
         body: { config: cfgToSend },
       });
-      setPreview(res);
+      if (id === previewId.current) setPreview(res);
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
     } finally {
-      setLoading(false);
+      if (id === previewId.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     if (transportMode === "android_standalone") return;
     let cancelled = false;
+    setCatalogLoading(true);
     void loadTemplates();
     apiClient
       .request<WizardCatalogResponse>("/api/gcode-studio/catalog")
@@ -297,31 +359,31 @@ export const GcodeWizardScreen: React.FC = () => {
           Array.isArray(cat.wizard_melody_options) && cat.wizard_melody_options.length > 0
             ? cat.wizard_melody_options
             : DEFAULT_MELODY_OPTIONS;
-        setPrinterModels(printers);
+        const nextPrinter = studioPrinter(model, printers);
+        setPrinterModels(printers.includes(nextPrinter) ? printers : [nextPrinter, ...printers]);
         setMelodyOptions(melodies);
         if (cat.wizard_templates && typeof cat.wizard_templates === "object") {
           setStarterTemplates(cat.wizard_templates);
         }
         setSlicerInstalled(Boolean(cat.bambu_studio_installed));
-        setConfig((prev) => {
-          const nextPrinter = printers.includes(String(prev.base_printer || ""))
-            ? String(prev.base_printer)
-            : matchPrinterDefault(dashboard?.printer_config?.model, printers);
-          const next = { ...prev, base_printer: nextPrinter };
-          void runPreview(next);
-          return next;
-        });
+        const next = { ...config, base_printer: nextPrinter, profile_name: nextPrinter + " - SpoolPilot Wizard" };
+        setConfig(next);
+        void runPreview(next);
       })
       .catch(() => {
         if (!cancelled) {
-          void runPreview(config);
+          const fallback = studioPrinter(dashboard?.printer_config?.model, DEFAULT_PRINTER_MODELS);
+          const next = { ...config, base_printer: fallback, profile_name: fallback + " - SpoolPilot Wizard" };
+          setConfig(next);
+          setPrinterModels(DEFAULT_PRINTER_MODELS);
+          void runPreview(next);
         }
-      });
+      }).finally(() => { if (!cancelled) setCatalogLoading(false); });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [transportMode]);
+  }, [transportMode, printerKey, model]);
 
   const copyText = async (txt: string) => {
     try {
@@ -366,16 +428,17 @@ export const GcodeWizardScreen: React.FC = () => {
 
   const handleAnalyzeFile = async () => {
     if (!selectedFile || transportMode === "android_standalone") return;
+    const id = requestId.current;
     setAnalyzing(true);
     setAnalysisResult(null);
     try {
       const form = new FormData();
-      form.append("price_per_kg_pln", "60");
+      form.append("price_per_kg_pln", rate);
+      if (plate) form.append("plate_index", String(plate));
       form.append("file", selectedFile);
       const headers: Record<string, string> = {};
-      if (transportMode === "android_paired" && pairing.pairToken) {
-        headers.Authorization = `Bearer ${pairing.pairToken}`;
-      }
+      const auth = transportMode === "android_paired" ? pairing.pairToken : apiClient.getDesktopRemoteToken();
+      if (auth) headers.Authorization = `Bearer ${auth}`;
       const resp = await fetch(apiClient.resolveUrl("/api/gcode-studio/tools/analyze"), {
         method: "POST",
         headers,
@@ -384,6 +447,13 @@ export const GcodeWizardScreen: React.FC = () => {
       const data = (await resp.json().catch(() => ({}))) as FileAnalysisResult;
       if (!resp.ok || data.ok === false) {
         throw new Error(data.detail || `HTTP ${resp.status}`);
+      }
+      if (id !== requestId.current) return;
+      if (!data.analysis) throw new Error(t("gcode.invalid_file"));
+      if (!plates.length && data.analysis.plate_indices?.length) {
+        setPlates(data.analysis.plate_indices.map(n => ({ plate: n, grams: null, strands: [] })));
+        setPlate(data.analysis.plate_index ?? 0);
+        setFileError("");
       }
       setAnalysisResult(data);
     } catch (err) {
@@ -433,6 +503,7 @@ export const GcodeWizardScreen: React.FC = () => {
 
   const handlePatchFile = async () => {
     if (!selectedFile || transportMode === "android_standalone") return;
+    const id = requestId.current;
     setPatching(true);
     setPatchResult(null);
     try {
@@ -442,9 +513,8 @@ export const GcodeWizardScreen: React.FC = () => {
       form.append("file", selectedFile);
 
       const headers: Record<string, string> = {};
-      if (transportMode === "android_paired" && pairing.pairToken) {
-        headers.Authorization = `Bearer ${pairing.pairToken}`;
-      }
+      const auth = transportMode === "android_paired" ? pairing.pairToken : apiClient.getDesktopRemoteToken();
+      if (auth) headers.Authorization = `Bearer ${auth}`;
 
       const url = apiClient.resolveUrl("/api/gcode-studio/wizard/apply-file");
       const resp = await fetch(url, {
@@ -456,6 +526,12 @@ export const GcodeWizardScreen: React.FC = () => {
       if (!resp.ok || data.ok === false) {
         throw new Error(data.detail || `HTTP ${resp.status}`);
       }
+      if (id !== requestId.current || config !== configStamp.current) return;
+      if (!data.download_url) throw new Error(t("gcode.invalid_file"));
+      if (data.plate_indices?.length && !plates.length) {
+        setPlates(data.plate_indices.map(n => ({ plate: n, grams: null, strands: [] })));
+        setPlate(data.plate_indices[0]!);
+      }
       setPatchResult(data);
       addToast(t("common.saved"), "success");
     } catch (err) {
@@ -465,9 +541,16 @@ export const GcodeWizardScreen: React.FC = () => {
     }
   };
 
-  // Hardening #6: Clean PC-connection-required state on offline standalone Android (no duplicated .3mf TS parser)
+  // Local inspection stays read-only. Patching and dispatch require the PC.
   if (transportMode === "android_standalone") {
     return (
+      <div className="space-y-4 max-w-lg mx-auto">
+        <section className="space-y-3 rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border">
+          <h1 className="font-bold text-lg">{t("gcode.local_title")}</h1>
+          <p className="text-sm">{t("gcode.local_intro")}</p>
+          {filePicker}
+          {fileSummary}
+        </section>
       <div
         className="max-w-lg mx-auto my-8 rounded-2xl p-8 text-center bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-4"
         data-testid="gcode-offline-card"
@@ -487,6 +570,7 @@ export const GcodeWizardScreen: React.FC = () => {
           {t("gcode.offline_cta")}
         </button>
       </div>
+      </div>
     );
   }
 
@@ -504,7 +588,7 @@ export const GcodeWizardScreen: React.FC = () => {
           {transportMode === "pc_local" && (
             <button
               type="button"
-              disabled={savingSlicer}
+              disabled={savingSlicer || catalogLoading}
               onClick={() => void handleSaveToSlicer()}
               data-testid="btn-gcode-save-slicer"
               title={slicerInstalled ? "" : "Bambu Studio / OrcaSlicer"}
@@ -516,7 +600,7 @@ export const GcodeWizardScreen: React.FC = () => {
           )}
           <button
             type="button"
-            disabled={loading}
+            disabled={loading || catalogLoading}
             onClick={() => void runPreview(config)}
             data-testid="btn-gcode-generate"
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-bambu-500 hover:bg-bambu-600 text-white text-xs font-semibold disabled:opacity-50"
@@ -527,8 +611,11 @@ export const GcodeWizardScreen: React.FC = () => {
         </div>
       </div>
 
+      {preview?.fallback_template && (
+        <p data-testid="studio-fallback" className="text-sm text-amber-700 dark:text-amber-300">{t("gcode.fallback")}</p>
+      )}
       {/* Wizard Controls */}
-      <div className="rounded-2xl p-5 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-5">
+      <fieldset disabled={catalogLoading || patching || sending} className="min-w-0 rounded-2xl p-5 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-5">
         {/* Built-in Quick Starter Templates */}
         {Object.keys(starterTemplates).length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pb-3 border-b border-slate-200 dark:border-cockpit-border" data-testid="gcode-starter-templates">
@@ -544,6 +631,7 @@ export const GcodeWizardScreen: React.FC = () => {
                     ...config,
                     ...tplCfg,
                     base_printer: config.base_printer || tplCfg.base_printer,
+                    profile_name: config.profile_name,
                   };
                   setConfig(merged);
                   void runPreview(merged);
@@ -560,7 +648,7 @@ export const GcodeWizardScreen: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
           <label className="space-y-1">
             <span className="text-xs text-slate-400">{t("gcode.printer_model")}</span>
-            <select
+            <select data-testid="studio-printer"
               value={String(config.base_printer || printerModels[0])}
               onChange={(e) => updateWizField("base_printer", e.target.value)}
               className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
@@ -989,7 +1077,7 @@ export const GcodeWizardScreen: React.FC = () => {
             ))}
           </div>
         </details>
-      </div>
+      </fieldset>
 
       {/* Patch .gcode.3mf / .gcode File Card */}
       <div
@@ -1007,20 +1095,10 @@ export const GcodeWizardScreen: React.FC = () => {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".3mf,.gcode"
-              data-testid="gcode-file-input"
-              onChange={(e) => {
-                setSelectedFile(e.target.files?.[0] || null);
-                setPatchResult(null);
-              }}
-              className="text-xs text-slate-600 dark:text-slate-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-300 dark:file:border-cockpit-border file:bg-slate-200 dark:file:bg-cockpit-card file:text-slate-800 dark:file:text-slate-100 file:text-xs file:font-semibold file:cursor-pointer"
-            />
+            {filePicker}
             <button
               type="button"
-              disabled={!selectedFile || analyzing}
+              disabled={!selectedFile || sending || reading || analyzing || patching || invalidRate}
               onClick={() => void handleAnalyzeFile()}
               data-testid="btn-gcode-analyze-file"
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30 text-xs font-semibold disabled:opacity-40"
@@ -1030,29 +1108,30 @@ export const GcodeWizardScreen: React.FC = () => {
             </button>
             <button
               type="button"
-              disabled={!selectedFile || patching}
+              disabled={!selectedFile || sending || reading || analyzing || patching || catalogLoading}
               onClick={() => void handlePatchFile()}
               data-testid="btn-gcode-patch-file"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-bambu-500 hover:bg-bambu-600 text-white text-xs font-semibold disabled:opacity-40"
             >
               <Upload className="w-3.5 h-3.5" />
-              {patching ? t("gcode.patching") : t("gcode.patch_file_btn")}
+              {catalogLoading ? t("common.loading") : patching ? t("gcode.patching") : t("gcode.patch_file_btn")}
             </button>
           </div>
         </div>
 
+        {fileSummary}
         {analysisResult?.analysis && (
           <div
             className="p-3 rounded-xl bg-sky-500/10 border border-sky-500/30 text-xs space-y-2"
             data-testid="gcode-xray-result"
           >
-            <div className="font-bold text-sky-400 flex items-center gap-1.5">
+            <div className="font-bold text-sky-700 dark:text-sky-400 flex items-center gap-1.5 [overflow-wrap:anywhere]">
               <ShieldCheck className="w-4 h-4" />
               {t("gcode.xray_title")} — {analysisResult.filename}
             </div>
-            <div className="flex flex-wrap gap-3 font-mono text-[11px] text-slate-300">
+            <div className="flex flex-wrap gap-3 font-mono text-[11px] text-slate-700 dark:text-slate-300">
               {analysisResult.analysis.weight_g != null && (
-                <span>{Number(analysisResult.analysis.weight_g).toFixed(1)} g</span>
+                <span>{Number(analysisResult.analysis.weight_g).toFixed(2)} g</span>
               )}
               {analysisResult.analysis.total_time && <span>{String(analysisResult.analysis.total_time)}</span>}
               {analysisResult.analysis.cost_pln != null && (
@@ -1097,20 +1176,26 @@ export const GcodeWizardScreen: React.FC = () => {
               {patchResult.output_filename || "SpoolPilot_Wizard.gcode.3mf"}
             </span>
             <div className="flex flex-wrap items-center gap-2">
-              {patchResult.download_token &&
+              {differentPrinter && <p role="alert" className="text-amber-600">{t("gcode.wrong_model")}</p>}
+              {!differentPrinter && patchResult.download_token && patchResult.plate_indices?.includes(plate) &&
                 (dashboard?.lan_mode?.ftps_available || Boolean(dashboard?.printer_config?.ip_address)) && (
                   <button
                     type="button"
+                    disabled={sending || patching || reading || analyzing}
                     data-testid="btn-gcode-lan-send-print"
                     onClick={async () => {
                       const canStart = dashboard?.lan_mode?.tier === "lan_unlocked";
+                      if (canStart && !window.confirm(t("gcode.confirm_plate") + " #" + plate + " · " + dashboard?.printer_config?.name + "?")) return;
+                      setSending(true);
                       try {
                         await apiClient.request("/api/lan/sdcard/print-wizard-token", {
                           method: "POST",
                           body: {
                             download_token: patchResult.download_token,
+                            expected_printer_id: dashboard?.printer_config?.id,
+                            expected_serial: printerKey,
                             start_print: canStart,
-                            plate_index: 1,
+                            plate_index: plate,
                             use_ams: Boolean(config.ams_load !== false),
                             bed_leveling: String(config.abl_mode || "checkbox") !== "skip",
                             flow_cali: String(config.flow_cal_mode || "skip") !== "skip",
@@ -1124,7 +1209,7 @@ export const GcodeWizardScreen: React.FC = () => {
                         );
                       } catch (err) {
                         addToast(err instanceof Error ? err.message : t("common.error"), "error");
-                      }
+                      } finally { setSending(false); }
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold"
                   >
@@ -1177,7 +1262,7 @@ export const GcodeWizardScreen: React.FC = () => {
             />
             <button
               type="submit"
-              disabled={!templateName.trim() || savingTemplate}
+              disabled={!templateName.trim() || savingTemplate || catalogLoading}
               data-testid="btn-gcode-save-template"
               className="px-3 py-1.5 rounded-xl bg-bambu-500 hover:bg-bambu-600 text-white text-xs font-semibold disabled:opacity-40"
             >
@@ -1196,6 +1281,7 @@ export const GcodeWizardScreen: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
+                      if (catalogLoading || patching || sending) return;
                       const merged = { ...config, ...tpl.config };
                       setConfig(merged);
                       void runPreview(merged);

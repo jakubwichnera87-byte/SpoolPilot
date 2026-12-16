@@ -15,7 +15,7 @@ import type {
 } from "../types/domain";
 import { getNativeBridge } from "../platform/androidBridge";
 import { enqueuePendingOp, loadPendingOps, savePendingOps, temporaryIdAllocator, type PairingConfig } from "../platform/transport";
-import { computeSelfCalibratedWastePct, gramsSinceWeigh, materialKey, type EmaCalibrationResult } from "../standalone/accountingLocal";
+import { round2, roundDecimal, computeSelfCalibratedWastePct, gramsSinceWeigh, materialKey, type EmaCalibrationResult } from "../standalone/accountingLocal";
 import {
   DEFAULT_LIVE,
   computeStatsFromPrints,
@@ -129,7 +129,11 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           const merged = { ...sp, ...patch };
           const labelW = Number(merged.label_weight || sp.label_weight || 1000);
           const used = Number(merged.weight_used || 0);
-          const theoretical = Math.round((labelW - used) * 10) / 10;
+          if (Math.abs(labelW - used - (sp.label_weight - sp.weight_used)) >= 0.05) {
+            merged.grams_used_since_last_weigh = 0;
+            merged.last_weighed_at = new Date().toISOString();
+          }
+          const theoretical = roundDecimal(labelW - used, 1);
           return { ...merged, theoretical_remaining_g: theoretical, remaining_g: Math.max(0, theoretical) };
         });
         return {
@@ -144,15 +148,12 @@ export function createOfflineSlice<T extends OfflineSliceState>(
     applyLocalSpoolWeigh: (spoolId, grossWeightG) => {
       const st = get();
       const target = st.spools.find((sp) => sp.id === spoolId);
-      if (!target) return null;
+      if (!target || !Number.isFinite(grossWeightG) || grossWeightG < 0 || grossWeightG > 50000) return null;
 
       const core = Number(target.core_weight ?? 250);
-      const measuredRem = Math.max(0, Math.round((grossWeightG - core) * 10) / 10);
+      const measuredRem = Math.max(0, grossWeightG - core);
       const labelW = Math.max(1, Number(target.label_weight || 1000));
-      const prevTheoretical =
-        typeof target.theoretical_remaining_g === "number"
-          ? target.theoretical_remaining_g
-          : Math.round((labelW - Number(target.weight_used || 0)) * 10) / 10;
+      const prevTheoretical = labelW - Number(target.weight_used || 0);
       const sampleGrams = gramsSinceWeigh(target);
 
       let calRes: EmaCalibrationResult | null = null;
@@ -188,7 +189,9 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         }
       }
 
-      const newUsed = Math.max(0, Math.round((labelW - measuredRem) * 10) / 10);
+      const newLabel = measuredRem > labelW ? round2(measuredRem) : labelW;
+      const newUsed = round2(Math.max(0, newLabel - measuredRem));
+      const displayed = roundDecimal(newLabel - newUsed, 1);
       enqueuePendingOp("spool_weigh", { spool_id: spoolId, gross_weight_g: grossWeightG });
       set((s) => {
         const nextSpools = s.spools.map((sp) =>
@@ -196,11 +199,11 @@ export function createOfflineSlice<T extends OfflineSliceState>(
             ? {
                 ...sp,
                 weight_used: newUsed,
-                label_weight: Math.max(labelW, measuredRem),
+                label_weight: newLabel,
                 grams_used_since_last_weigh: 0,
                 last_weighed_at: new Date().toISOString(),
-                remaining_g: measuredRem,
-                theoretical_remaining_g: measuredRem,
+                remaining_g: displayed,
+                theoretical_remaining_g: displayed,
               }
             : sp,
         );

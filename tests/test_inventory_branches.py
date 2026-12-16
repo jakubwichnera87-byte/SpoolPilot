@@ -163,3 +163,125 @@ def test_dryer_duration_and_stale_stop_do_not_apply_to_new_session(inventory):
     with sqlite3.connect(db) as con:
         assert con.execute("SELECT COUNT(*) FROM spool_drying_logs").fetchone()[0] == len(cases)
         assert con.execute("SELECT ROUND((julianday(drying_until)-julianday(drying_started_at))*24,1) FROM spools").fetchone()[0] == 6
+
+
+def test_centigram_weigh_parity_and_reopen(inventory):
+    from pathlib import Path
+    api, db = inventory
+    cases = json.loads((Path(__file__).parent / "fixtures/precision_accounting_v2.json").read_text())
+    for case in cases["weigh_cases"]:
+        sid = spool(api, 347.88)
+        uri = f"/api/spools/{sid}/weigh"
+        for _ in range(2):
+            r = post(api, uri, gross_weight_g=case["gross"], core_weight_g=case["core"])
+            assert r["weight_used"] == case["used"] and r["label_weight"] == case["after_label"]
+            assert "waste_calibration" in r
+        with sqlite3.connect(db) as con:
+            assert con.execute("SELECT grams_used_since_last_weigh, weight_used FROM spools WHERE id=?", (sid,)).fetchone() == (0,case["used"])
+
+
+def test_mounted_external_and_ams_sync_without_printer(inventory):
+    api, db = inventory
+    sid = spool(api)
+    assert api.post("/api/printer/mount-spool", json={"spool_id":sid+100}).status_code == 404
+    post(api, "/api/printer/mount-spool", spool_id=sid)
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT ams_id,slot_id,spool_id FROM slot_assignments").fetchall() == [(255,0,sid)]
+        assert con.execute("SELECT mounted_spool_id FROM printers").fetchone()[0] == sid
+    post(api, "/api/ams/sync-now", unlock_slots=False, request_pushall=False)
+    assert post(api, "/api/spools/cleanup-orphans")["removed_slot_assignments"] == 0
+    post(api, "/api/slots/unassign", ams_id=255, slot_id=0)
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT COUNT(*) FROM slot_assignments").fetchone()[0] == 0
+        assert con.execute("SELECT mounted_spool_id FROM printers").fetchone()[0] is None
+    assert not post(api, "/api/spools/calibration-apply")["applied"]
+    assert api.get("/api/spools/calibration-preview").is_success
+
+
+def test_catalog_custom_materials_and_dryer_clock(inventory):
+    api, db = inventory
+    data = {"manufacturer":"Lab", "material":"PLA Silk", "color_name":"Niebieski"}
+    assert api.post("/api/catalogs/colors",json={**data, "hex_color":"#GGAABB"}).status_code == 422
+    for hex_code in ["#AABBCC", "#020304"]:
+        r = post(api,"/api/catalogs/colors",**data,hex_color=hex_code)
+        assert r["color"]["hex_color"].lstrip("#").upper() == hex_code[1:]
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT COUNT(*) FROM color_catalog WHERE manufacturer='Lab'").fetchone()[0] == 1
+    sid = spool(api)
+    uri = f"/api/spools/{sid}/dryer"
+    post(api,uri+"/start",duration_hours=.5,temp_c=47)
+    sessions = api.get("/api/dryers/active").json()["active_dryers"]
+    assert len(sessions) == 1 and sessions[0]["spool_id"] == sid
+    assert 1790 < sessions[0]["drying_remaining_sec"] <= 1800
+    post(api,uri+"/stop",complete=False)
+    assert not api.get("/api/dryers/active").json()["active_dryers"]
+
+
+def test_notifications_and_layer_clock(inventory, monkeypatch):
+    from types import SimpleNamespace
+    from backend.routers.dashboard import hub
+    from backend.gcode_analysis import GcodeAnalysis
+    api, _ = inventory
+    uri = "/api/notifications"
+    api.delete(uri)
+    for _ in range(2):
+        post(api, uri+"/test")
+    assert api.get(uri).json()["unread"] == 2
+    post(api,uri+"/read-all")
+    box = api.get(uri).json()
+    assert box["unread"] == 0 and len(box["items"]) == 2
+    assert api.delete(uri).is_success and not api.get(uri).json()["items"]
+    assert api.get("/api/printer/mqtt-capabilities").json()["ok"]
+    uri = "/api/printer/layer-eta"
+    ga = GcodeAnalysis(total_layers=20, layer_remaining_min={1:40, 11:20, 20:0})
+    session = SimpleNamespace(gcode=ga,finalized=False)
+    monkeypatch.setattr(hub,"_active_session",session)
+    monkeypatch.setitem(hub.state,"gcode_state","PAUSE")
+    monkeypatch.setitem(hub.state,"current_layer",1)
+    monkeypatch.setitem(hub.state,"remaining_minutes",60)
+    assert api.get(uri+"?layer=1").json()["reached"]
+    assert api.get(uri+"?layer=21").status_code == 400
+    assert api.get(uri+"?layer=6").json()["minutes"] == 15
+    session.finalized=True
+    assert not api.get(uri).json()["available"]
+
+
+def test_bambuddy_import_twice_preserves_tare_and_history(inventory, tmp_path, monkeypatch):
+    from backend.importer import import_from_bambuddy
+    from backend.routers import prints
+    api, db = inventory
+    src = tmp_path / "bambuddy.db"
+    with sqlite3.connect(src) as con:
+        con.executescript("""
+            CREATE TABLE spool(id INTEGER PRIMARY KEY,brand TEXT,weight_used REAL,core_weight REAL,cost_per_kg REAL);
+            INSERT INTO spool VALUES (407,'Bambu',347.88,0,50);
+            CREATE TABLE spool_usage_history(id INTEGER PRIMARY KEY,spool_id INTEGER,weight_used REAL,print_name TEXT);
+            INSERT INTO spool_usage_history VALUES (127,407,20.89,'Wspornik');
+        """)
+    original = src.read_bytes()
+    monkeypatch.setattr(prints, "import_from_bambuddy", lambda: import_from_bambuddy(tmp_path))
+    for count in (1,0):
+        report = post(api,"/api/import/bambuddy")
+        assert report["ok"] and (report["spools"],report["usage_logs"]) == (count,count)
+    assert src.read_bytes() == original
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT brand,weight_used,core_weight FROM spools").fetchall() == [("Bambu Lab",347.88,0)]
+        assert con.execute("SELECT grams_used, cost_pln FROM spool_usage_logs").fetchall() == [(20.89,1.04)]
+
+
+def test_patch_print_and_service_interval(inventory):
+    api, db = inventory
+    sid = spool(api)
+    post(api,"/api/prints/manual",spool_id=sid,title="Demo",filament_grams=23.45,deduct_spool=True)
+    with sqlite3.connect(db) as con:
+        pid = con.execute("SELECT id FROM prints").fetchone()[0]
+    change = {"is_favorite":True,"notes":"Czerwona","title":"Wydruk 1"}
+    result = api.patch(f"/api/prints/{pid}",json=change).json()
+    assert all(result[key]==value for key,value in change.items())
+    assert api.post(f"/api/prints/{pid+999}/resync-cloud").status_code == 404
+    assert not api.post(f"/api/prints/{pid}/resync-cloud").json()["ok"]
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT weight_used FROM spools").fetchone()[0] == 23.45
+    task = post(api,"/api/maintenance",printer_id=1,name="Pasek",interval_hours=25)["id"]
+    result = api.patch(f"/api/maintenance/{task}",json={"interval_hours":55,"enabled":False}).json()
+    assert result["interval_hours"] == 55

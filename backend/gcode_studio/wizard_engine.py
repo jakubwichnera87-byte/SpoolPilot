@@ -372,7 +372,7 @@ def list_available_printers() -> List[str]:
             stem = p.stem
             if stem not in found:
                 found.append(stem)
-    return found or ["Bambu Lab A1 mini 0.4 nozzle"]
+    return found or [f"{base} 0.4 nozzle" for base in _ALL_BAMBU_COMPAT_BASES]
 
 
 def _validate_system_template_name(raw_name: str) -> str:
@@ -428,7 +428,7 @@ def load_printer_templates(base_printer: str) -> Dict[str, Any]:
 
     # Fallback if nozzle variant inherits templates from 0.4 nozzle of the SAME printer family
     if not start_g:
-        fallback = "Bambu Lab A1 mini 0.4 nozzle"
+        fallback = safe_printer
         for base_m in sorted(_ALL_BAMBU_COMPAT_BASES, key=len, reverse=True):
             if base_m.lower() in safe_printer.lower():
                 fallback = f"{base_m} 0.4 nozzle"
@@ -1745,6 +1745,18 @@ def apply_wizard_config_to_file(
             raise ValueError("Plik .3mf nie zawiera Metadata/project_settings.config.")
         cfg_raw = _read_zip_member_capped(zin, "Metadata/project_settings.config", _MAX_ZIP_META_BYTES).decode("utf-8", errors="replace")
         proj_cfg = json.loads(cfg_raw)
+        if not isinstance(proj_cfg, dict):
+            raise ValueError("Invalid 3MF project settings.")
+        if any(name.startswith("Metadata/plate_") and name.endswith(".gcode") for name in zin.namelist()):
+            # A different machine's sliced moves are not converted by changing a profile.
+            def known_machine(value: object) -> str:
+                text = str(value or "").strip().lower()
+                return next((base for base in sorted(_ALL_BAMBU_COMPAT_BASES, key=len, reverse=True)
+                             if text == base.lower() or text.startswith(base.lower() + " ")), "")
+            source_machine = known_machine(proj_cfg.get("printer_model")) or known_machine(proj_cfg.get("printer_settings_id"))
+            target_machine = known_machine(cfg.base_printer)
+            if source_machine and target_machine and source_machine != target_machine:
+                raise ValueError(f"{source_machine} → {target_machine}: re-slice the project for the target printer.")
 
         before_start = str(proj_cfg.get("machine_start_gcode", "") or "")
         before_end = str(proj_cfg.get("machine_end_gcode", "") or "")

@@ -61,6 +61,7 @@ export const SettingsScreen: React.FC = () => {
   const t = useAppStore((s) => s.t);
   const settings = useAppStore((s) => s.settings);
   const dashboard = useAppStore((s) => s.dashboard);
+  const pi = dashboard?.pi_server;
   const cloudSession = useAppStore((s) => s.cloudSession);
   const transportMode = useAppStore((s) => s.transportMode);
   const pairing = useAppStore((s) => s.pairing);
@@ -1180,6 +1181,32 @@ export const SettingsScreen: React.FC = () => {
       </section>
 
       {/* Remote Client Mode (PC Thin-Client & Android 24/7 Pi/PC Client) */}
+      {pi && transportMode !== "android_standalone" && (
+        <section data-testid="pi-status" className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-bambu-500/30 space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h2 className="font-bold text-sm">Raspberry Pi · {pi.architecture}</h2>
+            <button type="button" className="p-2 text-xs rounded-lg bg-bambu-500/15" onClick={() => void refreshAll(true)}>
+              {t("pi.refresh")}
+            </button>
+          </div>
+          <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 text-xs">
+            {[[t("pi.uptime"), Math.floor(pi.uptime_seconds / 60) + " min"],
+              [t("pi.free"), pi.free_mib + " MiB"], ["SQLite", pi.database_kib + " KiB"]].map(([label, value]) => (
+              <div key={label} className="space-y-1">
+                <p className="text-slate-500 dark:text-slate-400">{label}</p>
+                <strong className="block font-mono">{value}</strong>
+              </div>
+            ))}
+          </div>
+          {pi.free_mib < 512 && <p role="alert" className="text-xs text-amber-600">{t("pi.low")}</p>}
+          {transportMode === "pc_local" && !apiClient.getDesktopRemoteToken() && (
+            <button type="button" className="text-xs underline" onClick={async () => {
+              const res = await fetch("/pi/session", {method:"DELETE"});
+              if (res.ok) location.reload();
+            }}>{t("pi.logout")}</button>
+          )}
+        </section>
+      )}
       <RemoteClientCard />
 
       {/* Precision Filament Accounting v2 */}

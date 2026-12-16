@@ -1,6 +1,6 @@
 import { CorrectUsage, HistoryAssignment } from "../components/HistoryAssignment";
 import { RepeatPlan } from "../components/PrintPlanning";
-import { unlinkedMaterials, uncertainArchiveColor, historyId, hasUnlinkedUsage, unlinkedGrams, usageLabel } from "../standalone/spoolHistory";
+import { interruptedLayerRange, unlinkedMaterials, uncertainArchiveColor, historyId, hasUnlinkedUsage, unlinkedGrams, usageLabel } from "../standalone/spoolHistory";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -595,6 +595,7 @@ export const HistoryScreen: React.FC = () => {
                           <div className="space-y-2">
                             {p.slot_breakdown.map((sb, idx) => {
                               const details = sb.breakdown ?? sb.accounting;
+                              const estimate = ["failed", "cancelled"].includes(p.status) ? interruptedLayerRange(details) : null;
                               return (
                               <div
                                 key={idx}
@@ -611,6 +612,10 @@ export const HistoryScreen: React.FC = () => {
                                   </span>
                                   <span className="font-mono text-bambu-400 shrink-0">{sb.grams} g</span>
                                 </div>
+                                {estimate && <div data-testid="stopped-layer-estimate" className="p-2 rounded-lg bg-amber-500/10 text-amber-800 dark:text-amber-300">
+                                  <strong>{t("hist.stopped_layer")} {estimate.layer} · {estimate.grams}</strong>
+                                  <p>{t("hist.stopped_hint")}</p>
+                                </div>}
                                 {uncertainArchiveColor(sb) && (
                                   <p className="text-amber-700 dark:text-amber-400">{t("hist.placeholder_black")}</p>
                                 )}

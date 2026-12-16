@@ -98,10 +98,11 @@ export const RemoteClientCard: React.FC = () => {
       // Android probe directly via NativeBridge / fetch
       const clean = target.replace(/\/+$/, "");
       const normUrl = /^https?:\/\//i.test(clean) ? clean : `http://${clean}`;
-      const health = await apiClient.requestAbsolute<{ ok?: boolean; version?: string }>(
+      const health = await apiClient.requestAbsolute<{ ok?: boolean; version?: string; pairing_required?: boolean }>(
         `${normUrl}/api/health`,
         { bearerToken: pairToken.trim() || undefined, timeoutMs: 5000 },
       );
+      if (health?.pairing_required) throw new Error(t("pi.pair"));
       let piModel = "";
       let ramPct: number | null = null;
       let dbOk: boolean | null = null;
@@ -121,7 +122,7 @@ export const RemoteClientCard: React.FC = () => {
         // system/info may require token or older server; health is enough
       }
       setProbe({
-        ok: Boolean(health?.ok !== false),
+        ok: health?.ok === true,
         url: normUrl,
         version: health?.version || "",
         pi_model: piModel,

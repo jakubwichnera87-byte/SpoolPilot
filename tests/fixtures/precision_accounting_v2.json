@@ -1,4 +1,10 @@
 {
+  "weigh_cases": [
+    {"gross": 883.62, "label": 1000, "core": 231.5, "used": 347.88, "after_label": 1000},
+    {"gross": 652.12, "label": 1000, "core": 0, "used": 347.88, "after_label": 1000},
+    {"gross": 1232.51, "label": 1000, "core": 231.5, "used": 0, "after_label": 1001.01},
+    {"gross": 231.5, "label": 1000, "core": 231.5, "used": 1000, "after_label": 1000}
+  ],
   "material_cases": [
     {"material":"PLA","subtype":"Matte","source":"PLA MATTE","pct":1},
     {"material":"PLA","subtype":"Silk","source":"PLA","pct":3},

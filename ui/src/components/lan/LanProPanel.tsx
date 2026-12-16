@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import { Modal } from "../Modal";
+import React, { useEffect, useState, useRef } from "react";
 import {
   ChevronDown,
   ChevronUp,
@@ -88,6 +89,12 @@ export const LanProPanel: React.FC = () => {
   const [gcodeInput, setGcodeInput] = useState("M106 P1 S128");
 
   // SD Card browser
+  const sdRequest = useRef(0);
+  const [sdAction, setSdAction] = useState<{ path: string; kind: "print" | "delete" | "upload"; file?: File } | null>(null);
+  const [sdPlate, setSdPlate] = useState("1");
+  const sdStart = sdAction?.kind === "print" || (sdAction?.kind === "upload" && isUnlocked && /\.3mf$/i.test(sdAction.path));
+  const sdPlateNumber = Number(sdPlate);
+  const badPlate = !Number.isInteger(sdPlateNumber) || sdPlateNumber < 1 || sdPlateNumber > 32;
   const [sdDir, setSdDir] = useState("/cache");
   const [sdFiles, setSdFiles] = useState<SdFileEntry[]>([]);
   const [sdLoading, setSdLoading] = useState(false);
@@ -107,26 +114,33 @@ export const LanProPanel: React.FC = () => {
 
   const loadSdFiles = async (dir = sdDir) => {
     if (transportMode === "android_standalone") return;
+    const request = ++sdRequest.current;
     setSdLoading(true);
     try {
       const res = await apiClient.request<{ files?: SdFileEntry[] }>(
         `/api/lan/sdcard/files?directory=${encodeURIComponent(dir)}`,
       );
+      if (request !== sdRequest.current) return;
       setSdFiles(Array.isArray(res.files) ? res.files : []);
     } catch (err) {
+      if (request !== sdRequest.current) return;
       setSdFiles([]);
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
     } finally {
-      setSdLoading(false);
+      if (request === sdRequest.current) setSdLoading(false);
     }
   };
 
   useEffect(() => {
-    if (expanded && subTab === "sdcard" && (isUnlocked || isLockedHybrid) && transportMode !== "android_standalone") {
+    sdRequest.current++;
+    setSdAction(null);
+    setSdFiles([]);
+    setSdPlate("1");
+    if (expanded && (subTab === "sdcard" || isLockedHybrid) && (isUnlocked || isLockedHybrid) && transportMode !== "android_standalone") {
       void loadSdFiles(sdDir);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expanded, subTab, sdDir, isUnlocked, isLockedHybrid, transportMode]);
+  }, [expanded, subTab, sdDir, isUnlocked, isLockedHybrid, transportMode, prCfg?.id, prCfg?.serial_number]);
 
   // Hide completely in pure Cloud-only mode so Cloud users see zero clutter!
   if (!isUnlocked && !isLockedHybrid) {
@@ -456,7 +470,8 @@ export const LanProPanel: React.FC = () => {
     try {
       await apiClient.request("/api/lan/sdcard/print", {
         method: "POST",
-        body: { remote_path: remotePath, plate_index: 1, use_ams: slots.some((s) => !s.is_external) },
+        body: { remote_path: remotePath, plate_index: sdPlateNumber, expected_printer_id: prCfg?.id,
+          expected_serial: prCfg?.serial_number, use_ams: slots.some((s) => !s.is_external) },
       });
       addToast(t("lan.sdcard_print"), "success");
       await refreshAll(true);
@@ -470,7 +485,10 @@ export const LanProPanel: React.FC = () => {
   const handleDeleteSdFile = async (remotePath: string) => {
     setBusy(true);
     try {
-      await apiClient.request(`/api/lan/sdcard/files?path=${encodeURIComponent(remotePath)}`, {
+      const query = new URLSearchParams({ path: remotePath });
+      if (prCfg?.id) query.set("expected_printer_id", String(prCfg.id));
+      if (prCfg?.serial_number) query.set("expected_serial", prCfg.serial_number);
+      await apiClient.request(`/api/lan/sdcard/files?${query}`, {
         method: "DELETE",
       });
       await loadSdFiles(sdDir);
@@ -487,8 +505,10 @@ export const LanProPanel: React.FC = () => {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      fd.append("start_print", String(isUnlocked));
-      fd.append("plate_index", "1");
+      fd.append("start_print", String(sdStart));
+      fd.append("plate_index", sdPlate);
+      if (prCfg?.id) fd.append("expected_printer_id", String(prCfg.id));
+      if (prCfg?.serial_number) fd.append("expected_serial", prCfg.serial_number);
       fd.append("use_ams", String(slots.some((s) => !s.is_external)));
       const url = apiClient.resolveUrl("/api/lan/sdcard/upload-and-print");
       const headers: Record<string, string> = {};
@@ -499,8 +519,9 @@ export const LanProPanel: React.FC = () => {
         const j = (await resp.json().catch(() => ({}))) as { detail?: string };
         throw new Error(j.detail || `HTTP ${resp.status}`);
       }
-      addToast(t("lan.sdcard_upload_print"), "success");
-      await loadSdFiles("/cache");
+      addToast(sdStart ? t("lan.sdcard_upload_print") : t("lan.wizard_upload_only"), "success");
+      if (sdDir === "/cache") await loadSdFiles("/cache");
+      else setSdDir("/cache");
       await refreshAll(true);
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
@@ -509,6 +530,9 @@ export const LanProPanel: React.FC = () => {
     }
   };
 
+  const sdBlocked = busy || uploadingSd || isPrinting || stateUpper === "PAUSE";
+  const sdTitle = sdAction?.kind === "delete" ? t("lan.delete_sd") : sdStart
+    ? t("gcode.confirm_plate") + " #" + sdPlate : t("lan.wizard_upload_only");
   const amsSlotsOnly = slots.filter((s) => !s.is_external);
 
   return (
@@ -1070,7 +1094,7 @@ export const LanProPanel: React.FC = () => {
           {(isLockedHybrid || subTab === "sdcard") && transportMode !== "android_standalone" && (
             <div className="space-y-3 text-xs" data-testid="lan-section-sdcard">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-bold">{t("lan.sdcard_title")}</span>
                   {(["/cache", "/", "/model"] as const).map((dir) => (
                     <button
@@ -1090,14 +1114,14 @@ export const LanProPanel: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-semibold cursor-pointer">
                     <Upload className="w-3.5 h-3.5" />
-                    <span>{uploadingSd ? "..." : t("lan.sdcard_upload_print")}</span>
+                    <span>{uploadingSd ? "..." : t("lan.choose_sd_file")}</span>
                     <input
                       type="file"
-                      accept=".3mf,.gcode"
+                      accept=".3mf,.gcode" disabled={sdBlocked} data-testid="sd-upload-file"
                       className="hidden"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
-                        if (f) void handleUploadAndPrintSd(f);
+                        if (f) { setSdPlate("1"); setSdAction({ kind: "upload", file: f, path: f.name }); }
                         e.currentTarget.value = "";
                       }}
                     />
@@ -1115,6 +1139,33 @@ export const LanProPanel: React.FC = () => {
                 </div>
               </div>
 
+              <Modal open={!!sdAction} onClose={() => setSdAction(null)} title={sdTitle}>
+                <p className="text-sm font-bold">{prCfg?.name} · {prCfg?.model}</p>
+                <p className="mt-1 mb-4 text-sm break-all font-mono">{sdAction?.path}</p>
+                {sdStart && <label className="flex items-center justify-between gap-2 text-sm">
+                  {t("gcode.plate_number")} (1–32)
+                  <input type="number" min="1" max="32" step="1" value={sdPlate}
+                    data-testid="sd-plate" onChange={e => setSdPlate(e.target.value)}
+                    className="px-3 py-2 w-24 rounded-lg bg-slate-100 dark:bg-cockpit-card" />
+                </label>}
+                <div className="mt-5 flex flex-wrap justify-end gap-3">
+                  <button type="button" data-testid="btn-sd-cancel" onClick={() => setSdAction(null)}
+                    className="p-2 rounded-lg">{t("common.cancel")}</button>
+                  <button type="button" data-testid="btn-sd-confirm"
+                    disabled={sdBlocked || (sdStart && badPlate) || !prCfg?.id}
+                    className={`px-4 py-2 rounded-lg text-white disabled:opacity-40 ${sdAction?.kind === "delete" ? "bg-red-600" : "bg-emerald-600"}`}
+                    onClick={() => {
+                      if (!sdAction) return;
+                      if (sdAction.kind === "delete") void handleDeleteSdFile(sdAction.path);
+                      else if (sdAction.kind === "print") void handleStartSdPrint(sdAction.path);
+                      else if (sdAction.file) void handleUploadAndPrintSd(sdAction.file);
+                      setSdAction(null);
+                    }}>
+                    {sdAction?.kind === "delete" ? t("spools.delete") : t("common.confirm")}
+                  </button>
+                </div>
+              </Modal>
+
               {sdFiles.length > 0 ? (
                 <div className="space-y-1.5 max-h-60 overflow-y-auto">
                   {sdFiles.map((f) => (
@@ -1130,12 +1181,12 @@ export const LanProPanel: React.FC = () => {
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {isUnlocked && (
+                        {isUnlocked && /\.3mf$/i.test(f.name) && (
                           <button
                             type="button"
                             data-testid={`btn-sdcard-print-${f.name}`}
-                            disabled={busy || isPrinting}
-                            onClick={() => void handleStartSdPrint(f.path)}
+                            disabled={sdBlocked}
+                            onClick={() => { setSdPlate("1"); setSdAction({ kind: "print", path: f.path }); }}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 font-semibold disabled:opacity-40"
                           >
                             <Play className="w-3 h-3" />
@@ -1144,8 +1195,8 @@ export const LanProPanel: React.FC = () => {
                         )}
                         <button
                           type="button"
-                          disabled={busy}
-                          onClick={() => void handleDeleteSdFile(f.path)}
+                          disabled={sdBlocked} aria-label={t("lan.delete_sd")}
+                          onClick={() => setSdAction({ kind: "delete", path: f.path })}
                           className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10"
                         >
                           <Trash2 className="w-3.5 h-3.5" />

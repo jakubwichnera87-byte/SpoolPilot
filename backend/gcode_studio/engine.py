@@ -4872,7 +4872,7 @@ def _sum_gcode_floats(raw: str) -> float:
             continue
         try:
             v = float(tok)
-            if v == v and abs(v) != float("inf"):
+            if 0 < v < float("inf"):
                 total += v
         except ValueError:
             pass
@@ -5404,7 +5404,7 @@ def _write_bambu_info_file(info_path: Path, uid: str, base_id: str, now: int) ->
 # X-Ray Analyzer & Comparator (.3mf / .gcode)
 # ---------------------------------------------------------------------------
 
-def analyze_file(file_path: str, price_per_kg_pln: float = 60.0) -> Dict[str, Any]:
+def analyze_file(file_path: str, price_per_kg_pln: float = 60.0, plate_index: int | None = None) -> Dict[str, Any]:
     """Performs a comprehensive safety, cost, flow, and settings X-ray on a .3mf or .gcode."""
     p = Path(file_path)
     if not p.is_file():
@@ -5499,19 +5499,23 @@ def analyze_file(file_path: str, price_per_kg_pln: float = 60.0) -> Dict[str, An
                     ms = _read_zip_member_capped(z, "Metadata/model_settings.config", _MAX_ZIP_META_BYTES).decode("utf-8", errors="ignore")
                     info["modifiers_count"] = len(re.findall(r'subtype="modifier_part"', ms))
 
-                plate_gcodes = sorted(n for n in names if re.match(r"^Metadata/plate_\d+\.gcode$", n))
-                if plate_gcodes:
-                    with z.open(plate_gcodes[0]) as gf:
-                        gcode_hdr = gf.read(3000).decode("utf-8", errors="ignore")
-                elif "Metadata/slice_info.config" in names:
-                    si = _read_zip_member_capped(z, "Metadata/slice_info.config", _MAX_ZIP_META_BYTES).decode("utf-8", errors="ignore")
-                    mp = re.search(r'key="prediction" value="(\d+)"', si)
-                    mw = re.search(r'key="weight" value="([0-9.]+)"', si)
-                    if mp:
-                        sec = int(mp.group(1))
+                from .plates import selected_plate, sliced_plates, sliced_summary
+
+                available = sliced_plates(z)
+                selected = selected_plate(available, plate_index)
+                info["plate_indices"] = list(available)
+                info["plate_index"] = selected
+                if selected is not None:
+                    with z.open(available[selected]) as gf:
+                        gcode_hdr = gf.read(256 * 1024).decode("utf-8", errors="ignore")
+                if "Metadata/slice_info.config" in names:
+                    raw = _read_zip_member_capped(z, "Metadata/slice_info.config", _MAX_ZIP_META_BYTES)
+                    grams, sec = sliced_summary(raw, selected)
+                    if sec:
                         info["total_time"] = f"{sec // 60}m {sec % 60}s"
-                    if mw:
-                        info["weight_g"] = float(mw.group(1))
+                    info["weight_g"] = grams
+                if not available and not any(n.lower().endswith((".model", "project_settings.config", "slice_info.config")) for n in names):
+                    return {"ok": False, "error": "No 3MF model or sliced plate found."}
         except (zipfile.BadZipFile, json.JSONDecodeError, OSError) as exc:
             return {"ok": False, "error": f"Nieprawidłowy lub uszkodzony plik .3mf: {exc}"}
     else:
@@ -5519,7 +5523,11 @@ def analyze_file(file_path: str, price_per_kg_pln: float = 60.0) -> Dict[str, An
             txt = p.read_text(encoding="utf-8", errors="ignore")
         except OSError as exc:
             return {"ok": False, "error": f"Nie udało się odczytać pliku: {exc}"}
-        gcode_hdr = txt[:4000]
+        if not re.search(r"^\s*(?:N\d+\s+)?(?:[GMT]\d+|;\s*(?:total layer number|total filament weight|filament used))", txt, re.I | re.M):
+            return {"ok": False, "error": "No G-code commands or slicer header found."}
+        gcode_hdr = txt[:262144]
+        if len(txt) > 262144:
+            gcode_hdr += "\n" + txt[-262144:]
         cfg_pos = txt.find("; CONFIG_BLOCK_START")
         exec_txt = txt[:cfg_pos] if cfg_pos != -1 else txt
         ms_end = exec_txt.find("; MACHINE_START_GCODE_END")
@@ -5551,8 +5559,12 @@ def analyze_file(file_path: str, price_per_kg_pln: float = 60.0) -> Dict[str, An
         if ml:
             info["layers"] = int(ml.group(1))
         mw = re.search(r"total filament weight \[g\]\s*:\s*([^\r\n]+)", gcode_hdr)
+        if not mw:
+            mw = re.search(r"^;\s*filament used \[g\]\s*[:=]\s*([^\r\n]+)", gcode_hdr, re.M | re.I)
         if mw:
-            info["weight_g"] = round(_sum_gcode_floats(mw.group(1)), 2)
+            grams = round(_sum_gcode_floats(mw.group(1)), 2)
+            if grams > 0:
+                info["weight_g"] = grams
         mlen = re.search(r"total filament length \[mm\]\s*:\s*([^\r\n]+)", gcode_hdr)
         if mlen:
             info["length_m"] = round(_sum_gcode_floats(mlen.group(1)) / 1000.0, 2)
@@ -5766,25 +5778,30 @@ def inject_temp_tower(
             f"Zmiana co {step_mm:.1f} mm od wysokości Z={base_height_mm:.1f} mm",
         ]
     else:
-        # Raw .gcode: inject M104 S... right after "; Z_HEIGHT: <z>"
+        # Raw .gcode: inject M104 S... at explicit Bambu or Orca slicer markers only.
         txt = Path(input_path).read_text(encoding="utf-8", errors="ignore")
         cur_temp = None
         out_lines = []
         injected = 0
+        marker = re.compile(r"^;\s*(?:Z_HEIGHT|Z):\s*([0-9]+(?:\.[0-9]+)?)", re.I)
         for line in txt.splitlines(keepends=True):
-            if "; (TempTower)" in line:
+            if re.match(r"^\s*M104\s+S\d+\s*;\s*\(TempTower\)", line):
                 continue
             out_lines.append(line)
-            m = re.match(r"^;\s*Z_HEIGHT:\s*([0-9.]+)", line)
+            m = marker.match(line)
             if m:
                 z = float(m.group(1))
                 if z + 1e-6 >= base_height_mm:
                     idx = min(len(temps) - 1, max(0, int((z - base_height_mm + 1e-6) // step_mm)))
                     target_t = temps[idx]
                     if target_t != cur_temp:
+                        if not line.endswith(("\n", "\r")):
+                            out_lines.append("\n")
                         cur_temp = target_t
                         out_lines.append(f"M104 S{target_t} ; (TempTower) Z={z:.2f} -> {target_t}C\n")
                         injected += 1
+        if not injected:
+            raise ValueError("No matching Z_HEIGHT or Z layer markers above the base height.")
         tmp_fd, tmp_name = tempfile.mkstemp(prefix=".tmp_tt_", suffix=".gcode", dir=str(out_p.parent))
         try:
             with os.fdopen(tmp_fd, "w", encoding="utf-8") as fh:

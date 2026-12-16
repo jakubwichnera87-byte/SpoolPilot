@@ -303,6 +303,8 @@ export interface PrinterConfig {
 }
 
 export interface PrintBreakdown {
+  stopped_layer?: number;
+  base_before_stop_layer_g?: number;
   base_slicer_g: number;
   density_factor: number;
   density_delta_g: number;
@@ -487,6 +489,7 @@ export interface AppSettings {
 }
 
 export interface DashboardPayload {
+  pi_server?: { architecture: string; uptime_seconds: number; free_mib: number; database_kib: number };
   has_configured_printer: boolean;
   archived_spools_count?: number;
   printer: LivePrinterState;

@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from ..bambu_cloud import refresh_printer_access_code_from_cloud
+from .. import pi_server
 from ..core import *  # noqa: F401, F403
 
 router = APIRouter()
@@ -87,7 +88,7 @@ async def get_mobile_standalone_bundle(request: Request, lang: str = "", full_ex
 @router.get("/api/mobile/pair-info")
 async def get_mobile_pair_info(request: Request):
     """Generates a 1-scan QR Pairing payload connecting Android (Wi-Fi LAN + optional Tailscale) to this PC."""
-    if not _pairing_allowed(request):
+    if not _pairing_allowed(request) and not (pi_server.enabled() and await _request_has_pair_auth(request)):
         raise HTTPException(status_code=403, detail=_PAIR_LOCAL_ONLY_DETAIL)
     conn = await get_db()
     try:

@@ -226,3 +226,13 @@ def test_cloud_task_flat_trays_and_external_positions():
 
     for row in _load("cloud_tasks_grams.json")["slot_keys"]:
         assert ":".join(map(str, map_cloud_ams_detail(row))) == row["key"]
+
+
+def test_stopped_layer_grams_include_only_unskipped_extrusion():
+    from backend.gcode_analysis import GcodeAnalysis, slot_grams_from_analysis
+    ga = GcodeAnalysis(total_layers=3,mm_layer_tool={1:{0:40},2:{0:40,1:60},3:{0:40}},
+                       obj_layer_tool={101:{2:{0:10},3:{0:10}}})
+    for sample in _load("stopped_layer.json"):
+        for offset,key in [(0,"full_g"),(-1,"before_g")]:
+            grams = slot_grams_from_analysis(ga,{1:12,2:6},sample["layer"]+offset,{101:1} if sample["skipped"] else {})
+            assert grams[sample["slot"]] == sample[key]

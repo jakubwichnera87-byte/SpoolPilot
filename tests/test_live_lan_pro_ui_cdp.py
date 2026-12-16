@@ -5,7 +5,7 @@ Zero `import *`. Boots:
 2. Real SpoolPilot FastAPI + `uvicorn` server + `PrinterHub`
 3. Real Headless Chromium via CDP testing:
    - PC / Paired UI (`http://127.0.0.1:<port>/`): LAN-Only auto-unlock (`[data-testid="lan-pro-panel"]`),
-     all 4 Pro subtabs (`AMS Pro`, `Control`, `SD Card` FTPS browse + 1-click print start, `Skip Objects`
+     all 4 Pro subtabs (`AMS Pro`, `Control`, `SD Card` FTPS browse + confirmed print start, `Skip Objects`
      live mid-print object skip), `ColorTimelineBar`, Deep Analytics (`[data-testid="analytics-deep-panel"]`),
      G-code Wizard, and `<RemoteClientCard />` (`[data-testid="remote-client-card"]`).
    - Standalone Offline Android Non-ESM Singlefile (`file:///.../android/assets/www/index.html`) with
@@ -249,6 +249,10 @@ async def test_live_chromium_cdp_lan_pro_analytics_remote_and_offline_android(tm
             assert await _wait_selector(cdp, '[data-testid="lan-section-sdcard"]', timeout_s=5.0)
             assert await _wait_selector(cdp, '[data-testid="lan-sdcard-file-row"]', timeout_s=8.0)
             await _click_selector(cdp, '[data-testid="btn-sdcard-print-DualColor_Gears.gcode.3mf"]')
+            assert await _wait_selector(cdp, '[data-testid="btn-sd-confirm"]', timeout_s=3.0)
+            await _click_selector(cdp, '[data-testid="btn-sd-cancel"]')
+            await _click_selector(cdp, '[data-testid="btn-sdcard-print-DualColor_Gears.gcode.3mf"]')
+            await _click_selector(cdp, '[data-testid="btn-sd-confirm"]')
 
             # Switch to Skip Objects tab & wait for FTPS 3MF analysis to populate objects #101 and #102!
             await _click_selector(cdp, '[data-testid="lan-tab-objects"]')

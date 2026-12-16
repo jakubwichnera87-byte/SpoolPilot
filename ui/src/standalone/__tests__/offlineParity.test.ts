@@ -1,3 +1,5 @@
+import weighFixture from "../../../../tests/fixtures/precision_accounting_v2.json";
+import { estimatedGross } from "../accountingLocal";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import telemetry from "../../../../tests/fixtures/mqtt_ams_telemetry.json";
 import tasks from "../../../../tests/fixtures/cloud_tasks_grams.json";
@@ -375,4 +377,17 @@ it("measures dryer time across Android sleep and stops only the active timer", a
       expect(loadPendingOps().slice(-1)[0]?.payload.complete).toBe(false);
     }
   } finally { vi.useRealTimers(); }
+});
+
+it.each(weighFixture.weigh_cases)("preserves gross weight to 0.01g for $gross with core $core", (c) => {
+  const { state, spool, applyLocalSpoolWeigh, applyLocalSpoolUpdate } = setup();
+  Object.assign(spool, { core_weight: c.core, label_weight: c.label });
+  for (const bad of [NaN, Infinity, -0.01, 50001]) applyLocalSpoolWeigh(1, bad);
+  expect(loadPendingOps()).toHaveLength(0);
+  applyLocalSpoolWeigh(1, c.gross);
+  expect(state.spools[0]).toMatchObject({ weight_used: c.used, label_weight: c.after_label, grams_used_since_last_weigh: 0 });
+  expect(estimatedGross(state.spools[0]!)).toBe(c.gross);
+  state.spools[0]!.grams_used_since_last_weigh = 10;
+  applyLocalSpoolUpdate(1, { weight_used: 18.21 });
+  expect(state.spools[0]!.grams_used_since_last_weigh).toBe(0);
 });

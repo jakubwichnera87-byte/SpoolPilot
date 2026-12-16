@@ -1,20 +1,29 @@
-# SpoolPilot v9.0.0 — Skupione Centrum Warsztatu Bambu Lab (PC Windows + Android)
+# SpoolPilot 10.0.3 TEST
 
-> **Lokalny nadzór drukarek Bambu Lab, precyzyjne liczenie filamentu v2, magazyn szpul AMS, G-code Studio, wyszukiwarka 3D i natywny Android Companion — zero abonamentów, zero zbędnego balastu.**
->
-> 📖 **Pełna dokumentacja:** [Instrukcja Obsługi PL (DOKUMENTACJA_PL.md)](docs/DOKUMENTACJA_PL.md) • [English Manual (DOCUMENTATION_EN.md)](docs/DOCUMENTATION_EN.md) • [English README](README.md)
+Windows, Android i Raspberry Pi korzystają z jednego interfejsu do obsługi szpul i historii druku. To gałąź testowa. Przed przejściem na inną wersję zrób kopię bazy i zapisz ją również poza urządzeniem.
 
-## Co zawiera SpoolPilot v9.0.0
-- **Rdzeń Bambu Lab (8 presetów — A1 mini, A1, P1P, P1S, X1C, X1E, H2D, H2D Laser):** LAN MQTT z automatycznym trybem **Cloud-Safe / Pełny LAN**, Bambu Cloud + Cloud Catch-Up, LAN Auto-Discovery, kamera na żywo (TLS 6000 / RTSPS), hybrydowe chłodzenie stołu PEI, oś zmian koloru AMS, mruganie LED i auto-zdjęcie po druku.
-- **Precyzyjne Liczenie Filamentu v2 i Magazyn Szpul:** analiza `.gcode.3mf` po FTPS (`dynamic_gcode_overhead` + `M983`), ręczny Load/Purge (`stg_cur==24`), korekta gęstości, samokalibracja EMA per materiał, kalibracja tary 1000 g, moduł suszenia, Lista Zakupów z Burn-Rate oraz importery **Bambuddy** i **Spoolman**.
-- **G-code Studio (PC + Android Offline):** 81 presetów G-code/3MF + Combos (na wgranych plikach, bez konfliktujących profili dysz i filamentów), Kreator Start/End G-code + Diff, Menedżer profili, Wieże kalibracyjne, Inspektor X-Ray (10 reguł), Planer warstw, Kompozytor Melodii M1006 + RTTTL, 4 makra serwisowe, ściągawka 25 komend oraz **53 dwujęzyczne poradniki 3D (PL + EN)**.
-- **Wyszukiwarka 3D, Rekomendacje, RPG, Serwis i Statystyki:** meta-wyszukiwarka 6+1 silników (otwieranie linków w przeglądarce), spersonalizowane propozycje, 48 kategorii, 264 pomysły, RPG MAX, harmonogram konserwacji z motogodzinami, licznik mycia PEI i heatmapa 7×4.
-- **Android Companion (`versionCode 189`):** parowanie QR w 1 sekundę, 4 tryby sieciowe (Wi-Fi LAN / Tailscale / 4G-5G Cloud / Offline Direct LAN MQTT), pasek ekranu blokady, **4 natywne widżety**, 1-klik Bambu Handy, backupy SAF i pełne G-code Studio Offline.
-- **Powiadomienia, Kopie Zapasowe i Auto-Updater:** Windows Toast, powiadomienia w aplikacji, `ntfy.sh`, Cisza Nocna, atomowe kopie `.zip` SHA-256 + replikacja do lokalnych folderów chmur (Dokumenty, Google Drive, OneDrive, Dropbox, MEGA) oraz aktualizator GitHub Releases (Stable / Alpha).
+## Pobieranie i instalacja
 
-## Uruchomienie developerskie
-```bash
-pip install -r requirements.txt
-python run_server.py
-```
-Otwórz `http://127.0.0.1:8090` (lub uruchom `python desktop_app.py` na Windows).
+1. Wejdź w [Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases). Odszukaj wydanie **TEST** z etykietą **Pre-release**. Strona „Latest” może wskazywać inną wersję. Numer po nazwie wydania to skrót identyfikatora wersji kodu. W widoku repozytorium kliknij nazwę gałęzi i wybierz [test](https://github.com/jakubwichnera87-byte/SpoolPilot/tree/test), aby zobaczyć zmiany.
+2. Rozwiń **Assets** i pobierz plik dla urządzenia, raport i sumy kontrolne z tego samego wydania. Na Windows możesz sprawdzić plik w PowerShell poleceniem `Get-FileHash .\SpoolPilot-Windows-x64-test.zip -Algorithm SHA256`. Porównaj wynik z `SHA256SUMS.txt`.
+3. **Windows x64** — rozpakuj cały ZIP w osobnym katalogu z prawem zapisu, uruchom `Start-SpoolPilot-test.cmd`. Potrzebne są WebView2 i .NET Framework 4.8. Awaryjnie po zamknięciu programu uruchom `Start-Web.cmd` i otwórz `http://127.0.0.1:8091`. Ten drugi tryb obsługuje wyłącznie lokalny komputer. Dane są w podkatalogu `data`.
+4. **Android** — pobierz `SpoolPilot-test.apk`. Nazwa pakietu to `app.bambuspool.test`. Jeśli instalator odrzuca podpis, zapisz kopię z poprzedniej aplikacji TEST, sprawdź plik kopii i dopiero wtedy odinstaluj poprzednie TEST. Zostaw aplikację produkcyjną. Odinstalowanie usuwa lokalne dane.
+5. **Raspberry Pi** — użyj `SpoolPilot-Raspberry-Pi-test.tar.gz` oraz [instrukcji instalacji i parowania](docs/RASPBERRY_PI_3B.md). Archiwum zawiera serwer i zbudowany interfejs. Serwer przechowuje wspólny magazyn, nawet gdy komputer jest wyłączony.
+
+W gałęzi testowej aktualizuj program ręcznie z kolejnych wydań TEST. Przed migracją wyłącz drugą kopię programu rozliczającą te same wydruki. Przywracaj dane w Ustawieniach po zakończeniu drukowania. Import może zastąpić istniejące rekordy.
+
+## Gdy komputer jest wyłączony
+
+- Aby mieć jeden wspólny magazyn przez całą dobę, podłącz oba urządzenia do serwera Pi. Wyświetl QR na stronie serwera i zeskanuj go aplikacją TEST.
+- Bez serwera wybierz w Ustawieniach tryb **Bez PC (LAN lub chmura)**. W sieci lokalnej skonfiguruj adres IP, numer seryjny i kod drukarki. Do pracy przez Bambu Cloud zaloguj się na telefonie. Tryb **Auto** próbuje najpierw połączenia z serwerem.
+- Dostępne polecenia zależą od modelu, firmware i konfiguracji drukarki. Telefon bez serwera nie inicjuje analizy pełnego G-code dla nowego zadania. Pasek AMS potrzebuje planu zmian z pliku. Odsetek ukończenia sam nie mówi, ile gramów zużyto. Oszczędzanie energii w Androidzie może ograniczać pracę w tle.
+
+## Historia i rzeczywiste zużycie
+
+**Historia → Bez szpuli** pokazuje wydruki, w których brakuje identyfikatora szpuli. Rozwiń wydruk i wybierz szpulę w odpowiednim wierszu. Powiązanie historyczne można cofnąć i nie zmienia stanu magazynowego. Korekta zużycia jest oddzielną operacją zmieniającą stan. Po przerwaniu w połowie warstwy zobaczysz, w miarę dostępności G-code, zakres przed korektami i doliczeniem strat. Po zważeniu szpuli wprowadź masę brutto wraz z opakowaniem.
+
+W G-code Studio wybieraj tę samą płytę, którą przygotowano w slicerze dla konkretnego modelu. Po zmianie maszyny potnij projekt od nowa. Android offline odczytuje nagłówek G-code lub podsumowanie zapisane w 3MF. Pełna analiza, modyfikacja i wysyłka do drukarki wymagają serwera. Na Pi dostępność lokalnych profili i funkcji uruchamiających slicer zależy od instalacji Bambu Studio lub OrcaSlicer.
+
+## Zgłaszanie błędów
+
+Otwórz [Issues](https://github.com/jakubwichnera87-byte/SpoolPilot/issues) i wybierz **New issue**. Dodaj identyfikator wydania, model i firmware drukarki, tryb połączenia, kroki, oczekiwany i faktyczny wynik. Ukryj numer seryjny, adresy, konta, klucze i QR. Nie dołączaj prywatnych baz ani kopii zapasowych do publicznego zgłoszenia.

@@ -6845,14 +6845,19 @@ class PrinterHub:
                     or (float(sess.max_filament_mm or 0.0) > 0.0)
                     or (float(sess.max_filament_g or 0.0) > 0.0)
                 )
+                before_stop_layer: dict[int, float] = {}
                 if not started_extruding:
                     slot_grams = {s.slot_id: 0.0 for s in parsed.slots}
                 elif ga is not None:
                     # One rule for everything: slicer weight x share of that filament's G-code actually run
                     # (up to the stop layer for a failed/cancelled print, minus objects skipped on the printer).
-                    slot_grams = slot_grams_from_analysis(
-                        ga, {s.slot_id: float(s.used_g or 0.0) for s in parsed.slots}, stop_layer, sess.skipped_objects
-                    )
+                    tool_weights = {s.slot_id: float(s.used_g or 0.0) for s in parsed.slots}
+                    slot_grams = slot_grams_from_analysis(ga, tool_weights, stop_layer, sess.skipped_objects)
+                    if stop_layer and stop_layer > 0:
+                        # Telemetry identifies the layer, not a position within its toolpath.
+                        before_stop_layer = slot_grams_from_analysis(
+                            ga, tool_weights, stop_layer - 1, sess.skipped_objects
+                        )
                 elif outcome == "completed":
                     slot_grams = {s.slot_id: s.used_g for s in parsed.slots}
                 else:
@@ -7113,6 +7118,10 @@ class PrinterHub:
                             ams_change_waste_g=0.0,
                             ams_waste_skipped_reason=ams_skip_reason,
                         )
+                    before = before_stop_layer.get(s_est.slot_id)
+                    if before is not None and 0 <= before < raw_sg:
+                        acct_breakdown["stopped_layer"] = stop_layer
+                        acct_breakdown["base_before_stop_layer_g"] = before
                     logger.debug(
                         "[Accounting/3MF] slot=%s:%s spool=#%s base=%.2fg dens=%.4f(%s) ov=%.2fg(%s) ams=%.2fg waste=%.2fg(%.2f%% %s) -> total=%.2fg",
                         hw_ams,

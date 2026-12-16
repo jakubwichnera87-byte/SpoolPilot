@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from .. import pi_server
 from ..core import *  # noqa: F401, F403
 
 router = APIRouter()
@@ -62,7 +63,7 @@ async def websocket_endpoint(ws: WebSocket):
             return
     if not _is_local_request(ws):  # type: ignore[arg-type]
         allow_lan_ui = (os.environ.get("SPOOLPILOT_ALLOW_LAN_UI") or "").strip().lower() in ("1", "true", "yes", "on")
-        lan_allowed = allow_lan_ui and _is_private_lan_request(ws)  # type: ignore[arg-type]
+        lan_allowed = not pi_server.enabled() and allow_lan_ui and _is_private_lan_request(ws)  # type: ignore[arg-type]
         if not lan_allowed:
             tok_q = (ws.query_params.get("token") or "").strip()
             auth_h = (ws.headers.get("authorization") or "").strip()
@@ -73,7 +74,8 @@ async def websocket_endpoint(ws: WebSocket):
                 saved_tok = (await get_setting(conn_ws, "mobile_pair_token", "") or "").strip()
             finally:
                 await conn_ws.close()
-            if not supplied or not saved_tok or not hmac.compare_digest(supplied.encode(), saved_tok.encode()):
+            paired = bool(supplied and saved_tok) and hmac.compare_digest(supplied.encode(), saved_tok.encode())
+            if not paired and not pi_server.valid_cookie(ws, saved_tok):
                 await ws.close(code=1008)
                 return
     await ws.accept()
@@ -221,6 +223,7 @@ async def get_dashboard(request: Request, lang: str = ""):
 
         return {
             "has_configured_printer": printer_row is not None,
+            **({"pi_server": pi_server.status()} if pi_server.enabled() else {}),
             "archived_spools_count": archived_spools_count,
             "printer": printer_live_out,
             "lan_mode": lan_mode_out,

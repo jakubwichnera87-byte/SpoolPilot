@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import pi_server
 from .core import *  # noqa: F401, F403
 from .core import (
     APP_VERSION,
@@ -71,6 +72,13 @@ _REMOTE_PUBLIC_API_GET_PATHS = frozenset(
 @app.middleware("http")
 async def _remote_pair_auth_middleware(request: Request, call_next):
     path = request.url.path or ""
+    if pi_server.enabled() and not _is_local_request(request):
+        public = request.method in ("GET", "HEAD") and path in ("/api/health", "/api/mobile/pair-claim", "/pair")
+        if not public and request.method != "OPTIONS" and not await _request_has_pair_auth(request):
+            if path == "/" and request.method == "GET":
+                return pi_server.sign_in_page()
+            return JSONResponse({"detail": "Raspberry Pi pairing required."}, status_code=401)
+        return await call_next(request)
     if path.startswith("/api/") and not _is_local_request(request):
         method = request.method.upper()
         if method == "PATCH" and path == "/api/settings":
@@ -100,9 +108,29 @@ async def _validation_exception_handler(_request: Request, exc: RequestValidatio
     return JSONResponse(status_code=422, content={"detail": _sanitize_json_obj(exc.errors())})
 
 
+@app.post("/pi/session", include_in_schema=False)
+async def pi_session(request: Request):
+    if not pi_server.enabled():
+        return JSONResponse({"ok": False}, status_code=404)
+    auth = request.headers.get("authorization", "")
+    if not auth.lower().startswith("bearer ") or not await _request_has_pair_auth(request):
+        return JSONResponse({"ok": False}, status_code=401)
+    return pi_server.signed_in(request, auth[7:].strip())
+
+
+@app.delete("/pi/session", include_in_schema=False)
+async def end_pi_session():
+    res = JSONResponse({"ok": True})
+    res.delete_cookie(pi_server.COOKIE)
+    return res
+
+
 @app.get("/api/health")
-async def api_health():
-    return {"ok": True, "title": app.title, "version": app.version}
+async def api_health(request: Request):
+    info = {"ok": True, "title": app.title, "version": app.version}
+    if pi_server.enabled():
+        info.update(pi_server=True, pairing_required=not await _request_has_pair_auth(request))
+    return info
 
 
 @app.api_route("/thumbnails/{filename:path}", methods=["GET", "HEAD"], include_in_schema=False)

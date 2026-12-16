@@ -28,12 +28,13 @@ def normalize_remote_url(raw: str | None) -> str:
         txt = f"http://{txt}"
     try:
         parsed = urlparse(txt)
+        port = parsed.port  # urllib validates numeric range lazily
     except ValueError:
         return ""
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or port == 0 or any(c.isspace() for c in parsed.hostname):
         return ""
     # Reconstruct clean origin (strip path/query/credentials)
-    port_part = f":{parsed.port}" if parsed.port else ""
+    port_part = f":{port}" if port else ""
     host = parsed.hostname
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
@@ -139,6 +140,9 @@ def probe_remote_server(url: str, pair_token: str = "", timeout_s: float = 3.5) 
                     "url": clean_url,
                     "error": "Endpoint responded, but is not a valid SpoolPilot server.",
                 }
+
+            if health.get("pairing_required"):
+                return {"ok": False, "url": clean_url, "error": "Raspberry Pi pairing key required. / Podaj klucz parowania Raspberry Pi."}
 
             sys_info: dict[str, Any] = {}
             try:

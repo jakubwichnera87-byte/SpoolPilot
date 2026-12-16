@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sys
 
+from . import pi_server
+
 APP_VERSION = "10.0.3"
 
 _CORS_ORIGIN_REGEX = (
@@ -5233,21 +5235,21 @@ async def _request_has_pair_auth(request: Request) -> bool:
     _is_local_fn = getattr(sys.modules.get("backend.main"), "_is_local_request", _is_local_request)
     if _is_local_fn(request):
         return True
-    if (os.environ.get("SPOOLPILOT_ALLOW_LAN_UI") or "").strip().lower() in ("1", "true", "yes", "on"):
+    if not pi_server.enabled() and (os.environ.get("SPOOLPILOT_ALLOW_LAN_UI") or "").strip().lower() in ("1", "true", "yes", "on"):
         if _is_private_lan_request(request):
             return True
     auth = (request.headers.get("authorization") or "").strip()
-    if not auth.lower().startswith("bearer "):
-        return False
-    supplied = auth[7:].strip()
-    if not supplied:
+    supplied = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+    if not supplied and not (pi_server.enabled() and request.cookies.get(pi_server.COOKIE)):
         return False
     conn = await get_db()
     try:
         saved = (await get_setting(conn, "mobile_pair_token", "") or "").strip()
     finally:
         await conn.close()
-    return bool(saved) and hmac.compare_digest(supplied.encode(), saved.encode())
+    if supplied:
+        return bool(saved) and hmac.compare_digest(supplied.encode(), saved.encode())
+    return pi_server.valid_cookie(request, saved)
 
 def _redact_bundle_account_secrets(bundle: dict[str, Any]) -> dict[str, Any]:
     """Strip Bambu account and printer credentials from a bundle served to an unpaired LAN client."""

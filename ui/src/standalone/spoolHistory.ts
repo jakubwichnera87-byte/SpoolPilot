@@ -1,4 +1,4 @@
-import type { PrintJob, PrintSlotUsage, Spool } from "../types/domain";
+import type { PrintBreakdown, PrintJob, PrintSlotUsage, Spool } from "../types/domain";
 import catalog from "./builtinCatalog.json";
 
 // Only substitute unambiguous exact matches. Never infer a physical spool from its colour.
@@ -129,4 +129,14 @@ export function unlinkedMaterials(jobs: PrintJob[]) {
     }
   }
   return [...groups.values()].sort((a, b) => b.grams - a.grams);
+}
+
+
+export function interruptedLayerRange(details?: PrintBreakdown | null) {
+  const lower = details?.base_before_stop_layer_g;
+  const upper = details?.base_slicer_g;
+  const layer = details?.stopped_layer;
+  if (!layer || !Number.isInteger(layer) || layer < 1 || typeof lower !== "number" || typeof upper !== "number"
+      || !(lower >= 0 && lower < upper && Number.isFinite(upper))) return null;
+  return { layer, grams: lower.toFixed(2) + "–" + upper.toFixed(2) + " g" };
 }

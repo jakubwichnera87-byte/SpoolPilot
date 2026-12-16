@@ -167,7 +167,7 @@ export interface BreakdownOptions {
 
 // Python rounds exact ties to even. Only binary fractions with denominator
 // 2^(places+1) can be exact decimal half-steps. Avoid scaling near-ties first.
-function roundDecimal(value: number, places: number): number {
+export function roundDecimal(value: number, places: number): number {
   const halfSteps = Math.abs(value) * 2 ** (places + 1);
   if (halfSteps % 2 === 1) {
     const scale = 10 ** places;
@@ -328,4 +328,9 @@ export function classifyRunoutRisk(afterPrintRawG: number, driftMarginG: number)
     shortfall_g: roundDecimal(Math.max(0, -afterPrintRawG), 1),
     buffer_g: roundDecimal(Math.max(0, afterPrintRawG), 1),
   };
+}
+
+
+export function estimatedGross(spool: {label_weight: number; weight_used: number; core_weight?: number | null}) {
+  return round2(Math.max(0, spool.label_weight - spool.weight_used) + (spool.core_weight ?? 250));
 }

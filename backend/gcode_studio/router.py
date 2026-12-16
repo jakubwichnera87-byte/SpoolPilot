@@ -11,6 +11,7 @@ import secrets
 import shutil
 import tempfile
 import time
+from .plates import plate_numbers
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -172,6 +173,8 @@ async def _save_upload_temp(upload: UploadFile, allowed_exts: tuple[str, ...]) -
     data = await upload.read(_MAX_UPLOAD_BYTES + 1)
     if len(data) > _MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Uploaded file exceeds 120 MB limit.")
+    if not data.strip():
+        raise HTTPException(status_code=400, detail="Empty upload.")
     tmp_path = _out_dir() / f"in_{secrets.token_hex(8)}{ext}"
     tmp_path.write_bytes(data)
     return tmp_path, orig_name
@@ -697,10 +700,16 @@ async def wizard_apply_to_file(
             **res,
         }
 
+    try:
+        plates = await asyncio.to_thread(plate_numbers, out_path)
+    except Exception as exc:
+        out_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     token = _register_download(out_path, out_filename)
     return {
         "ok": True,
         "output_filename": out_filename,
+        "plate_indices": plates,
         "download_token": token,
         "download_url": f"/api/gcode-studio/download/{token}",
         **res,
@@ -1033,7 +1042,8 @@ async def open_generated_in_bambu_studio(payload: OpenDownloadInStudioRequest) -
 @router.post("/tools/analyze")
 async def analyze_gcode_or_3mf(
     price_per_kg_pln: float = Form(60.0),
-        file: UploadFile | None = File(None),
+    plate_index: int | None = Form(None),
+    file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
     import math
     if not math.isfinite(price_per_kg_pln) or price_per_kg_pln < 0 or price_per_kg_pln > 100000:
@@ -1046,7 +1056,9 @@ async def analyze_gcode_or_3mf(
         raise HTTPException(status_code=400, detail="Please upload a .3mf or .gcode file.")
 
     try:
-        info = await asyncio.to_thread(eng.analyze_file, str(in_path), float(price_per_kg_pln))
+        info = await asyncio.to_thread(eng.analyze_file, str(in_path), float(price_per_kg_pln), plate_index)
+        if info.get("ok") is False:
+            raise ValueError(info.get("error") or "Invalid G-code file")
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:
@@ -1259,7 +1271,8 @@ async def create_calibration_tower(
 @router.post("/tools/inspect-layers")
 async def inspect_layers_xray(
     printer_profile: str = Form("a1"),
-        file: UploadFile | None = File(None),
+    plate_index: int | None = Form(None),
+    file: UploadFile | None = File(None),
 ) -> dict[str, Any]:
     from .gcode_inspector import inspect_gcode_layers
 
@@ -1272,7 +1285,7 @@ async def inspect_layers_xray(
 
     try:
         raw_bytes = await asyncio.to_thread(_read_file_capped, in_path)
-        return await asyncio.to_thread(inspect_gcode_layers, raw_bytes, orig_name, printer_profile)
+        return await asyncio.to_thread(inspect_gcode_layers, raw_bytes, orig_name, printer_profile, plate_index=plate_index)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:

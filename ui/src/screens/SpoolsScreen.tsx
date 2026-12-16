@@ -1,3 +1,4 @@
+import { estimatedGross, roundDecimal, round2 } from "../standalone/accountingLocal";
 import { dryerClock } from "../standalone/dryer";
 import { localUsage, type UsageLog } from "../standalone/spoolHistory";
 import { CatalogBrowser } from "../components/CatalogBrowser";
@@ -224,12 +225,12 @@ export const SpoolsScreen: React.FC = () => {
     e.preventDefault();
     if (!weighTarget) return;
     const gross = Number(grossWeight);
-    if (!Number.isFinite(gross) || gross < 0) return;
+    if (!Number.isFinite(gross) || gross < 0 || gross > 50000) return;
 
     try {
       if (calibrateTareMode) {
         const labelW = Number(weighTarget.label_weight || 1000);
-        const computedTare = Math.round((gross - labelW) * 10) / 10;
+        const computedTare = roundDecimal(gross - labelW, 1);
         if (computedTare < 0 || computedTare > 1000) {
           addToast(`${t("common.error")}: tare ${computedTare} g`, "error");
           return;
@@ -269,7 +270,7 @@ export const SpoolsScreen: React.FC = () => {
       }
 
       const res = await apiClient.request<{
-        calibration?: { updated?: boolean; reason?: string; new_waste_pct?: number };
+        waste_calibration?: { updated?: boolean; reason?: string; new_waste_pct?: number };
       }>(`/api/spools/${weighTarget.id}/weigh`, {
         method: "POST",
         body: { gross_weight_g: gross },
@@ -277,9 +278,9 @@ export const SpoolsScreen: React.FC = () => {
 
       setWeighTarget(null);
       setGrossWeight("");
-      if (res.calibration?.updated) {
-        addToast(`${t("spools.ema_calibrated")}: ${res.calibration.new_waste_pct}%`, "success");
-      } else if (res.calibration?.reason === "outlier") {
+      if (res.waste_calibration?.updated) {
+        addToast(`${t("spools.ema_calibrated")}: ${res.waste_calibration.new_waste_pct}%`, "success");
+      } else if (res.waste_calibration?.reason === "outlier") {
         addToast(t("spools.ema_outlier"), "info");
       } else {
         addToast(t("common.saved"), "success");
@@ -747,7 +748,7 @@ export const SpoolsScreen: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setWeighTarget(sp);
-                          setGrossWeight(String(Math.round((sp.remaining_g || 0) + (sp.core_weight ?? 250))));
+                          setGrossWeight(String(estimatedGross(sp)));
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400"
                       >
@@ -1244,7 +1245,7 @@ export const SpoolsScreen: React.FC = () => {
               <span className="text-xs text-slate-400">{t("spools.gross_weight")}</span>
               <input
                 type="number"
-                step="0.1"
+                step="0.01" min="0" max="50000" data-testid="spool-gross"
                 required
                 value={grossWeight}
                 onChange={(e) => setGrossWeight(e.target.value)}
@@ -1267,8 +1268,8 @@ export const SpoolsScreen: React.FC = () => {
               <span>{calibrateTareMode ? t("spools.core_weight") : t("spools.net_remaining_preview")}</span>
               <strong className="text-bambu-400">
                 {calibrateTareMode
-                  ? `${Math.round((Number(grossWeight || 0) - Number(weighTarget.label_weight ?? 1000)) * 10) / 10} g`
-                  : `${Math.max(0, Math.round((Number(grossWeight || 0) - Number(weighTarget.core_weight ?? 250)) * 10) / 10)} g`}
+                  ? `${roundDecimal(Number(grossWeight || 0) - Number(weighTarget.label_weight ?? 1000), 1)} g`
+                  : `${Math.max(0, round2(Number(grossWeight || 0) - Number(weighTarget.core_weight ?? 250)))} g`}
               </strong>
             </div>
             <div className="flex justify-end gap-2">

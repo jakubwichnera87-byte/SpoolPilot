@@ -483,7 +483,7 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
             raise HTTPException(status_code=400, detail="Enter the gross weight or the net filament weight.")
 
         if remaining > label_w:
-            label_w = round(remaining, 1)
+            label_w = round(remaining, 2)
         used_w = round(max(0.0, label_w - remaining), 2)
 
         waste_cal: dict[str, Any] | None = None

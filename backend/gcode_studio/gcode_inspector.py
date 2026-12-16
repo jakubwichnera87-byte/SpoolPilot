@@ -60,7 +60,7 @@ _RE_UNEXPANDED = re.compile(
 )
 
 
-def _extract_gcode_text(raw_bytes: bytes, filename: str) -> tuple[str, str]:
+def _extract_gcode_text(raw_bytes: bytes, filename: str, plate_index: int | None = None) -> tuple[str, str]:
     if not raw_bytes or not raw_bytes.strip():
         raise ValueError("Uploaded file is empty.")
     low = (filename or "print.gcode").lower()
@@ -69,8 +69,10 @@ def _extract_gcode_text(raw_bytes: bytes, filename: str) -> tuple[str, str]:
             gcodes = [n for n in zf.namelist() if n.lower().endswith(".gcode")]
             if not gcodes:
                 raise ValueError("No sliced .gcode found inside .3mf (export a sliced .gcode.3mf from Bambu Studio / OrcaSlicer).")
-            gcodes.sort()
-            chosen = gcodes[0]
+            from .plates import selected_plate, sliced_plates
+            numbers = sliced_plates(zf)
+            plate = selected_plate(numbers, plate_index)
+            chosen = numbers[plate] if plate is not None else sorted(gcodes)[0]
             txt = _read_zip_member_capped(zf, chosen, _MAX_ZIP_META_BYTES).decode("utf-8", errors="replace")
             if not txt.strip():
                 raise ValueError("Sliced .gcode inside .3mf is empty.")
@@ -85,9 +87,10 @@ def inspect_gcode_layers(
     filename: str = "print.gcode",
     printer_profile: str = "a1",
     max_points: int = 180,
+    plate_index: int | None = None,
 ) -> dict[str, Any]:
     """Inspect full G-code for per-layer profiles, events, and 11 hardware safety checks."""
-    text, source_name = _extract_gcode_text(raw_bytes, filename)
+    text, source_name = _extract_gcode_text(raw_bytes, filename, plate_index)
     vol_x, vol_y, vol_z = PRINTER_VOLUMES.get(str(printer_profile or "a1").lower(), (256.0, 256.0, 256.0))
     noz_limit, bed_limit = _inspector_thermal_limits(printer_profile)
 

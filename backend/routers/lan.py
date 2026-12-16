@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import secrets
 from pathlib import Path
 from typing import Any
@@ -10,6 +12,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from pydantic import BaseModel, Field
 
 from ..core import _request_has_pair_auth, get_all_settings, get_data_dir, get_db, hub
+from ..gcode_studio.plates import plate_numbers
 from ..gcode_studio.router import resolve_wizard_download_token
 from ..printer_hub import plan_slots_to_trays
 from ..threemf import parse_3mf_file
@@ -175,7 +178,9 @@ class LanGcodeMacroRequest(BaseModel):
 
 class SdCardPrintRequest(BaseModel):
     remote_path: str
-    plate_index: int = 1
+    plate_index: int = Field(1, ge=1, le=32)
+    expected_printer_id: int | None = None
+    expected_serial: str = ""
     use_ams: bool = True
     ams_mapping: list[int] | None = None
     bed_leveling: bool = True
@@ -188,7 +193,9 @@ class SdCardPrintRequest(BaseModel):
 class WizardTokenLanPrintRequest(BaseModel):
     download_token: str
     start_print: bool = True
-    plate_index: int = 1
+    plate_index: int = Field(1, ge=1, le=32)
+    expected_printer_id: int | None = None
+    expected_serial: str = ""
     use_ams: bool = True
     ams_mapping: list[int] | None = None
     bed_leveling: bool = True
@@ -582,8 +589,41 @@ async def clear_lan_print_error():
     return {"ok": True}
 
 
-async def _require_ftps_credentials() -> tuple[str, str, str]:
-    pr_row, _ = await _load_active_printer_and_settings()
+async def _checked_printer(expected_id: int | None, serial: str) -> dict[str, Any]:
+    row, _ = await _load_active_printer_and_settings()
+    if not row:
+        raise HTTPException(status_code=400, detail="No active printer configured.")
+    if ((expected_id is not None and row["id"] != expected_id)
+            or (serial and serial != row.get("serial_number"))):
+        raise HTTPException(status_code=409, detail="Printer changed. Refresh and confirm again.")
+    return row
+
+
+async def _check_dispatch(row: dict[str, Any]) -> None:
+    """FTPS may take minutes. Verify the destination again before sending MQTT."""
+    serial = str(row.get("serial_number") or "")
+    fresh = await _checked_printer(row["id"], serial)
+    if (any(fresh.get(k) != row.get(k) for k in ("ip_address", "access_code", "model"))
+            or hub.state.get("printer_id") not in (None, row["id"])
+            or (serial and hub.state.get("serial_number") not in (None, "", serial))):
+        raise HTTPException(status_code=409, detail="Printer changed. Refresh and confirm again.")
+    _require_lan_write_unlocked()
+    if str(hub.state.get("gcode_state") or "").upper() in ("RUNNING", "PREPARE", "PAUSE"):
+        raise HTTPException(status_code=409, detail="Printer is already busy with an active job.")
+
+
+async def _check_sliced_plate(path: Path, number: int) -> None:
+    try:
+        if number in await asyncio.to_thread(plate_numbers, path):
+            return
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid 3MF archive.") from exc
+    raise HTTPException(status_code=400, detail="Missing sliced plate. Re-slice the project first.")
+
+
+async def _require_ftps_credentials(pr_row: dict[str, Any] | None = None) -> tuple[str, str, str]:
+    if pr_row is None:
+        pr_row, _ = await _load_active_printer_and_settings()
     if not pr_row:
         raise HTTPException(status_code=400, detail="No active printer configured.")
     ip = str(pr_row.get("ip_address") or "").strip()
@@ -608,8 +648,9 @@ async def list_sdcard_files(directory: str = Query("/cache")):
 
 
 @router.delete("/api/lan/sdcard/files")
-async def delete_sdcard_file(path: str = Query(...)):
-    ip, code, model = await _require_ftps_credentials()
+async def delete_sdcard_file(path: str = Query(...), expected_printer_id: int | None = None, expected_serial: str = ""):
+    row = await _checked_printer(expected_printer_id, expected_serial)
+    ip, code, model = await _require_ftps_credentials(row)
     try:
         await ftps_delete_file(ip, code, path, model=model)
         return {"ok": True, "deleted": path}
@@ -621,10 +662,8 @@ async def delete_sdcard_file(path: str = Query(...)):
 
 @router.post("/api/lan/sdcard/print")
 async def start_sdcard_print(payload: SdCardPrintRequest):
-    _require_lan_write_unlocked()
-    gstate = str(hub.state.get("gcode_state") or "").upper()
-    if gstate in ("RUNNING", "PREPARE", "PAUSE"):
-        raise HTTPException(status_code=409, detail="Printer is already busy with an active job.")
+    row = await _checked_printer(payload.expected_printer_id, payload.expected_serial)
+    await _check_dispatch(row)
 
     raw_path = str(payload.remote_path or "").replace("\\", "/").strip()
     if "/" in raw_path.lstrip("/"):
@@ -663,19 +702,19 @@ async def start_sdcard_print(payload: SdCardPrintRequest):
 async def upload_and_print_lan_3mf(
     file: UploadFile = File(...),
     start_print: bool = Form(True),
-    plate_index: int = Form(1),
+    plate_index: int = Form(1, ge=1, le=32),
+    expected_printer_id: int | None = Form(None),
+    expected_serial: str = Form(""),
     use_ams: bool = Form(True),
     bed_leveling: bool = Form(True),
     flow_cali: bool = Form(False),
     vibration_cali: bool = Form(False),
     timelapse: bool = Form(False),
 ):
-    ip, code, model = await _require_ftps_credentials()
+    row = await _checked_printer(expected_printer_id, expected_serial)
+    ip, code, model = await _require_ftps_credentials(row)
     if start_print:
-        _require_lan_write_unlocked()
-        gstate = str(hub.state.get("gcode_state") or "").upper()
-        if gstate in ("RUNNING", "PREPARE", "PAUSE"):
-            raise HTTPException(status_code=409, detail="Printer is already busy with an active job.")
+        await _check_dispatch(row)
 
     orig_name = Path(file.filename or "SpoolPilot_Upload.gcode.3mf").name
     if not orig_name.lower().endswith((".3mf", ".gcode")):
@@ -690,6 +729,8 @@ async def upload_and_print_lan_3mf(
         if len(content) > 250 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="File exceeds 250 MB limit.")
         tmp_file.write_bytes(content)
+        if start_print:
+            await _check_sliced_plate(tmp_file, plate_index)
         if start_print and use_ams:
             auto_mapping = _auto_resolve_ams_mapping_for_3mf(tmp_file, plate_index)
         up_res = await ftps_upload_file(ip, code, tmp_file, remote_filename=orig_name, remote_dir="/cache", model=model)
@@ -718,6 +759,7 @@ async def upload_and_print_lan_3mf(
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await _check_dispatch(row)
         ok = await hub.send_project_file(cmd_payload)
         if not ok:
             raise HTTPException(status_code=503, detail="Uploaded to SD card, but MQTT project_file dispatch failed.")
@@ -734,12 +776,12 @@ async def send_wizard_token_to_lan_printer(payload: WizardTokenLanPrintRequest):
         raise HTTPException(status_code=404, detail="Patched .3mf token expired — apply G-code Wizard again.")
     local_path, out_filename = resolved
 
-    ip, code, model = await _require_ftps_credentials()
     if payload.start_print:
-        _require_lan_write_unlocked()
-        gstate = str(hub.state.get("gcode_state") or "").upper()
-        if gstate in ("RUNNING", "PREPARE", "PAUSE"):
-            raise HTTPException(status_code=409, detail="Printer is already busy with an active job.")
+        await _check_sliced_plate(local_path, payload.plate_index)
+    row = await _checked_printer(payload.expected_printer_id, payload.expected_serial)
+    ip, code, model = await _require_ftps_credentials(row)
+    if payload.start_print:
+        await _check_dispatch(row)
 
     try:
         up_res = await ftps_upload_file(
@@ -769,6 +811,7 @@ async def send_wizard_token_to_lan_printer(payload: WizardTokenLanPrintRequest):
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await _check_dispatch(row)
         ok = await hub.send_project_file(cmd_payload)
         if not ok:
             raise HTTPException(status_code=503, detail="Uploaded to SD card, but MQTT project_file dispatch failed.")
