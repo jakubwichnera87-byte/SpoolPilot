@@ -1,0 +1,25 @@
+{
+  "now": "2026-03-29T01:00:00Z",
+  "settings": {"dry_days_pa_tpu": 3, "dry_days_petg_abs": 7, "dry_days_pla": 30},
+  "examples": [
+    {"material":"PLA","temp":50,"hours":6,"days":30,"state":"ok"},
+    {"material":"PPA-CF","temp":100,"hours":12,"days":3,"state":"due"},
+    {"material":"PPS-CF","temp":100,"hours":12,"days":3,"state":"due"},
+    {"material":"PET-CF","temp":80,"hours":10,"days":3,"state":"due"},
+    {"material":"Nylon","temp":80,"hours":12,"days":3,"state":"due"},
+    {"material":"PAHT","temp":80,"hours":12,"days":3,"state":"due"},
+    {"material":"PA-CF","temp":80,"hours":12,"days":3,"state":"due"},
+    {"material":"PA6-GF","temp":80,"hours":12,"days":3,"state":"due"},
+    {"material":"TPU95A","temp":70,"hours":8,"days":3,"state":"due"},
+    {"material":"TPE","temp":65,"hours":8,"days":3,"state":"due"},
+    {"material":"BVOH","temp":70,"hours":8,"days":3,"state":"due"},
+    {"material":"PVA","temp":75,"hours":10,"days":3,"state":"due"},
+    {"material":"PETG","temp":65,"hours":8,"days":7,"state":"due"},
+    {"material":"PET-G","temp":65,"hours":8,"days":7,"state":"due"},
+    {"material":"PCTG","temp":65,"hours":8,"days":7,"state":"due"},
+    {"material":"ABS","temp":75,"hours":8,"days":7,"state":"due"},
+    {"material":"ASA","temp":75,"hours":8,"days":7,"state":"due"},
+    {"material":"PC","temp":80,"hours":10,"days":7,"state":"due"},
+    {"material":"PAPER","temp":55,"hours":6,"days":30,"state":"ok"}
+  ]
+}

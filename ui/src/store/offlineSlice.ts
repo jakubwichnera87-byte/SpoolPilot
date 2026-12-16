@@ -109,6 +109,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         ...draft,
         id: tempId,
         weight_used: 0,
+        created_at: new Date().toISOString(),
         remaining_g: labelW,
         theoretical_remaining_g: labelW,
         is_rfid: false,
@@ -135,6 +136,9 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         const nextSpools = s.spools.map((sp) => {
           if (sp.id !== spoolId) return sp;
           const merged = { ...sp, ...patch };
+          if (merged.drying && patch.dry_interval_days !== undefined) {
+            merged.drying = { ...merged.drying, custom_interval_days: patch.dry_interval_days };
+          }
           const labelW = Number(merged.label_weight || sp.label_weight || 1000);
           const used = Number(merged.weight_used || 0);
           if (Math.abs(labelW - used - (sp.label_weight - sp.weight_used)) >= 0.05) {
@@ -364,6 +368,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
                 drying_target_temp: null,
                 ...(complete ? {
                   last_dried_at: ended, last_dried_hours: hours, last_dried_temp: temp,
+                  drying_snoozed_until: null,
                   drying_status: { ...sp.drying_status, level: "ok", days_since_dried: 0 },
                 } : {}),
               }
@@ -403,6 +408,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         const nextSpools = s.spools.map((sp) =>
           sp.id === spoolId ? {
             ...sp, last_dried_at: nowIso, last_dried_hours: durationHours, last_dried_temp: Math.round(tempC),
+            drying_snoozed_until: null,
             drying_status: { ...sp.drying_status, level: "ok", days_since_dried: 0 },
           } : sp,
         );
@@ -431,7 +437,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
     },
 
     applyLocalDrySnooze: (spoolId, days) => {
-      enqueuePendingOp("dry_snooze", {
+      const op = enqueuePendingOp("dry_snooze", {
         spool_id: spoolId,
         snooze_days: days,
       });
@@ -440,6 +446,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           sp.id === spoolId
             ? {
                 ...sp,
+                drying_snoozed_until: new Date(Date.parse(op.ts) + days * 86_400_000).toISOString(),
                 drying_status: sp.drying_status
                   ? { ...sp.drying_status, level: "ok", days_remaining: days }
                   : { level: "ok", days_remaining: days },
@@ -629,6 +636,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         label_weight: label,
         core_weight: source?.core_weight ?? 250,
         cost_per_kg: source?.cost_per_kg ?? defaultCostKg,
+        created_at: new Date().toISOString(),
         weight_used: 0,
         remaining_g: label,
         theoretical_remaining_g: label,

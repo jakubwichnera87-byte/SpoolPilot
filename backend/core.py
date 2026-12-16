@@ -688,6 +688,7 @@ class SpoolDryerStopRequest(BaseModel):
 class SpoolSnoozeDryingRequest(BaseModel):
     days: int = 3
     disable_permanently: bool = False
+    requested_at: datetime | None = None
 
     @field_validator("days")
     @classmethod
@@ -1243,6 +1244,8 @@ def _serialize_spool(
         ),
         "assigned_slots": assigned,
         "last_dried_at": drying_info.get("last_dried_at"),
+        "dry_interval_days": drying_info.get("custom_interval_days"),
+        "created_at": row["created_at"] if "created_at" in row_keys else None,
         "drying_started_at": row["drying_started_at"] if "drying_started_at" in row_keys else None,
         "drying_until": row["drying_until"] if "drying_until" in row_keys else None,
         "drying_target_temp": int(row["drying_target_temp"]) if ("drying_target_temp" in row_keys and row["drying_target_temp"] is not None) else None,
@@ -4654,8 +4657,12 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 )
                 applied += 1
             elif op.kind == "dry_snooze" and eff_spool_id and eff_spool_id > 0:
-                await snooze_spool_drying(int(eff_spool_id), SpoolSnoozeDryingRequest(days=max(1, min(3650, int(op.snooze_days or 3)))))
-                applied += 1
+                snooze = SpoolSnoozeDryingRequest(requested_at=op_dt, days=max(1, min(3650, int(op.snooze_days or 3))))
+                if op_dt and op_dt <= datetime.now(timezone.utc) - timedelta(days=snooze.days):
+                    skipped_stale += 1
+                else:
+                    await snooze_spool_drying(int(eff_spool_id), snooze)
+                    applied += 1
             elif op.kind == "delete_drying_log" and op.drying_log_id and int(op.drying_log_id) > 0:
                 try:
                     await delete_drying_log(int(op.drying_log_id))
@@ -4758,14 +4765,21 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
             elif op.kind == "spool_update" and eff_spool_id and eff_spool_id > 0 and isinstance(op.spool_data, dict):
                 sdata = _sanitize_mobile_spool_dict(dict(op.spool_data))
                 weight_keys = {"weight_used", "remaining_grams", "remaining_g", "label_weight"}
-                if (weight_keys & set(sdata.keys())) and await _is_stale_spool_write(int(eff_spool_id), op.ts):
-                    skipped_stale += 1
+                stale_weight = bool(weight_keys.intersection(sdata)) and await _is_stale_spool_write(int(eff_spool_id), op.ts)
+                if stale_weight:
                     for wk in weight_keys:
                         sdata.pop(wk, None)
                 update_fields = {k: v for k, v in sdata.items() if k in SpoolUpdate.model_fields}
                 if update_fields:
                     await update_spool(int(eff_spool_id), SpoolUpdate(**update_fields))
+                # Exactly one outcome per operation. A reminder or label can be
+                # applied even when the weight part is older than a fresh weigh-in.
+                if stale_weight:
+                    skipped_stale += 1
+                elif update_fields:
                     applied += 1
+                else:
+                    raise ValueError("No supported spool fields")
             elif op.kind == "spool_refill" and eff_spool_id and eff_spool_id > 0:
                 refill_val = op.is_refill
                 if refill_val is None and isinstance(op.spool_data, dict) and "is_refill" in op.spool_data:

@@ -1,5 +1,7 @@
 import { estimatedGross, roundDecimal, round2 } from "../standalone/accountingLocal";
 import { dryerClock } from "../standalone/dryer";
+import { dryingReview } from "../standalone/dryingPlan";
+import { DryingPlan } from "../components/DryingPlan";
 import { localUsage, type UsageLog } from "../standalone/spoolHistory";
 import { CatalogBrowser } from "../components/CatalogBrowser";
 import { Reel } from "../components/Reel";
@@ -110,6 +112,21 @@ export const SpoolsScreen: React.FC = () => {
   const [dryTarget, setDryTarget] = useState<Spool | null>(null);
   const [dryTemp, setDryTemp] = useState("55");
   const [dryMinutes, setDryMinutes] = useState("360");
+  const [snoozeDays, setSnoozeDays] = useState(7);
+  const [dryerNow, setDryerNow] = useState(Date.now);
+  function openDryer(sp: Spool) {
+    if (sp.dryer_active) {
+      setSubTab("drying");
+      return;
+    }
+    const now = Date.now();
+    const plan = dryingReview(sp, settings, now);
+    setDryerNow(now);
+    setDryTemp(plan.known ? String(plan.temp) : "");
+    setDryMinutes(plan.known ? String(plan.hours * 60) : "");
+    setSnoozeDays(7);
+    setDryTarget(sp);
+  }
   const prints = useAppStore(s => s.prints);
   const [statsId, setStatsId] = useState<number | null>(null);
   const statsSpool = spools.find(s => s.id === statsId) ?? archivedSpools.find(s => s.id === statsId);
@@ -151,14 +168,18 @@ export const SpoolsScreen: React.FC = () => {
   }, [subTab, refreshDryingLogs, refreshShopping]);
 
   const displayedSpools = useMemo(() => {
-    const base = showArchived ? [...spools, ...archivedSpools] : spools;
+    const current = transportMode !== "android_standalone" ? spools : spools.map(sp => {
+      const { state } = dryingReview(sp, settings, dryerNow);
+      return { ...sp, drying_status: { ...sp.drying_status, level: state } };
+    });
+    const base = showArchived ? [...current, ...archivedSpools] : current;
     const q = search.trim().toLowerCase();
     if (!q) return base;
     if (/^#-?\d+$/.test(q) && q.length !== 7) return base.filter(s => "#" + s.id === q);
     return base.filter((s) =>
       `${swatchHex(s.rgba)} #${s.id} ${s.brand} ${s.material} ${s.subtype} ${s.color_name} ${s.notes || ""}`.toLowerCase().includes(q),
     );
-  }, [spools, archivedSpools, showArchived, search]);
+  }, [spools, archivedSpools, showArchived, search, dryerNow, settings, transportMode]);
 
   const materials = useMemo(() => [...new Set([...spools, ...archivedSpools]
     .map(sp => sp.material.trim().toUpperCase()).filter(Boolean))].sort(), [spools, archivedSpools]);
@@ -185,7 +206,7 @@ export const SpoolsScreen: React.FC = () => {
 
   const openEditSpool = (sp: Spool) => {
     setIsNewSpool(false);
-    setEditSpool({ ...sp });
+    setEditSpool({ ...sp, dry_interval_days: sp.dry_interval_days ?? sp.drying?.custom_interval_days ?? null });
   };
 
   const handleSaveSpool = async (e: React.FormEvent) => {
@@ -202,10 +223,12 @@ export const SpoolsScreen: React.FC = () => {
       rgba: rgbaFull,
       label_weight: Number(editSpool.label_weight || 1000),
       core_weight: Number(editSpool.core_weight ?? 250),
-      cost_per_kg: Number(editSpool.cost_per_kg || 60),
+      cost_per_kg: Number(editSpool.cost_per_kg ?? settings.default_cost_per_kg),
+      dry_interval_days: editSpool.dry_interval_days ?? null,
+      clear_custom_dry_interval: !isNewSpool && editSpool.dry_interval_days == null,
       density_g_cm3: editSpool.density_g_cm3 ? Number(editSpool.density_g_cm3) : null,
       flow_ratio: editSpool.flow_ratio ? Number(editSpool.flow_ratio) : null,
-      pa_k: editSpool.pa_k ? Number(editSpool.pa_k) : null,
+      pa_k: editSpool.pa_k ?? null,
       notes: String(editSpool.notes || ""),
     };
 
@@ -359,16 +382,16 @@ export const SpoolsScreen: React.FC = () => {
   };
 
   const handleSnoozeDrying = async (sp: Spool) => {
-    if (transportMode === "android_standalone") {
-      applyLocalDrySnooze(sp.id, 7);
-      setDryTarget(null);
-      addToast(t("common.saved"), "success");
-      return;
-    }
     try {
+      if (transportMode === "android_standalone") {
+        applyLocalDrySnooze(sp.id, snoozeDays);
+        setDryTarget(null);
+        addToast(t("common.saved"), "success");
+        return;
+      }
       await apiClient.request(`/api/spools/${sp.id}/snooze-drying`, {
         method: "POST",
-        body: { days: 7, disable_permanently: false },
+        body: { days: snoozeDays, disable_permanently: false },
       });
       setDryTarget(null);
       addToast(t("common.saved"), "success");
@@ -563,11 +586,10 @@ export const SpoolsScreen: React.FC = () => {
     }
   };
 
-  const [dryerNow, setDryerNow] = useState(Date.now);
   useEffect(() => {
-    if (subTab !== "drying") return;
+    if (subTab !== "drying" && subTab !== "inventory") return;
     setDryerNow(Date.now());
-    const clock = setInterval(() => setDryerNow(Date.now()), 5000);
+    const clock = setInterval(() => setDryerNow(Date.now()), subTab === "drying" ? 5000 : 60000);
     return () => clearInterval(clock);
   }, [subTab]);
   const activeDryerSpools = spools.filter((s) => Boolean(s.dryer_active));
@@ -779,11 +801,11 @@ export const SpoolsScreen: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => setDryTarget(sp)}
+                        onClick={() => openDryer(sp)}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-orange-500/15 hover:bg-orange-500/25 text-orange-400"
                       >
                         <Flame className="w-3.5 h-3.5" />
-                        {t("spools.dry")}
+                        {t(sp.dryer_active ? "spools.dryer_active" : "spools.dry")}
                       </button>
                       <button
                         type="button"
@@ -874,6 +896,7 @@ export const SpoolsScreen: React.FC = () => {
             </div>
           )}
 
+          <DryingPlan now={dryerNow} open={openDryer} />
           <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-bold text-sm">{t("spools.drying_history")}</h3>
@@ -1201,6 +1224,14 @@ export const SpoolsScreen: React.FC = () => {
                 />
               </label>
               <label className="space-y-1 col-span-2">
+                <span className="text-xs text-slate-400">{t("dry.interval")}</span>
+                <input type="number" step={1} min={0} max={365} inputMode="numeric" data-testid="dry-interval"
+                  placeholder={t("dry.default")} value={editSpool.dry_interval_days ?? ""}
+                  onChange={e => setEditSpool({ ...editSpool, dry_interval_days: e.target.value ? Number(e.target.value) : null })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border" />
+                <span className="block text-xs text-slate-500 dark:text-slate-400">{t("dry.intervalHint")}</span>
+              </label>
+              <label className="space-y-1 col-span-2">
                 <span className="text-xs text-slate-400">{t("spools.pa_k")}</span>
                 <input
                   type="number"
@@ -1321,7 +1352,9 @@ export const SpoolsScreen: React.FC = () => {
         onClose={() => setDryTarget(null)}
       >
         <div className="space-y-4">
-          <p className="text-sm text-slate-500 dark:text-slate-300">{t("spools.dryer_hint")}</p>
+          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            {t(dryTarget && dryingReview(dryTarget, settings, dryerNow).known ? "dry.check" : "dry.unknown")}
+          </p>
           <div className="grid grid-cols-2 gap-3">
             <label className="space-y-1">
               <span className="text-xs text-slate-400">{t("spools.dryer_temp")}</span>
@@ -1342,16 +1375,22 @@ export const SpoolsScreen: React.FC = () => {
               />
             </label>
           </div>
+          {Number(dryMinutes) >= 15 && Number(dryMinutes) <= 4320 && <p className="text-xs">
+            {t("dry.end")} <strong>{new Date(dryerNow + Number(dryMinutes) * 60000).toLocaleString(lang,
+              { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</strong>
+          </p>}
+          {dryTarget && <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button type="button" data-testid="snooze-button" onClick={() => void handleSnoozeDrying(dryTarget)}
+              className="px-3 py-2 rounded-xl font-semibold bg-slate-100 dark:bg-cockpit-card">
+              {t("dry.snooze")}
+            </button>
+            <select data-testid="snooze-days" aria-label={t("dry.snooze")} value={snoozeDays}
+              className="px-2 py-2 rounded-lg bg-slate-100 dark:bg-cockpit-card"
+              onChange={e => setSnoozeDays(Number(e.target.value))}>
+              {[1, 3, 7, 14].map(days => <option key={days} value={days}>{days} {t(days === 1 ? "dry.day" : "dry.days")}</option>)}
+            </select>
+          </div>}
           <div className="flex flex-wrap justify-end gap-2">
-            {dryTarget && (
-              <button
-                type="button"
-                onClick={() => void handleSnoozeDrying(dryTarget)}
-                className="px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-cockpit-card text-slate-400 mr-auto"
-              >
-                {t("spools.snooze_drying")}
-              </button>
-            )}
             <button type="button" onClick={() => void handleStartDryer("log")} className="px-3.5 py-2 rounded-xl text-xs font-medium bg-slate-200 dark:bg-cockpit-card">
               {t("spools.dryer_log_quick")}
             </button>

@@ -52,6 +52,12 @@ export interface Spool {
   last_dried_at?: string | null;
   last_dried_hours?: number | null;
   last_dried_temp?: number | null;
+  dry_interval_days?: number | null;
+  drying_snoozed_until?: string | null;
+  drying?: {
+    custom_interval_days?: number | null;
+    last_dried_at?: string | null;
+  };
   drying_started_at?: string | null;
   drying_until?: string | null;
   drying_target_temp?: number | null;

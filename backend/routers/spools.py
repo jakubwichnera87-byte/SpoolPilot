@@ -1162,7 +1162,10 @@ async def snooze_spool_drying(spool_id: int, payload: SpoolSnoozeDryingRequest):
                 (spool_id,),
             )
         else:
-            until = (datetime.now(timezone.utc) + timedelta(days=max(1, payload.days))).strftime("%Y-%m-%d %H:%M:%S")
+            now = datetime.now(timezone.utc)
+            requested = payload.requested_at or now
+            start = requested.astimezone(timezone.utc) if requested.tzinfo else requested.replace(tzinfo=timezone.utc)
+            until = (min(start, now) + timedelta(days=payload.days)).strftime("%Y-%m-%d %H:%M:%S")
             await conn.execute(
                 "UPDATE spools SET drying_snoozed_until = ?, updated_at = datetime('now') WHERE id = ?",
                 (until, spool_id),
