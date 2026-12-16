@@ -753,6 +753,7 @@ class PrintPatchRequest(BaseModel):
 
 class MaintenancePerformRequest(BaseModel):
     notes: str | None = None
+    op_id: str | None = Field(default=None, max_length=160)
 
 class MaintenanceCreateRequest(BaseModel):
     name: str
@@ -1105,6 +1106,7 @@ def _serialize_maintenance_item(row: Any, current_hours: float, warn_before_hour
         "enabled": bool(row["enabled"]) if "enabled" in keys else True,
         "last_performed_at": row["last_performed_at"] if "last_performed_at" in keys else None,
         "last_performed_hours": round(last_h, 1),
+        "current_hours": round(current_hours, 2),
         "hours_since": since_h,
         "hours_remaining": rem_h,
         "pct_worn": pct_worn,
@@ -4085,7 +4087,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
     from .routers.maintenance import (
         create_maintenance_item,
         delete_maintenance_item,
-        perform_maintenance_item,
+        _record_maintenance,
         update_maintenance_item,
     )
     from .routers.prints import (
@@ -4716,8 +4718,23 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 await _set_printer_mounted_spool(target_pr_id, mount_sid)
                 applied += 1
             elif op.kind == "maint_done" and op.maint_id:
-                await perform_maintenance_item(op.maint_id, MaintenancePerformRequest(notes=op.notes or "Completed on Android Companion"))
-                applied += 1
+                owner = await _target_printer(op) if op.printer_serial or op.printer_id else None
+                if op.printer_serial and not owner:
+                    if op_id:
+                        unapplied_op_ids.append(op_id)
+                    continue
+                hours = (op.maint_data or {}).get("current_hours")
+                if hours is not None:
+                    hours = _check_finite_float(hours, 0.0, 10000000.0, "current_hours")
+                result = await _record_maintenance(
+                    op.maint_id, MaintenancePerformRequest(notes=op.notes, op_id=op_id),
+                    performed_at=op_dt, observed_hours=hours, printer_id=owner,
+                )
+                if result.get("deduplicated"):
+                    skipped_duplicates += 1
+                else:
+                    applied += 1
+                continue
             elif op.kind == "clear_plate":
                 target = await _target_printer(op)
                 title = str((op.print_data or {}).get("title") or "").strip()
@@ -5393,10 +5410,8 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
                 maint_items.append(mi)
                 if pid_i == printer_id and mi.get("enabled") and mi.get("status") == "due":
                     due_maint_count += 1
-        maint_logs: list[dict[str, Any]] = []
-        if full_export:
-            cur_ml = await conn.execute("SELECT * FROM maintenance_logs ORDER BY id ASC")
-            maint_logs = [dict(r) for r in await cur_ml.fetchall()]
+        cur_ml = await conn.execute("SELECT * FROM maintenance_logs ORDER BY id ASC")
+        maint_logs = [dict(r) for r in await cur_ml.fetchall()]
 
         active_printer_cfg = _serialize_printer_row(pr, due_maint_count=due_maint_count)
         printers_list = await _load_all_printers_serialized(conn)

@@ -1,5 +1,7 @@
 import { ManualPrintModal } from "../components/ManualPrintModal";
 import { CsvDownload } from "../components/CsvDownload";
+import { ServiceLog } from "../components/ServiceLog";
+import { forPrinter, serviceProgress } from "../standalone/serviceHistory";
 import { CorrectUsage, HistoryAssignment } from "../components/HistoryAssignment";
 import { RepeatPlan } from "../components/PrintPlanning";
 import { canRepeat, isCompleted, replacementIndex } from "../standalone/printPlanning";
@@ -20,7 +22,7 @@ import {
   Edit3,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
-import { apiClient } from "../platform/transport";
+import { apiClient, newPendingOp } from "../platform/transport";
 import { Modal } from "../components/Modal";
 import { AnalyticsPanel } from "../components/AnalyticsPanel";
 import type { PrintJob } from "../types/domain";
@@ -127,6 +129,9 @@ export const HistoryScreen: React.FC = () => {
   const [visibleLimit, setVisibleLimit] = useState(100);
   const [expandedPrintId, setExpandedPrintId] = useState<number | null>(null);
   const [addMaintOpen, setAddMaintOpen] = useState(false);
+  const [service, setService] = useState<{ id: number; name: string; receipt: string } | null>(null);
+  const [serviceNote, setServiceNote] = useState("");
+  const [logging, setLogging] = useState(false);
   const [newMaint, setNewMaint] = useState({ name: "", interval_hours: 100, description: "" });
   const [manualPrintOpen, setManualPrintOpen] = useState(false);
   const [offsetOpen, setOffsetOpen] = useState(false);
@@ -323,19 +328,21 @@ export const HistoryScreen: React.FC = () => {
     }
   };
 
-  const handlePerformMaint = async (itemId: number) => {
-    if (transportMode === "android_standalone") {
-      applyLocalPerformMaint(itemId);
-      addToast(t("common.saved"), "success");
-      return;
-    }
+  const handlePerformMaint = async () => {
+    if (!service || logging) return;
+    setLogging(true);
     try {
-      await apiClient.request(`/api/maintenance/${itemId}/perform`, { method: "POST", body: {} });
+      if (transportMode === "android_standalone") applyLocalPerformMaint(service.id, serviceNote, service.receipt);
+      else {
+        await apiClient.request(`/api/maintenance/${service.id}/perform`, {
+          method: "POST", body: { notes: serviceNote.trim(), op_id: service.receipt },
+        });
+        await refreshMaintenance();
+      }
+      setService(null);
       addToast(t("common.saved"), "success");
-      await refreshMaintenance();
-    } catch (err) {
-      addToast(err instanceof Error ? err.message : t("common.error"), "error");
-    }
+    } catch { addToast(t("common.error"), "error"); }
+    finally { setLogging(false); }
   };
 
   const handleAddMaint = async (e: React.FormEvent) => {
@@ -793,19 +800,21 @@ export const HistoryScreen: React.FC = () => {
           </div>
 
           <div className="space-y-2.5">
-            {maintenance.map((m) => {
-              const pct = Math.max(0, Math.min(100, Number(m.pct_used || 0)));
-              const isDue = m.status === "due" || m.status === "overdue" || pct >= 100;
-              const isSoon = m.status === "soon" || pct >= 80;
+            {forPrinter(maintenance, dashboard?.printer_config?.id).map((m) => {
+              const { pct, due: isDue, soon: isSoon, since, left } = serviceProgress(m);
               return (
                 <div
                   key={m.id}
+                  data-testid="service-card"
                   className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-2.5"
                 >
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="font-semibold text-sm">{m.name}</div>
-                      {m.description && <div className="text-xs text-slate-400">{m.description}</div>}
+                      <div className="font-semibold text-sm break-words">{m.name}</div>
+                      {m.description && <div className="text-xs text-slate-400 break-words">{m.description}</div>}
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        {t(left < 0 ? "service.overdue" : "service.remaining")} {Math.abs(left).toFixed(1)} h
+                      </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <span
@@ -821,7 +830,11 @@ export const HistoryScreen: React.FC = () => {
                       </span>
                       <button
                         type="button"
-                        onClick={() => void handlePerformMaint(m.id)}
+                        data-testid="service-done"
+                        onClick={() => {
+                          setServiceNote("");
+                          setService({ id: m.id, name: m.name, receipt: newPendingOp("maint_done", {}).id });
+                        }}
                         className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400"
                       >
                         {t("hist.service_perform")}
@@ -840,7 +853,7 @@ export const HistoryScreen: React.FC = () => {
                   </div>
                   <div className="space-y-1">
                     <div className="flex justify-between text-[11px] font-mono text-slate-400">
-                      <span>{(m.hours_since ?? 0).toFixed(1)} h / {m.interval_hours} h</span>
+                      <span>{since.toFixed(1)} h / {m.interval_hours} h</span>
                       <span>{Math.round(pct)}%</span>
                     </div>
                     <div className="h-1.5 rounded-full bg-slate-200 dark:bg-cockpit-card overflow-hidden">
@@ -854,6 +867,7 @@ export const HistoryScreen: React.FC = () => {
               );
             })}
           </div>
+          <ServiceLog />
         </div>
       )}
 
@@ -886,6 +900,21 @@ export const HistoryScreen: React.FC = () => {
         </form>
       </Modal>
 
+      {service && <Modal open onClose={() => { if (!logging) setService(null); }} title={t("service.confirm")}>
+        <form className="space-y-4 text-sm" onSubmit={event => { event.preventDefault(); void handlePerformMaint(); }}>
+          <strong className="block break-words">{service.name}</strong>
+          <label className="block text-xs">
+            {t("manual.notes")}
+            <textarea value={serviceNote} onChange={event => setServiceNote(event.target.value)} rows={3}
+              data-testid="service-note" className="mt-1 w-full p-3 rounded-xl bg-slate-100 dark:bg-cockpit-card" />
+          </label>
+          <div className="flex flex-wrap justify-end gap-2 text-xs">
+            <button type="button" disabled={logging} onClick={() => setService(null)} className="rounded-xl px-3 py-2">{t("common.cancel")}</button>
+            <button type="submit" disabled={logging} data-testid="confirm-service"
+              className="rounded-xl px-4 py-2 font-semibold bg-bambu-500 text-black">{t("common.save")}</button>
+          </div>
+        </form>
+      </Modal>}
       {/* Add Maintenance Task Modal */}
       <Modal open={addMaintOpen} title={t("hist.service_add")} onClose={() => setAddMaintOpen(false)}>
         <form onSubmit={(e) => void handleAddMaint(e)} className="space-y-3 text-sm">

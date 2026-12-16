@@ -13,7 +13,7 @@ export function readBackup(raw: string): PersistedSnapshot {
     throw new Error("Missing inventory or history");
   }
   for (const key of ["spools", "archived_spools", "archivedSpools", "prints", "slots", "maintenance_items",
-    "maintenance", "shopping_items", "shoppingItems", "drying_logs", "dryingLogs", "printers_list", "printers"]) {
+    "maintenance", "maintenance_logs", "shopping_items", "shoppingItems", "drying_logs", "dryingLogs", "printers_list", "printers"]) {
     if (!(key in bundle)) continue;
     const rows = bundle[key];
     if (!Array.isArray(rows) || rows.some(r => !object(r) || !Object.keys(r).length)) throw new Error(key);
@@ -63,6 +63,12 @@ export function phoneBackup(bundle: PersistedSnapshot): PersistedSnapshot {
           print.slot_breakdown.some(row => !object(row))))) throw new Error("Invalid print");
     ids.add(print.id);
   }
+  for (const log of bundle.maintenance_logs ?? []) {
+    if (!Number.isSafeInteger(log.id) || !Number.isSafeInteger(log.maintenance_item_id) ||
+      typeof log.item_name !== "string" || typeof log.performed_at !== "string" ||
+      (log.notes != null && typeof log.notes !== "string") ||
+      !Number.isFinite(log.hours_at_maintenance) || log.hours_at_maintenance < 0) throw new Error("Invalid service log");
+  }
   const inventory = bundle.spools || bundle.archived_spools || bundle.archivedSpools;
   const list = [...rows.values()].map(sp => ({
     ...sp, remaining_g: Math.max(0, Number((sp.label_weight - sp.weight_used).toFixed(2))),
@@ -82,6 +88,7 @@ export function phoneBackup(bundle: PersistedSnapshot): PersistedSnapshot {
     }) ?? (inventory ? [] : undefined),
     prints: bundle.prints,
     maintenance_items: bundle.maintenance_items ?? bundle.maintenance,
+    maintenance_logs: bundle.maintenance_logs ?? (bundle.maintenance_items || bundle.maintenance ? [] : undefined),
     shopping_items: bundle.shopping_items ?? bundle.shoppingItems,
     drying_logs: bundle.drying_logs ?? bundle.dryingLogs,
     settings: bundle.settings,

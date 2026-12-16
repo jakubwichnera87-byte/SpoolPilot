@@ -51,40 +51,62 @@ async def get_maintenance(printer_id: int | None = None):
         await conn.close()
 
 
-@router.post("/api/maintenance/{item_id}/perform")
-async def perform_maintenance_item(item_id: int, payload: MaintenancePerformRequest):
+async def _record_maintenance(
+    item_id: int,
+    payload: MaintenancePerformRequest,
+    *,
+    performed_at: datetime | None = None,
+    observed_hours: float | None = None,
+    printer_id: int | None = None,
+):
     conn = await get_db()
     try:
+        await conn.execute("BEGIN IMMEDIATE")
+        op_id = (payload.op_id or "").strip()
+        if op_id:
+            prior = await conn.execute("SELECT 1 FROM processed_sync_ops WHERE op_id = ?", (op_id,))
+            if await prior.fetchone():
+                return {"ok": True, "deduplicated": True}
         cur_i = await conn.execute("SELECT * FROM maintenance_items WHERE id = ?", (item_id,))
         item = await cur_i.fetchone()
-        if not item:
+        if not item or (printer_id is not None and int(item["printer_id"]) != printer_id):
             raise HTTPException(status_code=404, detail="Maintenance task not found")
 
         cur_p = await conn.execute("SELECT * FROM printers WHERE id = ?", (item["printer_id"],))
         pr = await cur_p.fetchone()
         total_h = _compute_printer_total_hours(pr)
-        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        if observed_hours is not None:
+            total_h = min(total_h, max(0.0, observed_hours))
+        now = datetime.now(timezone.utc)
+        event = min(now, performed_at) if performed_at else now
+        stamp = event.strftime("%Y-%m-%d %H:%M:%S")
 
-        await conn.execute(
-            """
-            UPDATE maintenance_items
-            SET last_performed_at = ?, last_performed_hours = ?
-            WHERE id = ?
-            """,
-            (now_iso, total_h, item_id),
-        )
+        # A late offline log belongs in the journal. Keep a newer service baseline intact.
+        previous = _parse_drying_dt(item["last_performed_at"])
+        if not previous or event >= previous:
+            await conn.execute(
+                "UPDATE maintenance_items SET last_performed_at = ?, last_performed_hours = ? WHERE id = ?",
+                (stamp, total_h, item_id),
+            )
         await conn.execute(
             """
             INSERT INTO maintenance_logs (maintenance_item_id, printer_id, item_name, performed_at, hours_at_maintenance, notes)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (item_id, item["printer_id"], item["name"], now_iso, total_h, (payload.notes or "").strip() or None),
+            (item_id, item["printer_id"], item["name"], stamp, total_h, (payload.notes or "").strip() or None),
         )
+        if op_id:
+            await conn.execute("INSERT INTO processed_sync_ops (op_id) VALUES (?)", (op_id,))
         await conn.commit()
         await hub.broadcast("refresh")
         return {"ok": True, "hours_at_maintenance": total_h}
     finally:
         await conn.close()
+
+
+@router.post("/api/maintenance/{item_id}/perform")
+async def perform_maintenance_item(item_id: int, payload: MaintenancePerformRequest):
+    return await _record_maintenance(item_id, payload)
 
 
 @router.post("/api/maintenance")

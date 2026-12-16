@@ -176,6 +176,14 @@ export const en = {
   "dry.default": "Material default",
   "dry.intervalHint": "Leave blank to use material defaults. Enter 0 to turn off reminders for this roll.",
 
+  "service.logs": "Service journal",
+  "service.search": "Search tasks, notes or dates",
+  "service.empty": "No matching service entries.",
+  "service.more": "Show older entries",
+  "service.overdue": "Overdue by",
+  "service.remaining": "Until service",
+  "service.confirm": "Log completed service",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

@@ -7,6 +7,7 @@ import type {
   Language,
   LivePrinterState,
   MaintenanceItem,
+  MaintenanceLog,
   PrintJob,
   PrinterConfig,
   ShoppingItem,
@@ -53,6 +54,7 @@ export interface PersistedSnapshot {
   archived_spools?: Spool[];
   slots?: SlotView[];
   maintenance_items?: MaintenanceItem[];
+  maintenance_logs?: MaintenanceLog[];
   shopping_items?: ShoppingItem[];
   drying_logs?: DryingLog[];
   printer?: (PrinterConfig & Partial<LivePrinterState>) | null;

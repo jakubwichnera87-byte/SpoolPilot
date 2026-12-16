@@ -1,3 +1,4 @@
+import { updateServiceItems } from "../standalone/serviceHistory";
 import { dryerClock } from "../standalone/dryer";
 import type { SyncReceipt } from "../standalone/sync";
 import { slotIssue } from "../standalone/slotCheck";
@@ -12,6 +13,7 @@ import type {
   DryingLog,
   LivePrinterState,
   MaintenanceItem,
+  MaintenanceLog,
   PrintJob,
   PrinterConfig,
   ShoppingItem,
@@ -108,6 +110,7 @@ interface AppState extends OfflineActions {
   totalPrintsCount: number;
   deletedCloudTaskIds: string[];
   maintenance: MaintenanceItem[];
+  maintenanceLogs: MaintenanceLog[];
   shoppingItems: ShoppingItem[];
   dryingLogs: DryingLog[];
   catalogColors: CatalogColorEntry[];
@@ -190,6 +193,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   totalPrintsCount: 0,
   deletedCloudTaskIds: [],
   maintenance: [],
+  maintenanceLogs: [],
   shoppingItems: [],
   dryingLogs: [],
   catalogColors: completeColors(loadBundledAndroidCatalogColors()),
@@ -380,6 +384,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       totalPrintsCount: totalCount,
       deletedCloudTaskIds: nextDeletedCloudIds,
       maintenance: nextMaint,
+      maintenanceLogs: bundle.maintenance_logs ?? cur.maintenanceLogs,
       shoppingItems: nextShop,
       dryingLogs: nextDrying,
       catalogColors: nextCatalogColors,
@@ -424,6 +429,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       deleted_cloud_task_ids: s.deletedCloudTaskIds,
       maintenance: s.maintenance,
       maintenance_items: s.maintenance,
+      maintenance_logs: s.maintenanceLogs,
       shoppingItems: s.shoppingItems,
       shopping_items: s.shoppingItems,
       dryingLogs: s.dryingLogs,
@@ -880,9 +886,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   refreshMaintenance: async () => {
     try {
-      const res = await apiClient.request<{ items?: MaintenanceItem[] }>("/api/maintenance");
+      const res = await apiClient.request<{ items?: MaintenanceItem[]; logs?: MaintenanceLog[]; printer_id?: number }>("/api/maintenance");
       if (protectPhoneState()) return;
-      set({ maintenance: res.items || [] });
+      set(s => {
+        const maintenance = updateServiceItems(s.maintenance, res.items || [], res.printer_id);
+        const valid = new Set(maintenance.map(item => item.id));
+        const logs = new Map(s.maintenanceLogs.filter(log => valid.has(log.maintenance_item_id)).map(log => [log.id, log]));
+        for (const log of res.logs || []) logs.set(log.id, log);
+        return { maintenance, maintenanceLogs: [...logs.values()] };
+      });
       get().persistSnapshot();
     } catch {
       // keep cached

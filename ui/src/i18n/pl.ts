@@ -178,6 +178,14 @@ export const pl: Record<I18nKey, string> = {
   "dry.default": "Według materiału",
   "dry.intervalHint": "Zostaw puste, aby użyć ustawień materiału. Wpisz 0, aby wyłączyć przypomnienia dla tej szpuli.",
 
+  "service.logs": "Dziennik serwisowy",
+  "service.search": "Szukaj zadania, notatki lub daty",
+  "service.empty": "Brak pasujących wpisów serwisowych.",
+  "service.more": "Pokaż starsze wpisy",
+  "service.overdue": "Po terminie o",
+  "service.remaining": "Do przeglądu",
+  "service.confirm": "Zapisz wykonanie czynności",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

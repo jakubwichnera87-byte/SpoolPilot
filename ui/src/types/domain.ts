@@ -399,6 +399,8 @@ export interface PrintJob {
 
 export interface MaintenanceItem {
   id: number;
+  printer_id?: number | null;
+  pct_worn?: number;
   name: string;
   description?: string;
   interval_hours: number;
@@ -409,6 +411,16 @@ export interface MaintenanceItem {
   hours_remaining?: number;
   pct_used?: number;
   status?: "ok" | "soon" | "due" | "overdue" | string;
+}
+
+export interface MaintenanceLog {
+  id: number;
+  printer_id?: number | null;
+  maintenance_item_id: number;
+  item_name: string;
+  performed_at: string;
+  hours_at_maintenance: number;
+  notes?: string | null;
 }
 
 export interface ShoppingItem {

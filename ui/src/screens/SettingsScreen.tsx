@@ -526,6 +526,7 @@ export const SettingsScreen: React.FC = () => {
             prints: st.prints,
             slots: st.slots,
             maintenance_items: st.maintenance,
+            maintenance_logs: st.maintenanceLogs,
             shopping_items: st.shoppingItems,
             drying_logs: st.dryingLogs,
             settings: st.settings,

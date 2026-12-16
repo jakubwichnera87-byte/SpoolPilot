@@ -7,6 +7,7 @@ import type {
   DryingLog,
   LivePrinterState,
   MaintenanceItem,
+  MaintenanceLog,
   PrintJob,
   PrinterConfig,
   RepairPreviewResponse,
@@ -50,6 +51,7 @@ export interface OfflineSliceState {
   totalPrintsCount: number;
   deletedCloudTaskIds: string[];
   maintenance: MaintenanceItem[];
+  maintenanceLogs: MaintenanceLog[];
   shoppingItems: ShoppingItem[];
   dryingLogs: DryingLog[];
   settings: AppSettings;
@@ -75,7 +77,7 @@ export interface OfflineActions {
   setLocalFavorite: (job: PrintJob, value: boolean) => void;
   addLocalPrint: (draft: ManualPrint, operationId?: string) => void;
   applyLocalDeletePrint: (printId: number) => void;
-  applyLocalPerformMaint: (maintId: number) => void;
+  applyLocalPerformMaint: (maintId: number, notes?: string, operationId?: string) => void;
   applyLocalShopAdd: (draft: {
     brand: string;
     material: string;
@@ -543,19 +545,36 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       get().persistSnapshot();
     },
 
-    applyLocalPerformMaint: (maintId) => {
-      const nowIso = new Date().toISOString();
-      enqueuePendingOp("maint_done", { maint_id: maintId });
+    applyLocalPerformMaint: (maintId, notes = "", operationId) => {
+      const state = get();
+      const item = state.maintenance.find(m => m.id === maintId);
+      const printer = state.dashboard?.printer_config;
+      if (!item || (item.printer_id != null && item.printer_id !== printer?.id)) throw new Error("Service item not found");
+      const hours = item.current_hours ?? printer?.total_print_hours ?? item.last_performed_hours + (item.hours_since ?? 0);
+      const op = newPendingOp("maint_done", {
+        maint_id: maintId, notes: notes.trim(), printer_serial: printer?.serial_number || undefined,
+        printer_id: item.printer_id ?? printer?.id, maint_data: { current_hours: hours },
+      });
+      if (operationId) op.id = operationId;
+      const nowIso = op.ts.replace("T", " ").slice(0, 19);
+      const log: MaintenanceLog = {
+        id: temporaryIdAllocator(state.maintenanceLogs)(), printer_id: item.printer_id ?? printer?.id,
+        maintenance_item_id: item.id, item_name: item.name, performed_at: nowIso,
+        hours_at_maintenance: hours, notes: notes.trim(),
+      };
+      savePendingOps([...loadPendingOps(), op]);
       set((s) => ({
+        maintenanceLogs: [log, ...s.maintenanceLogs],
         maintenance: s.maintenance.map((m) =>
           m.id === maintId
             ? {
                 ...m,
                 last_performed_at: nowIso,
-                last_performed_hours: m.current_hours ?? m.last_performed_hours,
+                last_performed_hours: hours,
                 hours_since: 0,
                 hours_remaining: m.interval_hours,
                 pct_used: 0,
+                pct_worn: 0,
                 status: "ok",
               }
             : m,
