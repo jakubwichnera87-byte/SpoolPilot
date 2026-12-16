@@ -55,6 +55,7 @@ hiddenimports_list = [
     'backend.routers.lan',
     'backend.services',
     'backend.services.ams_backup',
+    'backend.services.spool_split',
     'backend.services.diagnostics',
     'backend.services.desktop_mode',
     'backend.services.analytics_extra',

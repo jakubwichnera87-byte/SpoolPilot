@@ -6,6 +6,7 @@ from fastapi import APIRouter
 
 from ..core import *  # noqa: F401, F403
 from ..stock_rules import material_reserves
+from .. import pi_server
 
 router = APIRouter()
 
@@ -620,11 +621,11 @@ async def api_updater_check(force: bool = False, channel: str | None = None):
     finally:
         await conn.close()
     build_info = get_installed_build_info(_get_app_version())
-    if build_info["channel"] == "test":
-        # TEST is distributed as a portable ZIP and a distinct Android application.
+    if build_info["channel"] == "test" or pi_server.enabled():
+        # Portable TEST releases and Pi archives are updated by the operator.
         return {
             "ok": True, "skipped": True, "auto_check_updates": False, "update_available": False,
-            "current_version": _get_app_version(), "installed_channel": "test", "update_channel": "test",
+            "current_version": _get_app_version(), "installed_channel": build_info["channel"], "update_channel": build_info["channel"],
             "installed_sha": build_info["commit_sha"], "manual_update": True,
         }
     if channel is not None:
@@ -756,6 +757,8 @@ async def api_test_remote_server(payload: dict[str, Any], request: Request):
 async def api_updater_install_windows(request: Request, payload: UpdaterInstallRequest | None = None):
     if not _pairing_allowed(request):
         raise HTTPException(status_code=403, detail="Windows installer updates can only be triggered from the local PC.")
+    if pi_server.enabled():
+        raise HTTPException(status_code=409, detail="Use a Raspberry Pi release to update this server.")
     if get_installed_build_info(_get_app_version())["channel"] == "test":
         raise HTTPException(status_code=409, detail="Use a portable TEST release for this installation.")
     req = payload or UpdaterInstallRequest()

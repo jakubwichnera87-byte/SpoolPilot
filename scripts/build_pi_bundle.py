@@ -24,7 +24,7 @@ def build(output: Path, *, channel: str = "stable") -> None:
     subprocess.run(["bash", "scripts/install_pi.sh", "--check"], cwd=ROOT, check=True)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     inputs = [ROOT / name for name in (
-        "LICENSE", "requirements-pi.txt", "run_server.py", "docs/RASPBERRY_PI_3B.md",
+        "LICENSE", "requirements-pi.txt", "run_server.py", "docs/RASPBERRY_PI_3B.md", "docs/RASPBERRY_PI_EN.md",
         "scripts/install_pi.sh", "scripts/pi_control.py", "ui/Manrope-LICENSE.txt", "ui/fflate-LICENSE.txt",
         "ui/jsQR-LICENSE.txt", "ui/qrcode-generator-LICENSE.txt",
     )]

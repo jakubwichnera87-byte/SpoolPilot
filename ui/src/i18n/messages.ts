@@ -3,6 +3,7 @@ import type { Language } from "../types/domain";
 // Match the API's public detail text at display time. Keep transport errors, status
 // codes and technical logs intact for retries and diagnostics.
 const polish: Record<string, string> = {
+  "Use a Raspberry Pi release to update this server.": "Użyj pakietu dla Raspberry Pi, żeby zaktualizować serwer.",
   "A note and receipt are required": "Wpisz notatkę i podaj identyfikator zapisu.",
   "A print is in progress.": "Drukarka jest zajęta. Zaczekaj na zakończenie wydruku.",
   "A print is in progress. Restore the backup after the print has finished, so its filament usage is not written to the wrong record.": "Poczekaj z przywróceniem kopii do końca wydruku, żeby zachować dane o zużyciu filamentu.",

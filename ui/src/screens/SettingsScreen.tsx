@@ -642,7 +642,7 @@ export const SettingsScreen: React.FC = () => {
     if (clientBuild.channel === "test" || installedChannel === "test") return;
     try {
       const targetChannel: UpdateChannel = updateChannel;
-      if (transportMode === "android_standalone") {
+      if (transportMode === "android_standalone" || (pi && transportMode === "android_paired")) {
         const apiUrl =
           targetChannel === "alpha"
             ? "https://api.github.com/repos/jakubwichnera87-byte/SpoolPilot/releases/tags/alpha-latest"
@@ -1594,6 +1594,15 @@ export const SettingsScreen: React.FC = () => {
 
           {clientBuild.channel === "test" || installedChannel === "test" ? (
             <TestUpdates version={clientBuild.version} sha={installedBuildSha} />
+          ) : pi && transportMode === "pc_local" ? (
+            <div className="space-y-2 text-xs leading-relaxed w-full" data-testid="pi-updates">
+              <strong>SpoolPilot {clientBuild.version}{installedBuildSha && " · " + installedBuildSha.slice(0, 7)}</strong>
+              <p>{t("pi.manualUpdate")}</p>
+              <a className="inline-block font-semibold underline underline-offset-4"
+                href={"https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/docs/" +
+                  (settings.language === "pl" ? "RASPBERRY_PI_3B.md" : "RASPBERRY_PI_EN.md")}
+                target="_blank" rel="noopener noreferrer">{t("pi.guide")}</a>
+            </div>
           ) : <>
           <select
             aria-label={t("set.updater_channel")}
@@ -1669,7 +1678,7 @@ export const SettingsScreen: React.FC = () => {
             </label>
           )}
 
-          {transportMode === "pc_local" && (
+          {transportMode === "pc_local" && !pi && (
             <label className="inline-flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
@@ -1701,7 +1710,7 @@ export const SettingsScreen: React.FC = () => {
               <CheckCircle2 className="w-4 h-4" />
               {updateMsg}
             </span>
-            {updateAvailable && transportMode === "pc_local" && (
+            {updateAvailable && transportMode === "pc_local" && !pi && (
               <button
                 type="button"
                 disabled={installingUpdate}

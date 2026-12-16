@@ -27,6 +27,10 @@ def test_pi_browser_gate_qr_token_rotation_and_websocket(tmp_path, monkeypatch):
     for target in [main, core, dashboard]:
         monkeypatch.setattr(target,"_is_local_request",lambda request:on_device)
     with TestClient(main.app, base_url="http://testserver") as client:
+        # A browser on the Pi must never download a Windows update.
+        check = client.get("/api/updater/check?force=true").raise_for_status().json()
+        assert check["manual_update"] and check["skipped"] and not check["update_available"]
+        assert client.post("/api/updater/install-windows", json={"dry_run": True}).status_code == 409
         pairs = "/api/mobile/pair-info"
         secret = parse_qs(urlsplit(client.get(pairs).json()["pair_url"]).query)["t"][0]
         on_device = False
@@ -179,3 +183,29 @@ def test_paired_phone_loads_protected_thumbnail_without_url_key(tmp_path):
             assert seen and all(auth and clean for auth, clean in seen)
             page.get_by_test_id("mob-nav-dashboard").click()
             browser.close()
+
+
+def test_pi_settings_offer_manual_server_update_in_both_languages(tmp_path):
+    runtime = pytest.importorskip("playwright.sync_api")
+    with IsolatedSpoolPilotServer(tmp_path, extra_env={"SPOOLPILOT_HEADLESS":"1", "SPOOLPILOT_PI":"1"}) as server, \
+            runtime.sync_playwright() as pw, httpx.Client(base_url=server.base_url, trust_env=False) as api:
+        browser = pw.chromium.launch()
+        for language, guide in (("pl", "RASPBERRY_PI_3B.md"), ("en", "RASPBERRY_PI_EN.md")):
+            api.patch("/api/settings", json={"language": language}).raise_for_status()
+            page = browser.new_page(viewport={"width": 1240, "height": 800})
+            page.set_default_timeout(7000)
+            page.goto(server.base_url)
+            tid = page.get_by_test_id
+            tid("nav-settings").click()
+            tid("pi-status").wait_for()
+            if tid("test-updates").count():
+                # On the isolated portable channel the TEST release panel is intentional.
+                assert api.get("/api/updater/status").json()["installed_channel"] == "test"
+            else:
+                section = tid("pi-updates")
+                assert section.locator("a").get_attribute("href").endswith("/docs/" + guide)
+                assert "install_pi.sh" in section.inner_text()
+                assert not tid("select-update-channel").count()
+            assert not tid("chk-close-to-tray").count()
+            page.close()
+        browser.close()

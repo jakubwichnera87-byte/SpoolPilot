@@ -303,6 +303,8 @@ export const en = {
   // Connection & status badges
   "status.online": "Online",
   "status.offline": "Offline",
+  "pi.manualUpdate": "Update the server on the Pi. Back up the database, unpack the new Raspberry Pi release in a fresh folder and run scripts/install_pi.sh there as the same user.",
+  "pi.guide": "Pi installation and updates",
   "range.jobs": "Prints",
   "range.compare": "Compare with the preceding period",
   "range.before": "Previous",

@@ -305,6 +305,8 @@ export const pl: Record<I18nKey, string> = {
   // Statusy połączenia
   "status.online": "Online",
   "status.offline": "Offline",
+  "pi.manualUpdate": "Serwer aktualizujesz na Raspberry Pi. Zrób kopię bazy, rozpakuj nowy pakiet do osobnego katalogu i uruchom w nim scripts/install_pi.sh z tego samego konta.",
+  "pi.guide": "Instalacja i aktualizacja Raspberry Pi",
   "range.jobs": "Wydruki",
   "range.compare": "Porównaj z poprzednim okresem",
   "range.before": "Poprzednio",

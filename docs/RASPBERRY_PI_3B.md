@@ -1,55 +1,84 @@
-# SpoolPilot TEST na Raspberry Pi
+# Serwer Raspberry Pi · SpoolPilot 20.0.0
 
-Pi przechowuje wspólny magazyn, historię, przypisania AMS i minutniki. Możesz zamknąć Windows. Zostaw Raspberry Pi włączone i podłączone do sieci drukarki. Do zdalnego korzystania użyj prywatnej sieci Tailscale. Nie przekierowuj portu na routerze do internetu. Lokalny HTTP przesyła klucz bez szyfrowania. W niezaufanej sieci użyj tunelu SSH albo Tailscale.
+[English](RASPBERRY_PI_EN.md) · [Podręcznik](https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/docs/DOKUMENTACJA_PL.md) · [Pobierz](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.0)
 
-## Instalacja na Raspberry Pi OS 64-bit
+Pi przechowuje bazę, historię wydruków, przypisania AMS i minutniki suszenia. Możesz wyłączyć komputer z Windows. Zostaw Pi włączone i podłączone do sieci drukarki. Ten sam wydruk powinien rozliczać jeden serwer.
 
-Przygotuj Raspberry Pi 3B, 4 lub 5 z Pythonem 3.11 lub nowszym, zwykłym kontem z dostępem do sudo i połączeniem internetowym do instalacji bibliotek. Na 32-bitowym ARMv7 mogą być potrzebne dodatkowe biblioteki i kompilator.
+## 1. Przygotowanie
 
-Synchronizacja nowych operacji z telefonu wymaga TEST 10.0.5 na serwerze. Użyj paczek z tego samego wydania. Podgląd importu JSON wymaga serwera TEST 10.0.4 lub nowszego. Przed aktualizacją zakończ druk, zsynchronizuj telefon i zapisz prywatną kopię poza Pi. Plik może zawierać dane logowania. Po aktualizacji sprawdź stan magazynu w przeglądarce. Jeżeli dane są aktualne, wystarczy połączyć telefon z Pi bez ponownego importu.
+Przygotuj Raspberry Pi 3B, 4 lub 5 z 64-bitowym Raspberry Pi OS, systemd, Pythonem 3.11 lub nowszym, wolnym miejscem i zwykłym kontem z dostępem do sudo. Do instalacji pakietów potrzebujesz internetu. Użyj krótkiej ścieżki bez spacji i znaków specjalnych. Zadbaj o zasilanie i nośnik danych. Testy ARM64 wykonano w emulatorze. Inne konfiguracje, w tym 32-bitowy ARM, mogą wymagać dodatkowych narzędzi do kompilacji.
 
-1. W GitHub Releases otwórz wydanie oznaczone TEST. Pobierz na Pi pliki `SpoolPilot-Raspberry-Pi-test.tar.gz` oraz `SHA256SUMS.txt` z tego samego wydania. W terminalu przejdź do katalogu z plikami.
-2. Sprawdź sumę, zainstaluj zależności i rozpakuj pakiet do nowego katalogu. Zatrzymaj się, jeżeli suma się nie zgadza.
+Przed zmianą wersji zakończ druk, zsynchronizuj oczekujące operacje z telefonu i wyeksportuj JSON. Przechowuj prywatną kopię poza kartą SD. Plik JSON lub SQLite może zawierać hasła, tokeny i kody drukarki.
+
+- Wersja stabilna domyślnie używa usługi `spoolpilot-stable` i katalogu `~/.local/share/spoolpilot-stable`. Przy aktualizacji zachowaj to samo konto, port i katalog danych.
+- Starsza usługa TEST używa nazwy `spoolpilot-test` i własnego katalogu. Zrób jej kopię. Przed ponownym użyciem portu 8090 zatrzymaj usługę i wyłącz jej autostart poleceniem `sudo systemctl disable --now spoolpilot-test`. Zachowaj stary katalog. Przenieś dane przez podgląd importu JSON w Ustawieniach. Nie uruchamiaj dwóch usług śledzących ten sam wydruk.
+- Własny katalog lub port ustaw przed instalacją przez `SPOOLPILOT_DATA_DIR` lub `SPOOLPILOT_PORT`. Podaj pełną ścieżkę do prywatnego katalogu i wolny port z zakresu 1024–65535. W kolejnych sesjach ustaw te same zmienne lub dodaj `--port` do polecenia narzędzia.
+
+## 2. Instalacja
+
+Pobierz `SpoolPilot-Raspberry-Pi-v20.0.0.tar.gz` i `SHA256SUMS.txt` z tego samego wydania. W katalogu z oboma plikami sprawdź archiwum.
 
 ```bash
-grep ' SpoolPilot-Raspberry-Pi-test.tar.gz$' SHA256SUMS.txt | sha256sum --check
-sudo apt-get update
-sudo apt-get install -y python3 python3-venv python3-pip
-mkdir -p "$HOME/spoolpilot-test"
-tar -xzf SpoolPilot-Raspberry-Pi-test.tar.gz -C "$HOME/spoolpilot-test"
-cd "$HOME/spoolpilot-test/SpoolPilot-Raspberry-Pi-test"
-bash scripts/install_pi.sh --check
-bash scripts/install_pi.sh
-python3 scripts/pi_control.py pair
+grep ' SpoolPilot-Raspberry-Pi-v20.0.0.tar.gz$' SHA256SUMS.txt | sha256sum --check
 ```
 
-Instalator używa gotowego interfejsu tej samej wersji i tworzy wirtualne środowisko Pythona w katalogu programu. Usługa systemd `spoolpilot-test` uruchamia się po restarcie i ma ustawione limity 512 MiB RAM i 85% jednego rdzenia. Zachowaj katalog programu. Dane trafiają do `~/.local/share/spoolpilot-test`. Domyślny port to 8090. Jeśli jest zajęty, użyj np. `SPOOLPILOT_PORT=8092 bash scripts/install_pi.sh` i dopisuj `--port 8092` do poleceń pi_control.py. Nie uruchamiaj dwóch niezależnych serwerów rozliczających te same wydruki.
+Kontynuuj wyłącznie po pomyślnej weryfikacji. Poniższe polecenia przygotują nowy katalog z aplikacją. Wykonuj je po kolei w jednym terminalu. W razie błędu zatrzymaj się na tym kroku. Przed ostatnim poleceniem sprawdź wyświetlone ustawienia usługi.
 
-## Pierwsze połączenie
+```bash
+sudo apt-get update
+sudo apt-get install -y python3 python3-venv python3-pip
+target="$(mktemp -d "$HOME/spoolpilot-20.XXXXXX")"
+tar -xzf SpoolPilot-Raspberry-Pi-v20.0.0.tar.gz -C "$target"
+cd "$target/SpoolPilot-Raspberry-Pi"
+export SPOOLPILOT_LANG=pl
+bash scripts/install_pi.sh --check
+bash scripts/install_pi.sh --print-unit
+bash scripts/install_pi.sh
+```
 
-- **Przeglądarka** — wejdź na adres podany przez `pair` i wklej prywatny klucz. Zalogowana przeglądarka ma dostęp do danych drukarki i konta. Zamknij sesję w Ustawieniach na współdzielonym komputerze.
-- **Android** — wyświetl kod QR w Ustawieniach na stronie Pi, zeskanuj go aplikacją TEST i sprawdź stan w zakładce Szpule. W trybie klienta zdalnego połączenie kieruj na Pi. Nie udostępniaj kodu ani zrzutów z kluczem.
-- **Windows** — w Ustawieniach otwórz tryb klienta zdalnego, podaj adres Pi i klucz, przetestuj połączenie, zapisz i uruchom aplikację ponownie. W razie problemu możesz pracować przez przeglądarkę.
-- **Drukarka** — skonfiguruj ją na serwerze. Dla połączenia lokalnego podaj adres IP, numer seryjny i kod dostępu z drukarki. Dostępne polecenia zależą od modelu, firmware i ustawień Bambu. Konto Bambu Cloud jest opcjonalne dla pracy w LAN. Masa i harmonogram kolorów wymagają danych zadania, np. z pociętego 3MF. Sam procent postępu nie wystarcza do wyznaczenia gramów.
+Instalator korzysta z gotowego interfejsu, tworzy środowisko `.venv`, instaluje pakiety Pythona, rejestruje usługę z autostartem i czeka na odpowiedź serwera. Zachowaj katalog z rozpakowanym programem. Usługa systemd uruchamia z niego aplikację.
 
-W Ustawieniach zobaczysz architekturę, czas pracy procesu, rozmiar głównego pliku bazy oraz wolne miejsce. Próg ostrzeżenia wynosi 512 MiB. Minutniki suszenia prowadzą ewidencję czasu. Suszarkę obsługuj osobno.
+## 3. Połączenie
 
-## Dane, kopia i aktualizacja
-
-Zachowaj kopie zarówno z dotychczasowej aplikacji, jak i z Pi. Przywracaj wybraną kopię w Ustawieniach po zakończeniu wydruku. Import może zastąpić dane na serwerze. Nie zakładaj automatycznego scalenia dwóch magazynów. Po imporcie sprawdź szpule, przypisania i historię. W razie zmiany klucza sparuj urządzenia ponownie.
+W katalogu programu wykonaj poniższe polecenia. Nie udostępniaj wyświetlonego klucza.
 
 ```bash
 python3 scripts/pi_control.py status
-python3 scripts/pi_control.py backup --out "$HOME/spoolpilot-$(date +%Y%m%d-%H%M%S).db"
-systemctl status spoolpilot-test
-journalctl -u spoolpilot-test -n 50
-sudo systemctl restart spoolpilot-test
+python3 scripts/pi_control.py pair
 ```
 
-Kopia SQLite może zawierać klucze i dane logowania. Zabezpiecz ją i przechowuj również poza kartą SD. Zdjęcia, archiwa i załączniki przechowuj osobno lub użyj pełnego archiwum w aplikacji. Polecenie backup najpierw sprawdza kopię SQLite, a potem zapisuje ją bez nadpisywania pliku. Wybierz katalog na systemie plików obsługującym twarde dowiązania, np. ext4. Gotowy plik możesz skopiować na pendrive. Polecenie `python3 scripts/pi_control.py rotate` zmienia klucz dla kolejnych połączeń. Aby rozłączyć wszystkie dotychczasowe sesje, zrestartuj także usługę.
+1. Na zaufanym urządzeniu otwórz podany adres, zwykle `http://<IP-Pi>:8090`. Wpisz klucz na stronie logowania. Na współdzielonym urządzeniu wyloguj się w Ustawieniach.
+2. W przeglądarce otwórz Ustawienia i dodaj drukarkę. Podaj IP, numer seryjny i kod dostępu LAN. Na Pulpicie sprawdź wiek ostatniego odczytu. Do telemetrii w LAN nie potrzebujesz konta w chmurze.
+3. Na Androidzie zeskanuj kod parowania serwera z Ustawień. Na Windows w trybie klienta zdalnego wpisz adres Pi i klucz, przetestuj połączenie, zapisz i uruchom aplikację ponownie. Porównaj aktywną drukarkę i magazyn na obu ekranach.
+4. Polecenie `python3 scripts/pi_control.py rotate` unieważnia stary klucz. Zaloguj się ponownie i sparuj zaufane urządzenia nowym kluczem.
 
-Przed aktualizacją zrób kopię. Rozpakuj nowy pakiet do **nowego katalogu** i uruchom w nim instalator z tym samym kontem i portem. Sprawdź status i historię, zanim usuniesz poprzedni katalog. Aby wyłączyć usługę bez kasowania danych, użyj `sudo systemctl disable --now spoolpilot-test`.
+Lokalny HTTP przesyła dane bez szyfrowania. Ogranicz dostęp do zaufanych urządzeń. Poza warsztatem użyj prywatnej sieci VPN, np. Tailscale, lub tunelu SSH. Nie przekierowuj portu usługi do publicznego internetu.
 
-## Building from the test branch
+## 4. Kopia i aktualizacja
 
-Build the matching PC frontend first with `cd ui && npm ci && npm run build:pc && cd ..`. Then run `python3 scripts/build_pi_bundle.py` from the repository root. The release archive contains the UI and Python server together. A Pi deployment needs neither Git nor Node.js.
+```bash
+python3 scripts/pi_control.py backup --out "$HOME/spoolpilot-$(date +%Y%m%d-%H%M%S).db"
+```
+
+Polecenie weryfikuje pobrany plik SQLite i odmawia nadpisania istniejącego pliku. Zapisz kopię poza Pi. Osobno zabezpiecz zdjęcia i archiwa z katalogu danych. Do przenoszenia między instalacjami używaj eksportu JSON. Raport CSV nie wystarcza do odtworzenia bazy.
+
+Przy następnym wydaniu stabilnym pobierz odpowiednią paczkę i sumy kontrolne, zmień nazwy plików w kroku 2 i powtórz instalację w nowym katalogu. Jeżeli usługa działa, instalator wykona dodatkową kopię bazy. Po aktualizacji sprawdź wersję, magazyn, przypisania i ostatni wydruk. Aby wrócić do poprzedniej wersji, zatrzymaj usługę, zachowaj bieżące dane i przywróć pasującą kopię sprzed aktualizacji do osobnego katalogu dla starszej wersji.
+
+## 5. Rozwiązywanie problemów
+
+Pierwsze dwa polecenia służą do diagnostyki. Z restartem poczekaj do zakończenia wydruku.
+
+```bash
+systemctl status spoolpilot-stable --no-pager
+journalctl -u spoolpilot-stable -n 50 --no-pager
+sudo systemctl restart spoolpilot-stable
+```
+
+| Objaw | Co sprawdzić |
+| --- | --- |
+| Strona się nie otwiera | Sprawdź usługę, IP, port, zaporę i izolację klientów Wi-Fi. Użyj tego samego portu w narzędziu i na serwerze. |
+| Serwer odrzuca klucz | Pobierz klucz parowania działającej usługi. Kod dostępu drukarki to osobne poświadczenie. |
+| Niepełne informacje o wydruku | Sprawdź świeżość raportu MQTT i dostępność pliku po cięciu. W modelach z serii H2 i P2 plik może znajdować się tylko w wewnętrznej pamięci drukarki. |
+| Mało wolnego miejsca | Ustawienia pokazują wolne miejsce i rozmiar bazy. Poniżej 512 MiB przenieś zabezpieczone archiwa poza kartę SD i sprawdź ponownie. |
+
+Aby wyłączyć usługę i autostart z zachowaniem danych, użyj `sudo systemctl disable --now spoolpilot-stable`. Polecenie `sudo systemctl enable --now spoolpilot-stable` uruchomi ją ponownie.
