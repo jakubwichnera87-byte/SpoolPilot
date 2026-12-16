@@ -1,4 +1,13 @@
 {
+  "refill_then_swap": {
+    "layer_mm": [100, 200, 300, 400],
+    "slicer_g": 100, "waste_pct": 2, "startup_g": 1.5,
+    "reels": [
+      {"id": 21, "tray": 0, "base": 10, "startup": 1.5, "grams": 11.7, "cost_per_kg": 100, "cost": 1.17},
+      {"id": 22, "tray": 1, "base": 20, "startup": 0, "grams": 20.4, "cost_per_kg": 0, "cost": 0},
+      {"id": 23, "tray": 1, "base": 70, "startup": 0, "grams": 71.4, "cost_per_kg": 100, "cost": 7.14}
+    ]
+  },
   "partial_job": {
     "estimate_g": 80, "layers": 20,
     "stops": [

@@ -69,6 +69,7 @@ from .drivers import (
 from .filament_catalog import resolve_bambu_rfid_color_name, resolve_bambu_rfid_line
 from .notifier import emit_notification, evaluate_spool_drying, get_average_energy_rate, get_effective_energy_rate
 from .printer_presets import get_printer_preset_by_model
+from .services.spool_split import allocate_reels, feeding_weights
 from .gcode_analysis import (
     analyze_gcode_in_3mf,
     apply_filament_loss_factor,
@@ -5696,29 +5697,6 @@ class PrinterHub:
                 )
                 return e
 
-            def split_grams(total: float, weights: list[float]) -> list[float]:
-                """Largest-remainder integer-cent distribution so sum(parts) == round(total, 2) and no negative tail."""
-                if not weights:
-                    return []
-                total_cents = max(0, int(round(float(total) * 100.0)))
-                clean_w = [max(0.0, float(w)) if math.isfinite(float(w)) else 0.0 for w in weights]
-                wsum = sum(clean_w)
-                if wsum <= 0:
-                    return [round(total_cents / 100.0, 2)] + [0.0] * (len(weights) - 1)
-                exact = [total_cents * (w / wsum) for w in clean_w]
-                floors = [int(math.floor(val + 1e-9)) for val in exact]
-                rem = total_cents - sum(floors)
-                if rem > 0:
-                    order = sorted(range(len(weights)), key=lambda i: (exact[i] - floors[i], -i), reverse=True)
-                    for idx in order[:rem]:
-                        floors[idx] += 1
-                elif rem < 0:
-                    order = sorted(range(len(weights)), key=lambda i: (exact[i] - floors[i], i))
-                    for idx in order[: (-rem)]:
-                        if floors[idx] > 0:
-                            floors[idx] -= 1
-                return [c / 100.0 for c in floors]
-
             # Build per-filament tray sequences from sess.tray_log (including external AMS slots & multi-color auto-refill).
             assigned_pairs: set[tuple[int, int]] = {
                 (int(e.get("ams_id", -1)), int(e.get("slot_id", -1)))
@@ -5756,44 +5734,28 @@ class PrinterHub:
                     out.append(entry)
                     continue
 
-                # 1) AMS backup switch: one filament, several trays in turn (works for 1-color and multi-color).
-                log = owner_logs.get(pair, [])
-                seq: list[tuple[int, tuple[int, int]]] = []
-                for lay, tp in log:
-                    if not seq or seq[-1][1] != tp:
-                        seq.append((lay, tp))
-                if len({tp for _l, tp in seq}) >= 2:
-                    bounds = [(max(0, lay - 1)) for lay, _tp in seq] + [last_layer]
-                    bounds[0] = -1
-                    weights = [share(tool, bounds[i], bounds[i + 1]) for i in range(len(seq))]
-                    parts = split_grams(grams, weights)
-                    merged: dict[tuple[int, int], float] = {}
-                    for (_lay, tp), g_part in zip(seq, parts):
-                        merged[tp] = round(merged.get(tp, 0.0) + g_part, 2)
-                    for tp, g_part in merged.items():
-                        if g_part > 0:
-                            out.append(make_entry(entry, tp, await spool_for_tray(tp), g_part))
-                    logger.info("Print #%s: AMS backup switch, %s g split over %s", sess.print_db_id, grams, list(merged))
+                # Combine both timelines: a backup tray can itself receive a
+                # new reel during the same print. Resolve the physical reel at
+                # each boundary before rounding the shares of this filament.
+                initial = dict(sess.slot_snapshot)
+                if entry.get("spool_id"):
+                    initial.setdefault(pair, int(entry["spool_id"]))
+                weights = feeding_weights(
+                    pair, owner_logs.get(pair, []), initial, sess.assign_log, last_layer,
+                    lambda start, end: share(tool, start, end),
+                )
+                if not weights:
+                    out.append(entry)
                     continue
-
-                # 2) Spool reassigned on this tray while printing (prefer sess.slot_snapshot as print-start spool).
-                changes = [(lay, sp_id) for lay, tp, sp_id in sess.assign_log if tp == pair]
-                start_sp_id = sess.slot_snapshot.get(pair) or entry.get("spool_id")
-                if changes and start_sp_id:
-                    segs: list[tuple[int, int | None]] = [(-1, int(start_sp_id))]
-                    for lay, sp_id in changes:
-                        if int(sp_id) != segs[-1][1]:
-                            segs.append((max(0, int(lay) - 1), int(sp_id)))
-                    if len(segs) >= 2:
-                        bounds = [b for b, _sp in segs] + [last_layer]
-                        weights = [share(tool, bounds[i], bounds[i + 1]) for i in range(len(segs))]
-                        parts = split_grams(grams, weights)
-                        for (_b, sp_id), g_part in zip(segs, parts):
-                            if g_part > 0:
-                                out.append(make_entry(entry, pair, await spool_row(sp_id), g_part))
-                        logger.info("Print #%s: spool reassigned on %s, %s g split", sess.print_db_id, pair, grams)
+                allocations = allocate_reels(grams, entry.get("accounting"), list(weights.values()))
+                for (tray, spool_id), (part_g, details) in zip(weights, allocations):
+                    if part_g <= 0:
                         continue
-                out.append(entry)
+                    reel = await spool_row(spool_id) if spool_id else await spool_for_tray(tray)
+                    part = make_entry(entry, tray, reel, part_g)
+                    if entry.get("accounting"):
+                        part["accounting"] = details
+                    out.append(part)
             return out
         finally:
             if owns_conn:
@@ -7282,7 +7244,8 @@ class PrinterHub:
                             b0_cost_kg = float(r_b0["cost_per_kg"])
                     b0["cost_pln"] = round((b0["grams"] / 1000.0) * b0_cost_kg, 2)
                     if isinstance(b0.get("accounting"), dict):
-                        b0["accounting"]["overhead_g"] = round(eff_overhead_g, 2)
+                        b0["accounting"].update(overhead_g=b0["grams"], startup_overhead_g=b0["grams"],
+                                                total_deducted_g=b0["grams"], overhead_source=overhead_meta.get("source", "static_fallback"))
 
                 # Mid-print spool reassignments and AMS backup switches: share the filament between the spools.
                 try:
@@ -7536,6 +7499,7 @@ class PrinterHub:
                     )
 
                     deduct_entries: list[tuple[Any, float, float]] = []
+                    by_sid_acct: dict[int, dict[str, Any]] = {}
                     valid_swaps = [
                         sw for sw in (sess.mid_print_swaps or [])
                         if sw.get("old_spool_id") and sw.get("new_spool_id")
@@ -7558,17 +7522,13 @@ class PrinterHub:
                             weights_sw.append(max(0.0, b_hi - b_lo))
                         wsum_sw = sum(weights_sw)
                         if wsum_sw > 0:
-                            total_c_sw = max(0, int(round(g_used * 100.0)))
-                            exact_sw = [total_c_sw * (w / wsum_sw) for w in weights_sw]
-                            floors_sw = [int(math.floor(val + 1e-9)) for val in exact_sw]
-                            rem_sw = total_c_sw - sum(floors_sw)
-                            if rem_sw > 0:
-                                for idx_r in sorted(range(len(weights_sw)), key=lambda i: (exact_sw[i] - floors_sw[i], -i), reverse=True)[:rem_sw]:
-                                    floors_sw[idx_r] += 1
-                            by_sid_g: dict[int, float] = {}
-                            for (_bp, seg_sid), c_part in zip(segs, floors_sw):
-                                if c_part > 0:
-                                    by_sid_g[seg_sid] = round(by_sid_g.get(seg_sid, 0.0) + c_part / 100.0, 2)
+                            by_sid_weight: dict[int, float] = {}
+                            for (_, sid), weight in zip(segs, weights_sw):
+                                if weight > 0:
+                                    by_sid_weight[sid] = by_sid_weight.get(sid, 0.0) + weight
+                            allocation = allocate_reels(g_used, single_acct, list(by_sid_weight.values()))
+                            by_sid_g = {sid: part[0] for sid, part in zip(by_sid_weight, allocation) if part[0] > 0}
+                            by_sid_acct = {sid: part[1] for sid, part in zip(by_sid_weight, allocation)}
                             if by_sid_g:
                                 sid_keys = list(by_sid_g.keys())
                                 ph = ",".join("?" for _ in sid_keys)
@@ -7598,7 +7558,7 @@ class PrinterHub:
                                 "spool_name": format_spool_display_name(part_sp),
                                 "filament_label": format_spool_filament_label(part_sp),
                                 "cost_pln": part_cost,
-                                "accounting": dict(single_acct, total_deducted_g=part_g),
+                                "accounting": by_sid_acct.get(int(part_sp["id"]), dict(single_acct, total_deducted_g=part_g)),
                             }
                             for part_sp, part_g, part_cost in deduct_entries
                         ]

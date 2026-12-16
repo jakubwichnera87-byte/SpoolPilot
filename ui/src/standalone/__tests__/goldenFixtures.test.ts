@@ -70,6 +70,19 @@ describe("Shared Golden Fixtures Parity (TS <-> Python)", () => {
     }
   });
 
+  it("reconciles all three debits from an AMS refill followed by a same-slot reel swap", () => {
+    const data = precisionAccountingFixture.refill_then_swap;
+    for (const reel of data.reels) {
+      expect(buildFilamentAccountingBreakdown(reel.base, {
+        waste_multiplier_pct: data.waste_pct, startup_overhead_g: reel.startup, add_overhead: reel.startup > 0,
+      }).total_g).toBeCloseTo(reel.grams, 2);
+    }
+    const combined = buildFilamentAccountingBreakdown(data.slicer_g, {
+      waste_multiplier_pct: data.waste_pct, startup_overhead_g: data.startup_g, add_overhead: true,
+    });
+    expect(data.reels.reduce((sum, reel) => sum + reel.grams, 0)).toBeCloseTo(combined.total_g, 2);
+  });
+
   it("matches precision_accounting_v2.json 100%", () => {
     const fx = loadFixture<{
       density_cases: Array<{
