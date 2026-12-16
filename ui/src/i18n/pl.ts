@@ -75,6 +75,17 @@ export const pl: Record<I18nKey, string> = {
   "stock.more": "Pokaż mniej",
   "stock.stocked": "Przeniesiono do magazynu",
 
+  "plan.ready": "Wystarczy filamentu",
+  "plan.readyHint": "Zakończone wydruki, na które wystarczy materiału z zapisanych szpul z rezerwą 10 g na każdej. Każdy wydruk sprawdzamy osobno. Przed startem sprawdź, które szpule są założone.",
+  "plan.series": "Szacunek dla serii",
+  "plan.duration": "Czas druku",
+  "plan.filament": "Filament",
+  "plan.energy": "Energia",
+  "plan.total": "Łączny koszt",
+  "plan.each": "Za powtórkę",
+  "plan.currentRates": "Filament i prąd według obecnych cen. Jeśli brakuje pomiaru energii, używamy czasu druku i średniej mocy drukarki.",
+  "plan.partial": "Nie można obliczyć sumy. Sprawdź przypisania szpul, zużycie, czas druku i ceny.",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

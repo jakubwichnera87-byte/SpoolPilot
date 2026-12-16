@@ -73,6 +73,17 @@ export const en = {
   "stock.more": "Show fewer",
   "stock.stocked": "Moved to inventory",
 
+  "plan.ready": "Enough filament",
+  "plan.readyHint": "Completed prints with enough material on the original rolls, keeping 10 g per roll. Each print is checked separately. Check which rolls are loaded before starting.",
+  "plan.series": "Batch estimate",
+  "plan.duration": "Print time",
+  "plan.filament": "Filament",
+  "plan.energy": "Energy",
+  "plan.total": "Total cost",
+  "plan.each": "Per repeat",
+  "plan.currentRates": "Filament and electricity at current rates. If energy use is missing, we use the print duration and average printer power.",
+  "plan.partial": "Total unavailable. Check roll assignments, consumption, print time and prices.",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

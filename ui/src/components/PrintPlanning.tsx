@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { PrintJob } from "../types/domain";
 import { useAppStore } from "../store/useAppStore";
-import { planRepeat } from "../standalone/printPlanning";
+import { batchUsage, DEFAULT_RESERVE, planRepeat } from "../standalone/printPlanning";
 
 const panel = "rounded-xl border border-slate-200 dark:border-cockpit-border p-3 bg-white dark:bg-cockpit-panel text-xs";
 const field = "mt-1 w-full min-w-0 rounded-lg bg-slate-100 dark:bg-cockpit-card px-2 py-2 font-mono text-sm";
@@ -12,7 +12,7 @@ export function RepeatPlan({ job }: { job: PrintJob }) {
   const spools = useAppStore(s => s.spools);
   const slots = useAppStore(s => s.slots);
   const [copies, setCopies] = useState("1");
-  const [reserve, setReserve] = useState("10");
+  const [reserve, setReserve] = useState(String(DEFAULT_RESERVE));
   const plan = planRepeat(job, spools, slots, Number(copies), reserve.trim() ? Number(reserve.replace(",", ".")) : NaN);
   return <details className={panel} data-testid="repeat-plan">
     <summary className={heading}>{t("plan.repeat")}</summary>
@@ -38,7 +38,46 @@ export function RepeatPlan({ job }: { job: PrintJob }) {
           </div>
         </div>)}
         <p data-testid="repeat-capacity" className="font-semibold">{plan.capacity === null ? t("plan.unknown") : t("plan.max") + " " + plan.capacity + "×"}</p>
+        <BatchSummary job={job} plan={plan} />
       </>}
     </div>
   </details>;
+}
+
+function BatchSummary({ job, plan }: { job: PrintJob; plan: NonNullable<ReturnType<typeof planRepeat>> }) {
+  const settings = useAppStore(s => s.settings);
+  const t = useAppStore(s => s.t);
+  const { grams, seconds, kwh, filament, energy, total } = batchUsage(job, plan, settings);
+  const number = (v: number, precision: number) => v.toLocaleString(settings.language, {
+    minimumFractionDigits: precision, maximumFractionDigits: precision,
+  });
+  const price = (v: number | null) => v === null ? "—" : number(v, 2) + " PLN";
+  const minutes = seconds && Math.ceil(seconds / 60);
+  const hours = minutes && Math.floor(minutes / 60);
+  return <section className="pt-3 mt-3 border-t border-slate-200 dark:border-cockpit-border" data-testid="batch-summary">
+    <h4 className="mb-2 font-semibold">{t("plan.series")} · {plan.copies}×</h4>
+    <dl className="grid gap-1 tabular-nums">
+      <div className="flex flex-wrap gap-1 justify-between">
+        <dt>{t("plan.duration")}</dt>
+        <dd>{!minutes ? "—" : (hours ? hours + " h " : "") + minutes % 60 + " min"}</dd>
+      </div>
+      <div className="flex flex-wrap gap-1 justify-between">
+        <dt>{t("plan.filament")}{grams !== null && " · " + number(grams, 2) + " g"}</dt><dd>{price(filament)}</dd>
+      </div>
+      <div className="flex flex-wrap gap-1 justify-between">
+        <dt>{t("plan.energy")}{kwh !== null && " · " + number(kwh, 3) + " kWh"}</dt><dd>{price(energy)}</dd>
+      </div>
+      {total !== null && <>
+        <div className="flex flex-wrap gap-1 justify-between text-sm font-bold mt-1">
+          <dt>{t("plan.total")}</dt><dd data-testid="batch-total">{price(total)}</dd>
+        </div>
+        {plan.copies > 1 && <div className="flex flex-wrap gap-1 justify-between">
+          <dt>{t("plan.each")}</dt><dd>{price(total / plan.copies)}</dd>
+        </div>}
+      </>}
+    </dl>
+    <p className="mt-2 leading-relaxed text-slate-600 dark:text-slate-400">
+      {total === null ? t("plan.partial") : t("plan.currentRates")}
+    </p>
+  </section>;
 }

@@ -1,5 +1,6 @@
 import { CorrectUsage, HistoryAssignment } from "../components/HistoryAssignment";
 import { RepeatPlan } from "../components/PrintPlanning";
+import { canRepeat, isCompleted } from "../standalone/printPlanning";
 import { interruptedLayerRange, unlinkedMaterials, uncertainArchiveColor, historyId, hasUnlinkedUsage, unlinkedGrams, usageLabel } from "../standalone/spoolHistory";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -22,7 +23,7 @@ import { AnalyticsPanel } from "../components/AnalyticsPanel";
 import type { PrintJob } from "../types/domain";
 
 type HistorySubTab = "prints" | "analytics" | "service";
-type PrintStatusFilter = "all" | "completed" | "failed" | "unlinked";
+type PrintStatusFilter = "all" | "completed" | "failed" | "unlinked" | "ready";
 
 function formatDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec || 0));
@@ -154,11 +155,12 @@ export const HistoryScreen: React.FC = () => {
     const q = searchQuery.trim().toLowerCase();
     return prints.filter((p) => {
       const st = String(p.status || "").toLowerCase();
-      const isOk = st.includes("finish") || st.includes("complete") || st === "success";
+      const isOk = isCompleted(st);
       const isFail = st.includes("fail") || st.includes("cancel");
       if (statusFilter === "completed" && !isOk) return false;
       if (statusFilter === "failed" && !isFail) return false;
       if (statusFilter === "unlinked" && !hasUnlinkedUsage(p)) return false;
+      if (statusFilter === "ready" && !canRepeat(p, byId)) return false;
       if (/^#-?\d+$/.test(q) && q.length !== 7) {
         return p.slot_breakdown?.length ? p.slot_breakdown.some(sb => "#" + historyId(sb) === q) : "#" + p.spool_id === q;
       }
@@ -454,11 +456,14 @@ export const HistoryScreen: React.FC = () => {
                   { id: "completed", label: t("hist.filter_completed") },
                   { id: "failed", label: t("hist.filter_failed") },
                   { id: "unlinked", label: t("hist.filter_unlinked") },
+                  { id: "ready", label: t("plan.ready") },
                 ] as const
               ).map((flt) => (
                 <button
                   key={flt.id}
                   type="button"
+                  aria-pressed={statusFilter === flt.id}
+                  data-testid={`filter-${flt.id}`}
                   onClick={() => {
                     setStatusFilter(flt.id);
                     setOrphanMaterial("");
@@ -483,6 +488,9 @@ export const HistoryScreen: React.FC = () => {
             </div>
           </div>
 
+          {statusFilter === "ready" && (
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{t("plan.readyHint")}</p>
+          )}
           {statusFilter === "unlinked" && (
             <div className="space-y-2">
             <p data-testid="unlinked-total" className="text-xs text-slate-500 dark:text-slate-300">
@@ -507,8 +515,7 @@ export const HistoryScreen: React.FC = () => {
               {visiblePrints.map((p) => {
                 const expanded = expandedPrintId === p.id;
                 const statusLow = String(p.status || "").toLowerCase();
-                const isOk =
-                  statusLow.includes("finish") || statusLow.includes("complete") || statusLow === "success";
+                const isOk = isCompleted(statusLow);
                 const isFail = statusLow.includes("fail") || statusLow.includes("cancel");
                 const thumbUrl = resolvePrintThumbUrl(p);
 
