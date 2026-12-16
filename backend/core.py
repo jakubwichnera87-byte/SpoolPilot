@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.2"
+APP_VERSION = "20.0.3"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("

@@ -732,6 +732,7 @@ export const en = {
   "restore.preview": "Preview on server",
   "restore.applyPhone": "Restore on phone",
   "restore.applyServer": "Restore on server",
+  "restore.unfinished": "A printer still has an unfinished job. Reconnect it, wait for the job to appear in history with its final status, then reopen the backup.",
   "restore.printing": "Wait for the print to finish before restoring.",
   "restore.invalid": "Invalid backup or conflicting records. Check the original file.",
   "restore.pending": "There are unsynced changes on this phone. Export a copy and sync them before restoring.",

@@ -1046,14 +1046,20 @@ class PrinterHub:
         """Return all non-finalized active print sessions across the multi-printer farm."""
         out: list[ActivePrintSession] = []
         seen_ids: set[int] = set()
-        if self._active_session is not None and not self._active_session.finalized:
-            out.append(self._active_session)
-            seen_ids.add(id(self._active_session))
-        for sess in self._printer_sessions.values():
+        # A restore worker may read these while the user is switching printers.
+        current = self._active_session
+        if current is not None and not current.finalized:
+            out.append(current)
+            seen_ids.add(id(current))
+        for sess in tuple(self._printer_sessions.values()):
             if sess is not None and not sess.finalized and id(sess) not in seen_ids:
                 out.append(sess)
                 seen_ids.add(id(sess))
         return out
+
+    def has_unsettled_prints(self) -> bool:
+        """A lost link or a profile change can hide a job that still owns database rows."""
+        return bool(self._finalizing_print_ids or self._deferred_finalizations or self.all_active_sessions())
 
     def _apply_printer_row_to_state(self, printer: Any, material_hint: str = "PLA") -> dict[str, Any]:
         keys = printer.keys() if hasattr(printer, "keys") else printer
@@ -6750,6 +6756,8 @@ class PrinterHub:
             sess.total_paused_sec += max(0.0, time.monotonic() - float(sess.paused_at_mono))
             sess.paused_at_mono = None
         await self._update_active_session_metrics()
+        # Retain ownership while runtime is flushed, until the detached job is registered.
+        await self._flush_runtime_seconds()
         sess.finalized = True
         self._active_session = None
         sess_pid = getattr(sess, "printer_id", None)
@@ -6774,7 +6782,6 @@ class PrinterHub:
         self.state["use_ams"] = None
         self._ams_mapping_from_command = False
         self._ams_mapping_mono = 0.0
-        await self._flush_runtime_seconds()
         if sess.print_db_id:
             if not hasattr(self, "_finalizing_print_ids"):
                 self._finalizing_print_ids = set()

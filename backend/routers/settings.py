@@ -132,11 +132,29 @@ async def export_portable_json_bundle(request: Request, lang: str = ""):
 
 
 def _restore_idle() -> bool:
-    return str(hub.state.get("gcode_state") or "").upper() not in ("RUNNING", "PREPARE", "PAUSE", "SLICING")
+    state = str(hub.state.get("gcode_state") or "").upper()
+    return state not in ("RUNNING", "PREPARE", "PAUSE", "SLICING") and not hub.has_unsettled_prints()
 
 
-def _check_restore_idle() -> None:
+async def _restore_blocked() -> bool:
     if not _restore_idle():
+        return True
+    # After a restart, the first report may still be in flight. Only live, locally
+    # recorded feed timelines for configured printers can be resumed from disk.
+    conn = await get_db()
+    try:
+        row = await conn.execute(
+            "SELECT 1 FROM prints p JOIN printers pr ON pr.id = p.printer_id "
+            "WHERE p.status IN ('printing','finalizing') AND p.grams_deducted = 0 "
+            "AND p.active_feed_json IS NOT NULL LIMIT 1"
+        )
+        return await row.fetchone() is not None or not _restore_idle()
+    finally:
+        await conn.close()
+
+
+async def _check_restore_idle() -> None:
+    if await _restore_blocked():
         raise HTTPException(
             status_code=409,
             detail="A print is in progress. Restore the backup after the print has finished, so its filament usage is not written to the wrong record.",
@@ -158,7 +176,7 @@ async def checked_json_restore(request: Request):
         raise HTTPException(status_code=403, detail="Local or paired access required.")
     preview = request.url.path.endswith("/preview-json")
     if not preview:
-        _check_restore_idle()
+        await _check_restore_idle()
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
         raise HTTPException(status_code=415, detail="Expected application/json.")
     payload = bytearray()
@@ -179,7 +197,7 @@ async def checked_json_restore(request: Request):
     if not preview:
         if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision):
             raise HTTPException(status_code=409, detail="Preview the backup before restoring.")
-        _check_restore_idle()
+        await _check_restore_idle()
     result = await restore_backup_from_bytes_or_path(
         raw_bytes=raw, filename="import.json", preview=preview, revision=revision, can_apply=_restore_idle,
     )
@@ -187,6 +205,8 @@ async def checked_json_restore(request: Request):
         raise HTTPException(status_code=409 if result.get("stale") else 400, detail=result.get("error"))
     if not preview:
         await _refresh_after_restore()
+    else:
+        result["print_pending"] = await _restore_blocked()
     return result
 
 
@@ -204,7 +224,7 @@ async def restore_database_backup(request: Request, path: str | None = None, for
     # in the restored DB that id can be a different print, so the finish would write to (and deduct grams for) the
     # wrong record. Make the user wait until the print ends (or explicitly force it).
     if not force:
-        _check_restore_idle()
+        await _check_restore_idle()
     conn = await get_db()
     try:
         settings = await get_all_settings(conn)
@@ -251,9 +271,15 @@ async def restore_database_backup(request: Request, path: str | None = None, for
         if rp_str not in known_paths and not is_path_within_allowed_roots(cand, allowed_roots):
             raise HTTPException(status_code=403, detail="Access denied: file is outside allowed SpoolPilot backup directories.")
 
-    res = await restore_backup_from_bytes_or_path(raw_bytes=raw_bytes, filename=filename, source_path=source_path)
+    if not force:
+        await _check_restore_idle()
+    res = await restore_backup_from_bytes_or_path(
+        raw_bytes=raw_bytes, filename=filename, source_path=source_path,
+        can_apply=None if force else _restore_idle,
+    )
     if not res.get("ok"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Database import/restore failed.")
+        raise HTTPException(status_code=409 if res.get("stale") else 400,
+                            detail=res.get("error") or "Database import/restore failed.")
 
     await _refresh_after_restore()
     return res

@@ -646,6 +646,7 @@ def _restore_db_sync(
     filename: str,
     source_path: Path | None,
     live_db_path: Path,
+    can_apply: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     staging_dir = get_data_dir() / "temp"
     staging_dir.mkdir(parents=True, exist_ok=True)
@@ -800,6 +801,8 @@ def _restore_db_sync(
             if chk_conn is not None:
                 chk_conn.close()
 
+        if can_apply is not None and not can_apply():
+            return {"ok": False, "stale": True, "error": "Printer is busy."}
         # 1. Create safety backup of current live DB first (`pre_restore_safety.db`)
         safety_path = get_data_dir() / "pre_restore_safety.db"
         if live_db_path.is_file() and live_db_path.stat().st_size > 0:
@@ -891,6 +894,8 @@ def _restore_db_sync(
         try:
             src_restore = sqlite3.connect(str(staged_db))
             dst_live = sqlite3.connect(str(live_db_path), timeout=20.0)
+            if can_apply is not None and not can_apply():
+                return {"ok": False, "stale": True, "error": "Printer is busy."}
             src_restore.backup(dst_live)
         except sqlite3.Error as exc:
             return {"ok": False, "error": f"SQLite restore failed: {exc}"}
@@ -1840,6 +1845,8 @@ async def restore_backup_from_bytes_or_path(
         live_db = get_db_path()
         loop = asyncio.get_running_loop()
 
+        if not preview and can_apply is not None and not can_apply():
+            return {"ok": False, "stale": True, "error": "Printer is busy."}
         # Detect JSON portable bundle (.json or leading '{')
         is_json_file = filename.lower().endswith(".json") or (src_p is not None and src_p.suffix.lower() == ".json")
         probe_bytes = raw_bytes
@@ -1858,7 +1865,7 @@ async def restore_backup_from_bytes_or_path(
 
         if preview or revision is not None:
             return {"ok": False, "error": "Expected a JSON backup."}
-        res = await loop.run_in_executor(None, _restore_db_sync, raw_bytes, filename, src_p, live_db)
+        res = await loop.run_in_executor(None, _restore_db_sync, raw_bytes, filename, src_p, live_db, can_apply)
         if res.get("ok"):
             await init_db()
         return res

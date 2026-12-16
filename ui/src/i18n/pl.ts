@@ -734,6 +734,7 @@ export const pl: Record<I18nKey, string> = {
   "restore.preview": "Sprawdź na serwerze",
   "restore.applyPhone": "Przywróć na telefonie",
   "restore.applyServer": "Przywróć na serwerze",
+  "restore.unfinished": "Drukarka ma nierozliczony wydruk. Połącz ją ponownie, zaczekaj na końcowy status wydruku w historii i otwórz kopię jeszcze raz.",
   "restore.printing": "Zaczekaj z przywracaniem do końca wydruku.",
   "restore.invalid": "Nieprawidłowa kopia lub sprzeczne wpisy. Sprawdź plik źródłowy.",
   "restore.pending": "Telefon ma niewysłane zmiany. Zapisz kopię i zsynchronizuj zmiany przed przywróceniem.",

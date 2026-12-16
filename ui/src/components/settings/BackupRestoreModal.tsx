@@ -82,6 +82,7 @@ export function BackupRestoreModal({ raw }: { raw: string }) {
   const problem = error ?? (apiClient.isAndroidEnv() && queueUnreadable() ? "sync.damaged"
     : mode !== file?.transportMode ? "restore.changed"
     : file.local && apiClient.hasPcBaseUrl() ? "restore.disconnected"
+    : plan?.print_pending ? "restore.unfinished"
     : hasPending && !unpaired ? "restore.pending" : printing ? "restore.printing" : null);
   const destination = file?.local ? "restore.phone" : "restore.server";
 

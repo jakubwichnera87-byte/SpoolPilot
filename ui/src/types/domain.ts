@@ -25,6 +25,7 @@ export interface MaterialChange {
 }
 
 export interface BackupPreview {
+  print_pending?: boolean;
   materials?: MaterialChange[];
   before: BackupCounts;
   after: BackupCounts;

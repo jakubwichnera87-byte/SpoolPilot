@@ -195,3 +195,32 @@ def test_production_android_uses_stable_release_by_default():
         assert "authorization" not in requests[0].headers
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         browser.close()
+
+
+@pytest.mark.parametrize("lang,notice", [
+    ("pl", "Drukarka ma nierozliczony wydruk"),
+    ("en", "A printer still has an unfinished job"),
+])
+def test_pending_print_explains_restore_block_after_offline_restart(tmp_path, lang, notice):
+    import sqlite3
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    with IsolatedSpoolPilotServer(tmp_path) as server, playwright.sync_playwright() as pw:
+        httpx.patch(server.base_url + "/api/settings", json={"language": lang}, trust_env=False).raise_for_status()
+        with sqlite3.connect(server.db_path) as db:
+            pid = db.execute("INSERT INTO printers (name,serial_number) VALUES ('Saved','QA-OFFLINE')").lastrowid
+            db.execute("INSERT INTO prints (printer_id,title,status,active_feed_json) "
+                       "VALUES (?,'Offline','printing','{}')", (pid,))
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 360, "height": 720})
+        page.set_default_timeout(8000)
+        page.goto(server.base_url)
+        tid = page.get_by_test_id
+        tid("mob-nav-settings").click()
+        tid("backup-file").set_input_files(FILE)
+        tid("restore-preview").click()
+        tid("restore-review").get_by_text(notice).wait_for()
+        assert tid("restore-plan").count() == 1 and tid("restore-apply").count() == 0
+        tid("restore-cancel").click()
+        assert not (server.data_dir / "pre_restore_safety.db").exists()
+        browser.close()

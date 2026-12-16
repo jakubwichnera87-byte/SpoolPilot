@@ -1,6 +1,6 @@
-# SpoolPilot 20.0.2 · Podręcznik użytkownika
+# SpoolPilot 20.0.3 · Podręcznik użytkownika
 
-[English](DOCUMENTATION_EN.md) · [Strona główna](../README_PL.md) · [Pobierz](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.2) · [Raspberry Pi](RASPBERRY_PI_3B.md)
+[English](DOCUMENTATION_EN.md) · [Strona główna](../README_PL.md) · [Pobierz](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.3) · [Raspberry Pi](RASPBERRY_PI_3B.md)
 
 [Instalacja i migracja](#install) · [Połączenie](#connect) · [Android](#phone) · [Pulpit](#live) · [Szpule](#stock) · [Historia](#history) · [G-code](#files) · [Ustawienia i kopie](#backup) · [Diagnostyka](#help)
 
@@ -18,8 +18,8 @@ Do wspólnego magazynu wybierz jeden serwer. Dwa niezależne serwery mogą rozli
 <a id="install"></a>
 ## Instalacja, weryfikacja i migracja
 
-1. Pobierz właściwy plik i `SHA256SUMS.txt` z [tego samego wydania](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.2). Wybieraj pliki z nazwą SpoolPilot. Automatyczne archiwa kodu źródłowego wymagają samodzielnej kompilacji.
-2. Sprawdź SHA-256 dla dokładnej nazwy pliku. W PowerShell użyj `Get-FileHash .\SpoolPilot_Setup_v20.0.2.exe -Algorithm SHA256` lub `Get-FileHash .\SpoolPilot-v20.0.2.apk -Algorithm SHA256`. W Linuksie wpisz `sha256sum SpoolPilot-v20.0.2.apk`, a dla Pi podstaw nazwę archiwum. Porównaj wszystkie 64 znaki szesnastkowe. W razie różnicy przerwij instalację.
+1. Pobierz właściwy plik i `SHA256SUMS.txt` z [tego samego wydania](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.3). Wybieraj pliki z nazwą SpoolPilot. Automatyczne archiwa kodu źródłowego wymagają samodzielnej kompilacji.
+2. Sprawdź SHA-256 dla dokładnej nazwy pliku. W PowerShell użyj `Get-FileHash .\SpoolPilot_Setup_v20.0.3.exe -Algorithm SHA256` lub `Get-FileHash .\SpoolPilot-v20.0.3.apk -Algorithm SHA256`. W Linuksie wpisz `sha256sum SpoolPilot-v20.0.3.apk`, a dla Pi podstaw nazwę archiwum. Porównaj wszystkie 64 znaki szesnastkowe. W razie różnicy przerwij instalację.
 3. **Windows 10/11 x64** · Zamknij poprzednią instancję również w zasobniku systemowym. Uruchom EXE, wybierz język instalacji i zdecyduj, czy program ma się włączać przy logowaniu. Jeżeli okno nie startuje, sprawdź Microsoft Edge WebView2 Runtime. Przenośna wersja TEST i aplikacja z instalatora mogą korzystać z różnych baz.
 4. **Android 8 lub nowszy** · Zaktualizuj Android System WebView. Zezwól na instalowanie APK z wybranego menedżera plików tylko na czas instalacji. Otwórz SpoolPilot i włącz powiadomienia, jeśli potrzebujesz alertów. Dostęp do aparatu jest opcjonalny.
 5. **Raspberry Pi** · Skorzystaj z [instrukcji instalacji i aktualizacji](RASPBERRY_PI_3B.md). Instalator Windows nie aktualizuje Pi.
@@ -134,6 +134,8 @@ Zachowaj oryginalny plik i profil. Wynik zapisz pod inną nazwą. Otwórz go pon
 2. Wybierz import JSON. Sprawdź miejsce docelowe, szpule aktywne i archiwalne, masę netto, wydruki, ulubione, zakupy i serwis. Przywracanie może zastąpić rekordy. Najpierw rozwiąż oczekujące zmiany. Gdy dane zmienią się w trakcie podglądu, otwórz go ponownie.
 3. Zatwierdź raz. Uruchom program ponownie i sprawdź znaną masę, ostatni wydruk i aktywne przypisanie. W razie potrzeby zaloguj się ponownie do usług. Zachowaj źródłową kopię do sprawdzenia wyniku.
 4. Używaj **Napraw zużycie** po wykonaniu kopii. Przejrzyj wartości przed i po oraz ostatnie ważenie. CSV służy do analizy. Nie odtworzy ustawień, zdjęć ani całej bazy.
+
+**Kopie i utrata połączenia** · Gdy drukarka straci łączność w trakcie wydruku, serwer nadal chroni dane przed przywróceniem kopii. Połącz drukarkę ponownie i poczekaj na końcowy status wydruku w historii. Następnie otwórz podgląd kopii jeszcze raz.
 
 <a id="help"></a>
 ## Diagnostyka

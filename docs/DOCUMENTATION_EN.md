@@ -1,6 +1,6 @@
-# SpoolPilot 20.0.2 · Workshop manual
+# SpoolPilot 20.0.3 · Workshop manual
 
-[Polski](DOKUMENTACJA_PL.md) · [Home](../README.md) · [Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.2) · [Raspberry Pi](RASPBERRY_PI_EN.md)
+[Polski](DOKUMENTACJA_PL.md) · [Home](../README.md) · [Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.3) · [Raspberry Pi](RASPBERRY_PI_EN.md)
 
 [Install and migrate](#install) · [Connect](#connect) · [Android](#phone) · [Dashboard](#live) · [Spools](#stock) · [History](#history) · [G-code](#files) · [Settings and backup](#backup) · [Troubleshooting](#help)
 
@@ -18,8 +18,8 @@ Choose one server for a shared inventory. Two independent servers can each charg
 <a id="install"></a>
 ## Install, verify and migrate
 
-1. Download your file and `SHA256SUMS.txt` from [the same release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.2). Use the named assets. GitHub’s automatic source archives require a separate build.
-2. Check the SHA-256 digest for your exact filename. In PowerShell, run `Get-FileHash .\SpoolPilot_Setup_v20.0.2.exe -Algorithm SHA256` or `Get-FileHash .\SpoolPilot-v20.0.2.apk -Algorithm SHA256`. On Linux, run `sha256sum SpoolPilot-v20.0.2.apk`, substituting the archive name for Pi. Compare all 64 hexadecimal characters. Stop if they differ.
+1. Download your file and `SHA256SUMS.txt` from [the same release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.3). Use the named assets. GitHub’s automatic source archives require a separate build.
+2. Check the SHA-256 digest for your exact filename. In PowerShell, run `Get-FileHash .\SpoolPilot_Setup_v20.0.3.exe -Algorithm SHA256` or `Get-FileHash .\SpoolPilot-v20.0.3.apk -Algorithm SHA256`. On Linux, run `sha256sum SpoolPilot-v20.0.3.apk`, substituting the archive name for Pi. Compare all 64 hexadecimal characters. Stop if they differ.
 3. **Windows 10/11 x64** · Close the previous instance including the tray icon. Run the EXE, choose the installer language and decide whether to start at sign-in. Install the Microsoft Edge WebView2 Runtime if the window cannot start. A portable TEST folder and the installed app can use different databases.
 4. **Android 8+** · Update Android System WebView. Allow APK installation from your chosen file manager only for the installation. Open SpoolPilot and grant notification access if you want alerts. Camera access is optional for QR scanning.
 5. **Raspberry Pi** · Follow the [installation and upgrade procedure](RASPBERRY_PI_EN.md). A Windows update cannot upgrade a Pi.
@@ -134,6 +134,8 @@ Keep the original file and profile. Save the modified result under a different n
 2. To restore, select the JSON import action. Review the destination, active and archived reels, net mass, prints, favourites, shopping list and service records. A restore can replace records. Resolve pending changes before proceeding. If the data changed during preview, reopen the preview.
 3. Apply once. Restart and check a known weight, the most recent print and the active assignment. Reconnect any services that require a fresh login. Keep the original backup until you have verified recovery.
 4. Use **Repair accounting** only after backup. Review before/after amounts and the last weigh-in. A CSV is for analysis and cannot restore settings, photos or a full database.
+
+**Backups during disconnection** · If a printer disconnects during a job, the server still blocks a restore. Reconnect the printer and wait for the final job status to appear in history, then reopen the backup preview.
 
 <a id="help"></a>
 ## Troubleshooting

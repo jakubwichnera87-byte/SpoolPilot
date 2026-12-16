@@ -133,3 +133,59 @@ def test_unpaired_lan_has_no_backup_access(tmp_path, monkeypatch):
         assert client.get("/api/backup/export-json").status_code == 403
         for path in (PREVIEW, APPLY):
             assert client.post(path, json={"bundle": BUNDLE}).status_code == 403
+
+
+def test_offline_or_background_print_keeps_restore_locked(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    db = _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        monkeypatch.setitem(hub.state, "gcode_state", "OFFLINE")
+        monkeypatch.setattr(hub, "_printer_sessions", {41: SimpleNamespace(finalized=False)})
+        plan = client.post(PREVIEW, json={"bundle": BUNDLE}).raise_for_status().json()
+        assert plan["print_pending"]
+        assert client.post(APPLY, json={"bundle": BUNDLE, "revision": plan["revision"]}).status_code == 409
+        monkeypatch.setitem(hub.state, "gcode_state", "IDLE")
+        assert client.post("/api/backup/import", json=BUNDLE).status_code == 409
+        hub._printer_sessions[41].finalized = True
+        monkeypatch.setattr(hub, "_finalizing_print_ids", {59})
+        assert client.post("/api/backup/import-json", json=BUNDLE).status_code == 409
+        hub._finalizing_print_ids.clear()
+        assert not (db.parent / "pre_restore_safety.db").exists()
+        assert not client.post(PREVIEW, json={"bundle": BUNDLE}).json()["print_pending"]
+        assert client.post(APPLY, json={"bundle": BUNDLE, "revision": plan["revision"]}).is_success
+
+
+def test_restore_after_reboot_waits_for_recorded_feed_to_close(tmp_path, monkeypatch):
+    db = _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as client, sqlite3.connect(db) as conn:
+        monkeypatch.setitem(hub.state, "gcode_state", "OFFLINE")
+        conn.execute("INSERT INTO prints (printer_id,title,status,active_feed_json) "
+                     "SELECT id,'Interrupted job','printing','{}' FROM printers LIMIT 1")
+        conn.commit()
+        plan = client.post(PREVIEW, json={"bundle": BUNDLE}).raise_for_status().json()
+        assert plan["print_pending"]
+        image = client.get("/api/backup/download").raise_for_status().content
+        assert client.post("/api/backups/restore", files={"file": ("old.db", image)}).status_code == 409
+        conn.execute("UPDATE prints SET status='finalizing'")
+        conn.commit()
+        assert client.post("/api/backup/import-json", json=BUNDLE).status_code == 409
+        assert not (db.parent / "pre_restore_safety.db").exists()
+        conn.execute("UPDATE prints SET status='completed', grams_deducted=1")
+        conn.commit()
+        assert not client.post(PREVIEW, json={"bundle": BUNDLE}).json()["print_pending"]
+        assert client.post(APPLY, json={"bundle": BUNDLE, "revision": plan["revision"]}).status_code == 409
+
+
+def test_sqlite_restore_rechecks_idle_after_staging(tmp_path, monkeypatch):
+    from backend.backup_sync import _restore_db_sync
+
+    db = _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as client, sqlite3.connect(db) as conn:
+        image = client.get("/api/backup/download").raise_for_status().content
+        conn.execute("INSERT INTO spools (material, weight_used) VALUES ('PLA', 77)")
+        conn.commit()
+        idle = iter([True, False])
+        result = _restore_db_sync(image, "snapshot.db", None, db, can_apply=lambda: next(idle))
+        assert not result["ok"] and result["stale"]
+        assert conn.execute("SELECT weight_used FROM spools").fetchall() == [(77,)]
