@@ -289,6 +289,13 @@ export const pl: Record<I18nKey, string> = {
   "sync.upgradeHost": "Zaktualizuj SpoolPilot na komputerze lub Raspberry Pi do wersji 10.0.5 lub nowszej.",
   "sync.kept": "Zmiany zostały na telefonie. Po aktualizacji ponów synchronizację.",
 
+  "tare.empty": "Masa pustej szpuli (g)",
+  "tare.coreHint": "Po przełożeniu filamentu wpisz masę nowego rdzenia. Zapiszę ją razem z pomiarem.",
+  "tare.reset": "Potwierdzam pełną szpulę. Ustaw zużycie na 0 g.",
+  "tare.invalid": "Masa brutto powinna być równa masie nominalnej lub większa od niej o maksymalnie 1000 g.",
+  "tare.changed": "Stan szpuli się zmienił. Otwórz ponownie ważenie i sprawdź pomiar.",
+  "tare.gross": "Zważony filament z rdzeniem (g)",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

@@ -1,4 +1,5 @@
-import { estimatedGross, roundDecimal, round2 } from "../standalone/accountingLocal";
+import { WeighModal } from "../components/WeighModal";
+import { round2 } from "../standalone/accountingLocal";
 import { dryerClock } from "../standalone/dryer";
 import { dryingReview } from "../standalone/dryingPlan";
 import { DryingPlan } from "../components/DryingPlan";
@@ -85,7 +86,6 @@ export const SpoolsScreen: React.FC = () => {
   const refreshCatalogs = useAppStore((s) => s.refreshCatalogs);
   const applyLocalSpoolCreate = useAppStore((s) => s.applyLocalSpoolCreate);
   const applyLocalSpoolUpdate = useAppStore((s) => s.applyLocalSpoolUpdate);
-  const applyLocalSpoolWeigh = useAppStore((s) => s.applyLocalSpoolWeigh);
   const applyLocalSpoolFinish = useAppStore((s) => s.applyLocalSpoolFinish);
   const applyLocalSpoolRestore = useAppStore((s) => s.applyLocalSpoolRestore);
   const applyLocalSpoolDelete = useAppStore((s) => s.applyLocalSpoolDelete);
@@ -108,8 +108,6 @@ export const SpoolsScreen: React.FC = () => {
   const [editSpool, setEditSpool] = useState<Partial<Spool> | null>(null);
   const [isNewSpool, setIsNewSpool] = useState(false);
   const [weighTarget, setWeighTarget] = useState<Spool | null>(null);
-  const [grossWeight, setGrossWeight] = useState("");
-  const [calibrateTareMode, setCalibrateTareMode] = useState(false);
   const [dryTarget, setDryTarget] = useState<Spool | null>(null);
   const [dryTemp, setDryTemp] = useState("55");
   const [dryMinutes, setDryMinutes] = useState("360");
@@ -266,76 +264,6 @@ export const SpoolsScreen: React.FC = () => {
       }
       setEditSpool(null);
       addToast(t("common.saved"), "success");
-      await refreshAll(true);
-    } catch (err) {
-      addToast(err instanceof Error ? err.message : t("common.error"), "error");
-    }
-  };
-
-  const handleWeighSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!weighTarget) return;
-    const gross = Number(grossWeight);
-    if (!Number.isFinite(gross) || gross < 0 || gross > 50000) return;
-
-    try {
-      if (calibrateTareMode) {
-        const labelW = Number(weighTarget.label_weight || 1000);
-        const computedTare = roundDecimal(gross - labelW, 1);
-        if (computedTare < 0 || computedTare > 1000) {
-          addToast(`${t("common.error")}: tare ${computedTare} g`, "error");
-          return;
-        }
-        if (transportMode === "android_standalone") {
-          applyLocalSpoolUpdate(weighTarget.id, { core_weight: computedTare, weight_used: 0 });
-          setWeighTarget(null);
-          setGrossWeight("");
-          setCalibrateTareMode(false);
-          addToast(`${t("spools.tare_calibrated")}: ${computedTare} g`, "success");
-          return;
-        }
-        await apiClient.request(`/api/spools/${weighTarget.id}/calibrate-tare`, {
-          method: "POST",
-          body: { new_full_gross_g: gross, label_weight_g: labelW, reset_used_to_zero: true },
-        });
-        setWeighTarget(null);
-        setGrossWeight("");
-        setCalibrateTareMode(false);
-        addToast(`${t("spools.tare_calibrated")}: ${computedTare} g`, "success");
-        await refreshAll(true);
-        return;
-      }
-
-      if (transportMode === "android_standalone") {
-        const cal = applyLocalSpoolWeigh(weighTarget.id, gross);
-        setWeighTarget(null);
-        setGrossWeight("");
-        if (cal?.updated) {
-          addToast(`${t("spools.ema_calibrated")}: ${cal.new_waste_pct}%`, "success");
-        } else if (cal?.reason === "outlier") {
-          addToast(t("spools.ema_outlier"), "info");
-        } else {
-          addToast(t("common.saved"), "success");
-        }
-        return;
-      }
-
-      const res = await apiClient.request<{
-        waste_calibration?: { updated?: boolean; reason?: string; new_waste_pct?: number };
-      }>(`/api/spools/${weighTarget.id}/weigh`, {
-        method: "POST",
-        body: { gross_weight_g: gross },
-      });
-
-      setWeighTarget(null);
-      setGrossWeight("");
-      if (res.waste_calibration?.updated) {
-        addToast(`${t("spools.ema_calibrated")}: ${res.waste_calibration.new_waste_pct}%`, "success");
-      } else if (res.waste_calibration?.reason === "outlier") {
-        addToast(t("spools.ema_outlier"), "info");
-      } else {
-        addToast(t("common.saved"), "success");
-      }
       await refreshAll(true);
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
@@ -814,10 +742,8 @@ export const SpoolsScreen: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200 dark:border-cockpit-border">
                       <button
                         type="button"
-                        onClick={() => {
-                          setWeighTarget(sp);
-                          setGrossWeight(String(estimatedGross(sp)));
-                        }}
+                        onClick={() => setWeighTarget(sp)}
+                        data-testid="roll-weigh"
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400"
                       >
                         <Scale className="w-3.5 h-3.5" />
@@ -1346,66 +1272,7 @@ export const SpoolsScreen: React.FC = () => {
         )}
       </Modal>
 
-      {/* Weigh Spool Modal */}
-      <Modal
-        open={weighTarget !== null}
-        title={`${t("spools.weigh")} — ${weighTarget?.color_name || ""}`}
-        onClose={() => {
-          setWeighTarget(null);
-          setCalibrateTareMode(false);
-        }}
-      >
-        {weighTarget && (
-          <form onSubmit={(e) => void handleWeighSubmit(e)} className="space-y-4">
-            <label className="block space-y-1">
-              <span className="text-xs text-slate-400">{t("spools.gross_weight")}</span>
-              <input
-                type="number"
-                step="0.01" min="0" max="50000" data-testid="spool-gross"
-                required
-                value={grossWeight}
-                onChange={(e) => setGrossWeight(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl text-base font-mono bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
-              />
-            </label>
-            <label className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-100/70 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border cursor-pointer">
-              <input
-                type="checkbox"
-                checked={calibrateTareMode}
-                onChange={(e) => setCalibrateTareMode(e.target.checked)}
-                className="accent-bambu-500 mt-0.5"
-              />
-              <span className="space-y-0.5 text-xs">
-                <span className="block font-semibold">{t("spools.calibrate_tare_mode")}</span>
-                <span className="block text-[11px] text-slate-400">{t("spools.calibrate_tare_hint")}</span>
-              </span>
-            </label>
-            <div className="p-3 rounded-xl bg-bambu-500/10 border border-bambu-500/30 text-xs font-mono flex justify-between">
-              <span>{calibrateTareMode ? t("spools.core_weight") : t("spools.net_remaining_preview")}</span>
-              <strong className="text-bambu-400">
-                {calibrateTareMode
-                  ? `${roundDecimal(Number(grossWeight || 0) - Number(weighTarget.label_weight ?? 1000), 1)} g`
-                  : `${Math.max(0, round2(Number(grossWeight || 0) - Number(weighTarget.core_weight ?? 250)))} g`}
-              </strong>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setWeighTarget(null);
-                  setCalibrateTareMode(false);
-                }}
-                className="px-4 py-2 rounded-xl text-xs bg-slate-200 dark:bg-cockpit-card"
-              >
-                {t("common.cancel")}
-              </button>
-              <button type="submit" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
-                {calibrateTareMode ? t("spools.calibrate_tare_btn") : t("common.save")}
-              </button>
-            </div>
-          </form>
-        )}
-      </Modal>
+      {weighTarget && <WeighModal spool={weighTarget} close={() => setWeighTarget(null)} />}
 
       {/* Dry Spool Modal */}
       <Modal

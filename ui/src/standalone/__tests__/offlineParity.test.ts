@@ -52,6 +52,22 @@ it("keeps measured inventory intact for earlier manual entries", () => {
   expect(state.spools[0]?.weight_used).toBe(manual.expected.weight_used);
 });
 
+it("replaces a core in one weighing and records the actual full-roll calibration time once", () => {
+  const app = setup();
+  const sample = weighFixture.tare;
+  app.state.spools[0]!.label_weight = sample.label;
+  app.applyLocalSpoolWeigh(1, sample.new_gross, "replace-core", sample.new_core);
+  expect(app.state.spools[0]?.core_weight).toBe(sample.new_core);
+  expect(app.state.spools[0]?.weight_used).toBe(sample.label - sample.net);
+  expect(() => app.calibrateFullSpool(1, 200, "bad")).toThrow();
+  app.calibrateFullSpool(1, sample.full_gross, "calibration");
+  app.calibrateFullSpool(1, sample.full_gross, "calibration");
+  expect(loadPendingOps()).toHaveLength(2);
+  const operation = loadPendingOps()[1]!;
+  expect(operation.kind).toBe("spool_tare");
+  expect(app.state.spools[0]).toMatchObject({ weight_used: 0, core_weight: sample.calibrated, last_weighed_at: operation.ts });
+});
+
 function setup() {
   const spool: Spool = {
     id: 1, brand: "Bambu Lab", material: "PLA", subtype: "Matte", color_name: "Ash Gray",

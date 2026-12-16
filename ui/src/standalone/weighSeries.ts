@@ -1,5 +1,16 @@
 import type { SlotView, Spool } from "../types/domain";
-import { estimatedGross, round2 } from "./accountingLocal";
+import { estimatedGross, round2, roundDecimal } from "./accountingLocal";
+
+export function weightSnapshot(spool: Spool) {
+  return { expected_weight_used: spool.weight_used, expected_label_weight: spool.label_weight,
+    expected_core_weight: spool.core_weight ?? 250 };
+}
+
+export function fullRollTare(label: number, gross: number) {
+  if (!Number.isFinite(label) || !Number.isFinite(gross) || label < 50 || gross < label || gross > 50000) return null;
+  const tare = roundDecimal(gross - label, 1);
+  return tare <= 1000 ? tare : null;
+}
 
 export function canWeigh(sp: Spool, slots: SlotView[], active?: number | null) {
   return !sp.archived && !sp.other_mount && !sp.dryer_active && sp.id !== active &&

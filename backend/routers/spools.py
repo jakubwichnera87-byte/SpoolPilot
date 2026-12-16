@@ -464,6 +464,17 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
     return await _weigh_spool(spool_id, payload)
 
 
+def _check_measurement(row, payload: SpoolWeighRequest | SpoolCalibrateTareRequest, conflict: int = 409):
+    expected = (
+        (payload.expected_weight_used, float(row["weight_used"] or 0)),
+        (payload.expected_label_weight, float(row["label_weight"] or 1000)),
+        (payload.expected_core_weight, _core_weight_or_default(row["core_weight"])),
+    )
+    if any(value is not None for value, _ in expected):
+        if row["archived"] or any(value is not None and abs(value - current) > 0.00001 for value, current in expected):
+            raise HTTPException(status_code=conflict, detail="Inventory changed. Review the current weight before saving.")
+
+
 async def _weigh_spool(spool_id: int, payload: SpoolWeighRequest, *, measured_at: datetime | None = None):
     conn = await get_db()
     try:
@@ -481,14 +492,7 @@ async def _weigh_spool(spool_id: int, payload: SpoolWeighRequest, *, measured_at
             if await previous.fetchone():
                 default_cost = _float_set(settings, "default_cost_per_kg", 60.0)
                 return {**_serialize_spool(row, default_cost, None, settings), "deduplicated": True}
-        expected = (
-            (payload.expected_weight_used, float(row["weight_used"] or 0)),
-            (payload.expected_label_weight, float(row["label_weight"] or 1000)),
-            (payload.expected_core_weight, _core_weight_or_default(row["core_weight"])),
-        )
-        if any(value is not None for value, _ in expected):
-            if row["archived"] or any(value is not None and abs(value - current) > 0.00001 for value, current in expected):
-                raise HTTPException(status_code=409, detail="Inventory changed. Review the current weight before saving.")
+        _check_measurement(row, payload)
         core_w = float(payload.core_weight_g) if payload.core_weight_g is not None else _core_weight_or_default(row["core_weight"])
         label_w = float(row["label_weight"] or 1000.0)
         prev_used_w = float(row["weight_used"] or 0.0)
@@ -580,6 +584,10 @@ async def _weigh_spool(spool_id: int, payload: SpoolWeighRequest, *, measured_at
 @router.post("/api/spools/{spool_id}/calibrate-tare")
 async def calibrate_spool_tare_from_new_full(spool_id: int, payload: SpoolCalibrateTareRequest):
     """Weigh a brand-new full spool once (e.g. 1258 g for a 1000 g spool, or 0 g core) to save its exact empty tare."""
+    return await _calibrate_tare(spool_id, payload)
+
+
+async def _calibrate_tare(spool_id: int, payload: SpoolCalibrateTareRequest, *, measured_at: datetime | None = None):
     conn = await get_db()
     try:
         await conn.execute("BEGIN IMMEDIATE")
@@ -589,6 +597,13 @@ async def calibrate_spool_tare_from_new_full(spool_id: int, payload: SpoolCalibr
         if not row:
             await conn.rollback()
             raise HTTPException(status_code=404, detail="Spool not found")
+        op_id = (payload.op_id or "").strip()
+        if op_id:
+            previous = await conn.execute("SELECT 1 FROM processed_sync_ops WHERE op_id = ?", (op_id,))
+            if await previous.fetchone():
+                default_cost = _float_set(settings, "default_cost_per_kg", 60.0)
+                return {**_serialize_spool(row, default_cost, None, settings), "deduplicated": True}
+        _check_measurement(row, payload, conflict=412)
         eff_label_w = float(payload.label_weight_g) if payload.label_weight_g is not None else float(row["label_weight"] or 1000.0)
         exact_tare_g = round(float(payload.new_full_gross_g) - eff_label_w, 1)
         if exact_tare_g < 0.0 or exact_tare_g > 1000.0:
@@ -598,6 +613,8 @@ async def calibrate_spool_tare_from_new_full(spool_id: int, payload: SpoolCalibr
                 detail=f"Calculated empty spool tare ({exact_tare_g:.1f} g = {payload.new_full_gross_g} g - {eff_label_w} g) is outside realistic range (0–1000 g).",
             )
         new_used_w = 0.0 if payload.reset_used_to_zero else float(row["weight_used"] or 0.0)
+        now = datetime.now(timezone.utc)
+        stamp = min(now, measured_at) if measured_at is not None else now
         await conn.execute(
             """
             UPDATE spools
@@ -605,12 +622,14 @@ async def calibrate_spool_tare_from_new_full(spool_id: int, payload: SpoolCalibr
                 label_weight = ?,
                 weight_used = ?,
                 grams_used_since_last_weigh = 0.0,
-                last_weighed_at = datetime('now'),
+                last_weighed_at = ?,
                 updated_at = datetime('now')
             WHERE id = ?
             """,
-            (exact_tare_g, eff_label_w, new_used_w, spool_id),
+            (exact_tare_g, eff_label_w, new_used_w, stamp.strftime("%Y-%m-%d %H:%M:%S"), spool_id),
         )
+        if op_id:
+            await conn.execute("INSERT INTO processed_sync_ops (op_id) VALUES (?)", (op_id,))
         await conn.commit()
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)

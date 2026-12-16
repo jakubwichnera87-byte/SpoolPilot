@@ -92,6 +92,7 @@ export function parseQueue(raw: string | null): PendingMobileOp[] {
 }
 
 const labels = new Map<string, I18nKey>([
+  ["spool_tare", "spools.calibrate_tare_btn"],
   ["spool_create", "sync.newSpool"], ["spool_update", "sync.editSpool"], ["spool_weigh", "sync.weigh"],
   ["spool_finish", "sync.finish"], ["spool_restore", "sync.reactivate"], ["spool_delete", "sync.deleteSpool"],
   ["slot", "sync.slot"], ["dryer_start", "sync.dryerStart"], ["dryer_stop", "sync.dryerStop"],

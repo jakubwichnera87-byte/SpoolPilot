@@ -4,7 +4,7 @@ import { Modal } from "./Modal";
 import { apiClient, newPendingOp } from "../platform/transport";
 import { useAppStore } from "../store/useAppStore";
 import { estimatedGross } from "../standalone/accountingLocal";
-import { canWeigh, unchangedWeight, weighPreview } from "../standalone/weighSeries";
+import { canWeigh, unchangedWeight, weighPreview, weightSnapshot } from "../standalone/weighSeries";
 import type { Spool } from "../types/domain";
 
 type Props = { items: Spool[]; close: () => void };
@@ -53,8 +53,7 @@ export function WeighSeries({ items, close }: Props) {
       } else {
         await apiClient.request("/api/spools/" + item.id + "/weigh", {
           method: "POST",
-          body: { gross_weight_g: preview.gross, op_id: attempt.current.receipt, expected_weight_used: item.weight_used,
-            expected_label_weight: item.label_weight, expected_core_weight: item.core_weight ?? 250 },
+          body: { gross_weight_g: preview.gross, op_id: attempt.current.receipt, ...weightSnapshot(item) },
         });
         await state.refreshSpools(true);
       }

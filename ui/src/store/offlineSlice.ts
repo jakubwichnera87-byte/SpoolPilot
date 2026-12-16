@@ -2,6 +2,7 @@ import { editService, type ServiceDraft } from "../standalone/serviceHistory";
 import { appendNote } from "../standalone/sync";
 import { delivery, orderParts, splitOrder } from "../standalone/restock";
 import { dryerClock } from "../standalone/dryer";
+import { fullRollTare, weightSnapshot } from "../standalone/weighSeries";
 import { manualRecord, type ManualPrint } from "../standalone/manualPrint";
 import { annotateUsage, historyLinkPayload } from "../standalone/spoolHistory";
 import type {
@@ -67,7 +68,8 @@ export interface OfflineSliceState {
 export interface OfflineActions {
   applyLocalSpoolCreate: (draft: Omit<Spool, "id" | "remaining_g" | "weight_used" | "is_rfid" | "archived">) => Spool;
   applyLocalSpoolUpdate: (spoolId: number, patch: Partial<Spool>) => void;
-  applyLocalSpoolWeigh: (spoolId: number, grossWeightG: number, receipt?: string) => EmaCalibrationResult | null;
+  applyLocalSpoolWeigh: (spoolId: number, grossWeightG: number, receipt?: string, coreWeight?: number) => EmaCalibrationResult | null;
+  calibrateFullSpool: (spoolId: number, grossWeightG: number, receipt: string) => void;
   applyLocalSpoolFinish: (spoolId: number) => void;
   applyLocalSpoolRestore: (spoolId: number) => void;
   applyLocalSpoolDelete: (spoolId: number) => void;
@@ -166,12 +168,35 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       get().persistSnapshot();
     },
 
-    applyLocalSpoolWeigh: (spoolId, grossWeightG, receipt) => {
+    calibrateFullSpool: (spoolId, grossWeightG, receipt) => {
+      const current = get().spools.find(sp => sp.id === spoolId && !sp.archived);
+      if (!current) throw new Error("Missing roll");
+      const tare = fullRollTare(current.label_weight, grossWeightG);
+      if (tare === null) throw new Error("Invalid tare");
+      const pending = requirePendingOps();
+      if (pending.some(row => row.id === receipt)) return;
+      const op = newPendingOp("spool_tare", {
+        spool_id: spoolId, gross_weight_g: grossWeightG, spool_data: weightSnapshot(current),
+      });
+      op.id = receipt;
+      savePendingOps([...pending, op]);
+      set(s => {
+        const spools = s.spools.map(sp => sp.id !== spoolId ? sp : {
+          ...sp, core_weight: tare, weight_used: 0, grams_used_since_last_weigh: 0, last_weighed_at: op.ts,
+          remaining_g: sp.label_weight, theoretical_remaining_g: sp.label_weight,
+        });
+        return { spools, slots: hydrateSlotSpools(s.slots, spools), pendingOpsCount: pending.length + 1 } as Partial<T>;
+      });
+      get().persistSnapshot();
+    },
+
+    applyLocalSpoolWeigh: (spoolId, grossWeightG, receipt, coreWeight) => {
       const st = get();
       const target = st.spools.find((sp) => sp.id === spoolId);
       if (!target || !Number.isFinite(grossWeightG) || grossWeightG < 0 || grossWeightG > 50000) return null;
 
-      const core = Number(target.core_weight ?? 250);
+      const core = Number(coreWeight ?? target.core_weight ?? 250);
+      if (!Number.isFinite(core) || core < 0 || core > 10000) throw new Error("Invalid tare");
       const measuredRem = Math.max(0, grossWeightG - core);
       const labelW = Math.max(1, Number(target.label_weight || 1000));
       const prevTheoretical = labelW - Number(target.weight_used || 0);
@@ -213,7 +238,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       const newLabel = measuredRem > labelW ? round2(measuredRem) : labelW;
       const newUsed = round2(Math.max(0, newLabel - measuredRem));
       const displayed = roundDecimal(newLabel - newUsed, 1);
-      const op = newPendingOp("spool_weigh", { spool_id: spoolId, gross_weight_g: grossWeightG });
+      const op = newPendingOp("spool_weigh", { spool_id: spoolId, gross_weight_g: grossWeightG, core_weight_g: coreWeight });
       if (receipt) op.id = receipt;
       const pending = requirePendingOps();
       if (pending.some(row => row.id === op.id)) return null;
@@ -223,6 +248,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           sp.id === spoolId
             ? {
                 ...sp,
+                core_weight: core,
                 weight_used: newUsed,
                 label_weight: newLabel,
                 grams_used_since_last_weigh: 0,

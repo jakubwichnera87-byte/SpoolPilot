@@ -608,7 +608,14 @@ class SpoolUpdate(BaseModel):
     def _val_density_g_cm3(cls, v: float | None) -> float | None:
         return _check_finite_float(v, 0.6, 3.0, "density_g_cm3")
 
-class SpoolCalibrateTareRequest(BaseModel):
+class _MeasurementRequest(BaseModel):
+    op_id: str | None = Field(default=None, max_length=160)
+    expected_weight_used: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    expected_label_weight: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    expected_core_weight: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+
+class SpoolCalibrateTareRequest(_MeasurementRequest):
     new_full_gross_g: float
     label_weight_g: float | None = None
     reset_used_to_zero: bool = True
@@ -623,11 +630,7 @@ class SpoolCalibrateTareRequest(BaseModel):
     def _val_lbl(cls, v: float | None) -> float | None:
         return _check_finite_float(v, 50.0, 50000.0, "label_weight_g")
 
-class SpoolWeighRequest(BaseModel):
-    op_id: str | None = Field(default=None, max_length=160)
-    expected_weight_used: float | None = Field(default=None, ge=0, allow_inf_nan=False)
-    expected_label_weight: float | None = Field(default=None, ge=0, allow_inf_nan=False)
-    expected_core_weight: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+class SpoolWeighRequest(_MeasurementRequest):
     gross_weight_g: float | None = None
     remaining_filament_g: float | None = None
     core_weight_g: float | None = None
@@ -4164,6 +4167,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
     from .routers.shopping import delete_shopping_item, _transfer_to_stock, _add_shopping_item
     from .routers.slots import assign_slot, unassign_slot
     from .routers.spools import (
+        _calibrate_tare,
         clear_drying_logs,
         create_spool,
         delete_drying_log,
@@ -4189,7 +4193,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
     pre_batch_updated: dict[int, datetime] = {}
     cloud_synced_before_batch = False
     needs_cloud_pre_sync = any(
-        op.kind in ("weigh", "spool_weigh", "spool_update", "spool_finish", "print_quick_deduct") for op in payload.ops
+        op.kind in ("weigh", "spool_weigh", "spool_tare", "spool_update", "spool_finish", "print_quick_deduct") for op in payload.ops
     )
 
     c_init = await get_db()
@@ -4776,6 +4780,26 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                         skipped_duplicates += 1
                     else:
                         raise
+            elif op.kind == "spool_tare" and eff_spool_id and eff_spool_id > 0 and op.gross_weight_g is not None:
+                if await _is_stale_spool_write(int(eff_spool_id), op.ts):
+                    skipped_stale += 1
+                else:
+                    prior_weight = op.spool_data or {}
+                    result = await _calibrate_tare(
+                        int(eff_spool_id),
+                        SpoolCalibrateTareRequest(
+                            op_id=op_id, new_full_gross_g=op.gross_weight_g,
+                            expected_label_weight=prior_weight.get("expected_label_weight"),
+                            expected_core_weight=prior_weight.get("expected_core_weight"),
+                            expected_weight_used=prior_weight.get("expected_weight_used"),
+                        ),
+                        measured_at=op_dt,
+                    )
+                    if result.get("deduplicated"):
+                        skipped_duplicates += 1
+                    else:
+                        applied += 1
+                    continue
             elif (
                 op.kind in ("weigh", "spool_weigh")
                 and (op.measured_gross_g is not None or op.gross_weight_g is not None or op.remaining_filament_g is not None)

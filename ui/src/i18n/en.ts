@@ -287,6 +287,13 @@ export const en = {
   "sync.upgradeHost": "Update SpoolPilot on your computer or Raspberry Pi to 10.0.5 or later.",
   "sync.kept": "Your changes are still on the phone. Retry sync after updating.",
 
+  "tare.empty": "Empty spool weight (g)",
+  "tare.coreHint": "If you moved the filament, enter the new core weight. It will be saved with the measurement.",
+  "tare.reset": "I confirm the roll is full. Reset used filament to 0 g.",
+  "tare.invalid": "Gross weight must be between the label weight and 1000 g above it.",
+  "tare.changed": "Stock changed. Reopen this roll and check the measurement.",
+  "tare.gross": "Measured roll including core (g)",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",
