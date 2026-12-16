@@ -1,6 +1,8 @@
 import { ManualPrintModal } from "../components/ManualPrintModal";
 import { CsvDownload } from "../components/CsvDownload";
 import { ServiceLog } from "../components/ServiceLog";
+import { HistoryRange } from "../components/HistoryRange";
+import { allHistory, matchesHistory, printTime } from "../standalone/historyRange";
 import { forPrinter, serviceProgress } from "../standalone/serviceHistory";
 import { CorrectUsage, HistoryAssignment } from "../components/HistoryAssignment";
 import { RepeatPlan } from "../components/PrintPlanning";
@@ -160,10 +162,12 @@ export const HistoryScreen: React.FC = () => {
   const byId = useMemo(() => new Map([...archived, ...spools].map(sp => [sp.id, sp])), [spools, archived]);
   const equivalents = useMemo(() => statusFilter === "ready" && includeEquivalent ? replacementIndex(byId) : undefined,
     [statusFilter, includeEquivalent, byId]);
+  const [range, setRange] = useState(allHistory);
   const searchedPrints = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return prints.filter((p) => {
       if (favoritesOnly && !p.is_favorite) return false;
+      if (!matchesHistory(p, range)) return false;
       const st = String(p.status || "").toLowerCase();
       const isOk = isCompleted(st);
       const isFail = st.includes("fail") || st.includes("cancel");
@@ -190,7 +194,7 @@ export const HistoryScreen: React.FC = () => {
       }
       return true;
     });
-  }, [prints, searchQuery, statusFilter, byId, favoritesOnly, equivalents]);
+  }, [prints, searchQuery, statusFilter, byId, favoritesOnly, equivalents, range]);
 
   const groups = useMemo(() => statusFilter === "unlinked" ? unlinkedMaterials(searchedPrints) : [],
     [statusFilter, searchedPrints]);
@@ -512,6 +516,9 @@ export const HistoryScreen: React.FC = () => {
             </div>
             <CsvDownload data={{ kind: "history", rows: filteredPrints }} />
           </div>
+          <HistoryRange source={prints} rows={filteredPrints} filter={range}
+            partial={totalKnownPrints > prints.length}
+            onChange={next => { setRange(next); setOrphanMaterial(""); setVisibleLimit(100); }} />
 
           {statusFilter === "ready" && (
             <div className="text-xs leading-relaxed space-y-1">
@@ -589,7 +596,7 @@ export const HistoryScreen: React.FC = () => {
                             {(p.energy_cost_pln ?? p.energy_pln) ? (
                               <span>⚡ {Number(p.energy_cost_pln ?? p.energy_pln).toFixed(2)} PLN</span>
                             ) : null}
-                            <span>{String(p.completed_at || p.created_at || "").slice(0, 16)}</span>
+                            <span>{printTime(p)}</span>
                           </div>
                         </div>
                       </div>

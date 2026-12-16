@@ -1,0 +1,20 @@
+{
+  "spools": [],
+  "settings": {"language": "pl"},
+  "printer_config": {"id": 8, "serial_number":"030000000000001", "name":"Studio", "model": "A1 Mini", "is_active":true},
+  "printers_list": [
+    {"id": 8, "serial_number":"030000000000001", "name":"Studio", "model": "A1 Mini", "is_active":true},
+    {"id": 12, "serial_number":"030000000000002", "name":"Garaż", "model": "A1", "is_active":false}
+  ],
+  "prints": [
+    {"id": 1, "printer_id": 8, "title": "Kółko A", "status":"completed", "filament_grams":30.01, "cost_pln":1.10,
+      "energy_kwh":0.095, "energy_cost_pln":0.05, "duration_seconds":3600, "completed_at":"2026-03-28 23:00:00", "is_favorite":true},
+    {"id": 2, "printer_id": 8, "title": "Kółko B", "status":"cancelled", "filament_grams":0.02, "cost_pln":0.12,
+      "energy_kwh":0.001, "energy_pln":0.02, "duration_seconds":45, "completed_at":"2026-03-29T23:59:59+02:00"},
+    {"id": 3, "printer_id": 8, "title": "Kółko C", "status":"failed", "filament_grams":37, "cost_pln":2.22, "energy_kwh":0.5,
+      "duration_seconds":7250, "completed_at":"2026-03-29T22:00:00Z"},
+    {"id": 4, "printer_id": 12, "title": "Kółko D", "status":"finished", "filament_grams":30, "cost_pln":1.80,
+      "duration_seconds":3600, "created_at":"2026-03-29T03:30:25+00:00"},
+    {"id": 5, "title":"Brak daty", "status":"completed", "filament_grams":0, "duration_seconds":0, "completed_at":"invalid"}
+  ]
+}
