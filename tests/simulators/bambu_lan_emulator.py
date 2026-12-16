@@ -851,18 +851,23 @@ class BambuLanPrinterEmulator:
                         pos += 1
                         rc_list.append(0x00)
                     suback = bytes([0x90]) + _encode_mqtt_remaining_len(2 + len(rc_list)) + pkt_id + bytes(rc_list)
-                    tls_sock.sendall(suback)
+                    # The test thread can publish a delayed frame while the
+                    # broker is sending a reply. Serialize writes to one TLS stream.
+                    with self._lock:
+                        tls_sock.sendall(suback)
                 elif ptype == 3:  # PUBLISH
                     qos = (p_first >> 1) & 0x03
                     topic_str, pos = _read_utf8(p_body, 0)
                     if qos > 0:
                         pkt_id = p_body[pos : pos + 2]
                         pos += 2
-                        tls_sock.sendall(bytes([0x40, 0x02]) + pkt_id)  # PUBACK
+                        with self._lock:
+                            tls_sock.sendall(bytes([0x40, 0x02]) + pkt_id)  # PUBACK
                     msg_bytes = p_body[pos:]
                     self._process_request_message(topic_str, msg_bytes)
                 elif ptype == 12:  # PINGREQ
-                    tls_sock.sendall(bytes([0xD0, 0x00]))  # PINGRESP
+                    with self._lock:
+                        tls_sock.sendall(bytes([0xD0, 0x00]))  # PINGRESP
                 elif ptype == 14:  # DISCONNECT
                     break
         except Exception:

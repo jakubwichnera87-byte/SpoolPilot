@@ -380,7 +380,44 @@ async def run_android_emulator_e2e(session: NativeCdpSession, artifacts_dir: Pat
     print("[E2E-AND] 100% PASSED: Real Android Emulator APK + Java NativeBridge + WebView verified!")
 
 
-async def verify_native_lan(session: NativeCdpSession, artifacts_dir: Path, android: bool) -> None:
+async def verify_android_cold_start(printer: Any, artifacts_dir: Path) -> int:
+    """Restart only the CI emulator app. Verify a value the old process has never seen."""
+    def adb(*args: str) -> str:
+        return subprocess.check_output(["adb", *args], timeout=12, text=True).strip()
+
+    if adb("shell", "getprop", "ro.kernel.qemu") != "1":
+        raise RuntimeError("Cold-start test requires the Android emulator")
+    adb("shell", "am", "force-stop", "app.bambuspool")
+    printer.disconnect_clients()
+    printer.state.update(mc_percent=94, layer_num=94, mc_remaining_time=6)
+    started = time.monotonic()
+    adb("shell", "am", "start", "-n", "app.bambuspool/.MainActivity")
+    while time.monotonic() - started < 20:
+        pid = adb("shell", "pidof -s app.bambuspool || true")
+        endpoint = f"webview_devtools_remote_{pid}"
+        if pid.isdigit() and endpoint in adb("shell", "cat", "/proc/net/unix"):
+            break
+        await asyncio.sleep(.2)
+    else:
+        raise TimeoutError("Android WebView did not return after stop")
+    local_port = adb("forward", "tcp:0", f"localabstract:{endpoint}")
+    try:
+        url = _discover_page_ws(f"http://127.0.0.1:{local_port}", timeout_s=10)
+        async with NativeCdpSession(url) as fresh:
+            await fresh.wait_for(
+                "document.querySelector('main') && document.querySelector('main').innerText.includes('NativeLanJob') "
+                "&& document.querySelector('main').innerText.includes('94%')", timeout=10,
+            )
+            ms = round(1000 * (time.monotonic() - started))
+            print(f"[LAN-android] cold relaunch with saved printer -> 94% in {ms} ms including CDP attach", flush=True)
+            assert not fresh.page_errors and not fresh.console_errors, (fresh.page_errors, fresh.console_errors)
+            await fresh.screenshot(artifacts_dir / "android_lan_cold.png")
+            return ms
+    finally:
+        adb("forward", "--remove", f"tcp:{local_port}")
+
+
+async def verify_native_lan(session: NativeCdpSession, artifacts_dir: Path, android: bool, cold_test: bool = False) -> None:
     """Bind the app to a local TLS MQTT simulator, cut the wire and check new on-screen progress."""
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
@@ -473,6 +510,8 @@ async def verify_native_lan(session: NativeCdpSession, artifacts_dir: Path, andr
         assert not session.page_errors and not session.console_errors, (session.page_errors, session.console_errors)
         assert not session.http_errors, session.http_errors
         await session.screenshot(artifacts_dir / f"{platform}_lan_recovered.png")
+        if android and cold_test:
+            measurements["cold"] = await verify_android_cold_start(printer, artifacts_dir)
         (artifacts_dir / "lan_ms.json").write_text(json.dumps(measurements, indent=2))
     except Exception:
         if android:
@@ -497,7 +536,8 @@ async def _async_main(args: argparse.Namespace) -> int:
                 await run_windows_webview2_e2e(session, artifacts_dir)
             else:
                 await run_android_emulator_e2e(session, artifacts_dir, adb_back_test=args.adb_back_test)
-            await verify_native_lan(session, artifacts_dir, android=args.platform == "android")
+            await verify_native_lan(session, artifacts_dir, android=args.platform == "android",
+                                    cold_test=args.android_cold_test)
         except Exception:
             await session.screenshot(artifacts_dir / f"{args.platform}_failure.png")
             raise
@@ -511,6 +551,7 @@ def main() -> int:
     parser.add_argument("--artifacts-dir", default="e2e_artifacts")
     parser.add_argument("--timeout", type=float, default=60.0)
     parser.add_argument("--adb-back-test", action="store_true", help="Test hardware Back key (adb shell input keyevent 4)")
+    parser.add_argument("--android-cold-test", action="store_true", help="Restart the isolated Android emulator app")
     args = parser.parse_args()
     return asyncio.run(_async_main(args))
 

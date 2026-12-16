@@ -2,6 +2,15 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md)
 
+## [10.0.5 TEST] - 2026-12-16
+
+- Zapisanie profilu od razu rozpoczyna połączenie. Program ponawia prośbę o brakujący raport i szybciej wznawia połączenie po powrocie sieci na komputerze, Raspberry Pi i Androidzie.
+- Centrum synchronizacji rozpoznaje zgodność serwera i zachowuje zmiany bez potwierdzenia po zerwaniu połączenia. Podgląd kopii porównuje materiały, ulubione i wpisy serwisowe.
+- Magazyn i AMS obsługują wyszukiwanie po półce, EAN i materiale. Dodano ważenie seryjne, zmianę tary, plan suszenia, progi dla materiałów i częściowe dostawy.
+- Historia, magazyn i zakupy eksportują przefiltrowane wyniki do CSV. Dodano ulubione, notatki, ręczne wpisy z datą, serwis poszczególnych drukarek i ocenę zapasu na serię wydruków z kosztami materiału i prądu.
+- Jeśli w projekcie brakuje oznaczeń warstw, rozliczenie przerwanego druku korzysta z raportowanego postępu. Testy Windows i Androida sprawdzają wskazania panelu z symulatorem TLS MQTT.
+- Zaktualizuj serwer jako pierwszy. Przed usunięciem poprzedniego APK TEST zapisz prywatną kopię. [Raport wydania](docs/releases/v10.0.5.md).
+
 ## [10.0.4 TEST] - 2026-12-16
 
 - Przed przywróceniem kopii JSON na Windows, Raspberry Pi lub Androidzie można sprawdzić miejsce zapisu, masę filamentu i liczbę rekordów. Serwer wykonuje próbę na tymczasowej kopii SQLite. Zmiana pliku lub danych i rozpoczęcie druku blokują zapis.

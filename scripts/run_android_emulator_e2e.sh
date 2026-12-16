@@ -42,6 +42,7 @@ python scripts/e2e_native_cdp.py \
   --cdp-url http://127.0.0.1:9223 \
   --artifacts-dir e2e_artifacts_android \
   --adb-back-test \
+  --android-cold-test \
   --timeout 60
 E2E_RC=$?
 set -e

@@ -1,15 +1,19 @@
-# SpoolPilot 10.0.4 TEST
+# SpoolPilot 10.0.5 TEST
 
 [Polska instrukcja instalacji i obsługi GitHub](README_PL.md) · [Raspberry Pi](docs/RASPBERRY_PI_3B.md) · [Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases)
 
 This branch combines Windows, Android and Raspberry Pi support for a Bambu Lab workshop. Use the **TEST** pre-release assets from the same commit. Back up your inventory before switching builds. The Android package uses a separate application ID and a test signature. Export data before uninstalling any previous test APK. The Windows portable build stores its data beside the launch scripts. Use manual TEST updates while testing this channel.
 
-## Moving to TEST 10.0.4
+## New in this build
+
+The dashboard reconnects after network changes and requests fresh printer data when the first reports are lost. Inventory now includes shelf locations, guided weighing, core calibration and partial deliveries. Filter print history by printer, date and favorites, add notes and export the current selection. The sync center keeps unacknowledged edits on the phone until the shared server supports them.
+
+## Moving to TEST 10.0.5
 
 1. Finish any print and sync outstanding phone edits. Export a JSON backup from Settings and verify you can open it somewhere outside the app. It is unencrypted and may contain account credentials and printer codes. Keep it private.
 2. Update the shared server first. Extract Windows into a fresh folder and keep the original data directory. Each TEST APK has a new signing key, so back up before removing the old TEST app. Android removes its local data when you uninstall.
 3. In Settings, import your JSON file. For a shared database, **Preview on server** sends the file to your server and runs a trial import. For a phone-only restore, explicitly select standalone mode first. Review the destination, inventory, grams and history before confirming. Equal counts can still mean different records.
-4. If the server is already up to date, pair the phone and sync. Restoring a second copy can replace newer changes. See the [TEST release notes](docs/releases/v10.0.4.md) in Polish.
+4. If the server is already up to date, pair the phone and sync. Restoring a second copy can replace newer changes. See the [TEST release notes](docs/releases/v10.0.5.md) in Polish.
 
 The GitHub update check in Settings looks for TEST pre-releases. Installation remains manual.
 

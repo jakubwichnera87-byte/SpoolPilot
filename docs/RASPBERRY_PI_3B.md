@@ -6,7 +6,7 @@ Pi przechowuje wspólny magazyn, historię, przypisania AMS i minutniki. Możesz
 
 Przygotuj Raspberry Pi 3B, 4 lub 5 z Pythonem 3.11 lub nowszym, zwykłym kontem z dostępem do sudo i połączeniem internetowym do instalacji bibliotek. Na 32-bitowym ARMv7 mogą być potrzebne dodatkowe biblioteki i kompilator.
 
-Podgląd importu JSON wymaga serwera TEST 10.0.4 lub nowszego. Przed aktualizacją zakończ druk, zsynchronizuj telefon i zapisz prywatną kopię poza Pi. Plik może zawierać dane logowania. Po aktualizacji sprawdź stan magazynu w przeglądarce. Jeżeli dane są aktualne, wystarczy połączyć telefon z Pi bez ponownego importu.
+Synchronizacja nowych operacji z telefonu wymaga TEST 10.0.5 na serwerze. Użyj paczek z tego samego wydania. Podgląd importu JSON wymaga serwera TEST 10.0.4 lub nowszego. Przed aktualizacją zakończ druk, zsynchronizuj telefon i zapisz prywatną kopię poza Pi. Plik może zawierać dane logowania. Po aktualizacji sprawdź stan magazynu w przeglądarce. Jeżeli dane są aktualne, wystarczy połączyć telefon z Pi bez ponownego importu.
 
 1. W GitHub Releases otwórz wydanie oznaczone TEST. Pobierz na Pi pliki `SpoolPilot-Raspberry-Pi-test.tar.gz` oraz `SHA256SUMS.txt` z tego samego wydania. W terminalu przejdź do katalogu z plikami.
 2. Sprawdź sumę, zainstaluj zależności i rozpakuj pakiet do nowego katalogu. Zatrzymaj się, jeżeli suma się nie zgadza.

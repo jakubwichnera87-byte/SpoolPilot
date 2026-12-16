@@ -1,6 +1,10 @@
-# SpoolPilot 10.0.4 TEST
+# SpoolPilot 10.0.5 TEST
 
 Windows, Android i Raspberry Pi korzystają z jednego interfejsu do obsługi szpul i historii druku. To gałąź testowa. Przed przejściem na inną wersję zrób kopię bazy i zapisz ją również poza urządzeniem.
+
+## Nowości w tej wersji
+
+Aplikacja szybciej wznawia połączenie i ponawia prośbę o stan, jeśli zaginie pierwszy raport. W magazynie możesz oznaczyć półki, ważyć szpule po kolei, zmieniać tarę i przyjmować częściowe dostawy. W historii znajdziesz ulubione, notatki, filtry po dacie i drukarce oraz eksport CSV. W centrum synchronizacji sprawdzisz zmiany oczekujące na potwierdzenie serwera.
 
 ## Pobieranie i instalacja
 
@@ -12,7 +16,7 @@ Windows, Android i Raspberry Pi korzystają z jednego interfejsu do obsługi szp
 
 W gałęzi testowej aktualizuj program ręcznie z kolejnych wydań TEST. Przed migracją wyłącz drugą kopię programu rozliczającą te same wydruki. Przywracaj dane w Ustawieniach po zakończeniu drukowania. Import może zastąpić istniejące rekordy.
 
-## Przenoszenie danych do TEST 10.0.4
+## Przenoszenie danych do TEST 10.0.5
 
 1. Poczekaj na zakończenie druku. Zsynchronizuj oczekujące zmiany z telefonu, a następnie wybierz **Ustawienia → Eksportuj kopię JSON**. Sprawdź zapisany plik poza aplikacją. Kopia jest nieszyfrowana i może zawierać dane logowania oraz kody drukarek. Przechowuj ją prywatnie.
 2. Zaktualizuj najpierw wspólny serwer. Zachowaj poprzedni katalog z danymi. Każdy APK TEST ma nowy klucz podpisu, więc przed usunięciem poprzedniej aplikacji TEST upewnij się, że masz kopię poza telefonem.
@@ -20,7 +24,7 @@ W gałęzi testowej aktualizuj program ręcznie z kolejnych wydań TEST. Przed m
 4. Gdy potrzebujesz przywrócić kopię, w **Ustawieniach** wybierz **Importuj kopię JSON**. Dla wspólnej bazy wybierz **Sprawdź na serwerze**. Plik trafi na Twój serwer, gdzie próbny import wykona się w tymczasowej bazie. Aby przywrócić kopię wyłącznie na telefonie, najpierw wybierz tryb **Bez PC**.
 5. Porównaj stan magazynu, liczbę wydruków i pozostałe wpisy. Równe liczby mogą oznaczać różne rekordy. Potwierdź dopiero po sprawdzeniu miejsca zapisu. Jeżeli w międzyczasie zmieniły się dane, ponownie otwórz plik.
 
-Przycisk **Sprawdź aktualizacje GitHub** w wydaniu TEST wyszukuje wyłącznie wersje testowe. Szczegóły znajdziesz w [raporcie wydania](docs/releases/v10.0.4.md).
+Przycisk **Sprawdź aktualizacje GitHub** w wydaniu TEST wyszukuje wyłącznie wersje testowe. Szczegóły znajdziesz w [raporcie wydania](docs/releases/v10.0.5.md).
 
 ## Gdy komputer jest wyłączony
 

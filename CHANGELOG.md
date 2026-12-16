@@ -2,6 +2,15 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md)
 
+## [10.0.5 TEST] - 2026-12-16
+
+- Start LAN connections on profile save, request missing status again and recover from short disconnects on PC, Raspberry Pi and Android. Reopen the live dashboard promptly on network return.
+- Add a mobile sync center, check server capabilities and keep unconfirmed edits recoverable across lost responses and restarts. Add material, favorite and service comparisons to backup review.
+- Search inventory and AMS assignments by shelf, EAN and material. Weigh filtered rolls in sequence, calibrate replacement cores, schedule drying reminders and receive partial deliveries with per-material stock thresholds.
+- Filter and export history, inventory and purchases as CSV. Add notes, favorites, backdated print entries and per-printer service logs. Check how many repeat jobs fit available equivalent rolls and estimate material and electricity costs.
+- Fall back to reported print progress when sliced layer information is missing. Test the native Windows and Android dashboards against an isolated TLS MQTT printer simulator.
+- Update the shared server first. Export a private backup before uninstalling a previous TEST APK. [Release notes in Polish](docs/releases/v10.0.5.md).
+
 ## [10.0.4 TEST] - 2026-12-16
 
 - Review the destination, inventory in grams and record counts before restoring JSON on Windows, Raspberry Pi or Android. Server previews run on a temporary SQLite copy. A changed backup, newer data or a busy printer stops confirmation.
