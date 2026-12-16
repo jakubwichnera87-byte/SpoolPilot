@@ -88,10 +88,12 @@ export const DashboardScreen: React.FC = () => {
       const serial = String(dashboard?.printer_config?.serial_number || "").trim();
       if (path === "/api/printer/clear-plate") {
         if (isActiveJob) return;
+        try {
+          if (serial) enqueuePendingOp("clear_plate", {
+            printer_serial: serial, print_data: { title: live.subtask_name }, notes: body?.washed_pei ? "washed" : "",
+          });
+        } catch { addToast(t("set.storage_error"), "error"); return; }
         clearNative();
-        if (serial) enqueuePendingOp("clear_plate", {
-          printer_serial: serial, print_data: { title: live.subtask_name }, notes: body?.washed_pei ? "washed" : "",
-        });
         useAppStore.setState((s) => ({
           live: { ...s.live, plate_needs_clearing: false },
         }));

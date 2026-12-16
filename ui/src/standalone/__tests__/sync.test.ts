@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ApiClient, enqueuePendingOp, loadPendingOps } from "../../platform/transport";
+import { ApiClient, enqueuePendingOp, loadPendingOps, queueUnreadable, savePendingOps } from "../../platform/transport";
+import storage from "../../../../tests/fixtures/phone_storage.json";
 import { queueRows, type SyncAck } from "../sync";
 
 function target() {
@@ -17,6 +18,30 @@ beforeEach(() => {
   vi.stubGlobal("NativeBridge", { stopMqtt: vi.fn() });
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it.each(storage.damaged)("leaves an unreadable operation store untouched %#", async raw => {
+  const client = target();
+  const save = vi.fn();
+  vi.stubGlobal("NativeBridge", { loadPendingOps: () => raw, savePendingOps: save });
+  const request = vi.spyOn(client, "request");
+  expect(queueUnreadable()).toBe(true);
+  expect(() => savePendingOps([])).toThrow();
+  expect(() => enqueuePendingOp("slot", {})).toThrow();
+  await expect(client.flushPendingOpsToPc()).rejects.toThrow();
+  expect(request).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("keeps the previous receipt when storage becomes unreadable during an upload", async () => {
+  const client = target();
+  let raw = JSON.stringify(storage.valid);
+  const save = vi.fn();
+  vi.stubGlobal("NativeBridge", { loadPendingOps: () => raw, savePendingOps: save });
+  vi.spyOn(client, "request").mockImplementation(async () => { raw = "["; return { applied: 1 }; });
+  await expect(client.flushPendingOpsToPc()).rejects.toThrow();
+  expect(save).not.toHaveBeenCalled();
+  expect(client.getSyncReceipt()).toBeNull();
+});
 
 it.each([
   { applied: 0 }, { applied: 1, ok: false }, { applied: 1, skipped_duplicates: 1 },

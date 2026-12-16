@@ -50,6 +50,24 @@ export function verifySyncReply(res: SyncAck, sent: PendingMobileOp[]) {
   return { receipt, retryIds: new Set([...(res.failed_op_ids || []), ...(res.unapplied_op_ids || [])]) };
 }
 
+// A malformed queue must never be treated as an empty queue. Older backups can contain
+// rows without receipts. Keep them visible for review, but do not upload them blindly.
+export function parseQueue(raw: string | null): PendingMobileOp[] {
+  if (raw === null) return [];
+  const rows: unknown = JSON.parse(raw);
+  if (!Array.isArray(rows)) throw new Error("INVALID_OFFLINE_QUEUE");
+  const seen = new Set<string>();
+  for (const row of rows) {
+    if (!row || typeof row.kind !== "string" || !row.kind.trim() ||
+      (row.payload !== undefined && (!row.payload || typeof row.payload !== "object" || Array.isArray(row.payload))) ||
+      (row.id !== undefined && (typeof row.id !== "string" || !row.id.trim() || seen.has(row.id)))) {
+      throw new Error("INVALID_OFFLINE_QUEUE");
+    }
+    if (row.id) seen.add(row.id);
+  }
+  return rows;
+}
+
 const labels = new Map<string, I18nKey>([
   ["spool_create", "sync.newSpool"], ["spool_update", "sync.editSpool"], ["spool_weigh", "sync.weigh"],
   ["spool_finish", "sync.finish"], ["spool_restore", "sync.reactivate"], ["spool_delete", "sync.deleteSpool"],

@@ -223,6 +223,10 @@ export const pl: Record<I18nKey, string> = {
   "manual.weighed": "Po tym wydruku szpula była już ważona. Wpis trafi do historii bez zmiany jej stanu.",
   "manual.savedOnly": "Wpis dodano bez pomniejszania stanu szpuli.",
 
+  "sync.checkStorage": "Sprawdź pamięć telefonu",
+  "sync.damaged": "Nie można odczytać oczekujących zmian. Synchronizacja i przywracanie są wstrzymane. Sprawdź wolne miejsce i spróbuj ponownie. Nie usuwaj danych aplikacji.",
+  "sync.reread": "Spróbuj odczytać ponownie",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

@@ -1,5 +1,6 @@
 """Paired WebView, lost acknowledgement, deduplication and user-initiated retry."""
 import json
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -58,4 +59,36 @@ def test_pending_changes_survive_lost_reply_and_retry(tmp_path):
         assert page.evaluate("localStorage.spoolpilot_v10_pending_ops") == "[]"
         saved = api.get("/api/backup/export-json").json()
         assert [(sp["brand"], sp["label_weight"]) for sp in saved["spools"]] == [("Workshop", 750)]
+        browser.close()
+
+
+def test_unreadable_storage_blocks_replace_and_recovers_without_restart():
+    root = Path(__file__).resolve().parents[1]
+    data = json.loads((root / "tests/fixtures/phone_storage.json").read_text())
+    snapshot = {"settings": {"language": "pl"}, "spools": [], "prints": []}
+    pw = pytest.importorskip("playwright.sync_api")
+    with pw.sync_playwright() as runtime:
+        browser = runtime.chromium.launch()
+        page = browser.new_page(viewport={"width": 320, "height": 640}, offline=True)
+        page.set_default_timeout(7000)
+        page.add_init_script('''window.pending = "[";
+            window.NativeBridge = {
+              loadState: () => JSON.stringify(''' + json.dumps(snapshot) + '''),
+              saveStateAsync: () => {}, loadPendingOps: () => window.pending,
+              savePendingOps: raw => {window.pending = raw; return true}
+            };''')
+        tid = page.get_by_test_id
+        page.goto((root / "android/assets/www/index.html").as_uri())
+        tid("mobile-pending-ops-badge").click()
+        tid("queue-unreadable").wait_for()
+        for raw in data["damaged"]:
+            page.evaluate("raw => window.pending = raw", raw)
+            tid("queue-reread").click()
+            assert page.evaluate("window.pending") == raw
+            assert tid("queue-unreadable").is_visible()
+        page.evaluate("raw => window.pending = raw", json.dumps(data["valid"]))
+        tid("queue-reread").click()
+        tid("sync-operation").wait_for()
+        assert page.evaluate("JSON.parse(window.pending)") == data["valid"]
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
         browser.close()

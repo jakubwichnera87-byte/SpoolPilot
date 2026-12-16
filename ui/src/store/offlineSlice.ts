@@ -17,7 +17,7 @@ import type {
   Spool,
 } from "../types/domain";
 import { getNativeBridge } from "../platform/androidBridge";
-import { enqueuePendingOp, loadPendingOps, newPendingOp, savePendingOps, temporaryIdAllocator, type PairingConfig } from "../platform/transport";
+import { enqueuePendingOp, loadPendingOps, requirePendingOps, newPendingOp, savePendingOps, temporaryIdAllocator, type PairingConfig } from "../platform/transport";
 import { round2, roundDecimal, computeSelfCalibratedWastePct, gramsSinceWeigh, materialKey, type EmaCalibrationResult } from "../standalone/accountingLocal";
 import {
   DEFAULT_LIVE,
@@ -28,7 +28,7 @@ import {
 } from "./storeHelpers";
 
 function cancelLocalShoppingAdd(itemId: number, replacements: ReturnType<typeof newPendingOp>[] = []) {
-  const kept = loadPendingOps().filter(op => op.kind !== "shop_add" || op.payload.client_temp_id !== itemId);
+  const kept = requirePendingOps().filter(op => op.kind !== "shop_add" || op.payload?.client_temp_id !== itemId);
   // One durable write so a failed multi-roll purchase never queues a partial order.
   savePendingOps([...kept, ...replacements]);
 }
@@ -492,7 +492,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       if (operationId) op.id = operationId;
       const settings = { ...current.settings, printer_avg_watts: printer?.avg_watts || current.settings.printer_avg_watts };
       const { print, updated } = manualRecord({ ...draft, printer_id: printer?.id }, spool, settings, op.ts, id, op.id);
-      savePendingOps([...loadPendingOps(), op]);
+      savePendingOps([...requirePendingOps(), op]);
       set(s => {
         const spools = updated ? s.spools.map(sp => sp.id === updated.id ? updated : sp) : s.spools;
         const prints = [print, ...s.prints];
@@ -570,7 +570,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         maint_data: { ...draft, current_hours: updated.current_hours },
       });
       op.id = receipt;
-      savePendingOps([...loadPendingOps(), op]);
+      savePendingOps([...requirePendingOps(), op]);
       set(s => ({
         maintenance: previous ? s.maintenance.map(m => m.id === previous.id ? updated : m) : [...s.maintenance, updated],
         pendingOpsCount: loadPendingOps().length,
@@ -596,7 +596,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         maintenance_item_id: item.id, item_name: item.name, performed_at: nowIso,
         hours_at_maintenance: hours, notes: notes.trim(),
       };
-      savePendingOps([...loadPendingOps(), op]);
+      savePendingOps([...requirePendingOps(), op]);
       set((s) => ({
         maintenanceLogs: [log, ...s.maintenanceLogs],
         maintenance: s.maintenance.map((m) =>

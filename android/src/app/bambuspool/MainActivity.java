@@ -1580,8 +1580,12 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         // An empty array records a successful flush. A missing key permits legacy migration.
         @JavascriptInterface
         public String loadPendingOps() {
-            return MainActivity.this.getSharedPreferences("offline_sync", android.content.Context.MODE_PRIVATE)
-                    .getString("pending_ops", "");
+            try {
+                return MainActivity.this.getSharedPreferences("offline_sync", android.content.Context.MODE_PRIVATE)
+                        .getString("pending_ops", "");
+            } catch (Exception ignored) {
+                return "UNREADABLE";
+            }
         }
 
         @JavascriptInterface
@@ -1589,8 +1593,17 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             if (json == null || json.length() < 2) return false;
             try {
                 new org.json.JSONArray(json);
-                return MainActivity.this.getSharedPreferences("offline_sync", android.content.Context.MODE_PRIVATE)
-                        .edit().putString("pending_ops", json).commit();
+                android.content.SharedPreferences prefs = MainActivity.this.getSharedPreferences(
+                        "offline_sync", android.content.Context.MODE_PRIVATE);
+                String previous = prefs.getString("pending_ops", null);
+                if (prefs.edit().putString("pending_ops", json).commit()) return true;
+                // commit() updates the in-memory map before writing to disk. Restore it too
+                // so a failed acknowledgement cannot hide work still on disk.
+                android.content.SharedPreferences.Editor restore = prefs.edit();
+                if (previous == null) restore.remove("pending_ops");
+                else restore.putString("pending_ops", previous);
+                restore.commit();
+                return false;
             } catch (Exception ignored) {
                 return false;
             }

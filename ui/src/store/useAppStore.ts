@@ -35,6 +35,8 @@ import {
   enqueuePendingOp,
   loadLocalSnapshot,
   loadPendingOps,
+  queueUnreadable,
+  requirePendingOps,
   saveLocalSnapshot,
   type AndroidConnectionMode,
   type PairingConfig,
@@ -97,6 +99,7 @@ interface AppState extends OfflineActions {
   pairing: PairingConfig;
   desktopRemoteInfo: DesktopRemoteInfo | null;
   pendingOpsCount: number;
+  queueDamaged: boolean;
   syncCenterOpen: boolean;
   syncReceipt: SyncReceipt | null;
   syncInterrupted: boolean;
@@ -166,7 +169,9 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
 
 // A local edit may be queued while a remote read is in flight.
 function protectPhoneState() {
-  return apiClient.isAndroidEnv() && (!apiClient.hasPcBaseUrl() || loadPendingOps().length > 0);
+  if (!apiClient.isAndroidEnv()) return false;
+  try { return !apiClient.hasPcBaseUrl() || requirePendingOps().length > 0; }
+  catch { return true; }
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -180,6 +185,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   pairing: apiClient.getPairing(),
   desktopRemoteInfo: null,
   pendingOpsCount: loadPendingOps().length,
+  queueDamaged: apiClient.isAndroidEnv() && queueUnreadable(),
   syncCenterOpen: false,
   syncReceipt: null,
   syncInterrupted: false,
@@ -735,6 +741,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshAll: async (silent = false) => {
     if (!silent) set({ syncing: true });
     try {
+      if (apiClient.isAndroidEnv()) {
+        if (queueUnreadable()) {
+          set({ queueDamaged: true, transportMode: "android_standalone", syncing: false, loading: false });
+          return;
+        }
+        if (get().queueDamaged) set({ queueDamaged: false, pendingOpsCount: loadPendingOps().length });
+      }
       if (apiClient.isAndroidEnv() && !apiClient.hasPcBaseUrl()) {
         set({
           loading: false,
@@ -1288,13 +1301,22 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateSettings: async (patch: Partial<AppSettings>) => {
+    const offline = get().transportMode === "android_standalone";
+    if (offline) {
+      try {
+        enqueuePendingOp("settings_patch", { settings_data: patch as Record<string, unknown> });
+      } catch {
+        set({ queueDamaged: queueUnreadable() });
+        get().addToast(get().t("set.storage_error"), "error");
+        return;
+      }
+    }
     const nextSettings: AppSettings = { ...get().settings, ...patch };
     applyThemeAndLangToDom(nextSettings.ui_theme, nextSettings.language);
     set({ settings: nextSettings });
     get().persistSnapshot();
 
-    if (get().transportMode === "android_standalone") {
-      enqueuePendingOp("settings_patch", { settings_data: patch as Record<string, unknown> });
+    if (offline) {
       set({ pendingOpsCount: loadPendingOps().length });
       return;
     }

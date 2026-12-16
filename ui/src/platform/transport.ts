@@ -7,7 +7,7 @@
  *    + automatic lossless v9 -> v10 state migration.
  */
 import type { PendingMobileOp, TransportMode } from "../types/domain";
-import { verifySyncReply, type SyncAck, type SyncReceipt } from "../standalone/sync";
+import { parseQueue, verifySyncReply, type SyncAck, type SyncReceipt } from "../standalone/sync";
 import { getNativeBridge, isAndroidNativeEnv, nativeHttpRequestAsync } from "./androidBridge";
 
 const PAIRING_STORAGE_KEY = "spoolpilot_v10_pairing";
@@ -158,20 +158,30 @@ export function savePairingConfig(cfg: PairingConfig): void {
   }
 }
 
-export function loadPendingOps(): PendingMobileOp[] {
+export function requirePendingOps(): PendingMobileOp[] {
+  const nb = getNativeBridge();
+  // An empty string is the native sentinel for a pre-migration installation.
+  const native = nb?.loadPendingOps ? nb.loadPendingOps() : "";
+  if (typeof native !== "string") throw new Error("INVALID_OFFLINE_QUEUE");
+  return parseQueue(native === "" ? localStorage.getItem(PENDING_OPS_KEY) : native);
+}
+
+export function queueUnreadable(): boolean {
   try {
-    const nb = getNativeBridge();
-    const raw = nb?.loadPendingOps?.() || localStorage.getItem(PENDING_OPS_KEY);
-    if (!raw) return [];
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? (arr as PendingMobileOp[]) : [];
-  } catch {
-    return [];
-  }
+    requirePendingOps();
+    return false;
+  } catch { return true; }
+}
+
+// For rendering only. Any read used to replace, sync or modify data must fail closed.
+export function loadPendingOps(): PendingMobileOp[] {
+  try { return requirePendingOps(); } catch { return []; }
 }
 
 export function savePendingOps(ops: PendingMobileOp[]): void {
+  requirePendingOps();
   const json = JSON.stringify(ops);
+  parseQueue(json);
   const nb = getNativeBridge();
   if (nb?.savePendingOps && nb.loadPendingOps) {
     if (!nb.savePendingOps(json)) throw new Error("Offline sync storage unavailable");
@@ -210,7 +220,7 @@ export function newPendingOp(kind: string, payload: Record<string, unknown>): Pe
 
 export function enqueuePendingOp(kind: string, payload: Record<string, unknown>): PendingMobileOp {
   const op = newPendingOp(kind, payload);
-  const ops = loadPendingOps();
+  const ops = requirePendingOps();
   ops.push(op);
   savePendingOps(ops);
   return op;
@@ -603,8 +613,9 @@ export class ApiClient {
     if (!this.isAndroid || !this.hasPcBaseUrl()) {
       return { applied: 0, remaining: loadPendingOps().length };
     }
-    const ops = loadPendingOps();
+    const ops = requirePendingOps();
     if (ops.length === 0) return { applied: 0, remaining: 0 };
+    if (ops.some(op => !op.id)) throw new Error("MISSING_OFFLINE_RECEIPT");
 
     const pairing = this.pairing;
     const wireOps = ops.map((o) => ({
@@ -627,7 +638,7 @@ export class ApiClient {
     };
     // Changes queued while the request was in flight belong to the next batch.
     const acknowledged = new Set(ops.filter((o) => !retryIds.has(o.id)).map((o) => o.id));
-    const remaining = loadPendingOps().filter((o) => !acknowledged.has(o.id)).map((op) => {
+    const remaining = requirePendingOps().filter((o) => !acknowledged.has(o.id)).map((op) => {
       // A create in the acknowledged batch may have resolved a queued offline spool.
       const payload = { ...op.payload };
       if ("spool_id" in payload) payload.spool_id = remap(payload.spool_id);

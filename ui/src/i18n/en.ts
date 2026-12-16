@@ -221,6 +221,10 @@ export const en = {
   "manual.weighed": "This spool was weighed after the print. The entry will be saved without changing the balance.",
   "manual.savedOnly": "This entry was saved without reducing the spool balance.",
 
+  "sync.checkStorage": "Check phone storage",
+  "sync.damaged": "Pending changes could not be read. Sync and restore are paused. Check free space and retry. Keep the app data intact.",
+  "sync.reread": "Retry reading changes",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

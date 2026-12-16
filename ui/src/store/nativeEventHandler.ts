@@ -9,7 +9,7 @@ import type {
 } from "../types/domain";
 import type { I18nKey } from "../i18n";
 import { getNativeBridge, mapLegacyTabName, type BufferedNativeEvent } from "../platform/androidBridge";
-import { enqueuePendingOp, loadPendingOps, temporaryIdAllocator } from "../platform/transport";
+import { newPendingOp, loadPendingOps, requirePendingOps, savePendingOps, temporaryIdAllocator } from "../platform/transport";
 import { parseBambuMqttPayload, resolveTrayNowToSlot } from "../standalone/mqttEngine";
 import { matchOrCreateBambuRfidSpool } from "../standalone/rfidAutoAdd";
 import { computeStandaloneActiveSpoolInfo, type CloudTaskPayload } from "../standalone/cloudSync";
@@ -183,17 +183,21 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
             if (decision.action === "create_new" && st.settings.auto_create_rfid_spools !== false) {
               const tempId = temporaryIdAllocator(curSpools)();
               const created: Spool = { id: tempId, ...decision.draft };
+              try {
+                savePendingOps([...requirePendingOps(),
+                  newPendingOp("spool_create", {
+                    client_temp_id: tempId, spool_data: { ...decision.draft, _auto_rfid: true },
+                  }),
+                  newPendingOp("slot", {
+                    printer_serial: st.dashboard?.printer_config?.serial_number,
+                    ams_id: tr.ams_id, slot_id: tr.slot_id, spool_id: tempId,
+                  }),
+                ]);
+              } catch {
+                st.addToast(st.t("set.storage_error"), "error");
+                continue;
+              }
               curSpools.unshift(created);
-              enqueuePendingOp("spool_create", {
-                client_temp_id: tempId,
-                spool_data: { ...decision.draft, _auto_rfid: true },
-              });
-              enqueuePendingOp("slot", {
-                printer_serial: st.dashboard?.printer_config?.serial_number,
-                ams_id: tr.ams_id,
-                slot_id: tr.slot_id,
-                spool_id: tempId,
-              });
               spoolsChanged = true;
               occupiedSpoolIds.add(tempId);
               assignSpoolToSlot(slotIdx, created);

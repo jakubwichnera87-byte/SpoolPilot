@@ -49,6 +49,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   const dashboard = useAppStore((s) => s.dashboard);
   const live = useAppStore((s) => s.live);
   const pendingOpsCount = useAppStore((s) => s.pendingOpsCount);
+  const queueDamaged = useAppStore(s => s.queueDamaged);
   const syncCenterOpen = useAppStore(s => s.syncCenterOpen);
   const openSync = () => useAppStore.setState({ syncCenterOpen: true });
   const toasts = useAppStore((s) => s.toasts);
@@ -192,9 +193,9 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
             <ModeIcon className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">{modeBadge.label}</span>
           </div>
-          {pendingOpsCount > 0 && (
+          {(queueDamaged || pendingOpsCount > 0) && (
             <button type="button" onClick={openSync} className="text-xs px-3 py-2 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
-              {t("work.queue")} · {pendingOpsCount}
+              {queueDamaged ? t("sync.checkStorage") : t("work.queue") + " · " + pendingOpsCount}
             </button>
           )}
         </div>
@@ -241,12 +242,12 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {pendingOpsCount > 0 && (
-              <button type="button" aria-label={t("sync.pending") + " " + pendingOpsCount} onClick={openSync}
+            {(queueDamaged || pendingOpsCount > 0) && (
+              <button type="button" aria-label={queueDamaged ? t("sync.checkStorage") : t("sync.pending") + " " + pendingOpsCount} onClick={openSync}
                 data-testid="mobile-pending-ops-badge"
                 className="md:hidden inline-flex items-center px-2 py-2 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30"
               >
-                +{pendingOpsCount}
+                {queueDamaged ? "!" : "+" + pendingOpsCount}
               </button>
             )}
             <span className={`md:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium ${modeBadge.cls}`}>

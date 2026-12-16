@@ -3,7 +3,7 @@ import { ArrowRight, Database, Smartphone, TriangleAlert } from "lucide-react";
 import { Modal } from "../Modal";
 import type { BackupCounts, BackupPreview } from "../../types/domain";
 import type { I18nKey } from "../../i18n";
-import { apiClient, loadPendingOps, savePendingOps } from "../../platform/transport";
+import { apiClient, loadPendingOps, queueUnreadable, savePendingOps } from "../../platform/transport";
 import { phoneBackup, phonePreview, readBackup } from "../../standalone/backup";
 import { applyThemeAndLangToDom, DEFAULT_LIVE, type PersistedSnapshot } from "../../store/storeHelpers";
 import { useAppStore, maybeStartAndroidMqtt } from "../../store/useAppStore";
@@ -78,7 +78,8 @@ export function BackupRestoreModal({ raw }: { raw: string }) {
   const close = () => { if (!busy) useAppStore.setState({ backupFile: null }); };
   const hasPending = !!file?.pending.length;
   const unpaired = file?.local && !file.pairing.pcBaseUrl && !file.pairing.tailscaleUrl;
-  const problem = error ?? (mode !== file?.transportMode ? "restore.changed"
+  const problem = error ?? (apiClient.isAndroidEnv() && queueUnreadable() ? "sync.damaged"
+    : mode !== file?.transportMode ? "restore.changed"
     : file.local && apiClient.hasPcBaseUrl() ? "restore.disconnected"
     : hasPending && !unpaired ? "restore.pending" : printing ? "restore.printing" : null);
   const destination = file?.local ? "restore.phone" : "restore.server";
@@ -88,7 +89,7 @@ export function BackupRestoreModal({ raw }: { raw: string }) {
     const state = useAppStore.getState();
     if (apiClient.getMode() !== file.transportMode || file.pairing !== state.pairing ||
         (file.local && apiClient.hasPcBaseUrl())) return setError("restore.changed");
-    if ((hasPending && !replacePending) ||
+    if ((apiClient.isAndroidEnv() && queueUnreadable()) || (hasPending && !replacePending) ||
         (apiClient.isAndroidEnv() && JSON.stringify(loadPendingOps()) !== JSON.stringify(file.pending))) {
       return setError("restore.changed");
     }

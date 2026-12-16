@@ -2,7 +2,7 @@ import { useState } from "react";
 import { CheckCircle2, CloudOff, RefreshCw, TriangleAlert } from "lucide-react";
 import { Modal } from "../Modal";
 import { useAppStore } from "../../store/useAppStore";
-import { apiClient, loadPendingOps } from "../../platform/transport";
+import { apiClient, loadPendingOps, queueUnreadable } from "../../platform/transport";
 import { queueRows, type SyncReceipt } from "../../standalone/sync";
 import type { I18nKey } from "../../i18n";
 
@@ -19,6 +19,7 @@ export function SyncCenter() {
   const refresh = useAppStore(s => s.refreshAll);
   const syncing = useAppStore(s => s.syncing);
   const count = useAppStore(s => s.pendingOpsCount);
+  const damaged = useAppStore(s => s.queueDamaged) || queueUnreadable();
   const [limit, setLimit] = useState(20);
   const canSend = apiClient.hasPcBaseUrl();
   const skipped = Boolean(receipt?.stale || receipt?.rejected);
@@ -27,6 +28,14 @@ export function SyncCenter() {
     new Date(ms).toLocaleString(lang, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
   const close = () => useAppStore.setState({ syncCenterOpen: false });
 
+  if (damaged) return <Modal open onClose={close} title={t("sync.title")} maxWidthClass="max-w-md">
+    <div data-testid="sync-center" className="space-y-4 text-sm">
+      <p className="font-semibold flex items-center gap-2"><TriangleAlert size={18} />{t("sync.checkStorage")}</p>
+      <p role="alert" data-testid="queue-unreadable" className="leading-relaxed">{t("sync.damaged")}</p>
+      <button type="button" data-testid="queue-reread" disabled={syncing} onClick={() => void refresh(false)}
+        className="rounded-xl bg-bambu-500 text-black font-semibold w-full py-3">{t("sync.reread")}</button>
+    </div>
+  </Modal>;
   return <Modal open onClose={close} title={t("sync.title")} maxWidthClass="max-w-md">
     <div data-testid="sync-center" className="space-y-4 text-sm">
       <div className="flex items-center justify-between gap-3" role="status">
