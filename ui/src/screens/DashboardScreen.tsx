@@ -1,3 +1,4 @@
+import { sameMaterialOptions, slotIssue, slotReading } from "../standalone/slotCheck";
 import React, { useState } from "react";
 import {
   Flame,
@@ -68,24 +69,29 @@ export const DashboardScreen: React.FC = () => {
   const stateUpper = String(live.gcode_state || "IDLE").toUpperCase();
   const isPrinting = stateUpper === "RUNNING" || stateUpper === "PREPARE";
   const isPaused = stateUpper === "PAUSE";
-  const isActiveJob = isPrinting || isPaused;
+  const isActiveJob = isPrinting || isPaused || ["SLICING", "PRINTING", "PAUSED", "RESUME"].includes(stateUpper);
   const activeSpool = live.active_print_filament ?? null;
   const stats = dashboard?.stats;
 
   const runPrinterPost = async (path: string, body?: Record<string, unknown>, label?: string) => {
     const nb = getNativeBridge();
-    if (path === "/api/printer/clear-plate" && nb && typeof nb.clearFinishedPrintState === "function") {
+    const clearNative = () => {
+      if (!nb || typeof nb.clearFinishedPrintState !== "function") return;
       try {
         nb.clearFinishedPrintState();
       } catch {
         // ignore bridge error
       }
-    }
+    };
 
     if (transportMode === "android_standalone") {
       const serial = String(dashboard?.printer_config?.serial_number || "").trim();
       if (path === "/api/printer/clear-plate") {
-        enqueuePendingOp("clear_plate", { notes: body?.washed_pei ? "washed" : "" });
+        if (isActiveJob) return;
+        clearNative();
+        if (serial) enqueuePendingOp("clear_plate", {
+          printer_serial: serial, print_data: { title: live.subtask_name }, notes: body?.washed_pei ? "washed" : "",
+        });
         useAppStore.setState((s) => ({
           live: { ...s.live, plate_needs_clearing: false },
         }));
@@ -144,6 +150,7 @@ export const DashboardScreen: React.FC = () => {
         useAppStore.setState((s) => ({
           live: { ...s.live, bed_cooldown_armed: arm, bed_cooldown_watch: arm, bed_cooldown_waiting: arm },
         }));
+        useAppStore.getState().persistSnapshot();
         addToast(arm ? t("dash.cooldown_armed") : t("dash.cooldown_watch"), "success");
         return;
       }
@@ -154,6 +161,7 @@ export const DashboardScreen: React.FC = () => {
     setBusyAction(path);
     try {
       await apiClient.request(path, { method: "POST", body: body || {} });
+      if (path === "/api/printer/clear-plate") clearNative();
       addToast(label || t("common.saved"), "success");
       await refreshAll(true);
     } catch (err) {
@@ -628,14 +636,13 @@ export const DashboardScreen: React.FC = () => {
         <div className="tray-grid">
           {slots.map((slot) => {
             const sp = slot.spool;
-            const hex = swatchHex(sp?.rgba || slot.live_tray?.tray_color);
+            const reading = slotReading(slot);
+            const issue = live.online ? slotIssue(slot) : undefined;
+            const hex = swatchHex(sp?.rgba || reading?.tray_color);
             const isSlotActive = !!(hasReel && sp && loaded === slot);
             const left = isSlotActive && stock != null ? stock : sp?.remaining_g || 0;
             const pct = sp && sp.label_weight > 0 ? Math.max(0, Math.min(100, (left / sp.label_weight) * 100)) : 0;
-            const liveTrayLabel = [slot.live_tray?.tray_sub_brands, slot.live_tray?.tray_type]
-              .filter(Boolean)
-              .join(" ")
-              .trim();
+            const liveTrayLabel = reading?.tray_sub_brands || reading?.tray_type || "";
 
             return (
               <div
@@ -679,6 +686,16 @@ export const DashboardScreen: React.FC = () => {
                   </div>
                 </div>
 
+                {issue && (
+                  <div data-testid="slot-warning" className="mb-2 rounded-lg px-2.5 py-2 text-xs bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                    <div className="font-semibold">{t(issue)}</div>
+                    <div className="mt-1 flex gap-1.5 items-center flex-wrap">
+                      {reading?.tray_color && <span className="w-3 h-3 rounded-full ring-1 ring-slate-400" style={{ backgroundColor: swatchHex(reading.tray_color) }} />}
+                      {reading?.tray_type || liveTrayLabel}
+                      {sp && <span> · {t("dash.stock")} #{sp.id} {sp.material}</span>}
+                    </div>
+                  </div>
+                )}
                 {sp ? (
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-2.5">
@@ -728,8 +745,8 @@ export const DashboardScreen: React.FC = () => {
                 ) : (
                   <div className="py-4 text-center space-y-2">
                     <Disc3 className="w-7 h-7 mx-auto text-slate-400/50" />
-                    <div className="text-xs text-slate-400">{t("dash.empty_slot")}</div>
-                    {liveTrayLabel && (
+                    {!issue && <div className="text-xs text-slate-400">{t("dash.empty_slot")}</div>}
+                    {!issue && liveTrayLabel && (
                       <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-cockpit-card text-[10px] font-mono text-slate-400">
                         <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: hex }} />
                         <span>{liveTrayLabel}</span>
@@ -804,7 +821,7 @@ export const DashboardScreen: React.FC = () => {
             {spools.length === 0 ? (
               <div className="text-sm text-slate-400 text-center py-6">{t("spools.empty_state")}</div>
             ) : (
-              spools.map((sp) => (
+              (assignModalSlot ? sameMaterialOptions(assignModalSlot, spools) : spools).map((sp) => (
                 <button
                   key={sp.id}
                   type="button"

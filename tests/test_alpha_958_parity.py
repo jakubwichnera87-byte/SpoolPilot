@@ -183,3 +183,36 @@ def test_offline_purchase_replay_maps_each_new_spool(printer):
     assert retry["applied"] == 1
     assert conn.execute("SELECT COUNT(*) FROM spools WHERE color_name='Pair'").fetchone()[0] == 2
     assert conn.execute("SELECT spool_id FROM slot_assignments WHERE printer_id=2").fetchone() == (ids["-32"],)
+
+
+def test_stale_plate_confirmation_never_resets_a_running_or_different_printer(printer):
+    client, conn = printer
+    hub.state.update(gcode_state="RUNNING", progress_pct=37, subtask_name="New")
+    assert client.post("/api/printer/clear-plate", json={}).status_code == 409
+    url = "/api/mobile/sync-ops"
+    op = dict(kind="clear_plate", op_id="late", printer_serial="TEST1", print_data={"title": "New"})
+    assert client.post(url, json={"ops": [op]}).json()["skipped_stale"] == 1
+    assert hub.state["gcode_state"] == "RUNNING" and hub.state["progress_pct"] == 37
+    hub.state.update(gcode_state="FINISH", progress_pct=100)
+    for op_id, serial, name in [("other", "TEST2", "New"), ("older", "TEST1", "Previous")]:
+        op.update(op_id=op_id, printer_serial=serial, print_data={"title":name})
+        assert client.post(url, json={"ops":[op]}).json()["skipped_stale"] == 1
+        assert hub.state["progress_pct"] == 100
+    op.update(op_id="valid", print_data={"title":"New"})
+    assert client.post(url, json={"ops":[op]}).json()["applied"] == 1
+    assert hub.state["progress_pct"] == 0
+
+
+def test_protect_spool_on_inactive_printer_and_mount_by_serial(printer, monkeypatch):
+    from types import SimpleNamespace
+    client, conn = printer
+    op = dict(kind="mount_spool", op_id="mount", printer_serial="TEST2", printer_id=1, spool_id=1)
+    assert client.post("/api/mobile/sync-ops", json={"ops":[op]}).json()["applied"] == 1
+    assert conn.execute("SELECT id FROM printers WHERE mounted_spool_id=1").fetchall() == [(2,)]
+    session = SimpleNamespace(finalized=False, mounted_spool_id=1, slot_snapshot={})
+    hub.state.update(gcode_state="IDLE", printer_id=1)
+    monkeypatch.setattr(hub, "_printer_sessions", {2: session})
+    assert client.delete("/api/spools/1?permanent=true").status_code == 409
+    assert client.post("/api/spools/1/finish").status_code == 409
+    session.finalized = True
+    assert client.delete("/api/spools/1?permanent=true").is_success

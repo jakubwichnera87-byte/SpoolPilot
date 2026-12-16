@@ -1241,6 +1241,10 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
             await conn.rollback()
             raise HTTPException(status_code=409, detail="The print is still running or finalizing.")
 
+        if payload.expected_grams is not None and round(payload.expected_grams, 2) != round(float(row["filament_grams"] or 0), 2):
+            await conn.rollback()
+            raise HTTPException(status_code=409, detail="Print usage has changed. Refresh the history and retry.")
+
         new_by_spool: dict[int, float] = {}
         for e in payload.entries:
             new_by_spool[int(e.spool_id)] = round(new_by_spool.get(int(e.spool_id), 0.0) + float(e.grams), 2)

@@ -13,6 +13,8 @@ export interface NativeBridgeApi {
   // Exact MainActivity.java @JavascriptInterface signatures
   getAppVersion?: () => string;
   loadState?: () => string;
+  loadPendingOps?: () => string;
+  savePendingOps?: (json: string) => boolean;
   loadBundledColorCatalog?: () => string;
   saveState?: (json: string) => boolean | void;
   saveStateAsync?: (json: string) => void;
@@ -308,8 +310,7 @@ export function registerAndroidBridgeCallbacks(): void {
   };
 
   // 2. MQTT callbacks
-  // Real MainActivity.java passes 1 arg: onNativeMqttMessage(rawJson)
-  // Tests/mocks may pass 2 args: onNativeMqttMessage(topic, payload)
+  // Accept both legacy onNativeMqttMessage(rawJson) and the serial-scoped (topic, payload).
   w.onNativeMqttMessage = (first: string, second?: string) => {
     if (second === undefined) {
       enqueueOrDispatch({ type: "mqtt_message", topic: "", payload: String(first || "") });

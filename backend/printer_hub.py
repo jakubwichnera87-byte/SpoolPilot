@@ -344,6 +344,13 @@ BAMBU_COLOR_NAMES: dict[str, str] = {
 }
 
 
+def _rfid_initial_used_g(label_g: float, remaining_pct: int) -> float:
+    """AMS lite reports nonpositive remaining capacity when no estimate is available."""
+    if not 0 < remaining_pct <= 100:
+        return 0.0
+    return round((100 - remaining_pct) * label_g / 100, 1)
+
+
 def _is_real_rfid(val: str | None) -> bool:
     if not val:
         return False
@@ -5338,7 +5345,7 @@ class PrinterHub:
                         # be created as empty.
                         raw_remain = tray_info.get("remain")
                         remain = int(raw_remain) if raw_remain is not None else -1
-                        used_w = round(max(0.0, (100 - remain) / 100.0 * label_w), 1) if 0 < remain <= 100 else 0.0
+                        used_w = _rfid_initial_used_g(label_w, remain)
                         cur = await conn.execute(
                             """
                             INSERT INTO spools (

@@ -189,3 +189,40 @@ def test_mqtt_partial_job_sequence(tmp_path, monkeypatch):
 def test_complete_offline_catalog():
     from scripts.export_builtin_catalog import TARGET, catalog
     assert json.loads(TARGET.read_text(encoding="utf-8")) == catalog()
+
+
+def test_first_observed_cloud_print_grams():
+    case = _load("cloud_tasks_grams.json")["first_observed_print"]
+    grams, _ = build_filament_accounting_breakdown(
+        case["amsDetailMapping"][0]["weight"], waste_multiplier_pct=2.0,
+        startup_overhead_g=1.5, add_overhead=True, density_ratio=1.0,
+    )
+    assert grams == case["expected_debit_g"]
+
+
+def test_ams_lite_initial_weights_and_uuid_fallback():
+    from backend.printer_hub import PrinterHub, _rfid_initial_used_g
+
+    for case in _load("rfid_dedupe_scenarios.json")["capacity"]:
+        tray = PrinterHub._build_tray_dict(
+            None, 0, 0, {**case, "tag_uid": "00000000", "tray_uuid": "A1B2C3D4"}, True
+        )
+        assert tray["is_rfid"] and tray["tray_uuid"] == "A1B2C3D4"
+        assert tray["tray_weight"] - _rfid_initial_used_g(tray["tray_weight"], tray["remain"]) == case["expected_remaining"]
+
+
+def test_slot_hardware_reports_material_independently_of_inventory():
+    from backend.printer_hub import PrinterHub
+
+    data = _load("mqtt_ams_telemetry.json")["material_conflict"]
+    trays = data["print"]["ams"]["ams"][0]["tray"]
+    hardware = [PrinterHub._build_tray_dict(None, 0, index, item, True) for index, item in enumerate(trays)]
+    assert [item["tray_type"] for item in hardware] == ["PETG", "PLA"]
+    assert [item["slot_id"] for item in hardware] == [0, 1]
+
+
+def test_cloud_task_flat_trays_and_external_positions():
+    from backend.bambu_cloud import map_cloud_ams_detail
+
+    for row in _load("cloud_tasks_grams.json")["slot_keys"]:
+        assert ":".join(map(str, map_cloud_ams_detail(row))) == row["key"]

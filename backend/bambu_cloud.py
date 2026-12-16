@@ -600,18 +600,20 @@ def map_cloud_ams_detail(item: dict[str, Any]) -> tuple[int, int]:
     ams_id_raw = item.get("amsId")
     slot_id_raw = item.get("slotId")
 
-    try:
-        ams_int = int(ams_raw) if ams_raw is not None else None
-    except (ValueError, TypeError):
-        ams_int = None
-    try:
-        ams_id_int = int(ams_id_raw) if ams_id_raw is not None else None
-    except (ValueError, TypeError):
-        ams_id_int = None
-    try:
-        slot_id_int = int(slot_id_raw) if slot_id_raw is not None else None
-    except (ValueError, TypeError):
-        slot_id_int = None
+    def _index(raw: Any) -> int | None:
+        if isinstance(raw, bool) or raw is None:
+            return None
+        if isinstance(raw, float) and not raw.is_integer():
+            return None
+        try:
+            n = int(raw)
+            return n if 0 <= n <= 2**53 - 1 else None
+        except (ValueError, TypeError, OverflowError):
+            return None
+
+    ams_int = _index(ams_raw)
+    ams_id_int = _index(ams_id_raw)
+    slot_id_int = _index(slot_id_raw)
 
     # Bambu protocol: tray 254 & 255 = External #1 (255:0), tray 253 (or explicit amsId=254) = External #2 (254:0)
     if ams_int in (254, 255) or ams_id_int == 255 or slot_id_int in (254, 255):
@@ -645,6 +647,10 @@ def map_cloud_ams_detail(item: dict[str, Any]) -> tuple[int, int]:
         return (ams_id_int, slot_id_int if (slot_id_int is not None and 0 <= slot_id_int < 4) else 0)
     if ams_int is not None and AMS_HT_BASE_ID <= ams_int < 253:
         return (ams_int, slot_id_int if (slot_id_int is not None and 0 <= slot_id_int < 4) else 0)
+
+    if not any(n is not None and 0 <= n < 64 for n in (ams_int, slot_id_int)):
+        # No usable position. Keep the weight in history without charging A1.
+        return (-1, -1)
 
     if ams_id_int is not None and 0 <= ams_id_int < 16:
         ams_id = ams_id_int
@@ -1378,7 +1384,7 @@ async def sync_cloud_tasks(
                             primary_color = hex6(fcol)
 
                         spool = None
-                        if effective_deduct or is_cancelled_cloud:
+                        if ams_id >= 0 and (effective_deduct or is_cancelled_cloud):
                             _task_h = cloud_task_spool_hints.get(tid_str) or {}
                             _hint_sid = _task_h.get(f"{ams_id}:{slot_id}")
                             if not _hint_sid and ams_id in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2):
@@ -1480,7 +1486,7 @@ async def sync_cloud_tasks(
                             {
                                 "ams_id": ams_id,
                                 "slot_id": slot_id,
-                                "slot_label": format_slot_label(ams_id, slot_id, task_ams_type),
+                                "slot_label": format_slot_label(ams_id, slot_id, task_ams_type) if ams_id >= 0 else "—",
                                 "grams": grams,
                                 "planned_grams": planned_slot_g,
                                 "filament_type": ftype or (spool["material"] if spool else "PLA"),
@@ -3057,7 +3063,7 @@ async def fetch_cloud_breakdown_for_print(
         grams = round(info["raw_grams"] * scale_ratio, 2)
         ftype = info["filament_type"]
         fcol = info["rgba"]
-        spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, None, None)
+        spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, None, None) if ams_id >= 0 else None
         if spool is None and ams_id == EXTERNAL_AMS_ID_2:
             spool = await resolve_spool_for_slot(conn, task_printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, None, None)
         if (
@@ -3072,7 +3078,7 @@ async def fetch_cloud_breakdown_for_print(
                 (int(task_printer["mounted_spool_id"]),),
             )
             spool = await cur_ms.fetchone()
-        if spool is None:
+        if spool is None and ams_id >= 0:
             spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, ftype, fcol)
         cost_kg = float(spool["cost_per_kg"]) if (spool is not None and spool["cost_per_kg"] is not None) else default_cost_kg
         slot_cost = round((grams / 1000.0) * cost_kg, 2)
@@ -3081,7 +3087,7 @@ async def fetch_cloud_breakdown_for_print(
             {
                 "ams_id": ams_id,
                 "slot_id": slot_id,
-                "slot_label": format_slot_label(ams_id, slot_id, task_ams_type),
+                "slot_label": format_slot_label(ams_id, slot_id, task_ams_type) if ams_id >= 0 else "—",
                 "grams": grams,
                 "planned_grams": planned_slot_g,
                 "filament_type": ftype or (spool["material"] if spool else "PLA"),

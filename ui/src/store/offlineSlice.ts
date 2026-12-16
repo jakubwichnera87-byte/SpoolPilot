@@ -1,3 +1,5 @@
+import { dryerClock } from "../standalone/dryer";
+import { annotateUsage, historyLinkPayload } from "../standalone/spoolHistory";
 import type {
   AppSettings,
   DashboardPayload,
@@ -66,6 +68,7 @@ export interface OfflineActions {
   applyLocalDryerStop: (spoolId: number, complete?: boolean) => void;
   applyLocalRecordDrying: (spoolId: number, durationHours: number, tempC: number) => void;
   applyLocalDrySnooze: (spoolId: number, days: number) => void;
+  linkLocalHistory: (job: PrintJob, index: number, spool?: Spool) => void;
   applyLocalDeletePrint: (printId: number) => void;
   applyLocalPerformMaint: (maintId: number) => void;
   applyLocalShopAdd: (draft: {
@@ -307,6 +310,9 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           sp.id === spoolId
             ? {
                 ...sp,
+                drying_started_at: nowIso,
+                drying_until: new Date(Date.parse(nowIso) + durationHours * 3_600_000).toISOString(),
+                drying_target_temp: Math.round(tempC),
                 dryer_active: {
                   started_at: nowIso,
                   target_minutes: Math.round(durationHours * 60),
@@ -326,37 +332,44 @@ export function createOfflineSlice<T extends OfflineSliceState>(
     },
 
     applyLocalDryerStop: (spoolId, complete = true) => {
-      const nowIso = new Date().toISOString();
-      enqueuePendingOp("dryer_stop", {
-        spool_id: spoolId,
-        complete,
-      });
+      const spool = get().spools.find((sp) => sp.id === spoolId);
+      if (!spool?.dryer_active) return;
+      const clock = dryerClock(spool);
+      const ended = clock?.endedAt ?? new Date().toISOString();
+      const temp = spool.dryer_active.temp_c ?? 55;
+      const minutes = clock?.minutes ?? Math.max(0,
+        (spool.dryer_active.target_minutes ?? 0) - (spool.dryer_active.remaining_minutes ?? 0));
+      const hours = clock?.hours ?? Math.max(1 / 3600, minutes / 60);
+      // The PC auto-completes the original timer. A late stop could end a newer session.
+      if (!clock?.ended) enqueuePendingOp("dryer_stop", { spool_id: spoolId, complete });
       set((s) => {
-        const spObj = s.spools.find((x) => x.id === spoolId);
         const nextSpools = s.spools.map((sp) =>
           sp.id === spoolId
             ? {
                 ...sp,
                 dryer_active: null,
-                last_dried_at: complete ? nowIso : sp.last_dried_at,
+                drying_started_at: null,
+                drying_until: null,
+                drying_target_temp: null,
+                ...(complete ? {
+                  last_dried_at: ended, last_dried_hours: hours, last_dried_temp: temp,
+                  drying_status: { ...sp.drying_status, level: "ok", days_since_dried: 0 },
+                } : {}),
               }
             : sp,
         );
-        const nextLogs: DryingLog[] =
-          complete && spObj
-            ? [
-                {
-                  id: -Math.floor(Date.now() % 1000000),
-                  spool_id: spoolId,
-                  spool_name: `${spObj.brand} ${spObj.material} ${spObj.color_name}`.trim(),
-                  duration_minutes: Math.round(spObj.dryer_active?.target_minutes || 240),
-                  temp_c: spObj.dryer_active?.temp_c || 55,
-                  dried_at: nowIso,
-                  notes: "Offline Android",
-                },
-                ...s.dryingLogs,
-              ]
-            : s.dryingLogs;
+        const nextLogs: DryingLog[] = complete
+          ? [{
+              id: temporaryIdAllocator(s.dryingLogs)(),
+              spool_id: spoolId,
+              spool_name: [spool.brand, spool.material, spool.color_name].filter(Boolean).join(" "),
+              duration_minutes: minutes,
+              duration_hours: hours,
+              temp_c: temp,
+              dried_at: ended,
+              notes: "Offline Android",
+            }, ...s.dryingLogs]
+          : s.dryingLogs;
         return {
           spools: nextSpools,
           slots: hydrateSlotSpools(s.slots, nextSpools),
@@ -377,12 +390,15 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       set((s) => {
         const spObj = s.spools.find((x) => x.id === spoolId);
         const nextSpools = s.spools.map((sp) =>
-          sp.id === spoolId ? { ...sp, last_dried_at: nowIso } : sp,
+          sp.id === spoolId ? {
+            ...sp, last_dried_at: nowIso, last_dried_hours: durationHours, last_dried_temp: Math.round(tempC),
+            drying_status: { ...sp.drying_status, level: "ok", days_since_dried: 0 },
+          } : sp,
         );
         const nextLogs: DryingLog[] = spObj
           ? [
               {
-                id: -Math.floor(Date.now() % 1000000),
+                id: temporaryIdAllocator(s.dryingLogs)(),
                 spool_id: spoolId,
                 spool_name: `${spObj.brand} ${spObj.material} ${spObj.color_name}`.trim(),
                 duration_minutes: Math.round(durationHours * 60),
@@ -425,6 +441,18 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           pendingOpsCount: loadPendingOps().length,
         } as Partial<T>;
       });
+      get().persistSnapshot();
+    },
+
+    linkLocalHistory: (job, index, spool) => {
+      const current = get().prints.find(p => p.id === job.id);
+      if (!current || current !== job) throw new Error("Print changed");
+      const payload = historyLinkPayload(current, index, spool);
+      if (payload.print_id || payload.cloud_task_id) enqueuePendingOp("history_link", payload);
+      set(s => ({
+        prints: s.prints.map(p => p.id === current.id ? annotateUsage(p, index, spool) : p),
+        pendingOpsCount: loadPendingOps().length,
+      } as Partial<T>));
       get().persistSnapshot();
     },
 

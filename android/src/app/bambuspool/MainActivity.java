@@ -1576,6 +1576,26 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             return MqttHelper.loadStoreRaw(MainActivity.this);
         }
 
+        // Keep the offline operation queue independent of WebView quota and file:// origins.
+        // An empty array records a successful flush. A missing key permits legacy migration.
+        @JavascriptInterface
+        public String loadPendingOps() {
+            return MainActivity.this.getSharedPreferences("offline_sync", android.content.Context.MODE_PRIVATE)
+                    .getString("pending_ops", "");
+        }
+
+        @JavascriptInterface
+        public boolean savePendingOps(String json) {
+            if (json == null || json.length() < 2) return false;
+            try {
+                new org.json.JSONArray(json);
+                return MainActivity.this.getSharedPreferences("offline_sync", android.content.Context.MODE_PRIVATE)
+                        .edit().putString("pending_ops", json).commit();
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
         @JavascriptInterface
         public String loadBundledColorCatalog() {
             return MqttHelper.loadBundledColorCatalogRaw(MainActivity.this);
@@ -2129,9 +2149,15 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             }
             Intent svc = new Intent(MainActivity.this, PrintProgressService.class);
             svc.setAction(PrintProgressService.ACTION_START_OR_RECONNECT);
-            if (host != null && !host.trim().isEmpty()) svc.putExtra(PrintProgressService.EXTRA_HOST, host.trim());
-            if (port > 0) svc.putExtra(PrintProgressService.EXTRA_PORT, port);
-            if (pass != null && !pass.trim().isEmpty()) svc.putExtra(PrintProgressService.EXTRA_PASS, pass.trim());
+            // The service reads Bambu Cloud credentials from the saved account.
+            // Never use a cloud token as a LAN access code.
+            if ("lan".equalsIgnoreCase(modeLabel) && "bblp".equals(user) && host != null && pass != null) {
+                String address = host.trim() + (port > 0 && port != 8883 ? ":" + port : "");
+                if (PrinterMqtt.localEndpoint(address, pass) != null) {
+                    svc.putExtra(PrintProgressService.EXTRA_HOST, address);
+                    svc.putExtra(PrintProgressService.EXTRA_PASS, pass.trim());
+                }
+            }
             if (serial != null && !serial.trim().isEmpty()) svc.putExtra(PrintProgressService.EXTRA_SERIAL, serial.trim());
             startProgressServiceIntent(svc);
         }

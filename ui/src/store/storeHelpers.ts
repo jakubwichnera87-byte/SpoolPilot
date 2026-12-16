@@ -63,6 +63,7 @@ export interface PersistedSnapshot {
   remote_base_url?: string;
   tailscale_url?: string;
   pc_pair_token?: string;
+  android_conn_mode?: string;
   mobile_pair_token?: string;
   has_configured_printer?: boolean;
   active_print_filament?: LivePrinterState["active_print_filament"];

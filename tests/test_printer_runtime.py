@@ -1,4 +1,5 @@
 """Both branches: a real server process, SQLite and loopback TLS printer. No physical devices."""
+import os
 import time
 from pathlib import Path
 
@@ -22,16 +23,18 @@ def eventually(check, timeout=14):
 
 @pytest.fixture(scope="module")
 def machine(tmp_path_factory):
-    emu = BambuLanPrinterEmulator(model="P1S", serial_number="01P00A123456789")
+    model = os.getenv("SPOOLPILOT_SIM_MODEL", "P1S")
+    prefix = {"P1S": "01P", "A1 Mini": "030", "A1": "039"}[model]
+    emu = BambuLanPrinterEmulator(model=model, serial_number=prefix + "00A123456789")
     emu.start()
     try:
         root = tmp_path_factory.mktemp("printer_lifecycle")
         env = {"SPOOLPILOT_FTPS_PORT": str(emu.ftps_port), "SPOOLPILOT_FAST_FTPS_FETCH": "1"}
         with IsolatedSpoolPilotServer(root, extra_env=env) as srv:
             with httpx.Client(base_url=srv.base_url, timeout=25, trust_env=False) as api:
-                cfg = dict(name="Lab", model="P1S", driver_type="bambu", serial_number=emu.serial_number,
+                cfg = dict(name="Lab", model=model, driver_type="bambu", serial_number=emu.serial_number,
                            ip_address=emu.ip_with_mqtt_port if ALPHA else "127.0.0.1",
-                           port=emu.mqtt_port, access_code=emu.access_code, ams_type="ams_std", ams_count=1)
+                           port=emu.mqtt_port, access_code=emu.access_code, ams_type="ams_lite" if model.startswith("A1") else "ams_std", ams_count=1)
                 assert api.get("/").status_code == 200
                 resp = api.post("/api/printers", json=cfg)
                 assert resp.is_success, resp.text

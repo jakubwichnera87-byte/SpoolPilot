@@ -39,7 +39,8 @@ function parseSingleTray(amsId: number, raw: Record<string, unknown>, fallbackSl
   const slotId = raw.id !== undefined ? asNum(raw.id, fallbackSlot) : fallbackSlot;
   const tagUid = String(raw.tag_uid || "").trim();
   const trayUuid = String(raw.tray_uuid || "").trim();
-  const cleanUid = (tagUid || trayUuid).replace(/^0+/, "");
+  const hasTag = [tagUid, trayUuid].some(id => id.length >= 8 && !/^0+$/.test(id));
+  const weight = asNum(raw.tray_weight);
   const remainRaw = raw.remain !== undefined && raw.remain !== null ? Number(raw.remain) : null;
 
   return {
@@ -52,8 +53,8 @@ function parseSingleTray(amsId: number, raw: Record<string, unknown>, fallbackSl
     tray_uuid: trayUuid,
     tag_uid: tagUid,
     remain: remainRaw !== null && Number.isFinite(remainRaw) && remainRaw >= 0 ? remainRaw : null,
-    tray_weight: Math.max(0, asNum(raw.tray_weight, 1000)),
-    is_rfid: cleanUid.length > 0,
+    tray_weight: weight > 0 && weight <= 20000 ? weight : 1000,
+    is_rfid: hasTag,
   };
 }
 

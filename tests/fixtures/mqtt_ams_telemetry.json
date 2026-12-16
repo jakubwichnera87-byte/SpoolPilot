@@ -1,4 +1,10 @@
 {
+  "material_conflict": {
+    "print": {"gcode_state": "IDLE", "ams": {"ams": [{"id": "0", "tray": [
+      {"id": "0", "tray_type": "PETG", "tray_color": "000000FF"},
+      {"id": "1", "tray_type": "PLA", "tray_color": "00AE42FF"}
+    ]}]}}
+  },
   "partial_job_sequence": [
     {"print": {"gcode_state": "RUNNING", "mc_percent": 21, "layer_num": 7, "total_layer_num": 40, "mc_remaining_time": 23, "ams": {"tray_now": "1"}}},
     {"print": {"mc_percent": 50}},

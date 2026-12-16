@@ -1,4 +1,23 @@
 {
+  "slot_keys": [
+    {"ams": 1, "amsId": 0, "slotId": 0, "key": "0:1"},
+    {"ams": 3, "amsId": 0, "slotId": 0, "key": "0:3"},
+    {"ams": 4, "amsId": 0, "slotId": 0, "key": "1:0"},
+    {"ams": 1, "amsId": 2, "slotId": 3, "key": "2:3"},
+    {"amsId": 0, "slotId": 0, "key": "0:0"},
+    {"ams": 253, "key": "254:0"},
+    {"ams": 254, "key": "255:0"},
+    {"ams": 255, "key": "255:0"},
+    {"ams": 129, "key": "129:0"},
+    {"ams": 516, "key": "129:0"},
+    {"amsId": 2, "key": "-1:-1"},
+    {"ams": -1, "key": "-1:-1"},
+    {"key": "-1:-1"}
+  ],
+  "first_observed_print": {
+    "id": 80001, "deviceId": "TEST1", "status": 1, "title": "First print", "weight": 50,
+    "amsDetailMapping": [{"ams": 0, "weight": 50}], "expected_debit_g": 52.5
+  },
   "single_color_runout_task": {
     "id": 9001001,
     "title": "Ultimate_Arc_Gyro_Spinner",

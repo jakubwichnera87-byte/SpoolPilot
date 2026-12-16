@@ -60,10 +60,10 @@ export const LanProPanel: React.FC = () => {
   const prCfg = dashboard?.printer_config;
   const standaloneHasLan =
     transportMode === "android_standalone" &&
-    Boolean(prCfg?.ip_address && prCfg?.access_code && live.online);
+    Boolean(prCfg?.ip_address && prCfg?.access_code && live.online && live.lan_connected);
 
-  const tier = standaloneHasLan
-    ? "lan_unlocked"
+  const tier = transportMode === "android_standalone"
+    ? (standaloneHasLan ? "lan_unlocked" : "cloud_only")
     : serverLanMode?.tier || (live.lan_connected ? "lan_unlocked" : "cloud_only");
 
   const isUnlocked = tier === "lan_unlocked";

@@ -1,3 +1,4 @@
+import { a1Model } from "../../standalone/printPlanning";
 import React, { useEffect, useState } from "react";
 import { Modal } from "../Modal";
 import { useAppStore } from "../../store/useAppStore";
@@ -263,9 +264,10 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
                       setForm((prev) => ({
                         ...prev,
                         name: dev.name || prev.name || `Bambu Lab ${dev.model}`,
-                        model: BAMBU_MODELS.includes(dev.model) ? dev.model : prev.model,
+                        model: a1Model(dev.model) || (BAMBU_MODELS.includes(dev.model) ? dev.model : prev.model),
                         serial_number: dev.serial_number || prev.serial_number,
-                        ip_address: dev.ip_address || prev.ip_address,
+                        ip_address: dev.ip_address || (dev.serial_number === prev.serial_number ? prev.ip_address : ""),
+                        access_code: dev.serial_number === prev.serial_number ? prev.access_code : "",
                       }))
                     }
                     className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-emerald-500/10 border border-emerald-500/40 hover:bg-emerald-500/20 text-emerald-300"
@@ -291,9 +293,10 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
                         setForm((prev) => ({
                           ...prev,
                           name: dev.name || prev.name || `Bambu Lab ${modelName}`,
-                          model: modelName,
+                          model: a1Model(dev.dev_model_name) || a1Model(modelName) || modelName,
                           serial_number: dev.dev_id || prev.serial_number,
-                          access_code: dev.dev_access_code || prev.access_code,
+                          access_code: dev.dev_access_code || (dev.dev_id === prev.serial_number ? prev.access_code : ""),
+                          ip_address: dev.dev_id === prev.serial_number ? prev.ip_address : "",
                         }));
                       }}
                       className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-white dark:bg-cockpit-panel border border-bambu-500/40 hover:bg-bambu-500/15 text-slate-700 dark:text-slate-200"

@@ -1,4 +1,11 @@
 {
+  "capacity": [
+    { "remain": 0, "tray_weight": 0, "expected_remaining": 1000 },
+    { "remain": -1, "tray_weight": 750, "expected_remaining": 750 },
+    { "remain": null, "tray_weight": 1000, "expected_remaining": 1000 },
+    { "remain": 60, "tray_weight": 750, "expected_remaining": 450 },
+    { "remain": 101, "tray_weight": 99999, "expected_remaining": 1000 }
+  ],
   "scenarios": [
     {
       "name": "existing_rfid_uid_matches_without_duplicate",

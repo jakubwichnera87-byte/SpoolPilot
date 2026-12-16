@@ -1249,6 +1249,12 @@ def _serialize_spool(
         "drying": drying_info,
     }
 
+def dryer_elapsed_hours(started_at: datetime, ended_at: datetime) -> float:
+    # Preserve the selected minute across PC and mobile, including a 15 minute cycle.
+    seconds = (ended_at - started_at).total_seconds()
+    return round(max(1, min(72 * 3600, seconds)) / 3600, 5)
+
+
 async def _auto_complete_expired_dryers(conn: Any) -> int:
     """Persist completion for any active spool dryer timers whose drying_until <= now UTC."""
     cur = await conn.execute(
@@ -1266,7 +1272,7 @@ async def _auto_complete_expired_dryers(conn: Any) -> int:
         dt_started = _parse_drying_dt(r["drying_started_at"])
         preset = get_material_drying_preset(r["material"])
         if dt_started is not None and dt_until > dt_started:
-            hrs = round(max(0.1, min(72.0, (dt_until - dt_started).total_seconds() / 3600.0)), 1)
+            hrs = dryer_elapsed_hours(dt_started, dt_until)
         else:
             hrs = round(float(preset["hours"]), 1)
         temp_c = int(r["drying_target_temp"]) if r["drying_target_temp"] is not None else int(preset["temp_c"])
@@ -1285,9 +1291,9 @@ async def _auto_complete_expired_dryers(conn: Any) -> int:
                     drying_target_temp = NULL,
                     drying_snoozed_until = NULL,
                     updated_at = datetime('now')
-                WHERE id = ? AND drying_until IS NOT NULL
+                WHERE id = ? AND drying_until = ? AND drying_started_at IS ?
                 """,
-                (dried_iso, hrs, temp_c, int(r["id"])),
+                (dried_iso, hrs, temp_c, int(r["id"]), r["drying_until"], r["drying_started_at"]),
             )
         else:
             upd_cur = await conn.execute(
@@ -1298,9 +1304,9 @@ async def _auto_complete_expired_dryers(conn: Any) -> int:
                     drying_target_temp = NULL,
                     drying_snoozed_until = NULL,
                     updated_at = datetime('now')
-                WHERE id = ? AND drying_until IS NOT NULL
+                WHERE id = ? AND drying_until = ? AND drying_started_at IS ?
                 """,
-                (int(r["id"]),),
+                (int(r["id"]), r["drying_until"], r["drying_started_at"]),
             )
         if upd_cur.rowcount == 1:
             await conn.execute(
@@ -3053,10 +3059,14 @@ async def _apply_accounting_repair(
     )
     return {**preview, "applied": True}
 
+def _plate_busy() -> bool:
+    return str(hub.state.get("gcode_state") or "").upper() in {
+        "RUNNING", "PAUSE", "PAUSED", "PREPARE", "SLICING", "PRINTING", "RESUME",
+    }
+
+
 def _is_spool_actively_printing(spool_id: int) -> bool:
-    gstate = str(hub.state.get("gcode_state") or "").upper()
-    if gstate not in ("RUNNING", "PAUSE", "PREPARE", "SLICING"):
-        return False
+    # A different printer can still be printing while the one on screen is idle.
     sessions: list[Any] = []
     act = getattr(hub, "_active_session", None)
     if act is not None:
@@ -3814,6 +3824,7 @@ class UsageCorrectionEntry(BaseModel):
         return _check_finite_float(v, 0.0, 20000.0, "grams")
 
 class UsageCorrectionRequest(BaseModel):
+    expected_grams: float | None = None
     entries: list[UsageCorrectionEntry]
     # False: the spools were already corrected by hand (weighing / editing) -> only fix the print record & ledger
     adjust_spools: bool = True
@@ -4013,6 +4024,52 @@ def _sanitize_mobile_spool_dict(sdata: dict[str, Any]) -> dict[str, Any]:
             pass
     return out
 
+async def _link_print_history(op: MobilePendingOp, spool_id: int | None) -> bool:
+    """Annotate an unassigned print without ever touching the inventory or debit ledger."""
+    data = op.print_data or {}
+    index = int(data.get("index", -1))
+    cloud_id = str(op.cloud_task_id or "").strip()
+    if not cloud_id and not op.print_id:
+        raise ValueError("Missing print identifier")
+    conn = await get_db()
+    try:
+        await conn.execute("BEGIN IMMEDIATE")
+        if cloud_id:
+            cur = await conn.execute("SELECT * FROM prints WHERE cloud_task_id = ?", (cloud_id,))
+        else:
+            cur = await conn.execute("SELECT * FROM prints WHERE id = ?", (op.print_id,))
+        rows = await cur.fetchall()
+        if not rows:
+            return False
+        row = rows[0]
+        if len(rows) != 1 or row["title"] != data.get("title") or row["status"] in ("printing", "finalizing"):
+            raise ValueError("Print changed")
+        items = json.loads(row["slot_breakdown_json"] or "[]")
+        if not isinstance(items, list) or not 0 <= index < len(items) or not isinstance(items[index], dict):
+            raise ValueError("No matching slot")
+        item = items[index]
+        if item.get("spool_id") or any(item.get(k) != data.get(k) for k in ("ams_id", "slot_id")):
+            raise ValueError("Slot changed")
+        if round(float(item.get("grams", 0)), 2) != round(float(data.get("grams", -1)), 2):
+            raise ValueError("Usage changed")
+        if spool_id:
+            cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
+            spool = await cur.fetchone()
+            if not spool or spool["material"] != data.get("material") or hex6(spool["rgba"]) != hex6(data.get("rgba") or ""):
+                raise ValueError("Spool changed")
+            item["history_spool_id"] = spool_id
+            item["history_spool_name"] = format_spool_display_name(spool)
+        else:
+            item.pop("history_spool_id", None)
+            item.pop("history_spool_name", None)
+        await conn.execute("UPDATE prints SET slot_breakdown_json = ? WHERE id = ?",
+                           (json.dumps(items, ensure_ascii=False), row["id"]))
+        await conn.commit()
+        return True
+    finally:
+        await conn.close()
+
+
 async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
     from .routers.maintenance import (
         create_maintenance_item,
@@ -4074,6 +4131,21 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
             s_tok, s_en = "", False
     finally:
         await c_init.close()
+
+    async def _target_printer(op: MobilePendingOp) -> int | None:
+        # A phone's local SQLite ID may refer to another machine on the PC.
+        serial = (op.printer_serial or "").strip()
+        if not serial:
+            return op.printer_id or active_printer_id
+        conn = await get_db()
+        try:
+            rows = await conn.execute(
+                "SELECT id FROM printers WHERE serial_number = ? COLLATE NOCASE LIMIT 2", (serial,)
+            )
+            matches = await rows.fetchall()
+            return int(matches[0]["id"]) if len(matches) == 1 else None
+        finally:
+            await conn.close()
 
     async def _save_and_reconcile_cloud_task_spool_hint(
         tid_raw: str,
@@ -4518,7 +4590,8 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                             ds_row = await cur_ds_row.fetchone()
                     if ds_row is not None and op_dt is not None:
                         dt_last_dried = _parse_drying_dt(ds_row["last_dried_at"])
-                        if dt_last_dried is not None and dt_last_dried > (op_dt + timedelta(seconds=30)):
+                        current_start = _parse_drying_dt(ds_row["drying_started_at"])
+                        if any(t is not None and t > op_dt + timedelta(seconds=1) for t in (dt_last_dried, current_start)):
                             is_stale_dryer_start = True
                 finally:
                     await c_chk_ds.close()
@@ -4585,20 +4658,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     )
                     applied += 1
             elif op.kind == "slot" and op.ams_id is not None and op.slot_id is not None:
-                target_pr_id = op.printer_id or active_printer_id
-                # Android may be offline while the PC switches its active printer.
-                # A phone-local printer ID need not match the SQLite ID on the PC.
-                serial = (op.printer_serial or "").strip()
-                if serial:
-                    conn_target = await get_db()
-                    try:
-                        rows = await conn_target.execute(
-                            "SELECT id FROM printers WHERE serial_number = ? COLLATE NOCASE LIMIT 2", (serial,)
-                        )
-                        matches = await rows.fetchall()
-                    finally:
-                        await conn_target.close()
-                    target_pr_id = int(matches[0]["id"]) if len(matches) == 1 else None
+                target_pr_id = await _target_printer(op)
                 if target_pr_id is None:
                     unapplied_op_ids.append(op_id)
                     continue
@@ -4613,7 +4673,11 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     ))
                 applied += 1
             elif op.kind == "mount_spool":
-                target_pr_id = op.printer_id or active_printer_id
+                target_pr_id = await _target_printer(op)
+                if target_pr_id is None:
+                    if op_id:
+                        unapplied_op_ids.append(op_id)
+                    continue
                 mount_sid = int(eff_spool_id) if (eff_spool_id and eff_spool_id > 0) else None
                 await _set_printer_mounted_spool(target_pr_id, mount_sid)
                 applied += 1
@@ -4621,11 +4685,15 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 await perform_maintenance_item(op.maint_id, MaintenancePerformRequest(notes=op.notes or "Completed on Android Companion"))
                 applied += 1
             elif op.kind == "clear_plate":
-                cp_kwargs: dict[str, Any] = {"washed_pei": bool(op.notes == "washed")}
-                if op.printer_id is not None and "printer_id" in getattr(hub.acknowledge_plate_cleared, "__code__", type("_", (), {"co_varnames": ()})()).co_varnames:
-                    cp_kwargs["printer_id"] = op.printer_id
-                await hub.acknowledge_plate_cleared(**cp_kwargs)
-                applied += 1
+                target = await _target_printer(op)
+                title = str((op.print_data or {}).get("title") or "").strip()
+                live_title = str(hub.state.get("subtask_name") or "").strip()
+                if (_plate_busy() or target is None or target != active_printer_id
+                        or target != hub.state.get("printer_id") or (title and title != live_title)):
+                    skipped_stale += 1
+                else:
+                    await hub.acknowledge_plate_cleared(washed_pei=op.notes == "washed")
+                    applied += 1
             elif op.kind == "spool_create" and isinstance(op.spool_data, dict):
                 is_auto_rfid = bool(op.spool_data.get("_auto_rfid"))
                 sdata = _sanitize_mobile_spool_dict(dict(op.spool_data))
@@ -4756,6 +4824,12 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     if op_id:
                         unapplied_op_ids.append(op_id)
                     continue
+            elif op.kind == "history_link":
+                if not await _link_print_history(op, eff_spool_id):
+                    if op_id:
+                        unapplied_op_ids.append(op_id)
+                    continue
+                applied += 1
             elif op.kind == "print_quick_deduct" and (op.print_id or op.cloud_task_id):
                 target_pid: int | None = None
                 c_p = await get_db()
@@ -6228,6 +6302,8 @@ def _resolve_manual_pdf(lang: str = "en") -> tuple[Path, str]:
 
 
 __all__ = [
+    "dryer_elapsed_hours",
+    "_plate_busy",
     "annotations",
     "sys",
     "APP_VERSION",

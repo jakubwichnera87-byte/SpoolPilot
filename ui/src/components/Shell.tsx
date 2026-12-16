@@ -143,7 +143,10 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
                 ? "bg-violet-500/15 text-violet-400 border-violet-500/30"
                 : "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
           }
-        : { label: t("status.cloud_standalone"), icon: Cloud, cls: "bg-sky-500/15 text-sky-400 border-sky-500/30" };
+        : live.online && live.lan_connected
+          ? { label: t("status.direct_lan"), icon: Wifi, cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30" }
+          : { label: live.online && live.cloud_mqtt_connected ? "Bambu Cloud" : t("status.cloud_standalone"),
+              icon: Cloud, cls: "bg-sky-500/15 text-sky-400 border-sky-500/30" };
 
   const ModeIcon = modeBadge.icon;
   React.useEffect(() => { window.scrollTo(0, 0); }, [activeTab]);

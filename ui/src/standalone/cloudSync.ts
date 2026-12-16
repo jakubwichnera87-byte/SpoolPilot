@@ -4,6 +4,7 @@
  */
 import type { ActivePrintFilament, AppSettings, PrintJob, SlotView, Spool } from "../types/domain";
 import { buildFilamentAccountingBreakdown, classifyRunoutRisk, driftMarginG, gramsSinceWeigh, round2, wasteForMaterial } from "./accountingLocal";
+import { slotIssue } from "./slotCheck";
 import { evaluateAmsBackupCoverage } from "./amsBackup";
 
 export interface CloudAmsMappingItem {
@@ -28,6 +29,28 @@ export interface CloudTaskPayload {
   amsDetailMapping?: CloudAmsMappingItem[];
 }
 
+// Keep Bambu Cloud slot addressing aligned with backend/bambu_cloud.py.
+// The API often populates amsId and slotId with zeros alongside a global ams index.
+export function cloudSlotKey(item: CloudAmsMappingItem): string {
+  const valid = (value: unknown) => {
+    if (typeof value !== "number" && (typeof value !== "string" || !/^\d+$/.test(value.trim()))) return -1;
+    const n = Number(value);
+    return Number.isSafeInteger(n) && n >= 0 ? n : -1;
+  };
+  const flat = valid(item.ams), unit = valid(item.amsId), slot = valid(item.slotId);
+  const local = (id: number) => id >= 0 && id < 64;
+  const ht = (id: number) => id >= 128 && id < 253;
+  const decode = (id: number) => Math.floor(id / 4) + ":" + (id % 4);
+  if ([254, 255].includes(flat) || unit === 255 || [254, 255].includes(slot)) return "255:0";
+  if (flat === 253 || [253, 254].includes(unit) || slot === 253) return "254:0";
+  if (flat > 0 && unit <= 0 && slot <= 0 && local(flat)) return decode(flat);
+  if (slot >= 512 || flat >= 512) return decode(slot >= 512 ? slot : flat);
+  if (ht(unit) || ht(flat)) return (ht(unit) ? unit : flat) + ":" + (slot >= 0 && slot < 4 ? slot : 0);
+  if (!local(flat) && !local(slot)) return "-1:-1";
+  const ams = unit >= 0 && unit < 16 ? unit : Math.floor((local(flat) ? flat : slot) / 4);
+  return ams + ":" + ((local(slot) ? slot : flat) % 4);
+}
+
 export function extractCloudTaskSlotGrams(task: CloudTaskPayload): {
   totalJobG: number;
   perSlotGrams: Record<string, number>;
@@ -39,31 +62,14 @@ export function extractCloudTaskSlotGrams(task: CloudTaskPayload): {
   for (const item of mapping) {
     const w = Number(item.weight || 0);
     if (!Number.isFinite(w) || w <= 0) continue;
-    let amsId = 0;
-    let slotId = 0;
-    if (item.amsId !== undefined && item.slotId !== undefined) {
-      amsId = Number(item.amsId);
-      slotId = Number(item.slotId);
-    } else {
-      const flat = Number(item.ams ?? 0);
-      if (flat === 254 || flat === 255) {
-        amsId = 255;
-        slotId = 0;
-      } else {
-        amsId = Math.floor(flat / 4);
-        slotId = flat % 4;
-      }
-    }
-    const key = `${amsId}:${slotId}`;
-    perSlot[key] = Math.round(((perSlot[key] || 0) + w) * 10) / 10;
+    const key = cloudSlotKey(item);
+    perSlot[key] = (perSlot[key] || 0) + w;
     mappedSum += w;
   }
 
+  for (const [key, grams] of Object.entries(perSlot)) perSlot[key] = round2(grams);
   const rawWeight = Number(task.weight || 0);
-  const totalJobG =
-    Number.isFinite(rawWeight) && rawWeight > 0
-      ? Math.round(rawWeight * 10) / 10
-      : Math.round(mappedSum * 10) / 10;
+  const totalJobG = round2(mappedSum || (Number.isFinite(rawWeight) && rawWeight > 0 ? rawWeight : 0));
 
   return { totalJobG, perSlotGrams: perSlot };
 }
@@ -85,6 +91,7 @@ export function computeStandaloneActiveSpoolInfo(params: {
       ? slots.find((s) => s.ams_id === activeAmsId && s.slot_id === activeSlotId) || null
       : null;
 
+  if (matchedSlot?.spool && slotIssue(matchedSlot)) return null;
   const spool =
     matchedSlot?.spool ||
     (matchedSlot?.spool_id ? spools.find((sp) => sp.id === matchedSlot.spool_id) || null : null);
@@ -97,7 +104,7 @@ export function computeStandaloneActiveSpoolInfo(params: {
 
   const activeKey =
     activeAmsId !== null && activeSlotId !== null ? `${activeAmsId}:${activeSlotId}` : "";
-  const slotJobG = (activeKey && perSlotGrams[activeKey]) || totalJobG;
+  const slotJobG = Object.keys(perSlotGrams).length ? perSlotGrams[activeKey] || 0 : totalJobG;
   const hasEstimate = slotJobG > 0;
 
   const beforeG = spool ? Math.max(0, Math.round(spool.remaining_g * 10) / 10) : 0;
@@ -171,7 +178,7 @@ export function findRunningCloudTask(
   if (sub) {
     const byTitle = tasks.find((t) => {
       const tt = String(t.title || "").trim().toLowerCase();
-      return tt && (tt === sub || tt.includes(sub) || sub.includes(tt));
+      return Number(t.status ?? 0) === 0 && tt && (tt === sub || tt.includes(sub) || sub.includes(tt));
     });
     if (byTitle) return byTitle;
   }
@@ -184,6 +191,7 @@ export function reconcileFinishedCloudTasksOffline(params: {
   spools: Spool[];
   slots: SlotView[];
   deletedCloudTaskIds?: string[];
+  observedSlots?: Map<string, Record<string, number>>;
   wasteMultiplierPct?: number;
   materialFactors?: AppSettings["material_waste_factors"];
   perPrintOverheadG?: number;
@@ -213,21 +221,20 @@ export function reconcileFinishedCloudTasksOffline(params: {
     }
   }
 
-  // Only deduct tasks newer than our latest known cloud_task_id (prevents retroactively re-deducting old history)
-  if (maxKnownNumericId === 0) {
-    return { newPrints: [], updatedSpools: spools, deductedCount: 0 };
-  }
-
   const nextSpools = spools.map((s) => ({ ...s }));
   const newPrints: PrintJob[] = [];
   let deductedCount = 0;
-  let nextTempPrintId = -Math.floor(Date.now() % 1000000);
+  const reservedIds = new Set(existingPrints.map(p => p.id));
+  let nextTempPrintId = -Math.max(1, Date.now());
 
   for (const task of tasks) {
     const tid = String(task.id ?? "").trim();
     if (!tid || knownIds.has(tid)) continue;
     const tidNum = Number(tid);
-    if (Number.isFinite(tidNum) && tidNum <= maxKnownNumericId) continue;
+    const observed = params.observedSlots?.get(tid);
+    // Without a history baseline accept only a job witnessed running on this printer.
+    // The usual history and deletion checks above still prevent a second debit.
+    if (!observed && (!maxKnownNumericId || !Number.isSafeInteger(tidNum) || tidNum <= maxKnownNumericId)) continue;
 
     // status=2 (completed), status=3 (failed/cancelled)
     const stNum = Number(task.status);
@@ -248,7 +255,11 @@ export function reconcileFinishedCloudTasksOffline(params: {
       const amsId = Number(amsStr);
       const slotId = Number(slotStr);
       const sl = slots.find((x) => x.ams_id === amsId && x.slot_id === slotId);
-      const spId = sl?.spool?.id ?? sl?.spool_id ?? null;
+      const assigned = sl?.spool?.id ?? sl?.spool_id ?? null;
+      const candidate = observed ? observed[slotKey] ?? null : assigned;
+      const current = spools.find(sp => sp.id === candidate);
+      const conflict = sl && current && assigned === candidate && slotIssue({ ...sl, spool: current });
+      const spId = conflict || !current || amsId < 0 ? null : candidate;
       const spIdx = spId != null ? nextSpools.findIndex((s) => s.id === spId) : -1;
 
       const { total_g, breakdown } = buildFilamentAccountingBreakdown(rawG, {
@@ -278,7 +289,7 @@ export function reconcileFinishedCloudTasksOffline(params: {
       breakdownList.push({
         ams_id: amsId,
         slot_id: slotId,
-        slot_label: sl?.title || slotKey,
+        slot_label: sl?.title || (amsId < 0 ? "—" : slotKey),
         spool_id: spId,
         spool_name: spIdx >= 0 ? nextSpools[spIdx]!.color_name : undefined,
         grams: total_g,
@@ -287,6 +298,7 @@ export function reconcileFinishedCloudTasksOffline(params: {
       });
     }
 
+    while (reservedIds.has(nextTempPrintId)) nextTempPrintId--;
     newPrints.push({
       id: nextTempPrintId--,
       cloud_task_id: tid,

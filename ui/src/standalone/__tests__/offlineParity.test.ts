@@ -228,3 +228,151 @@ it.each(["applyLocalShopDelete", "applyLocalShopToStock"] as const)("cancels the
   app[action](app.state.shoppingItems[0]!.id);
   expect(loadPendingOps().map(op => op.kind)).toEqual(action === "applyLocalShopDelete" ? [] : ["spool_create", "spool_create"]);
 });
+
+it("discovers AMS bays without a PC bundle and persists a new assignment only once", () => {
+  const { state, mqtt } = setup();
+  state.slots = [];
+  mqtt();
+  expect(state.slots.find(sl => sl.ams_id === 0 && sl.slot_id === 0)?.spool_id).toBe(1);
+  expect(state.persistSnapshot).toHaveBeenCalledTimes(1);
+  mqtt();
+  expect(state.persistSnapshot).toHaveBeenCalledTimes(1);
+});
+
+it("persists end of print and clears the offline schedule before a restart", () => {
+  const { state, emit } = setup();
+  state.live.gcode_state = "RUNNING";
+  emit({ type: "mqtt_message", topic: "report", payload: '{"print":{"gcode_state":"FINISH"}}' });
+  expect(state.persistSnapshot).toHaveBeenCalledOnce();
+  expect(state.live.plate_needs_clearing).toBe(true);
+});
+
+it("drops a delayed native report while paired to the PC", () => {
+  const { state, mqtt } = setup();
+  state.transportMode = "android_paired";
+  state.live.progress_pct = 65;
+  mqtt();
+  expect(state.live.progress_pct).toBe(65);
+  expect(loadPendingOps()).toHaveLength(0);
+});
+
+it("does not consume an archived RFID tag or rebind an occupied manual spool", () => {
+  const { state, emit, spool } = setup();
+  state.archivedSpools = [{ ...spool, archived: true }];
+  state.spools = [{ ...spool, id: 9, tag_uid: "", is_rfid: false }];
+  state.slots[1] = { ...state.slots[1]!, spool: state.spools[0]!, spool_id: 9 };
+  const emitTray = (tag_uid: string) => emit({ type: "mqtt_message", topic: "report",
+    payload: JSON.stringify({ print: { ams: { ams: [{ id: "0", tray: [
+      { id: 0, tray_type: "PLA", tray_info_idx: "GFA01", tray_color: spool.rgba, tag_uid },
+    ] }] } } }),
+  });
+  emitTray(spool.tag_uid!);
+  expect(state.spools).toHaveLength(1);
+  expect(state.slots[0]!.spool).toBeNull();
+  emitTray("ABCDEF12");
+  expect(state.slots[1]!.spool?.id).toBe(9);
+  expect(state.slots[0]!.spool?.id).toBeLessThan(0);
+});
+
+it("requires a fresh bed reading outside a paused print and disarms all cooldown flags", () => {
+  const { state, emit } = setup();
+  const notifyUser = vi.fn();
+  vi.stubGlobal("NativeBridge", { notifyUser });
+  Object.assign(state.live, { bed_cooldown_watch: true, bed_cooldown_waiting: true, bed_cooldown_armed: true });
+  const report = (print: object) => emit({ type: "mqtt_message", topic: "report", payload: JSON.stringify({ print }) });
+  report({ gcode_state: "PAUSE", bed_temper: 29 });
+  report({ gcode_state: "IDLE" });
+  expect(notifyUser).not.toHaveBeenCalled();
+  report({ bed_temper: 29 });
+  report({ bed_temper: 28 });
+  expect(notifyUser).toHaveBeenCalledTimes(1);
+  expect(state.live).toMatchObject({ bed_cooldown_watch: false, bed_cooldown_waiting: false, bed_cooldown_armed: false });
+});
+
+it("links and unlinks a historical cloud row offline without claiming a debit", () => {
+  const { state, linkLocalHistory, spool } = setup();
+  const job = { id: 72, cloud_task_id: "72", title: "Test", slot_breakdown: [{ grams: 5, spool_id: null }] } as PrintJob;
+  state.prints = [job];
+  linkLocalHistory(job, 0, spool);
+  const updated = state.prints[0]!;
+  expect(updated.slot_breakdown![0]).toMatchObject({ history_spool_id: 1, spool_id: null, grams: 5 });
+  expect(loadPendingOps()[0]).toMatchObject({ kind: "history_link", payload: { spool_id: 1, cloud_task_id: "72" } });
+  linkLocalHistory(updated, 0);
+  expect(state.prints[0]!.slot_breakdown![0]!.history_spool_id).toBeUndefined();
+  expect(state.spools[0]!.remaining_g).toBe(35);
+});
+
+it("reports actual AMS material without changing a locked assignment on partial updates", async () => {
+  const { slotIssue } = await import("../slotCheck");
+  const { state, emit, spool } = setup();
+  state.slots[0] = { ...state.slots[0]!, spool_id: 1, spool, manual_lock: true };
+  for (const payload of [telemetry.material_conflict, { print: { mc_percent: 8 } }]) {
+    emit({ type: "mqtt_message", topic: "report", payload: JSON.stringify(payload) });
+    expect(slotIssue(state.slots[0]!)).toBe("dash.wrong_material");
+    expect(slotIssue(state.slots[1]!)).toBe("dash.no_link");
+    expect(state.slots[0]?.spool).toBe(spool);
+    expect(loadPendingOps()).toHaveLength(0);
+  }
+  expect(slotIssue({ ...state.slots[0]!, live_tray: undefined, hardware: { present: false, tray_type: "PETG" } })).toBeUndefined();
+  expect(slotIssue({ ...state.slots[0]!, live_tray: undefined, hardware: { present: true, tray_type: "PETG" } })).toBe("dash.wrong_material");
+  expect(slotIssue({ ...state.slots[0]!, live_tray: { tray_type: "PLA", tag_uid: "DEADBEEF" } })).toBe("dash.wrong_tag");
+});
+
+it("maps Cloud flat positions even with default zero fields and sums decimals before rounding", async () => {
+  const { cloudSlotKey, extractCloudTaskSlotGrams } = await import("../cloudSync");
+  for (const row of tasks.slot_keys) expect(cloudSlotKey(row)).toBe(row.key);
+  const a2 = { ams: 1, amsId: 0, slotId: 0, weight: 11.13 };
+  const task = { id: 40, weight: 30, amsDetailMapping: [a2, a2, a2] };
+  expect(extractCloudTaskSlotGrams(task)).toEqual({ totalJobG: 33.39, perSlotGrams: { "0:1": 33.39 } });
+  const { spool } = setup();
+  const a1 = computeStandaloneActiveSpoolInfo({
+    task, progressPct: 20, activeAmsId: 0, activeSlotId: 0,
+    slots: [{ ams_id: 0, slot_id: 0, title: "A1", spool }], spools: [spool],
+  });
+  expect(a1).toMatchObject({ has_usage_estimate: false, used_so_far_g: 0 });
+});
+
+it("leaves unlocated or conflicting Cloud use visible and does not debit an unrelated reel", () => {
+  const { spool } = setup();
+  const result = reconcileFinishedCloudTasksOffline({
+    tasks: [{ id: 2, status: 2, amsDetailMapping: [{ weight: 11.13 }, { ams: 0, weight: 52.38 }] }],
+    existingPrints: [{ id: 1, cloud_task_id: "1" } as PrintJob],
+    slots: [{ ams_id: 0, slot_id: 0, title: "A1", spool, live_tray: { tray_type: "PETG" } }], spools: [spool],
+  });
+  expect(result.deductedCount).toBe(0);
+  expect(result.updatedSpools[0]).toEqual(spool);
+  expect(result.newPrints[0]?.slot_breakdown?.map(row => row.spool_id)).toEqual([null, null]);
+});
+
+it("measures dryer time across Android sleep and stops only the active timer", async () => {
+  const { default: cases } = await import("../../../../tests/fixtures/dryer_sessions.json");
+  const { dryerClock } = await import("../dryer");
+  vi.useFakeTimers();
+  try {
+    for (const sample of cases) {
+      const { state, applyLocalDryerStart, applyLocalDryerStop } = setup();
+      const start = Date.parse("2026-03-29T00:50:00Z");
+      vi.setSystemTime(start);
+      applyLocalDryerStart(1, sample.target / 60, 53);
+      vi.setSystemTime(start + sample.elapsed * 60_000);
+      const sp = state.spools[0]!;
+      expect(dryerClock(sp)?.remaining).toEqual(sample.remaining);
+      expect(dryerClock({ ...sp, dryer_active: { ...sp.dryer_active, started_at: "2026-03-29 00:50:00" } }))
+        .toEqual(dryerClock(sp));
+      const queued = loadPendingOps().length;
+      applyLocalDryerStop(1);
+      applyLocalDryerStop(1);
+      expect(loadPendingOps()).toHaveLength(queued + Number(sample.remaining > 0));
+      expect(state.dryingLogs).toHaveLength(1);
+      expect(state.dryingLogs[0]).toMatchObject({
+        duration_minutes: sample.logged,
+        dried_at: new Date(start + sample.logged * 60_000).toISOString(),
+      });
+      expect(state.spools[0]!.drying_until).toBeNull();
+      applyLocalDryerStart(1, 1, 48);
+      applyLocalDryerStop(1, false);
+      expect(state.dryingLogs).toHaveLength(1);
+      expect(loadPendingOps().slice(-1)[0]?.payload.complete).toBe(false);
+    }
+  } finally { vi.useRealTimers(); }
+});

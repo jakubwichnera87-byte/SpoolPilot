@@ -1,5 +1,6 @@
 {
   "color_cases": [
+    { "rgba": "FEC600FF", "material": "PLA", "subtype": "Basic", "tray_info_idx": "GFA00", "expected_name": "Sunflower Yellow" },
     { "rgba": "9B9EA0FF", "material": "PLA", "subtype": "Matte", "tray_info_idx": "GFA01", "expected_name": "Ash Gray" },
     { "rgba": "F7D959FF", "material": "PLA", "subtype": "Matte", "tray_info_idx": "GFA01", "expected_name": "Lemon Yellow" },
     { "rgba": "00AE42FF", "material": "PLA", "subtype": "Basic", "tray_info_idx": "GFA00", "expected_name": "Bambu Green" },

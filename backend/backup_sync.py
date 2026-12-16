@@ -21,7 +21,7 @@ import sys
 import tempfile
 import zipfile
 import zlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -1087,6 +1087,14 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 )
                 imported_printers += 1
 
+    # Offline Android creates temporary negative IDs. Preserve the relationships
+        # using the actual SQLite IDs, including on a second restore into a nonempty DB.
+        mobile_ids: dict[int, int] = {}
+
+        def _spool_ref(raw: Any) -> int | None:
+            sid = _opt_int(raw)
+            return mobile_ids.get(sid, sid) if sid is not None else None
+
         if spools_in:
             if not printers_in:
                 conn.execute("DELETE FROM slot_assignments")
@@ -1119,11 +1127,20 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 last_dried = sp.get("last_dried_at") or dry_obj.get("last_dried_at")
                 last_dried_h = sp.get("last_dried_hours") if sp.get("last_dried_hours") is not None else dry_obj.get("last_dried_hours")
                 last_dried_t = sp.get("last_dried_temp") if sp.get("last_dried_temp") is not None else dry_obj.get("last_dried_temp")
-                dry_int_days = sp.get("dry_interval_days") if sp.get("dry_interval_days") is not None else dry_obj.get("dry_interval_days")
+                dry_int_days = sp.get("dry_interval_days", dry_obj.get("custom_interval_days", dry_obj.get("dry_interval_days")))
                 dry_snooze = sp.get("drying_snoozed_until") or dry_obj.get("drying_snoozed_until")
-                dry_started = sp.get("drying_started_at") or dry_obj.get("drying_started_at")
-                dry_until = sp.get("drying_until") or dry_obj.get("drying_until")
-                dry_target_t = sp.get("drying_target_temp") if sp.get("drying_target_temp") is not None else dry_obj.get("drying_target_temp")
+                # Explicit nulls mean Android cleared a timer from a cached PC snapshot.
+                active = sp.get("dryer_active") if isinstance(sp.get("dryer_active"), dict) else {}
+                dry_started = sp.get("drying_started_at", active.get("started_at") or dry_obj.get("drying_started_at"))
+                dry_until = sp.get("drying_until", dry_obj.get("drying_until"))
+                dry_target_t = sp.get("drying_target_temp", active.get("temp_c") or dry_obj.get("drying_target_temp"))
+                if active and "drying_until" not in sp:
+                    from .notifier import _parse_dt
+                    dt = _parse_dt(str(dry_started or ""))
+                    minutes = _opt_int(active.get("target_minutes")) or 0
+                    if dt and 0 < minutes <= 4320:
+                        dry_until = (dt + timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
+                density = _opt_float(sp.get("density_g_cm3"))
                 sp_id_val = _opt_int(sp.get("id"))
                 if sp_id_val is not None and (sp_id_val <= 0 or sp_id_val in used_spool_ids):
                     sp_id_val = None
@@ -1138,8 +1155,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         nozzle_temp_min, nozzle_temp_max, nozzle_temp, bed_temp, flow_ratio, pa_k, diameter_mm,
                         notes, archived, last_used_at, last_dried_at, last_dried_hours, last_dried_temp, dry_interval_days,
                         drying_snoozed_until, drying_started_at, drying_until, drying_target_temp,
-                        cloud_spool_id, spoolman_id, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
+                        cloud_spool_id, spoolman_id, density_g_cm3, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))
                     """,
                     (
                         sp_id_val,
@@ -1180,10 +1197,20 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                         _opt_int(dry_target_t),
                         _opt_int(sp.get("cloud_spool_id")),
                         _opt_int(sp.get("spoolman_id")),
+                        density if density is not None and 0.6 <= density <= 3.0 else None,
                         sp.get("created_at"),
                     ),
                 )
                 real_sid = sp_id_val if sp_id_val else int(cur_sp.lastrowid or 0)
+                original_sid = _opt_int(sp.get("id"))
+                if original_sid is not None and original_sid < 0:
+                    if original_sid in mobile_ids:
+                        raise ValueError("Duplicate temporary spool ID in backup")
+                    mobile_ids[original_sid] = real_sid
+                    conn.execute(
+                        "UPDATE printers SET mounted_spool_id = ? WHERE mounted_spool_id = ?",
+                        (real_sid, original_sid),
+                    )
                 if real_sid > 0 and isinstance(sp.get("assigned_slots"), list):
                     for asl in sp["assigned_slots"]:
                         if isinstance(asl, dict) and asl.get("printer_id") is not None:
@@ -1208,7 +1235,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     if not isinstance(sa, dict):
                         continue
                     sa_pid = _opt_int(sa.get("printer_id"))
-                    sa_sid = _opt_int(sa.get("spool_id"))
+                    sa_sid = _spool_ref(sa.get("spool_id"))
                     if sa_pid and sa_sid and sa_pid > 0 and sa_sid > 0:
                         pending_slot_assigns.append(
                             (
@@ -1225,7 +1252,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 if act_pid is not None:
                     for sl in parsed["slots"]:
                         if isinstance(sl, dict) and sl.get("spool_id"):
-                            sl_sid = _opt_int(sl.get("spool_id"))
+                            sl_sid = _spool_ref(sl.get("spool_id"))
                             if sl_sid and sl_sid > 0:
                                 pending_slot_assigns.append(
                                     (
@@ -1257,9 +1284,11 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             for dl in drying_logs_in:
                 if not isinstance(dl, dict):
                     continue
-                dl_sid = _opt_int(dl.get("spool_id"))
+                dl_sid = _spool_ref(dl.get("spool_id"))
                 dl_at = str(dl.get("dried_at") or "").strip()
                 dl_hrs = _opt_float(dl.get("duration_hours"), None)
+                if dl_hrs is None:
+                    dl_hrs = (_opt_float(dl.get("duration_minutes")) or 0) / 60
                 if dl_sid and dl_sid in existing_spool_ids and dl_at and dl_hrs is not None and dl_hrs > 0:
                     try:
                         conn.execute(
@@ -1305,7 +1334,23 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     gd_val = 1 if st_str == "completed" else 0
                 sb_raw = pr.get("slot_breakdown_json")
                 if sb_raw is None and isinstance(pr.get("slot_breakdown"), list):
-                    sb_raw = json.dumps(pr["slot_breakdown"], ensure_ascii=False)
+                    sb_raw = pr["slot_breakdown"]
+                if mobile_ids and isinstance(sb_raw, str):
+                    try:
+                        decoded = json.loads(sb_raw)
+                    except ValueError:
+                        decoded = None
+                    if isinstance(decoded, list):
+                        sb_raw = decoded
+                if isinstance(sb_raw, list):
+                    for row in sb_raw:
+                        if not isinstance(row, dict):
+                            continue
+                        for field in ("spool_id", "history_spool_id"):
+                            ref = _opt_int(row.get(field))
+                            if ref is not None and ref in mobile_ids:
+                                row[field] = mobile_ids[ref]
+                    sb_raw = json.dumps(sb_raw, ensure_ascii=False)
                 cur_pr = conn.execute(
                     """
                     INSERT INTO prints (
@@ -1396,7 +1441,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
             for ul in usage_logs_in:
                 if not isinstance(ul, dict):
                     continue
-                ul_sid = _opt_int(ul.get("spool_id"))
+                ul_sid = _spool_ref(ul.get("spool_id"))
                 ul_g = _opt_float(ul.get("grams_used"), 0.0) or 0.0
                 if not ul_sid or ul_sid not in valid_sp_ids or ul_g <= 0:
                     continue
@@ -1460,7 +1505,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                     sh_rgba += "FF"
                 raw_rq = _opt_int(sh.get("refill_qty"), None)
                 raw_sq = _opt_int(sh.get("spool_qty"), None)
-                sh_qty = max(1, min(99, _opt_int(sh.get("qty"), 1) or 1))
+                sh_qty = max(1, min(99, _opt_int(sh.get("qty", sh.get("quantity")), 1) or 1))
                 sh_is_ref_raw = bool(sh.get("is_refill"))
                 if raw_rq is not None and raw_sq is not None:
                     rq_clamped = max(0, min(99, raw_rq))
@@ -1477,7 +1522,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path) -> dict[str, 
                 else:
                     sh_rq = sh_qty if sh_is_ref_raw else 0
                 sh_is_ref_int = 1 if (sh_rq > 0 and sh_rq == sh_qty) else 0
-                raw_src_sid = _opt_int(sh.get("source_spool_id"), None)
+                raw_src_sid = _spool_ref(sh.get("source_spool_id"))
                 src_sid = raw_src_sid if (raw_src_sid is not None and raw_src_sid in existing_spool_ids_sh) else None
                 conn.execute(
                     """

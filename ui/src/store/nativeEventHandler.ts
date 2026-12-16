@@ -22,6 +22,7 @@ export interface NativeEventStoreContext {
   dashboard: DashboardPayload | null;
   live: LivePrinterState;
   spools: Spool[];
+  archivedSpools?: Spool[];
   slots: SlotView[];
   settings: AppSettings;
   cloudSession: CloudSessionSnapshot | null;
@@ -61,7 +62,11 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
       if (st.transportMode !== "android_standalone") return;
       // Connecting to a broker is not proof that the printer is reporting.
       set((s) => ({
-        live: { ...s.live, mqtt_connected: ev.connected, online: ev.connected && s.live.online },
+        live: {
+          ...s.live, mqtt_connected: ev.connected, online: ev.connected && s.live.online,
+          lan_connected: ev.connected && /\bLAN\b/i.test(ev.detail),
+          cloud_mqtt_connected: ev.connected && /cloud/i.test(ev.detail),
+        },
       }) as Partial<T>);
       break;
     }
@@ -72,6 +77,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
       break;
     }
     case "mqtt_message": {
+      if (st.transportMode !== "android_standalone") return;
       try {
         const serial = st.dashboard?.printer_config?.serial_number?.trim().toUpperCase();
         const source = ev.topic?.match(/^\/?device\/([^/]+)\/report$/i)?.[1]?.toUpperCase();
@@ -84,6 +90,49 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
         const curSlots = [...st.slots];
         let spoolsChanged = false;
 
+        // A fresh Android installation has never downloaded the PC's slot layout.
+        // Discover physical bays from the printer, including empty bays in a full report.
+        const ensureSlot = (ams: number, slot: number) => {
+          if (!Number.isInteger(ams) || ams < 0 || !Number.isInteger(slot) || slot < 0 || slot > 3) return;
+          if (curSlots.some(s => s.ams_id === ams && s.slot_id === slot)) return;
+          const title = ams === 255 ? "EXT" : ams >= 128 ? "HT " + (ams - 127)
+            : String.fromCharCode(65 + ams) + (slot + 1);
+          curSlots.push({ ams_id: ams, slot_id: slot, title, is_external: ams === 255, spool: null, spool_id: null });
+          spoolsChanged = true;
+        };
+        let telemetryChanged = false;
+        const updateReading = (ams: number, id: number, raw: Record<string, unknown>) => {
+          ensureSlot(ams, id);
+          const index = curSlots.findIndex(slot => slot.ams_id === ams && slot.slot_id === id);
+          const slot = curSlots[index];
+          if (!slot) return;
+          const previous = slot.live_tray || {};
+          const reading = { ...previous };
+          let changed = false;
+          for (const field of ["tray_type", "tray_color", "tray_sub_brands", "tray_info_idx", "tray_uuid", "tag_uid"] as const) {
+            if (raw[field] === undefined || raw[field] === null) continue;
+            const value = String(raw[field]).trim();
+            if (value !== previous[field]) {
+              reading[field] = value;
+              changed = true;
+            }
+          }
+          if (changed) {
+            curSlots[index] = { ...slot, live_tray: reading };
+            telemetryChanged = true;
+          }
+        };
+        for (const unit of parsed.livePatch.ams_units ?? []) {
+          (unit.trays ?? []).forEach((tray, i) => updateReading(Number(unit.id), Number(tray.id ?? i), tray));
+        }
+        for (const tray of parsed.trays) {
+          if (tray.ams_id === 255) updateReading(255, 0, { ...tray });
+          else ensureSlot(tray.ams_id, tray.slot_id);
+        }
+        if (parsed.activeAmsId != null && parsed.activeSlotId != null) {
+          ensureSlot(parsed.activeAmsId, parsed.activeSlotId);
+        }
+
         const assignSpoolToSlot = (targetIdx: number, spoolObj: Spool) => {
           if (targetIdx < 0 || !curSlots[targetIdx]) return;
           for (let j = 0; j < curSlots.length; j++) {
@@ -92,7 +141,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
               spoolsChanged = true;
             }
           }
-          if (curSlots[targetIdx]!.spool_id !== spoolObj.id || curSlots[targetIdx]!.spool?.id !== spoolObj.id) {
+          if (curSlots[targetIdx]!.spool_id !== spoolObj.id || curSlots[targetIdx]!.spool !== spoolObj) {
             curSlots[targetIdx] = {
               ...curSlots[targetIdx]!,
               spool: spoolObj,
@@ -118,7 +167,13 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
 
             const existingSlotSpoolId =
               slotIdx >= 0 ? curSlots[slotIdx]?.spool?.id ?? curSlots[slotIdx]?.spool_id ?? null : null;
-            const decision = matchOrCreateBambuRfidSpool(curSpools, existingSlotSpoolId, tr);
+            const matchesTag = (sp: Spool) => [tr.tag_uid, tr.tray_uuid].some(id =>
+              id.length >= 8 && !/^0+$/.test(id) &&
+              [sp.tag_uid, sp.tray_uuid].some(value => value?.trim().toUpperCase() === id.toUpperCase()));
+            if (st.archivedSpools?.some(matchesTag) && !curSpools.some(matchesTag)) continue;
+            const available = curSpools.filter(sp => sp.id === existingSlotSpoolId ||
+              !occupiedSpoolIds.has(sp.id) || matchesTag(sp));
+            const decision = matchOrCreateBambuRfidSpool(available, existingSlotSpoolId, tr);
 
             // A tag seen in another bay must never move a manually locked spool.
             if (decision.action !== "create_new" && curSlots.some(
@@ -148,6 +203,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
                 const updated: Spool = {
                   ...curSpools[spIdx]!,
                   tag_uid: decision.tag_uid,
+                  tray_uuid: tr.tray_uuid && !/^0+$/.test(tr.tray_uuid) ? tr.tray_uuid : "",
                   color_name: decision.color_name,
                   is_rfid: true,
                 };
@@ -221,7 +277,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
         set({
           live: nextLive,
           ...(terminal || freshJob ? { lastCloudTask: null } : {}),
-          ...(spoolsChanged ? { spools: curSpools, slots: curSlots, pendingOpsCount: loadPendingOps().length } : {}),
+          ...(spoolsChanged ? { spools: curSpools, slots: curSlots, pendingOpsCount: loadPendingOps().length } : telemetryChanged ? { slots: curSlots } : {}),
         } as Partial<T>);
 
         // Native Android alerts (print finished/failed, filament runout shortage, bed cooldown reached)
@@ -277,18 +333,22 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           const coolTarget = Number(st.settings.bed_cooled_temp_c || 39);
           if (
             st.live.bed_cooldown_armed &&
+            parsed.livePatch.bed_temp !== undefined &&
             nextLive.bed_temp > 0 &&
             nextLive.bed_temp <= coolTarget &&
-            nextState !== "RUNNING"
+            terminal
           ) {
-            set((cur) => ({ live: { ...cur.live, bed_cooldown_armed: false } }) as Partial<T>);
+            set((cur) => ({ live: { ...cur.live, bed_cooldown_armed: false, bed_cooldown_waiting: false, bed_cooldown_watch: false } }) as Partial<T>);
+            get().persistSnapshot();
             notifyLocal(
               st.t("dash.cooldown_watch"),
               `${Math.round(nextLive.bed_temp)}°C ≤ ${coolTarget}°C`,
             );
           }
 
-          if (st.cloudSession?.token) {
+          if (spoolsChanged || prevState !== nextState) get().persistSnapshot();
+
+          if (st.cloudSession?.token && st.settings.cloud_sync_enabled !== false) {
             if (!["RUNNING", "PAUSE"].includes(prevState) && nextState === "RUNNING") {
               set({ lastCloudTask: null } as Partial<T>);
               setTimeout(() => void get().syncBambuCloudStandalone(), 6000);

@@ -474,6 +474,8 @@ async def cool_bed_now_endpoint(payload: CoolBedNowRequest | None = None):
 
 @router.post("/api/printer/clear-plate")
 async def clear_finished_build_plate(payload: ClearPlateRequest | None = None):
+    if _plate_busy():
+        raise HTTPException(status_code=409, detail="A print is in progress.")
     washed = bool(payload.washed_pei) if payload is not None else False
     return await hub.acknowledge_plate_cleared(washed_pei=washed)
 

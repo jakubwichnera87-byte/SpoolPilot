@@ -10,6 +10,7 @@ export interface Spool {
   subtype: string;
   color_name: string;
   rgba: string;
+  hex?: string;
   label_weight: number;
   core_weight: number;
   weight_used: number;
@@ -31,6 +32,11 @@ export interface Spool {
   archived: boolean | number;
   notes?: string;
   last_dried_at?: string | null;
+  last_dried_hours?: number | null;
+  last_dried_temp?: number | null;
+  drying_started_at?: string | null;
+  drying_until?: string | null;
+  drying_target_temp?: number | null;
   drying_status?: {
     level?: "ok" | "soon" | "due" | "overdue" | string;
     days_since_dried?: number | null;
@@ -69,7 +75,12 @@ export interface SlotView {
     humidity_raw?: number | string | null;
     temp?: number | string | null;
   } | null;
+  hardware?: SlotView["live_tray"] | null;
   live_tray?: {
+    present?: boolean;
+    hex?: string;
+    rgba?: string;
+    tray_uuid?: string;
     tray_type?: string;
     tray_sub_brands?: string;
     tray_info_idx?: string;
@@ -311,6 +322,11 @@ export interface PrintBreakdown {
 }
 
 export interface PrintSlotUsage {
+  // History-only assignment. Never use as an inventory debit or refund.
+  history_spool_id?: number;
+  history_spool_name?: string;
+  grams_used?: number;
+  cost_pln?: number;
   ams_id?: number;
   slot_id?: number;
   slot_label?: string;
@@ -319,6 +335,10 @@ export interface PrintSlotUsage {
   color_hex?: string;
   grams: number;
   raw_grams?: number;
+  material?: string;
+  filament_type?: string;
+  color?: string;
+  accounting?: PrintBreakdown | null;
   breakdown?: PrintBreakdown | null;
 }
 

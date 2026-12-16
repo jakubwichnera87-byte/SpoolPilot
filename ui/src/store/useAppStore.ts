@@ -1,3 +1,6 @@
+import { dryerClock } from "../standalone/dryer";
+import { slotIssue } from "../standalone/slotCheck";
+import { catalogSpool } from "../standalone/spoolHistory";
 import { create } from "zustand";
 import { completeColors, completeTares } from "../standalone/catalog";
 import { resolveTrayNowToSlot } from "../standalone/mqttEngine";
@@ -146,6 +149,8 @@ interface AppState extends OfflineActions {
 
 const emittedCloudHintKeys = new Set<string>();
 
+let lastCloudPoll = -Infinity;
+let pollingPc = false;
 let wsRef: WebSocket | null = null;
 let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -201,8 +206,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   hydrateFromBundle: (bundle, opts) => {
     const cur = get();
     const { active, archived } = splitAndDedupeSpools(
-      bundle.spools ?? cur.spools,
-      bundle.archivedSpools ?? bundle.archived_spools ?? cur.archivedSpools,
+      (bundle.spools ?? cur.spools).map(catalogSpool),
+      (bundle.archivedSpools ?? bundle.archived_spools ?? cur.archivedSpools).map(catalogSpool),
     );
     const allSpoolsForSlots = [...active, ...archived];
     const rawSlots = bundle.slots ?? bundle.dashboard?.slots ?? cur.slots;
@@ -420,8 +425,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       lan_base_url: s.pairing.pcBaseUrl,
       remote_base_url: s.pairing.tailscaleUrl || "",
       pc_pair_token: s.pairing.pairToken,
+      android_conn_mode: s.pairing.connectionMode,
     };
-    saveLocalSnapshot(snap);
+    const saved = saveLocalSnapshot(snap);
+    if (!saved && apiClient.isAndroidEnv() && !s.toasts.some(toast => toast.text === s.t("set.storage_error"))) {
+      s.addToast(s.t("set.storage_error"), "error");
+    }
 
     const nb = getNativeBridge();
     if (nb) {
@@ -661,9 +670,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     // 6. Periodic gentle background refresh (faster 10s on Android Remote Client / Paired, 20s on Desktop with WS)
     if (pollTimer) clearInterval(pollTimer);
     const pollMs = apiClient.isAndroidEnv() ? 10000 : 20000;
+    const tickDryers = () => {
+      const state = get();
+      if (state.transportMode !== "android_standalone") return;
+      for (const spool of state.spools) {
+        if (spool.dryer_active && dryerClock(spool)?.ended) state.applyLocalDryerStop(spool.id);
+      }
+    };
+    tickDryers();
     pollTimer = setInterval(() => {
-      if (apiClient.hasPcBaseUrl()) {
-        void get().refreshAll(true);
+      tickDryers();
+      if (apiClient.hasPcBaseUrl() && !pollingPc) {
+        pollingPc = true;
+        void get().refreshAll(true).finally(() => { pollingPc = false; });
+      }
+      // Cloud may mark a job complete long after FINISH, or when the app was asleep.
+      const state = get();
+      const interval = Math.max(30, Number(state.settings.cloud_sync_interval_sec) || 60);
+      if (state.transportMode === "android_standalone" && state.settings.cloud_sync_enabled !== false
+          && state.cloudSession?.token && Date.now() - lastCloudPoll >= interval * 1000) {
+        void state.syncBambuCloudStandalone();
       }
     }, pollMs);
   },
@@ -693,7 +719,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
 
-      const dash = await apiClient.request<DashboardPayload>("/api/dashboard");
+      const dash = await apiClient.request<DashboardPayload>("/api/dashboard",
+        apiClient.isAndroidEnv() ? { timeoutMs: 4500 } : undefined);
+      if (apiClient.isAndroidEnv() && !apiClient.hasPcBaseUrl()) {
+        set({ syncing: false, loading: false });
+        return;
+      }
       const prevDash = get().dashboard;
       const mergedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...(dash.settings || {}) };
       applyThemeAndLangToDom(mergedSettings.ui_theme, mergedSettings.language);
@@ -712,8 +743,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         dash.active_print_filament ?? dash.printer?.active_print_filament ?? null,
       );
       const nextLive = normalizeLiveState(DEFAULT_LIVE, dash.printer, normalizedFil);
+      const labeledSpools = (dash.spools || []).map(catalogSpool);
       const nextDash: DashboardPayload = {
         ...dash,
+        spools: labeledSpools,
+        slots: hydrateSlotSpools(dash.slots || [], labeledSpools),
         printer_config: nextPrCfg,
         active_print_filament: normalizedFil,
       };
@@ -726,8 +760,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         dashboard: nextDash,
         live: nextLive,
-        spools: dash.spools || [],
-        slots: dash.slots || [],
+        spools: nextDash.spools,
+        slots: nextDash.slots,
         prints: mergedPrints,
         totalPrintsCount: nextTotalPrints,
         settings: mergedSettings,
@@ -744,6 +778,13 @@ export const useAppStore = create<AppState>((set, get) => ({
         void get().refreshPrints();
       }
     } catch (err) {
+      const wasPaired = get().transportMode === "android_paired";
+      const fallback = wasPaired && apiClient.getMode() === "android_standalone";
+      if (fallback) {
+        const state = get();
+        set({ transportMode: "android_standalone", live: { ...state.live, online: false, mqtt_connected: false } });
+        maybeStartAndroidMqtt(state.dashboard?.printer_config, state.cloudSession);
+      }
       set({
         loading: false,
         syncing: false,
@@ -757,7 +798,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const qs = includeArchived ? "?include_archived=true" : "";
       const res = await apiClient.request<{ spools?: Spool[]; items?: Spool[] } | Spool[]>(`/api/spools${qs}`);
-      const list = Array.isArray(res) ? res : res.spools ?? res.items ?? [];
+      const list = (Array.isArray(res) ? res : res.spools ?? res.items ?? []).map(catalogSpool);
       if (includeArchived) {
         set({
           spools: list.filter((s) => !s.archived),
@@ -1028,7 +1069,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   syncBambuCloudStandalone: async () => {
     const st = get();
     const token = String(st.cloudSession?.token || "").trim();
-    if (!token) return false;
+    if (!token || st.transportMode !== "android_standalone" || st.settings.cloud_sync_enabled === false) return false;
+    lastCloudPoll = Date.now();
     const region = String(st.cloudSession?.region || st.settings.bambu_cloud_region || "global").toLowerCase();
     const host = region === "china" || region === "cn" ? "https://api.bambulab.cn" : "https://api.bambulab.com";
     try {
@@ -1049,6 +1091,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const buildCurrentSlotSpoolMap = (slotList: SlotView[]): Record<string, number> => {
         const m: Record<string, number> = {};
         for (const sl of slotList) {
+          if (sl.spool && slotIssue(sl)) continue;
           const sid = sl.spool?.id ?? sl.spool_id;
           if (typeof sid === "number" && sid !== 0) {
             m[`${sl.ams_id}:${sl.slot_id}`] = sid;
@@ -1056,14 +1099,26 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         return m;
       };
-      const maybeQueueCloudTaskHint = (taskId: string | number | undefined, slotMap: Record<string, number>) => {
+      // Reuse the durable slot hint after an app restart. A hint from another
+      // printer or one generated only after completion cannot bootstrap history.
+      const observedSlots = new Map<string, Record<string, number>>();
+      for (const op of loadPendingOps()) {
+        const data = op.payload;
+        if (op.kind !== "cloud_task_spool_map" || !serial || data.printer_serial !== serial ||
+            data.observed_running !== true || !data.slot_spool_map || typeof data.slot_spool_map !== "object") continue;
+        observedSlots.set(String(data.cloud_task_id), data.slot_spool_map as Record<string, number>);
+      }
+      const maybeQueueCloudTaskHint = (taskId: string | number | undefined, slotMap: Record<string, number>, observed = false) => {
         const tid = String(taskId ?? "").trim();
         if (!tid || Object.keys(slotMap).length === 0) return;
-        const dedupeKey = `${tid}|${JSON.stringify(slotMap)}`;
+        if (JSON.stringify(observedSlots.get(tid)) === JSON.stringify(slotMap)) return;
+        const dedupeKey = `${serial}|${tid}|${observed}|${JSON.stringify(slotMap)}`;
         if (emittedCloudHintKeys.has(dedupeKey)) return;
         emittedCloudHintKeys.add(dedupeKey);
         enqueuePendingOp("cloud_task_spool_map", {
           cloud_task_id: tid,
+          printer_serial: serial,
+          observed_running: observed,
           slot_spool_map: slotMap,
         });
       };
@@ -1081,11 +1136,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
         const plan = cur.live.active_print_filament?.next_color_change;
         nextLive.active_print_filament = plan ? { ...activeInfo, next_color_change: plan } : activeInfo;
-        maybeQueueCloudTaskHint(runningTask.id, buildCurrentSlotSpoolMap(cur.slots));
+        if (Number(runningTask.status) === 1) {
+          const confirmed = !!serial && String(runningTask.deviceId || "").trim().toUpperCase() === serial;
+          maybeQueueCloudTaskHint(runningTask.id, buildCurrentSlotSpoolMap(cur.slots), confirmed);
+        }
       }
 
       const reconciled = reconcileFinishedCloudTasksOffline({
-        tasks,
+        tasks, observedSlots,
         existingPrints: cur.prints,
         spools: cur.spools,
         slots: cur.slots,

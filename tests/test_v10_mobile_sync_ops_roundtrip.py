@@ -327,3 +327,57 @@ def test_v10_ui_backend_contracts_drying_duplicates_settings_backups_shopping(tm
         assert r_bk_rest.status_code == 200, r_bk_rest.text
         _ = (db_path, id1)
 
+
+
+def test_history_link_never_debits_or_refunds_and_retries_safely(tmp_path, monkeypatch):
+    import json
+    db_path = _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        spool = client.post("/api/spools", json=dict(brand="Bambu Lab", material="PLA", subtype="Basic",
+                            color_name="Red", rgba="C12E1FFF", weight_used=200)).json()
+        sid = spool["id"]
+        slot = dict(ams_id=0, slot_id=2, grams=37.42, spool_id=None)
+        with sqlite3.connect(db_path) as db:
+            pid = db.execute("""INSERT INTO prints (title, status, source, cloud_task_id, filament_grams,
+                              grams_deducted, slot_breakdown_json) VALUES ('History QA','completed','cloud','512',37.42,1,?)""",
+                             (json.dumps([slot]),)).lastrowid
+
+        def sync(operation):
+            return client.post("/api/mobile/sync-ops", json={"ops": [operation]}).json()
+
+        op = dict(kind="history_link", op_id="link1", print_id=pid+5, cloud_task_id="512", spool_id=sid,
+                  print_data={**slot, "index": 0, "title": "History QA", "material": "PLA", "rgba": "C12E1FFF"})
+        assert sync(op)["applied"] == 1
+        assert sync(op)["skipped_duplicates"] == 1
+        row = client.get(f"/api/prints/{pid}").json()["slot_breakdown"][0]
+        assert row["history_spool_id"] == sid and row["spool_id"] is None
+        assert sync({**op, "op_id": "wrong", "print_data": {**op["print_data"], "grams": 99}})["rejected_op_ids"] == ["wrong"]
+        assert sync({**op, "op_id": "unlink", "spool_id": None})["applied"] == 1
+        assert "history_spool_id" not in client.get(f"/api/prints/{pid}").json()["slot_breakdown"][0]
+        assert sync({**op, "op_id": "again"})["applied"] == 1
+        with sqlite3.connect(db_path) as db:
+            assert db.execute("SELECT COUNT(*) FROM spool_usage_logs WHERE print_id=?", (pid,)).fetchone()[0] == 0
+            assert db.execute("SELECT weight_used FROM spools WHERE id=?", (sid,)).fetchone()[0] == 200
+        assert client.delete(f"/api/prints/{pid}?restore_grams=true").is_success
+        with sqlite3.connect(db_path) as db:
+            assert db.execute("SELECT weight_used FROM spools WHERE id=?", (sid,)).fetchone()[0] == 200
+
+
+def test_correction_multicolor_uses_only_delta_and_rejects_stale_total(tmp_path, monkeypatch):
+    db_path = _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        ids = [client.post("/api/spools", json={"color_name": name, "rgba": color}).json()["id"]
+               for name, color in [("Red", "C12E1FFF"), ("Green", "00AE42FF")]]
+        with sqlite3.connect(db_path) as db:
+            pid = db.execute("INSERT INTO prints (title, status, source, filament_grams) VALUES ('QA','completed','manual',0)").lastrowid
+
+        def adjust(before, g1, g2):
+            return client.post(f"/api/prints/{pid}/correct-usage", json={
+                "expected_grams": before, "entries": [{"spool_id": sid, "grams": g} for sid, g in zip(ids, [g1, g2])]})
+
+        assert adjust(0, 27, 8).is_success
+        assert adjust(35, 29, 7).is_success
+        assert adjust(35, 31, 0).status_code == 409
+        with sqlite3.connect(db_path) as db:
+            assert [db.execute("SELECT weight_used FROM spools WHERE id=?", (i,)).fetchone()[0] for i in ids] == [29, 7]
+            assert db.execute("SELECT SUM(grams_used) FROM spool_usage_logs WHERE print_id=?", (pid,)).fetchone()[0] == 36

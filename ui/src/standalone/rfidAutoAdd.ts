@@ -36,7 +36,7 @@ export type RfidMatchDecision =
 
 function cleanUid(v: string | undefined | null): string {
   const s = String(v || "").trim().toUpperCase();
-  if (!s || /^0+$/.test(s)) return "";
+  if (s.length < 8 || /^0+$/.test(s)) return "";
   return s;
 }
 
@@ -59,12 +59,19 @@ export function matchOrCreateBambuRfidSpool(
   );
 
   const activeSpools = existingSpools.filter((s) => !s.archived);
+  const weight = Number(tray.tray_weight);
+  const labelWeight = weight > 0 && weight <= 20000 ? weight : 1000;
+  const canBind = (s: Spool) =>
+    !s.is_rfid && !cleanUid(s.tag_uid) && !cleanUid(s.tray_uuid) &&
+    (!s.brand?.trim() || s.brand.toLowerCase().includes("bambu")) &&
+    (!s.subtype || !line.subtype || s.subtype.trim().toUpperCase() === line.subtype.toUpperCase()) &&
+    Math.abs((s.label_weight || 1000) - labelWeight) <= 150;
 
   // 1. Hard UID match -> always reuse existing spool without duplicating
   if (uid) {
-    const byUid = activeSpools.find(
-      (s) => cleanUid(s.tag_uid) === uid || cleanUid(s.tray_uuid) === uid,
-    );
+    const uuid = cleanUid(tray.tray_uuid);
+    const byUid = (uuid && activeSpools.find(s => cleanUid(s.tray_uuid) === uuid)) ||
+      activeSpools.find(s => cleanUid(s.tag_uid) === uid || cleanUid(s.tray_uuid) === uid);
     if (byUid) {
       return { action: "match_existing", spool_id: byUid.id };
     }
@@ -73,7 +80,7 @@ export function matchOrCreateBambuRfidSpool(
   // 2. Manual spool already assigned in this slot with matching material + close color -> bind RFID UID
   if (slotAssignmentSpoolId !== null && slotAssignmentSpoolId !== undefined) {
     const slotSpool = activeSpools.find((s) => s.id === slotAssignmentSpoolId);
-    if (slotSpool && !cleanUid(slotSpool.tag_uid)) {
+    if (slotSpool && canBind(slotSpool)) {
       const matMatches =
         String(slotSpool.material || "").trim().toUpperCase() === line.material.toUpperCase();
       const dist = colorDistanceRgb(hex6, normalizeHex6(slotSpool.rgba));
@@ -92,8 +99,8 @@ export function matchOrCreateBambuRfidSpool(
   }
 
   // 3. Existing unbound manual Bambu spool with identical material + subtype + exact color
-  const unboundManual = activeSpools.find((s) => {
-    if (cleanUid(s.tag_uid) || s.is_rfid) return false;
+  const candidates = activeSpools.filter((s) => {
+    if (!canBind(s)) return false;
     const sameMat = String(s.material || "").trim().toUpperCase() === line.material.toUpperCase();
     const sameSub =
       !line.subtype ||
@@ -102,6 +109,7 @@ export function matchOrCreateBambuRfidSpool(
     const dist = colorDistanceRgb(hex6, normalizeHex6(s.rgba));
     return sameMat && sameSub && dist <= 18;
   });
+  const unboundManual = candidates.length === 1 ? candidates[0] : null;
   if (unboundManual) {
     return {
       action: "bind_existing",
@@ -115,11 +123,9 @@ export function matchOrCreateBambuRfidSpool(
   }
 
   // 4. Genuine new RFID spool -> auto-create with official Bambu color name (never raw #HEX)
-  const labelWeight = Math.max(100, Number(tray.tray_weight || 1000));
-  const remainPct =
-    tray.remain !== null && tray.remain !== undefined && Number.isFinite(tray.remain)
-      ? Math.max(0, Math.min(100, Number(tray.remain)))
-      : 100;
+  // AMS lite can return 0 or -1 when remaining capacity is unavailable.
+  const reported = Number(tray.remain);
+  const remainPct = reported > 0 && reported <= 100 ? reported : 100;
   const remainingG = Math.round(((labelWeight * remainPct) / 100) * 10) / 10;
   const weightUsed = Math.round((labelWeight - remainingG) * 10) / 10;
 

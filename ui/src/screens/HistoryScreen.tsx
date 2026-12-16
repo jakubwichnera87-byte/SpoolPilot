@@ -1,3 +1,6 @@
+import { CorrectUsage, HistoryAssignment } from "../components/HistoryAssignment";
+import { RepeatPlan } from "../components/PrintPlanning";
+import { unlinkedMaterials, uncertainArchiveColor, historyId, hasUnlinkedUsage, unlinkedGrams, usageLabel } from "../standalone/spoolHistory";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ChevronDown,
@@ -19,7 +22,7 @@ import { AnalyticsPanel } from "../components/AnalyticsPanel";
 import type { PrintJob } from "../types/domain";
 
 type HistorySubTab = "prints" | "analytics" | "service";
-type PrintStatusFilter = "all" | "completed" | "failed";
+type PrintStatusFilter = "all" | "completed" | "failed" | "unlinked";
 
 function formatDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec || 0));
@@ -60,6 +63,7 @@ export const HistoryScreen: React.FC = () => {
 
   const [subTab, setSubTab] = useState<HistorySubTab>("prints");
   const [searchQuery, setSearchQuery] = useState("");
+  const [orphanMaterial, setOrphanMaterial] = useState("");
   const [statusFilter, setStatusFilter] = useState<PrintStatusFilter>("all");
   const [visibleLimit, setVisibleLimit] = useState(100);
   const [expandedPrintId, setExpandedPrintId] = useState<number | null>(null);
@@ -88,7 +92,13 @@ export const HistoryScreen: React.FC = () => {
     }
   }, [subTab, transportMode, refreshMaintenance]);
 
-  const filteredPrints = useMemo(() => {
+  const archived = useAppStore(s => s.archivedSpools);
+  const refreshSpools = useAppStore(s => s.refreshSpools);
+  useEffect(() => {
+    if (transportMode !== "android_standalone") void refreshSpools(true);
+  }, [transportMode, refreshSpools]);
+  const byId = useMemo(() => new Map([...archived, ...spools].map(sp => [sp.id, sp])), [spools, archived]);
+  const searchedPrints = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return prints.filter((p) => {
       const st = String(p.status || "").toLowerCase();
@@ -96,12 +106,18 @@ export const HistoryScreen: React.FC = () => {
       const isFail = st.includes("fail") || st.includes("cancel");
       if (statusFilter === "completed" && !isOk) return false;
       if (statusFilter === "failed" && !isFail) return false;
+      if (statusFilter === "unlinked" && !hasUnlinkedUsage(p)) return false;
+      if (/^#-?\d+$/.test(q) && q.length !== 7) {
+        return p.slot_breakdown?.length ? p.slot_breakdown.some(sb => "#" + historyId(sb) === q) : "#" + p.spool_id === q;
+      }
       if (q) {
         const hay = [
           p.title,
           p.filament_type,
           p.notes,
-          ...(p.slot_breakdown || []).map((sb) => sb.spool_name || sb.slot_label || ""),
+          ...(p.slot_breakdown || []).flatMap(sb => [
+            sb.spool_name, sb.slot_label, sb.material, sb.filament_type, sb.color, sb.color_hex, usageLabel(sb, byId.get(sb.spool_id ?? 0)),
+          ]),
         ]
           .filter(Boolean)
           .join(" ")
@@ -110,8 +126,14 @@ export const HistoryScreen: React.FC = () => {
       }
       return true;
     });
-  }, [prints, searchQuery, statusFilter]);
+  }, [prints, searchQuery, statusFilter, byId]);
 
+  const groups = useMemo(() => statusFilter === "unlinked" ? unlinkedMaterials(searchedPrints) : [],
+    [statusFilter, searchedPrints]);
+  const selectedGroup = groups.find(g => g.material === orphanMaterial);
+  const filteredPrints = useMemo(() => selectedGroup
+    ? searchedPrints.filter(p => selectedGroup.jobs.has(p.id)) : searchedPrints,
+    [searchedPrints, selectedGroup]);
   const visiblePrints = useMemo(
     () => filteredPrints.slice(0, visibleLimit),
     [filteredPrints, visibleLimit],
@@ -171,28 +193,7 @@ export const HistoryScreen: React.FC = () => {
     }
   };
 
-  const handleCorrectPrintGrams = async (p: PrintJob) => {
-    const primarySpoolId = p.slot_breakdown?.find((sb) => sb.spool_id)?.spool_id ?? p.spool_id ?? null;
-    if (!primarySpoolId) {
-      addToast("No spool linked to this print", "info");
-      return;
-    }
-    const raw = window.prompt(`${t("hist.correct_usage")} (${p.title}):`, String(p.filament_grams || 0));
-    if (raw === null) return;
-    const grams = Number(raw);
-    if (!Number.isFinite(grams) || grams < 0) return;
-    try {
-      await apiClient.request(`/api/prints/${p.id}/correct-usage`, {
-        method: "POST",
-        body: { entries: [{ spool_id: primarySpoolId, grams }] },
-      });
-      addToast(t("common.saved"), "success");
-      await refreshPrints();
-      await refreshAll(true);
-    } catch (err) {
-      addToast(err instanceof Error ? err.message : t("common.error"), "error");
-    }
-  };
+  const [correcting, setCorrecting] = useState<PrintJob | null>(null);
 
   const handleQuickDeduct = async (p: PrintJob, percent: number) => {
     try {
@@ -395,12 +396,13 @@ export const HistoryScreen: React.FC = () => {
               />
             </div>
 
-            <div className="inline-flex p-0.5 rounded-xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-xs">
+            <div className="inline-flex flex-wrap p-0.5 rounded-xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-xs">
               {(
                 [
                   { id: "all", label: t("hist.filter_all") },
                   { id: "completed", label: t("hist.filter_completed") },
                   { id: "failed", label: t("hist.filter_failed") },
+                  { id: "unlinked", label: t("hist.filter_unlinked") },
                 ] as const
               ).map((flt) => (
                 <button
@@ -408,6 +410,7 @@ export const HistoryScreen: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setStatusFilter(flt.id);
+                    setOrphanMaterial("");
                     setVisibleLimit(100);
                   }}
                   className={`px-2.5 py-1.5 rounded-lg font-medium transition-colors ${
@@ -429,6 +432,21 @@ export const HistoryScreen: React.FC = () => {
             </div>
           </div>
 
+          {statusFilter === "unlinked" && (
+            <div className="space-y-2">
+            <p data-testid="unlinked-total" className="text-xs text-slate-500 dark:text-slate-300">
+              {t("hist.unlinked_hint")} <strong>{(selectedGroup?.grams ?? filteredPrints.reduce((sum, p) => sum + unlinkedGrams(p), 0)).toFixed(2)} g</strong>
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {groups.map(g => <button key={g.material} data-testid="unlinked-material" type="button"
+                aria-pressed={selectedGroup === g}
+                onClick={() => { setOrphanMaterial(selectedGroup === g ? "" : g.material); setVisibleLimit(100); }}
+                className="max-w-full [overflow-wrap:anywhere] rounded-lg border px-3 py-2 text-xs font-medium border-slate-400/40 aria-pressed:bg-bambu-500/15 aria-pressed:border-bambu-500">
+                {g.material} · {g.jobs.size} · {g.grams.toFixed(2)} g
+              </button>)}
+            </div>
+            </div>
+          )}
           {filteredPrints.length === 0 ? (
             <div className="rounded-2xl p-10 text-center bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-sm text-slate-400">
               {t("hist.no_prints")}
@@ -551,14 +569,14 @@ export const HistoryScreen: React.FC = () => {
                                   {t("hist.download_3mf")}
                                 </button>
                               )}
-                              <button
+                              {!hasUnlinkedUsage(p) && !p.slot_breakdown?.some(row => !row.spool_id) && <button
                                 type="button"
-                                onClick={() => void handleCorrectPrintGrams(p)}
+                                onClick={() => setCorrecting(p)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-200 dark:bg-cockpit-panel hover:border-bambu-500 border border-slate-300 dark:border-cockpit-border"
                               >
                                 <Edit3 className="w-3 h-3" />
                                 {t("hist.correct_usage")}
-                              </button>
+                              </button>}
                               {p.cloud_task_id && (
                                 <button
                                   type="button"
@@ -575,41 +593,56 @@ export const HistoryScreen: React.FC = () => {
 
                         {p.slot_breakdown && p.slot_breakdown.length > 0 ? (
                           <div className="space-y-2">
-                            {p.slot_breakdown.map((sb, idx) => (
+                            {p.slot_breakdown.map((sb, idx) => {
+                              const details = sb.breakdown ?? sb.accounting;
+                              return (
                               <div
                                 key={idx}
                                 className="p-3 rounded-xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-xs space-y-1.5"
                               >
                                 <div className="flex items-center justify-between font-semibold">
-                                  <span>{sb.spool_name || sb.slot_label || `Slot #${idx + 1}`}</span>
-                                  <span className="font-mono text-bambu-400">{sb.grams} g</span>
+                                  <span className="min-w-0">
+                                    {usageLabel(sb, byId.get(sb.spool_id ?? 0)) || sb.slot_label || `Slot #${idx + 1}`}
+                                    <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                                      {historyId(sb) ? "#" + historyId(sb) : t("hist.filter_unlinked")}
+                                      {!sb.spool_id && sb.history_spool_id ? " · " + t("hist.only") : ""}
+                                      {sb.slot_label && sb.spool_name ? " · " + sb.slot_label : ""}
+                                    </span>
+                                  </span>
+                                  <span className="font-mono text-bambu-400 shrink-0">{sb.grams} g</span>
                                 </div>
-                                {sb.breakdown && (
-                                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 text-[11px] font-mono text-slate-400 tabular-nums">
-                                    <div>{t("hist.base_slicer")}: {sb.breakdown.base_slicer_g} g</div>
+                                {uncertainArchiveColor(sb) && (
+                                  <p className="text-amber-700 dark:text-amber-400">{t("hist.placeholder_black")}</p>
+                                )}
+                                <HistoryAssignment key={String(sb.history_spool_id)} job={p} index={idx} />
+                                {details && (
+                                  <div data-testid="usage-calculation" className="grid grid-cols-2 sm:grid-cols-3 [overflow-wrap:anywhere] gap-2 pt-1 text-[11px] font-mono text-slate-400 tabular-nums">
+                                    <div>{t("hist.base_slicer")}: {details.base_slicer_g} g</div>
                                     <div>
-                                      {t("hist.density_factor")}: ×{sb.breakdown.density_factor} ({sb.breakdown.density_source})
+                                      {t("hist.density_factor")}: ×{details.density_factor} ({details.density_source})
                                     </div>
-                                    <div>{t("hist.startup_overhead")}: +{sb.breakdown.startup_overhead_g} g</div>
+                                    <div>{t("hist.startup_overhead")}: +{details.startup_overhead_g} g</div>
                                     <div>
-                                      {t("hist.ams_waste")}: +{sb.breakdown.ams_waste_g} g ({sb.breakdown.ams_swaps})
+                                      {t("hist.ams_waste")}: +{details.ams_waste_g} g ({details.ams_swaps})
                                     </div>
                                     <div>
-                                      {t("hist.waste_factor")}: +{sb.breakdown.waste_factor_g} g ({sb.breakdown.waste_pct}%)
+                                      {t("hist.waste_factor")}: +{details.waste_factor_g} g ({details.waste_pct}%)
                                     </div>
-                                    <div className="font-bold text-slate-200">
-                                      {t("hist.total_deducted")}: {sb.breakdown.total_deducted_g} g
+                                    <div className="font-bold text-slate-800 dark:text-slate-200">
+                                      {t("hist.total_deducted")}: {details.total_deducted_g} g
                                     </div>
                                   </div>
                                 )}
                               </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         ) : (
                           <div className="text-xs text-slate-400 font-mono">
-                            Total: {p.filament_grams} g • {p.filament_type || "PLA"}
+                            {p.filament_grams} g {p.filament_type || ""} {p.spool_id ? "#" + p.spool_id : t("hist.filter_unlinked")}
                           </div>
                         )}
+                        {isOk && p.filament_grams > 0 && <RepeatPlan job={p} />}
                       </div>
                     )}
                   </div>
@@ -749,6 +782,7 @@ export const HistoryScreen: React.FC = () => {
         </div>
       )}
 
+      {correcting && <CorrectUsage job={correcting} close={() => setCorrecting(null)} />}
       {/* Add Manual Print Modal */}
       <Modal open={manualPrintOpen} title={t("hist.add_manual")} onClose={() => setManualPrintOpen(false)}>
         <form onSubmit={(e) => void handleAddManualPrint(e)} className="space-y-3 text-sm">

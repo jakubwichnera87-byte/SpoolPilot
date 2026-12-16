@@ -1,3 +1,5 @@
+import { dryerClock } from "../standalone/dryer";
+import { localUsage, type UsageLog } from "../standalone/spoolHistory";
 import { CatalogBrowser } from "../components/CatalogBrowser";
 import { Reel } from "../components/Reel";
 import React, { useEffect, useMemo, useState } from "react";
@@ -54,22 +56,9 @@ interface DuplicatePair {
   duplicate_name?: string;
 }
 
-interface SpoolUsageLogEntry {
-  id?: number;
-  event_type?: string;
-  grams_used?: number;
-  delta_grams?: number;
-  cost_pln?: number;
-  remaining_after_g?: number;
-  note?: string;
-  print_title?: string;
-  print_status?: string;
-  event_time?: string;
-  created_at?: string;
-}
-
 export const SpoolsScreen: React.FC = () => {
   const t = useAppStore((s) => s.t);
+  const lang = useAppStore((s) => s.settings.language);
   const spools = useAppStore((s) => s.spools);
   const archivedSpools = useAppStore((s) => s.archivedSpools);
   const dashboard = useAppStore((s) => s.dashboard);
@@ -113,8 +102,17 @@ export const SpoolsScreen: React.FC = () => {
   const [dryTarget, setDryTarget] = useState<Spool | null>(null);
   const [dryTemp, setDryTemp] = useState("55");
   const [dryMinutes, setDryMinutes] = useState("360");
-  const [statsSpool, setStatsSpool] = useState<Spool | null>(null);
-  const [spoolLogs, setSpoolLogs] = useState<SpoolUsageLogEntry[]>([]);
+  const prints = useAppStore(s => s.prints);
+  const [statsId, setStatsId] = useState<number | null>(null);
+  const statsSpool = spools.find(s => s.id === statsId) ?? archivedSpools.find(s => s.id === statsId);
+  const [ledger, setLedger] = useState<UsageLog[]>([]);
+  const localRows = useMemo(() => statsId == null ? [] : localUsage(prints, statsId), [prints, statsId]);
+  const fromPrints = !ledger.length || transportMode === "android_standalone";
+  const spoolLogs = fromPrints ? localRows : [
+    ...ledger, ...localRows.filter(row => row.historyOnly && !ledger.some(log => log.print_id === row.print_id)),
+  ].sort((a, b) => (b.event_time || "").localeCompare(a.event_time || ""));
+  const loggedGrams = spoolLogs.reduce((sum, row) => sum + (Number(row.grams_used) || 0), 0);
+  const difference = (statsSpool?.weight_used || 0) - loggedGrams;
   const [logsLoading, setLogsLoading] = useState(false);
   const [dupModalOpen, setDupModalOpen] = useState(false);
   const [dupPairs, setDupPairs] = useState<DuplicatePair[]>([]);
@@ -147,8 +145,9 @@ export const SpoolsScreen: React.FC = () => {
     const base = showArchived ? [...spools, ...archivedSpools] : spools;
     const q = search.trim().toLowerCase();
     if (!q) return base;
+    if (/^#-?\d+$/.test(q) && q.length !== 7) return base.filter(s => "#" + s.id === q);
     return base.filter((s) =>
-      `${s.brand} ${s.material} ${s.subtype} ${s.color_name} ${s.notes || ""}`.toLowerCase().includes(q),
+      `${swatchHex(s.rgba)} #${s.id} ${s.brand} ${s.material} ${s.subtype} ${s.color_name} ${s.notes || ""}`.toLowerCase().includes(q),
     );
   }, [spools, archivedSpools, showArchived, search]);
 
@@ -365,22 +364,24 @@ export const SpoolsScreen: React.FC = () => {
     }
   };
 
-  const openSpoolStats = async (sp: Spool) => {
-    setStatsSpool(sp);
-    setSpoolLogs([]);
-    if (transportMode === "android_standalone") return;
-    setLogsLoading(true);
-    try {
-      const res = await apiClient.request<SpoolUsageLogEntry[] | { items?: SpoolUsageLogEntry[] }>(
-        `/api/spools/${sp.id}/logs?limit=100`,
-      );
-      setSpoolLogs(Array.isArray(res) ? res : res.items || []);
-    } catch {
-      setSpoolLogs([]);
-    } finally {
+  useEffect(() => {
+    if (statsId == null || transportMode === "android_standalone") {
       setLogsLoading(false);
+      return;
     }
-  };
+    let active = true;
+    setLogsLoading(true);
+    apiClient.request<UsageLog[] | { items?: UsageLog[] }>(
+      `/api/spools/${statsId}/logs?limit=5000`,
+    ).then(res => {
+      if (active) setLedger(Array.isArray(res) ? res : res.items || []);
+    }).catch(() => {
+      if (active) setLedger([]);
+    }).finally(() => {
+      if (active) setLogsLoading(false);
+    });
+    return () => { active = false; };
+  }, [statsId, transportMode]);
 
   const handleDeleteSpool = async (sp: Spool) => {
     if (!window.confirm(`${t("spools.delete")}: ${sp.color_name}?`)) return;
@@ -400,9 +401,13 @@ export const SpoolsScreen: React.FC = () => {
 
   const handleStartDryer = async (mode: "start" | "log") => {
     if (!dryTarget) return;
-    const temp = Math.round(Number(dryTemp || 55));
-    const mins = Math.max(15, Number(dryMinutes || 360));
-    const hours = Math.max(0.25, Math.round((mins / 60) * 100) / 100);
+    const temp = Number(dryTemp);
+    const mins = Number(dryMinutes);
+    if (!Number.isInteger(temp) || temp < 30 || temp > 150 || !Number.isInteger(mins) || mins < 15 || mins > 4320) {
+      addToast(t("spools.dryer_invalid"), "error");
+      return;
+    }
+    const hours = mins / 60;
     if (transportMode === "android_standalone") {
       if (mode === "start") {
         applyLocalDryerStart(dryTarget.id, hours, temp);
@@ -434,14 +439,14 @@ export const SpoolsScreen: React.FC = () => {
     }
   };
 
-  const handleStopDryer = async (sp: Spool) => {
+  const handleStopDryer = async (sp: Spool, complete = true) => {
     if (transportMode === "android_standalone") {
-      applyLocalDryerStop(sp.id, true);
+      applyLocalDryerStop(sp.id, complete);
       addToast(t("common.saved"), "success");
       return;
     }
     try {
-      await apiClient.request(`/api/spools/${sp.id}/dryer/stop`, { method: "POST", body: {} });
+      await apiClient.request(`/api/spools/${sp.id}/dryer/stop`, { method: "POST", body: { complete } });
       addToast(t("common.saved"), "success");
       await refreshAll(true);
       await refreshDryingLogs();
@@ -543,6 +548,13 @@ export const SpoolsScreen: React.FC = () => {
     }
   };
 
+  const [dryerNow, setDryerNow] = useState(Date.now);
+  useEffect(() => {
+    if (subTab !== "drying") return;
+    setDryerNow(Date.now());
+    const clock = setInterval(() => setDryerNow(Date.now()), 5000);
+    return () => clearInterval(clock);
+  }, [subTab]);
   const activeDryerSpools = spools.filter((s) => Boolean(s.dryer_active));
   const forecast = dashboard?.filament_shopping_list;
 
@@ -761,7 +773,7 @@ export const SpoolsScreen: React.FC = () => {
                       <button
                         type="button"
                         data-testid="btn-spool-stats"
-                        onClick={() => void openSpoolStats(sp)}
+                        onClick={() => { setLedger([]); setStatsId(sp.id); }}
                         className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-sky-400 hover:bg-sky-500/10"
                         title={t("spools.stats_logs")}
                       >
@@ -813,26 +825,36 @@ export const SpoolsScreen: React.FC = () => {
                 {t("spools.dryer_active")}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {activeDryerSpools.map((sp) => (
-                  <div
-                    key={sp.id}
-                    className="rounded-xl p-3 bg-white/80 dark:bg-cockpit-panel border border-orange-500/30 flex items-center justify-between gap-3"
-                  >
-                    <div>
-                      <div className="font-semibold text-sm">{sp.color_name} ({sp.material})</div>
-                      <div className="text-xs font-mono text-orange-400">
-                        {sp.dryer_active?.temp_c ?? 55}°C • {sp.dryer_active?.remaining_minutes ?? 0} min
+                {activeDryerSpools.map((sp) => {
+                  const clock = dryerClock(sp, dryerNow);
+                  return (
+                    <div key={sp.id} data-testid="dryer-session"
+                      className="rounded-xl p-3 bg-white/80 dark:bg-cockpit-panel border border-orange-500/30 space-y-3">
+                      <div className="font-semibold text-sm [overflow-wrap:anywhere]">{sp.color_name} ({sp.material})</div>
+                      <div className="flex flex-wrap justify-between gap-1 text-xs font-mono">
+                        <span className="text-orange-500">
+                          {sp.dryer_active?.temp_c ?? "—"}°C · {clock?.remaining ?? sp.dryer_active?.remaining_minutes ?? 0} min
+                        </span>
+                        {clock && <span>{t("spools.dryer_end")} {new Date(clock.until).toLocaleString(
+                          lang === "pl" ? "pl-PL" : "en-GB",
+                          { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" },
+                        )}</span>}
+                      </div>
+                      {clock && <progress className="block h-1.5 w-full accent-orange-500"
+                        aria-label={t("spools.dryer_active")} max={100} value={clock.percent} />}
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" className="text-xs px-2 py-2 text-slate-500 dark:text-slate-300"
+                          onClick={() => void handleStopDryer(sp, false)}>
+                          {t("spools.dryer_cancel")}
+                        </button>
+                        <button type="button" onClick={() => void handleStopDryer(sp)}
+                          className="px-3 py-2 rounded-lg bg-orange-500 text-black text-xs font-semibold">
+                          {t("spools.dryer_stop")}
+                        </button>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleStopDryer(sp)}
-                      className="px-3 py-1.5 rounded-lg bg-orange-500 text-white text-xs font-semibold"
-                    >
-                      {t("spools.dryer_stop")}
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -851,22 +873,23 @@ export const SpoolsScreen: React.FC = () => {
               )}
             </div>
             {dryingLogs.length === 0 ? (
-              <div className="text-xs text-slate-400 py-4 text-center">No drying logs yet.</div>
+              <div className="text-xs text-slate-400 py-4 text-center">{t("spools.dryer_empty")}</div>
             ) : (
               <div className="divide-y divide-slate-200 dark:divide-cockpit-border">
                 {dryingLogs.slice(0, 30).map((log) => (
-                  <div key={log.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div key={log.id} data-testid="drying-row"
+                    className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                     <div className="min-w-0">
-                      <span className="font-semibold">{log.spool_name || `Spool #${log.spool_id}`}</span>
-                      <span className="text-slate-400 ml-2 font-mono">
-                        {log.temp_c}°C •{" "}
+                      <span className="font-semibold [overflow-wrap:anywhere]">{log.spool_name || `#${log.spool_id}`}</span>
+                      <span className="block mt-1 text-slate-500 dark:text-slate-400 font-mono">
+                        {log.temp_c ?? "—"}°C •{" "}
                         {typeof log.duration_hours === "number" && log.duration_hours > 0
-                          ? `${log.duration_hours} h`
+                          ? `${Math.round(log.duration_hours * 60)} min`
                           : `${log.duration_minutes ?? 0} min`}
                       </span>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="font-mono text-slate-400">{String(log.dried_at || "").slice(0, 16)}</span>
+                      <span className="font-mono text-slate-400">{String(log.dried_at || "").replace("T", " ").slice(0, 16) + " UTC"}</span>
                       {transportMode !== "android_standalone" && log.id > 0 && (
                         <button
                           type="button"
@@ -1274,6 +1297,7 @@ export const SpoolsScreen: React.FC = () => {
         onClose={() => setDryTarget(null)}
       >
         <div className="space-y-4">
+          <p className="text-sm text-slate-500 dark:text-slate-300">{t("spools.dryer_hint")}</p>
           <div className="grid grid-cols-2 gap-3">
             <label className="space-y-1">
               <span className="text-xs text-slate-400">{t("spools.dryer_temp")}</span>
@@ -1316,9 +1340,9 @@ export const SpoolsScreen: React.FC = () => {
 
       {/* Spool Stats & Usage History Modal */}
       <Modal
-        open={statsSpool !== null}
+        open={!!statsSpool}
         title={`${t("spools.stats_logs")} — ${statsSpool?.color_name || ""}`}
-        onClose={() => setStatsSpool(null)}
+        onClose={() => setStatsId(null)}
         maxWidthClass="max-w-xl"
       >
         {statsSpool && (
@@ -1344,34 +1368,55 @@ export const SpoolsScreen: React.FC = () => {
               <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
                 {t("spools.usage_history")}
               </div>
+              {!!statsSpool.is_rfid && !statsSpool.last_weighed_at && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">{t("spools.verify_rfid")}</p>
+              )}
+              {!logsLoading && (
+                <div className="space-y-1 text-xs text-slate-500 dark:text-slate-300" data-testid="usage-summary">
+                  <div>{t(fromPrints ? "spools.from_prints" : "spools.from_ledger")} · {spoolLogs.length} · <strong>{loggedGrams.toFixed(2)} g</strong></div>
+                  {Math.abs(difference) >= 0.005 && <div>
+                    {t("spools.balance_gap")} {difference.toFixed(2)} g
+                    {Math.abs(difference) >= 0.1 && <div className="mt-1 text-slate-400">{t("spools.balance_hint")}</div>}
+                  </div>}
+                </div>
+              )}
               {logsLoading ? (
                 <div className="py-6 text-center text-xs text-slate-400">{t("common.loading")}</div>
               ) : spoolLogs.length === 0 ? (
                 <div className="py-6 text-center text-xs text-slate-400">{t("spools.no_logs")}</div>
               ) : (
-                <div className="divide-y divide-slate-200 dark:divide-cockpit-border max-h-64 overflow-y-auto">
+                <div className="divide-y divide-slate-200 dark:divide-cockpit-border max-h-96 overflow-y-auto">
+                  {spoolLogs.some(lg => lg.print_id && Number(lg.grams_used) > 0) && (
+                    <p className="pb-2 text-[11px] text-slate-500 dark:text-slate-400">{t("spools.repeat_hint")}</p>
+                  )}
                   {spoolLogs.map((lg, idx) => {
                     const usedG =
                       typeof lg.grams_used === "number"
-                        ? -Math.abs(lg.grams_used)
+                        ? -lg.grams_used
                         : typeof lg.delta_grams === "number"
                           ? lg.delta_grams
                           : null;
                     return (
-                      <div key={lg.id ?? idx} className="py-2 flex items-center justify-between gap-2 text-xs">
+                      <div data-testid="usage-row" key={lg.id ?? lg.print_id ?? idx} className="py-2 flex items-center justify-between gap-2 text-xs">
                         <div className="min-w-0">
                           <div className="font-semibold truncate">
                             {lg.print_title || lg.note || lg.event_type || "Print"}
+                            {lg.historyOnly && <span className="block text-sky-500 text-[10px]">{t("hist.only")}</span>}
                           </div>
                           <div className="text-[11px] font-mono text-slate-400">
                             {String(lg.event_time || lg.created_at || "").slice(0, 16)}
-                            {lg.print_status ? ` • ${lg.print_status}` : ""}
+                            {lg.print_status && !["completed", "finish"].includes(lg.print_status.toLowerCase()) ? ` • ${lg.print_status}` : ""}
                           </div>
                         </div>
                         <div className="font-mono text-right shrink-0">
                           {usedG !== null && (
                             <div className={usedG < 0 ? "text-amber-400" : "text-emerald-400"}>
-                              {usedG > 0 ? `+${usedG.toFixed(1)}` : usedG.toFixed(1)} g
+                              {usedG > 0 ? `+${usedG.toFixed(2)}` : usedG.toFixed(2)} g
+                            </div>
+                          )}
+                          {lg.print_id && usedG !== null && usedG < 0 && (
+                            <div className="text-[10px] text-slate-500 dark:text-slate-300" title={t("spools.repeat_hint")}>
+                              {t("spools.repeat")} ≈ {Math.floor(Math.max(0, statsSpool.remaining_g) / -usedG)}×
                             </div>
                           )}
                           {typeof lg.cost_pln === "number" && lg.cost_pln > 0 && (

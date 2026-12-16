@@ -41,7 +41,7 @@ export const Modal: React.FC<ModalProps> = ({
         className={`w-full ${maxWidthClass} max-h-[88vh] flex flex-col rounded-2xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border shadow-2xl overflow-hidden`}
       >
         <div className="px-5 py-3.5 flex items-center justify-between border-b border-slate-200 dark:border-cockpit-border">
-          <h3 className="font-semibold text-base truncate pr-3">{title}</h3>
+          <h3 className="font-semibold text-base min-w-0 break-words leading-snug pr-3">{title}</h3>
           <button
             type="button"
             onClick={onClose}

@@ -721,7 +721,7 @@ async def record_spool_drying(spool_id: int, payload: SpoolDryRequest):
         else:
             dried_iso = now_utc.strftime("%Y-%m-%d %H:%M:%S")
 
-        hrs = round(max(0.1, float(payload.duration_hours)), 1)
+        hrs = round(max(0.1, float(payload.duration_hours)), 5)
         temp = int(payload.temp_c) if payload.temp_c is not None else None
 
         await conn.execute(
@@ -857,6 +857,7 @@ async def get_active_spool_dryers():
 async def start_spool_dryer(spool_id: int, payload: SpoolDryerStartRequest):
     conn = await get_db()
     try:
+        await conn.execute("BEGIN IMMEDIATE")
         await _auto_complete_expired_dryers(conn)
         settings = await get_all_settings(conn)
         row = await _resolve_dryer_spool_row(conn, spool_id, payload.client_uuid, payload.cloud_spool_id)
@@ -890,10 +891,9 @@ async def start_spool_dryer(spool_id: int, payload: SpoolDryerStartRequest):
             existing_until is not None
             and existing_until > now
             and existing_temp == temp_c
-            and (
-                (existing_start is not None and abs((existing_start - start_dt).total_seconds()) <= 90.0)
-                or abs((existing_until - until_dt).total_seconds()) <= 90.0
-            )
+            and existing_start is not None
+            and abs((existing_start - start_dt).total_seconds()) <= 90.0
+            and abs(((existing_until - existing_start) - (until_dt - start_dt)).total_seconds()) <= 1.0
         )
 
         if not is_duplicate_active:
@@ -927,6 +927,7 @@ async def start_spool_dryer(spool_id: int, payload: SpoolDryerStartRequest):
 async def stop_spool_dryer(spool_id: int, payload: SpoolDryerStopRequest):
     conn = await get_db()
     try:
+        await conn.execute("BEGIN IMMEDIATE")
         settings = await get_all_settings(conn)
         row = await _resolve_dryer_spool_row(conn, spool_id, payload.client_uuid, payload.cloud_spool_id)
         if not row:
@@ -936,16 +937,19 @@ async def stop_spool_dryer(spool_id: int, payload: SpoolDryerStopRequest):
         now = datetime.now(timezone.utc)
         preset = get_material_drying_preset(row["material"], settings)
 
+        dt_started = _parse_drying_dt(row["drying_started_at"])
+        dt_comp = _parse_drying_dt(payload.completed_at) if payload.completed_at else None
+        if dt_started and dt_comp and dt_comp < dt_started:
+            # A delayed phone operation must never cancel or finish a newer PC timer.
+            return _serialize_spool(row, _float_set(settings, "default_cost_per_kg", 60.0), None, settings)
         if payload.complete:
-            dt_started = _parse_drying_dt(row["drying_started_at"])
             dt_until = _parse_drying_dt(row["drying_until"])
-            dt_comp = _parse_drying_dt(payload.completed_at) if payload.completed_at else None
             eff_now = min(now, dt_comp) if dt_comp is not None else now
             end_dt = min(eff_now, dt_until) if (dt_until is not None and dt_until <= eff_now) else eff_now
             if dt_started is not None:
                 if end_dt < dt_started:
                     end_dt = dt_started
-                hrs = round(max(0.1, min(72.0, (end_dt - dt_started).total_seconds() / 3600.0)), 1)
+                hrs = dryer_elapsed_hours(dt_started, end_dt)
             else:
                 hrs = round(float(preset["hours"]), 1)
             temp_c = int(row["drying_target_temp"]) if row["drying_target_temp"] is not None else int(preset["temp_c"])
@@ -1008,10 +1012,7 @@ async def stop_spool_dryer(spool_id: int, payload: SpoolDryerStopRequest):
                     if dt_auto_end is not None and auto_hrs > 0.0:
                         dt_inferred_start = dt_auto_end - timedelta(hours=auto_hrs)
                         if (dt_inferred_start - timedelta(minutes=5)) <= eff_now <= dt_auto_end:
-                            real_hrs = round(
-                                max(0.1, min(72.0, (eff_now - dt_inferred_start).total_seconds() / 3600.0)),
-                                1,
-                            )
+                            real_hrs = dryer_elapsed_hours(dt_inferred_start, eff_now)
                             real_iso = eff_now.strftime("%Y-%m-%d %H:%M:%S")
                             await conn.execute(
                                 """
@@ -1084,7 +1085,7 @@ async def get_all_drying_logs(
     try:
         await _auto_complete_expired_dryers(conn)
         items = await _load_all_drying_logs(conn, spool_id=spool_id, limit=limit)
-        total_hours = round(sum(float(x.get("duration_hours") or 0.0) for x in items), 1)
+        total_hours = round(sum(float(x.get("duration_hours") or 0.0) for x in items), 4)
         return {"total": len(items), "total_hours": total_hours, "items": items}
     finally:
         await conn.close()
@@ -1401,6 +1402,11 @@ async def merge_duplicate_spools(payload: SpoolMergeRequest):
             await conn.rollback()
             raise HTTPException(status_code=404, detail="One or both spools were not found.")
 
+        if _is_spool_actively_printing(merge_id) or _is_spool_actively_printing(keep_id):
+            raise HTTPException(status_code=409, detail="Finish the current print before merging its spools.")
+        if keep_row["drying_until"] and merge_row["drying_until"]:
+            raise HTTPException(status_code=409, detail="Stop one of the two dryer timers before merging.")
+
         # 1. Reassign usage logs, drying logs, and shopping_list references
         c_ul = await conn.execute("UPDATE spool_usage_logs SET spool_id = ? WHERE spool_id = ?", (keep_id, merge_id))
         moved_usage_logs = c_ul.rowcount
@@ -1420,13 +1426,12 @@ async def merge_duplicate_spools(payload: SpoolMergeRequest):
                 continue
             changed = False
             for item in bd:
-                if isinstance(item, dict) and item.get("spool_id") is not None:
-                    try:
-                        if int(item["spool_id"]) == merge_id:
-                            item["spool_id"] = keep_id
-                            changed = True
-                    except (TypeError, ValueError):
-                        pass
+                if not isinstance(item, dict):
+                    continue
+                for key in ("spool_id", "history_spool_id"):
+                    if str(item.get(key)) == str(merge_id):
+                        item[key] = keep_id
+                        changed = True
             if changed:
                 await conn.execute(
                     "UPDATE prints SET slot_breakdown_json = ? WHERE id = ?",
@@ -1442,6 +1447,15 @@ async def merge_duplicate_spools(payload: SpoolMergeRequest):
         merge_slots = await cur_sa.fetchall()
         cur_keep_sa = await conn.execute("SELECT printer_id, ams_id, slot_id FROM slot_assignments WHERE spool_id = ?", (keep_id,))
         keep_has_slot = (await cur_keep_sa.fetchone()) is not None
+        if not keep_has_slot:
+            mounted = await conn.execute("SELECT id FROM printers WHERE mounted_spool_id = ?", (keep_id,))
+            keep_has_slot = (await mounted.fetchone()) is not None
+        mounted_pid = None
+        if not keep_has_slot and not merge_slots:
+            # Older backups can contain only a holder, without a corresponding slot row.
+            mounted = await conn.execute("SELECT id FROM printers WHERE mounted_spool_id = ? LIMIT 1", (merge_id,))
+            holder = await mounted.fetchone()
+            mounted_pid = holder["id"] if holder else None
         for sa in merge_slots:
             if not keep_has_slot:
                 await conn.execute(
@@ -1449,11 +1463,29 @@ async def merge_duplicate_spools(payload: SpoolMergeRequest):
                     (keep_id, int(sa["printer_id"]), int(sa["ams_id"]), int(sa["slot_id"])),
                 )
                 keep_has_slot = True
+                if (sa["ams_id"], sa["slot_id"]) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID):
+                    mounted_pid = sa["printer_id"]
             else:
                 await conn.execute(
                     "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ? AND spool_id = ?",
                     (int(sa["printer_id"]), int(sa["ams_id"]), int(sa["slot_id"]), merge_id),
                 )
+
+        await conn.execute("UPDATE printers SET mounted_spool_id = NULL WHERE mounted_spool_id = ?", (merge_id,))
+        if mounted_pid is not None:
+            await conn.execute("UPDATE printers SET mounted_spool_id = ? WHERE id = ?", (keep_id, mounted_pid))
+
+        # Carry over the most recent drying record and any single running timer.
+        if str(merge_row["last_dried_at"] or "") > str(keep_row["last_dried_at"] or ""):
+            await conn.execute(
+                "UPDATE spools SET last_dried_at=?, last_dried_hours=?, last_dried_temp=? WHERE id=?",
+                (merge_row["last_dried_at"], merge_row["last_dried_hours"], merge_row["last_dried_temp"], keep_id),
+            )
+        if merge_row["drying_until"]:
+            await conn.execute(
+                "UPDATE spools SET drying_started_at=?, drying_until=?, drying_target_temp=? WHERE id=?",
+                (merge_row["drying_started_at"], merge_row["drying_until"], merge_row["drying_target_temp"], keep_id),
+            )
 
         # 4. Merge metadata (RFID, Cloud ID, weight_used, subtype, brand, color_name, notes, location, cost_per_kg)
         keep_tu = _clean_rfid_norm(keep_row["tray_uuid"])
@@ -1523,6 +1555,7 @@ async def merge_duplicate_spools(payload: SpoolMergeRequest):
         await conn.commit()
     finally:
         await conn.close()
+    await hub.reload_active_printer_meta()
     await hub.broadcast("refresh")
     return {
         "ok": True,

@@ -2,6 +2,7 @@
  * Direct Bambu Cloud authentication & fleet discovery for Android Standalone mode
  * (works when PC is turned off or unpaired via NativeBridge.httpRequestAsync).
  */
+import { a1Model } from "./printPlanning";
 import { apiClient } from "../platform/transport";
 import type { CloudSessionSnapshot } from "../store/storeHelpers";
 import type { PrinterConfig } from "../types/domain";
@@ -130,8 +131,8 @@ export async function standaloneCloudVerify(params: {
 
 function normalizeBambuModel(raw: string): string {
   const u = String(raw || "").trim().toUpperCase();
-  if (u.includes("MINI") || u === "N1") return "A1 Mini";
-  if (u === "A1" || u.includes("A1") || u === "N2S") return "A1";
+  const model = a1Model(raw);
+  if (model) return model;
   if (u.includes("P1S")) return "P1S";
   if (u.includes("P1P")) return "P1P";
   if (u.includes("X1E")) return "X1E";

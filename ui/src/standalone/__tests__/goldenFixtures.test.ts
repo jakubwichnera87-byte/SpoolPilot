@@ -407,3 +407,17 @@ describe("Shared Golden Fixtures Parity (TS <-> Python)", () => {
     expect(info?.backup_spools?.[0]?.slot_label).toBe("AMS A3");
   });
 });
+
+it("uses the tray UUID when tag UID is zero and handles missing AMS lite capacity", () => {
+  for (const sample of rfidDedupeFixture.capacity) {
+    const raw = { ...sample, id: "0", tray_type: "PLA", tray_color: "FEC600FF", tag_uid: "00000000", tray_uuid: "A1B2C3D4" };
+    const tray = parseBambuMqttPayload({ print: { ams: { ams: [{ id: "0", tray: [raw] }] } } })!.trays[0]!;
+    expect(tray.is_rfid).toBe(true);
+    const result = matchOrCreateBambuRfidSpool([], null, tray);
+    expect(result).toMatchObject({ action: "create_new", draft: { remaining_g: sample.expected_remaining } });
+    if (result.action !== "create_new") throw new Error("Missing draft");
+    const spool = { ...result.draft, id: 1 };
+    const again = matchOrCreateBambuRfidSpool([spool], null, { ...tray, tag_uid: "11223344" });
+    expect(again).toEqual({ action: "match_existing", spool_id: 1 });
+  }
+});

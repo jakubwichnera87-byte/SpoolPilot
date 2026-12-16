@@ -88,7 +88,8 @@ function extractPairingFromStateObj(obj: Record<string, unknown> | null): Pairin
 
 export function loadPairingConfig(): PairingConfig {
   try {
-    const raw = localStorage.getItem(PAIRING_STORAGE_KEY);
+    let raw: string | null = null;
+    try { raw = localStorage.getItem(PAIRING_STORAGE_KEY); } catch { /* Use native pairing. */ }
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<PairingConfig>;
       const pcBaseUrl = cleanBaseUrl(parsed.pcBaseUrl);
@@ -158,7 +159,8 @@ export function savePairingConfig(cfg: PairingConfig): void {
 
 export function loadPendingOps(): PendingMobileOp[] {
   try {
-    const raw = localStorage.getItem(PENDING_OPS_KEY);
+    const nb = getNativeBridge();
+    const raw = nb?.loadPendingOps?.() || localStorage.getItem(PENDING_OPS_KEY);
     if (!raw) return [];
     const arr = JSON.parse(raw);
     return Array.isArray(arr) ? (arr as PendingMobileOp[]) : [];
@@ -168,11 +170,15 @@ export function loadPendingOps(): PendingMobileOp[] {
 }
 
 export function savePendingOps(ops: PendingMobileOp[]): void {
-  try {
-    localStorage.setItem(PENDING_OPS_KEY, JSON.stringify(ops));
-  } catch {
-    // ignore
+  const json = JSON.stringify(ops);
+  const nb = getNativeBridge();
+  if (nb?.savePendingOps && nb.loadPendingOps) {
+    if (!nb.savePendingOps(json)) throw new Error("Offline sync storage unavailable");
+    // Prevent previously acknowledged legacy operations from reappearing on migration.
+    try { localStorage.removeItem(PENDING_OPS_KEY); } catch { /* Native is authoritative. */ }
+    return;
   }
+  localStorage.setItem(PENDING_OPS_KEY, json);
 }
 
 // Local IDs must stay negative and unique across rapid adds, imports and restarts.
@@ -205,21 +211,31 @@ export function enqueuePendingOp(kind: string, payload: Record<string, unknown>)
   return op;
 }
 
-export function saveLocalSnapshot(data: unknown): void {
+export function saveLocalSnapshot(data: unknown): boolean {
+  let json: string;
   try {
-    const json = JSON.stringify({ ...(data as object), snapshot_saved_ms: Date.now() });
+    json = JSON.stringify({ ...(data as object), snapshot_saved_ms: Date.now() });
+  } catch { return false; }
+  let saved = false;
+  try {
     localStorage.setItem(SNAPSHOT_STORAGE_KEY, json);
+    saved = true;
+  } catch { /* The full print history can exceed WebView's localStorage quota. */ }
+  try {
     const nb = getNativeBridge();
-    if (nb) {
-      if (typeof nb.saveStateAsync === "function") {
-        nb.saveStateAsync(json);
-      } else if (typeof nb.saveState === "function") {
-        nb.saveState(json);
-      }
-    }
-  } catch {
-    // ignore quota errors
-  }
+    // If native storage is the only copy, wait for the write result.
+    if (!saved && nb?.saveState) return nb.saveState(json) !== false;
+    if (nb?.saveStateAsync) nb.saveStateAsync(json);
+    else if (nb?.saveState) return nb.saveState(json) !== false || saved;
+    else return saved;
+    return true;
+  } catch { return saved; }
+}
+
+function readWebSnapshot() {
+  try {
+    return parseJsonObjectSafe(localStorage.getItem(SNAPSHOT_STORAGE_KEY));
+  } catch { return null; }
 }
 
 function scoreSnapshotRichness(obj: Record<string, unknown> | null): number {
@@ -240,7 +256,7 @@ export function loadLocalSnapshot<T>(): T | null {
   try {
     const candidates: Array<Record<string, unknown> | null> = [
       tryReadNativeStateObject(),
-      parseJsonObjectSafe(localStorage.getItem(SNAPSHOT_STORAGE_KEY)),
+      readWebSnapshot(),
       tryReadLegacyBsMobObject(),
     ];
     // After migration, a smaller inventory or signed-out account is intentional.

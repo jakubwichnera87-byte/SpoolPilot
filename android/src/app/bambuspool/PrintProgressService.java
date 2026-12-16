@@ -982,28 +982,37 @@ public class PrintProgressService extends Service {
                 }
 
                 boolean hasCloudCreds = !token.isEmpty() && !uid.isEmpty();
+                PrinterMqtt lan = PrinterMqtt.localEndpoint(ip, code);
+                boolean canLan = lan != null && MqttHelper.canAttemptHost(this, lan.host);
                 boolean connectedOk = false;
-
-                if (isCurrentWorker() && hasCloudCreds) {
+                String lanError = "";
+                if (isCurrentWorker() && canLan) {
+                    connectedOk = connectAndReadOnce(lan.host, lan.port, "bblp", code, serial,
+                            "Home Wi-Fi (LAN)", 4500, false, false);
+                    lastLanAuthFailed = lastSessionWasAuthFailed;
+                    if (!connectedOk && lastLanAuthFailed && hasCloudCreds && isCurrentWorker()) {
+                        String refreshed = refreshAccessCodeFromCloudIfNeeded(token, region, serial, true);
+                        if (!refreshed.isEmpty() && !refreshed.equals(code) && isCurrentWorker()) {
+                            activeCode = overrideCode = refreshed;
+                            connectedOk = connectAndReadOnce(lan.host, lan.port, "bblp", refreshed, serial,
+                                    "Home Wi-Fi (LAN)", 4500, false, false);
+                            lastLanAuthFailed = lastSessionWasAuthFailed;
+                        }
+                    }
+                    if (!connectedOk) lanError = lastLanAuthFailed ? "Check LAN access code" : lastSessionError;
+                }
+                if (!connectedOk && isCurrentWorker() && hasCloudCreds) {
                     String cloudHost = ("china".equalsIgnoreCase(region) || "cn".equalsIgnoreCase(region))
                             ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
                     String label = MqttHelper.isOnWifiOrVpn(this) ? "Bambu Cloud MQTT" : "LTE/5G Cloud";
-                    connectedOk = connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label, 8000, false, false);
+                    connectedOk = connectAndReadOnce(cloudHost, 8883, "u_" + uid, token, serial, label,
+                            8000, false, canLan && !lastLanAuthFailed);
                     if (!connectedOk) {
-                        if (lastSessionWasAuthFailed) {
-                            lastConnDiag = "Bambu Cloud session expired — please sign in again.";
-                            if (isCurrentWorker()) {
-                                notifyUiStatus("auth_failed", lastConnDiag);
-                            }
-                        } else {
-                            lastConnDiag = "Cloud " + cloudHost + " -> " + (lastSessionError.isEmpty() ? "unreachable" : lastSessionError);
-                        }
+                        lastConnDiag = lastSessionWasAuthFailed ? "Bambu Cloud session expired" : lastSessionError;
                     }
-                } else if (!hasCloudCreds) {
-                    lastConnDiag = "Not signed in to Bambu Cloud";
-                    if (isCurrentWorker()) {
-                        notifyUiStatus("disconnected", lastConnDiag);
-                    }
+                } else if (!connectedOk && isCurrentWorker()) {
+                    lastConnDiag = canLan ? lanError : "Check printer LAN address, access code and Wi-Fi";
+                    notifyUiStatus("disconnected", lastConnDiag);
                 }
                 if (connectedOk) {
                     mqttFailStreak = 0;
@@ -1099,7 +1108,7 @@ public class PrintProgressService extends Service {
                         try {
                             JSONObject stObj = new JSONObject(MqttHelper.loadStoreRaw(this));
                             JSONObject prObj = stObj.optJSONObject("printer");
-                            if (prObj != null) {
+                            if (prObj != null && targetSn.equalsIgnoreCase(prObj.optString("serial_number"))) {
                                 prObj.put("access_code", newCode);
                             }
                             JSONArray plist = stObj.optJSONArray("printers_list");
@@ -1128,7 +1137,7 @@ public class PrintProgressService extends Service {
     private boolean connectAndReadOnce(String host, int port, String user, String pass, String sn, String modeLabel, int timeoutMs, boolean suppressOfflineOnFail, final boolean canRetryLan) {
         SSLSocket sock = null;
         final int myGen = workerGen;
-        final boolean isCloudBroker = host != null && host.toLowerCase(Locale.ROOT).contains("bambulab.com");
+        final boolean isCloudBroker = !"bblp".equals(user);
         lastSessionWasAuthFailed = false;
         lastSessionError = "";
         try {
@@ -1141,27 +1150,18 @@ public class PrintProgressService extends Service {
             final OutputStream out = sock.getOutputStream();
             DataInputStream in = new DataInputStream(sock.getInputStream());
 
-            String cid = "bambuspool_svc_" + Long.toHexString(System.nanoTime() & 0xFFFFFFFFL);
-            out.write(MqttHelper.buildConnectPacket(cid, user, pass));
-            out.flush();
-
-            int h1 = in.readUnsignedByte();
-            int rem1 = MqttHelper.readVarLen(in);
-            if (rem1 < 0 || rem1 > 256) {
-                throw new java.io.IOException("Invalid CONNACK length: " + rem1);
-            }
-            byte[] connack = new byte[rem1];
-            in.readFully(connack);
-            if ((h1 & 0xF0) != 0x20 || rem1 < 2 || connack[1] != 0) {
-                lastSessionWasAuthFailed = true;
-                lastSessionError = "CONNACK rc=" + (rem1 >= 2 ? (connack[1] & 0xFF) : -1);
-                if (!suppressOfflineOnFail && isCurrentWorker() && myGen == workerGen) notifyUiStatus("auth_failed", modeLabel);
+            sock.setSoTimeout(timeoutMs);
+            int rc = PrinterMqtt.subscribe(sock, user, pass, sn);
+            if (rc != 0) {
+                lastSessionWasAuthFailed = rc == 4 || rc == 5;
+                lastSessionError = "CONNACK rc=" + rc;
+                if (isCurrentWorker() && myGen == workerGen) {
+                    notifyUiStatus(isCloudBroker && lastSessionWasAuthFailed ? "auth_failed" : "disconnected", modeLabel);
+                }
                 return false;
             }
-
-            out.write(MqttHelper.buildSubscribePacket(1, "device/" + sn + "/report"));
-            out.write(MqttHelper.buildPublishPacket("device/" + sn + "/request", "{\"pushing\":{\"sequence_id\":\"1\",\"command\":\"pushall\"}}"));
-            out.flush();
+            if (!isCurrentWorker() || myGen != workerGen) return false;
+            sock.setSoTimeout(90_000); // allow watchdog PING and PUSHALL before timing out
             mqttSocket = sock;
 
             final long sessionConnectMs = System.currentTimeMillis();
@@ -1339,7 +1339,7 @@ public class PrintProgressService extends Service {
     }
 
     public boolean publishRequest(final String sn, final String commandJson) {
-        if (sn == null || sn.isEmpty() || commandJson == null) return false;
+        if (sn == null || sn.isEmpty() || !sn.equals(serial) || commandJson == null) return false;
         if (Looper.myLooper() == Looper.getMainLooper()) {
             SSLSocket s = mqttSocket;
             if (s == null || s.isClosed()) return false;
