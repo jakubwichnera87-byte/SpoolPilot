@@ -635,12 +635,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     attachAndroidBridgeHandler({
       onEvent: (ev) => get().handleNativeEvent(ev),
       onAndroidBack: () => {
-        if (get().syncCenterOpen) {
-          set({ syncCenterOpen: false });
-          return true;
-        }
-        if (get().backupFile !== null) {
-          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
           return true;
         }
         if (get().qrScannerOpen) {
