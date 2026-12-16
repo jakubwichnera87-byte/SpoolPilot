@@ -365,6 +365,7 @@ CREATE TABLE IF NOT EXISTS processed_sync_ops (
     op_id TEXT PRIMARY KEY,
     stock_map_json TEXT,
     created_print_id INTEGER REFERENCES prints(id) ON DELETE SET NULL,
+    created_maintenance_id INTEGER REFERENCES maintenance_items(id) ON DELETE SET NULL,
     processed_at TEXT DEFAULT (datetime('now'))
 );
 
@@ -427,6 +428,7 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
     "processed_sync_ops": [
         ("stock_map_json", "TEXT"),
         ("created_print_id", "INTEGER REFERENCES prints(id) ON DELETE SET NULL"),
+        ("created_maintenance_id", "INTEGER REFERENCES maintenance_items(id) ON DELETE SET NULL"),
     ],
     "spools": [
         ("brand", "TEXT DEFAULT 'Bambu Lab'"),

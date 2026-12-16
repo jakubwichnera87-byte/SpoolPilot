@@ -186,6 +186,11 @@ export const pl: Record<I18nKey, string> = {
   "service.remaining": "Do przeglądu",
   "service.confirm": "Zapisz wykonanie czynności",
 
+  "service.edit": "Edytuj zadanie",
+  "service.delete": "Usuń zadanie",
+  "service.description": "Opis czynności (opcjonalnie)",
+  "service.configure": "Najpierw skonfiguruj drukarkę",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

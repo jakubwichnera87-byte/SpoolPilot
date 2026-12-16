@@ -111,8 +111,18 @@ async def perform_maintenance_item(item_id: int, payload: MaintenancePerformRequ
 
 @router.post("/api/maintenance")
 async def create_maintenance_item(payload: MaintenanceCreateRequest):
+    if not payload.name.strip():
+        raise HTTPException(status_code=422, detail="A task name is required")
     conn = await get_db()
     try:
+        await conn.execute("BEGIN IMMEDIATE")
+        op_id = (payload.op_id or "").strip()
+        if op_id:
+            prior = await (await conn.execute(
+                "SELECT created_maintenance_id FROM processed_sync_ops WHERE op_id = ?", (op_id,)
+            )).fetchone()
+            if prior:
+                return {"ok": True, "id": prior["created_maintenance_id"], "deduplicated": True}
         if payload.printer_id is not None:
             cur_p = await conn.execute("SELECT * FROM printers WHERE id = ? LIMIT 1", (int(payload.printer_id),))
         else:
@@ -121,6 +131,8 @@ async def create_maintenance_item(payload: MaintenanceCreateRequest):
         if not pr:
             raise HTTPException(status_code=400, detail="No printer configured")
         total_h = _compute_printer_total_hours(pr)
+        if payload.current_hours is not None:
+            total_h = min(total_h, payload.current_hours)
         cur_ins = await conn.execute(
             """
             INSERT INTO maintenance_items (printer_id, name, description, interval_hours, icon, enabled, last_performed_hours)
@@ -129,6 +141,10 @@ async def create_maintenance_item(payload: MaintenanceCreateRequest):
             (int(pr["id"]), payload.name.strip(), payload.description.strip(), max(1.0, payload.interval_hours), payload.icon or "🔧", total_h),
         )
         new_id = int(cur_ins.lastrowid or 0)
+        if op_id:
+            await conn.execute(
+                "INSERT INTO processed_sync_ops (op_id,created_maintenance_id) VALUES (?,?)", (op_id, new_id)
+            )
         await conn.commit()
     finally:
         await conn.close()
@@ -138,11 +154,22 @@ async def create_maintenance_item(payload: MaintenanceCreateRequest):
 
 @router.patch("/api/maintenance/{item_id}")
 async def update_maintenance_item(item_id: int, payload: MaintenanceUpdateRequest):
+    return await _update_maintenance_item(item_id, payload)
+
+
+async def _update_maintenance_item(
+    item_id: int, payload: MaintenanceUpdateRequest, *, printer_id: int | None = None, op_id: str | None = None,
+):
     conn = await get_db()
     try:
+        await conn.execute("BEGIN IMMEDIATE")
+        if op_id:
+            prior = await conn.execute("SELECT 1 FROM processed_sync_ops WHERE op_id = ?", (op_id,))
+            if await prior.fetchone():
+                return {"ok": True, "deduplicated": True}
         cur = await conn.execute("SELECT * FROM maintenance_items WHERE id = ?", (item_id,))
         row = await cur.fetchone()
-        if not row:
+        if not row or (printer_id is not None and int(row["printer_id"]) != printer_id):
             raise HTTPException(status_code=404, detail="Maintenance item not found")
         new_name = payload.name.strip() if (payload.name and payload.name.strip()) else row["name"]
         new_desc = payload.description.strip() if payload.description is not None else row["description"]
@@ -157,6 +184,8 @@ async def update_maintenance_item(item_id: int, payload: MaintenanceUpdateReques
             """,
             (new_name, new_desc, new_int, new_icon, new_en, item_id),
         )
+        if op_id:
+            await conn.execute("INSERT INTO processed_sync_ops (op_id) VALUES (?)", (op_id,))
         await conn.commit()
     finally:
         await conn.close()

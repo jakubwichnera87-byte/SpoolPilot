@@ -2,6 +2,7 @@
   "spools": [], "prints": [],
   "printer_config": {"id": 8, "serial_number":"030000000000001", "name":"Studio", "model": "A1 Mini", "total_print_hours": 62.5, "is_active":true},
   "settings": {"language": "pl"},
+  "new_task": {"name":"Kontrola rolek osi Y", "description":"Przed wydrukiem", "interval_hours":25.5},
   "maintenance_items": [
     {"id": 31, "printer_id": 8, "name":"Prowadnice", "interval_hours":50, "last_performed_hours":20, "pct_worn":85, "hours_since":42.5, "hours_remaining":7.5, "current_hours":62.5, "status":"soon"},
     {"id": 32, "printer_id": 8, "name":"Wentylator", "interval_hours":50, "last_performed_hours":0, "pct_worn":100, "hours_since":62.5, "hours_remaining":-12.5, "current_hours":62.5, "status":"due"},

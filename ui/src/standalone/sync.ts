@@ -54,6 +54,7 @@ const labels = new Map<string, I18nKey>([
   ["spool_create", "sync.newSpool"], ["spool_update", "sync.editSpool"], ["spool_weigh", "sync.weigh"],
   ["spool_finish", "sync.finish"], ["spool_restore", "sync.reactivate"], ["spool_delete", "sync.deleteSpool"],
   ["slot", "sync.slot"], ["dryer_start", "sync.dryerStart"], ["dryer_stop", "sync.dryerStop"],
+  ["maint_add", "hist.service_add"], ["maint_patch", "service.edit"],
   ["dry", "sync.dry"], ["dry_snooze", "sync.snooze"], ["maint_done", "sync.maintenance"],
   ["history_link", "sync.link"], ["cloud_task_spool_map", "sync.link"], ["print_del", "sync.deletePrint"],
   ["print_manual", "sync.newPrint"], ["shop_add", "sync.shopAdd"], ["shop_del", "sync.shopDelete"],

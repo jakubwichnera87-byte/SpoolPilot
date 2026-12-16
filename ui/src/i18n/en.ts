@@ -184,6 +184,11 @@ export const en = {
   "service.remaining": "Until service",
   "service.confirm": "Log completed service",
 
+  "service.edit": "Edit task",
+  "service.delete": "Delete task",
+  "service.description": "Instructions (optional)",
+  "service.configure": "Set up a printer first",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

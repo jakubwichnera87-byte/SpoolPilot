@@ -398,6 +398,7 @@ export interface PrintJob {
 }
 
 export interface MaintenanceItem {
+  creation_op_id?: string;
   id: number;
   printer_id?: number | null;
   pct_worn?: number;

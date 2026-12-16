@@ -75,5 +75,48 @@ def test_phone_service_journal_survives_reload():
                 page.reload()
         tid("service-search").fill("wymiana")
         assert tid("service-entry").count() == 1
+        tid("service-add").click()
+        tid("service-name").fill(DATA["new_task"]["name"])
+        tid("service-description").fill(DATA["new_task"]["description"])
+        tid("service-hours").fill("25.5")
+        tid("service-save").click()
+        created = tid("service-card").filter(has_text=DATA["new_task"]["name"])
+        created.get_by_test_id("service-edit").click()
+        tid("service-hours").fill("12")
+        tid("service-save").click()
+        created.get_by_test_id("service-done").click()
+        tid("confirm-service").click()
+        pw.expect(tid("confirm-service")).to_have_count(0)
+        ops = page.evaluate("JSON.parse(localStorage.spoolpilot_v10_pending_ops).slice(-3)")
+        assert [o["kind"] for o in ops] == ["maint_add", "maint_patch", "maint_done"]
+        assert ops[1]["payload"]["maint_op_id"] == ops[0]["id"] == ops[2]["payload"]["maint_op_id"]
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
         browser.close()
+
+
+def test_offline_service_add_patch_complete_restart(tmp_path, monkeypatch):
+    path = _setup_isolated_db(tmp_path, monkeypatch)
+    owner = {"printer_serial": "PR12", "printer_id": 8}
+    ops = [
+        dict(**owner, kind="maint_add", op_id="new", maint_data={**DATA["new_task"], "current_hours": 62.5}),
+        dict(**owner, kind="maint_patch", op_id="edit", maint_op_id="new", maint_data={"interval_hours": 12}),
+        dict(**owner, kind="maint_done", op_id="done", maint_op_id="new", maint_data={"current_hours": 67}),
+    ]
+    def send(batch):
+        return api.post("/api/mobile/sync-ops", json={"ops": batch}).raise_for_status().json()
+    with TestClient(app) as api:
+        with sqlite3.connect(path) as db:
+            for n in [8, 12]:
+                db.execute("INSERT INTO printers(id,name,model,serial_number,is_active,print_hours_offset) VALUES (?,?,?,?,?,?)",
+                           (n, f"Workshop {n}", "A1", f"PR{n}", int(n == 8), 72.5))
+        assert send(ops[1:])["unapplied_op_ids"] == ["edit", "done"]
+        assert send(ops)["applied"] == 3
+    with TestClient(app) as api:
+        assert send(ops)["skipped_duplicates"] == 3
+        records = api.get("/api/maintenance?printer_id=12").json()
+        item, = [i for i in records["items"] if i["name"] == DATA["new_task"]["name"]]
+        assert item["interval_hours"] == 12 and item["hours_since"] == 5.5
+        assert len(records["logs"]) == 1 and records["logs"][0]["maintenance_item_id"] == item["id"]
+        assert send([{**ops[1], "printer_serial": "PR8", "op_id": "wrong"}])["rejected_op_ids"] == ["wrong"]
+        api.delete(f"/api/maintenance/{item['id']}").raise_for_status()
+        assert send([{**ops[2], "op_id": "gone"}])["skipped_stale"] == 1

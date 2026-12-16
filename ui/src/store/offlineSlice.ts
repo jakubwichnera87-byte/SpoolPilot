@@ -1,3 +1,4 @@
+import { editService, type ServiceDraft } from "../standalone/serviceHistory";
 import { dryerClock } from "../standalone/dryer";
 import { manualRecord, type ManualPrint } from "../standalone/manualPrint";
 import { annotateUsage, historyLinkPayload } from "../standalone/spoolHistory";
@@ -77,6 +78,7 @@ export interface OfflineActions {
   setLocalFavorite: (job: PrintJob, value: boolean) => void;
   addLocalPrint: (draft: ManualPrint, operationId?: string) => void;
   applyLocalDeletePrint: (printId: number) => void;
+  saveLocalService: (draft: ServiceDraft, existing: number | undefined, receipt: string) => void;
   applyLocalPerformMaint: (maintId: number, notes?: string, operationId?: string) => void;
   applyLocalShopAdd: (draft: {
     brand: string;
@@ -545,6 +547,30 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       get().persistSnapshot();
     },
 
+    saveLocalService: (draft, existing, receipt) => {
+      const current = get();
+      const printer = current.dashboard?.printer_config;
+      const previous = current.maintenance.find(item => item.id === existing);
+      if ((!printer?.id && !printer?.serial_number) || (existing !== undefined && !previous) ||
+          (previous?.printer_id != null && previous.printer_id !== printer?.id)) {
+        throw new Error("Missing printer");
+      }
+      const updated = editService(draft, previous, printer, temporaryIdAllocator(current.maintenance)(), receipt);
+      const op = newPendingOp(previous ? "maint_patch" : "maint_add", {
+        maint_id: previous && previous.id > 0 ? previous.id : undefined,
+        maint_op_id: previous?.creation_op_id,
+        printer_serial: printer.serial_number || undefined, printer_id: printer.id || undefined,
+        maint_data: { ...draft, current_hours: updated.current_hours },
+      });
+      op.id = receipt;
+      savePendingOps([...loadPendingOps(), op]);
+      set(s => ({
+        maintenance: previous ? s.maintenance.map(m => m.id === previous.id ? updated : m) : [...s.maintenance, updated],
+        pendingOpsCount: loadPendingOps().length,
+      } as Partial<T>));
+      get().persistSnapshot();
+    },
+
     applyLocalPerformMaint: (maintId, notes = "", operationId) => {
       const state = get();
       const item = state.maintenance.find(m => m.id === maintId);
@@ -552,7 +578,8 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       if (!item || (item.printer_id != null && item.printer_id !== printer?.id)) throw new Error("Service item not found");
       const hours = item.current_hours ?? printer?.total_print_hours ?? item.last_performed_hours + (item.hours_since ?? 0);
       const op = newPendingOp("maint_done", {
-        maint_id: maintId, notes: notes.trim(), printer_serial: printer?.serial_number || undefined,
+        maint_id: maintId > 0 ? maintId : undefined, maint_op_id: item.creation_op_id,
+        notes: notes.trim(), printer_serial: printer?.serial_number || undefined,
         printer_id: item.printer_id ?? printer?.id, maint_data: { current_hours: hours },
       });
       if (operationId) op.id = operationId;

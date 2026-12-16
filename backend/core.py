@@ -757,6 +757,8 @@ class MaintenancePerformRequest(BaseModel):
 
 class MaintenanceCreateRequest(BaseModel):
     name: str
+    op_id: str | None = Field(default=None, max_length=160)
+    current_hours: float | None = Field(default=None, ge=0, le=10000000)
     description: str = ""
     interval_hours: float = 50.0
     icon: str = "🔧"
@@ -3893,6 +3895,7 @@ class MobilePendingOp(BaseModel):
     deduct_percent: float | None = None
     deduct_grams: float | None = None
     maint_id: int | None = None
+    maint_op_id: str | None = None
     queue_id: int | None = None
     duration_hours: float | None = None
     temp_c: float | None = None
@@ -4088,7 +4091,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
         create_maintenance_item,
         delete_maintenance_item,
         _record_maintenance,
-        update_maintenance_item,
+        _update_maintenance_item,
     )
     from .routers.prints import (
         _save_manual_print,
@@ -4554,6 +4557,25 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
 
             # A phone can star or delete an offline manual entry before its
             # first sync. Resolve its creation receipt, never its negative id.
+            if op.kind in ("maint_done", "maint_patch") and op.maint_op_id:
+                # The receipt, unlike a phone's temporary ID, is stable across retries and restarts.
+                lookup = await get_db()
+                try:
+                    prior = await (await lookup.execute(
+                        "SELECT created_maintenance_id FROM processed_sync_ops WHERE op_id = ?", (op.maint_op_id,)
+                    )).fetchone()
+                finally:
+                    await lookup.close()
+                if not prior:
+                    if op_id:
+                        unapplied_op_ids.append(op_id)
+                    continue
+                if not prior["created_maintenance_id"]:
+                    await _mark_op_processed(op_id)
+                    skipped_stale += 1
+                    continue
+                op = op.model_copy(update={"maint_id": int(prior["created_maintenance_id"])})
+
             if op.kind in ("print_del", "print_fav") and op.print_op_id:
                 c_manual = await get_db()
                 try:
@@ -4970,16 +4992,37 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 await clear_drying_logs(DryingLogsClearRequest(spool_id=int(eff_spool_id) if (eff_spool_id and eff_spool_id > 0) else None))
                 applied += 1
             elif op.kind == "maint_add" and isinstance(op.maint_data, dict):
-                await create_maintenance_item(
-                    MaintenanceCreateRequest(**{k: v for k, v in op.maint_data.items() if k in MaintenanceCreateRequest.model_fields})
-                )
-                applied += 1
+                data = {k: v for k, v in op.maint_data.items() if k in MaintenanceCreateRequest.model_fields}
+                if op.printer_serial or op.printer_id:
+                    owner = await _target_printer(op)
+                    if not owner:
+                        if op_id:
+                            unapplied_op_ids.append(op_id)
+                        continue
+                    data["printer_id"] = owner
+                data["op_id"] = op_id
+                result = await create_maintenance_item(MaintenanceCreateRequest(**data))
+                if result.get("deduplicated"):
+                    skipped_duplicates += 1
+                else:
+                    applied += 1
+                continue
             elif op.kind == "maint_patch" and op.maint_id and isinstance(op.maint_data, dict):
-                await update_maintenance_item(
+                owner = await _target_printer(op) if op.printer_serial or op.printer_id else None
+                if op.printer_serial and not owner:
+                    if op_id:
+                        unapplied_op_ids.append(op_id)
+                    continue
+                result = await _update_maintenance_item(
                     int(op.maint_id),
                     MaintenanceUpdateRequest(**{k: v for k, v in op.maint_data.items() if k in MaintenanceUpdateRequest.model_fields}),
+                    printer_id=owner, op_id=op_id,
                 )
-                applied += 1
+                if result.get("deduplicated"):
+                    skipped_duplicates += 1
+                else:
+                    applied += 1
+                continue
             elif op.kind == "maint_del" and op.maint_id:
                 await delete_maintenance_item(int(op.maint_id))
                 applied += 1
