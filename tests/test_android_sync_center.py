@@ -13,6 +13,9 @@ def test_pending_changes_survive_lost_reply_and_retry(tmp_path):
     pw = pytest.importorskip("playwright.sync_api")
     with IsolatedSpoolPilotServer(tmp_path) as server, AndroidStaticServer() as mobile, \
             httpx.Client(base_url=server.base_url, trust_env=False) as api, pw.sync_playwright() as runtime:
+        # A successful refresh immediately adopts the host language. Keep it
+        # consistent with the phone so a quick dashboard reply cannot race the assertion.
+        api.patch("/api/settings", json={"language": "pl"}).raise_for_status()
         key = parse_qs(urlsplit(api.get("/api/mobile/pair-info").json()["pair_url"]).query)["t"][0]
         pairing = {"pcBaseUrl": server.base_url, "pairToken": key, "connectionMode": "auto"}
         spool = {"id": -27, "material": "PLA", "brand": "Workshop", "color_name": "Test Roll",
@@ -53,6 +56,7 @@ def test_pending_changes_survive_lost_reply_and_retry(tmp_path):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         tid("sync-retry").click()
         tid("sync-receipt").get_by_text("Już obsłużone").wait_for()
+        assert tid("sync-receipt").locator("dd").all_text_contents() == ["1"]
         tid("mobile-pending-ops-badge").wait_for(state="detached")
         page.wait_for_function("() => JSON.parse(localStorage.spoolpilot_v10_snapshot).spools[0]?.id > 0")
         assert len(posts) == 2 and posts[0] == posts[1]

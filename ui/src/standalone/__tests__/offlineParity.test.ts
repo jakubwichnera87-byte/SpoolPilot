@@ -68,6 +68,17 @@ it("replaces a core in one weighing and records the actual full-roll calibration
   expect(app.state.spools[0]).toMatchObject({ weight_used: 0, core_weight: sample.calibrated, last_weighed_at: operation.ts });
 });
 
+it("writes a newly selected printer profile before asking the service to read it", () => {
+  const app = setup();
+  const { serial, model, name } = telemetry.initial_link;
+  const events: string[] = [];
+  vi.stubGlobal("NativeBridge", { startMqtt: () => events.push("start"), stopMqtt: vi.fn() });
+  app.state.persistSnapshot = (sync?: boolean) => events.push(sync ? "saved" : "pending");
+  app.applyLocalPrinterSave({ serial_number: serial, model, name, ip_address: "127.0.0.1:12345",
+    access_code: "87654321", ams_count: 1, ams_type: "ams_lite" });
+  expect(events).toEqual(["saved", "start"]);
+});
+
 function setup() {
   const spool: Spool = {
     id: 1, brand: "Bambu Lab", material: "PLA", subtype: "Matte", color_name: "Ash Gray",

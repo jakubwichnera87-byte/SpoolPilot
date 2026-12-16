@@ -23,6 +23,7 @@ import java.io.DataInputStream;
 import java.io.OutputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Locale;
 
 import javax.net.ssl.SSLSocket;
@@ -471,6 +472,7 @@ public class PrintProgressService extends Service {
 
     private final Object backoffLock = new Object();
     private volatile int mqttFailStreak = 0;
+    private volatile long routeRevision = 0L;
 
     private void wakeBackoff() {
         synchronized (backoffLock) {
@@ -483,6 +485,7 @@ public class PrintProgressService extends Service {
         String prev = lastTransport;
         if (!running) return;
         boolean changed = forceCloseSocket || !cur.equals(prev);
+        if (changed) routeRevision++;
         lastTransport = cur;
         mqttFailStreak = 0;
         boolean nowLan = "wifi".equalsIgnoreCase(cur) || "vpn".equalsIgnoreCase(cur);
@@ -628,8 +631,8 @@ public class PrintProgressService extends Service {
             String nextSn = exSerial != null ? exSerial.trim() : "";
             boolean credsChanged = false;
             if (hasExplicitCreds) {
-                if (!nextHost.equals(activeIp)) credsChanged = true;
-                if (!nextPass.equals(activeCode)) credsChanged = true;
+                if (!nextHost.isEmpty() && !nextHost.equals(activeIp)) credsChanged = true;
+                if (!nextPass.isEmpty() && !nextPass.equals(activeCode)) credsChanged = true;
                 if (!nextSn.equals(serial)) credsChanged = true;
                 overrideIp = nextHost;
                 overrideCode = nextPass;
@@ -644,6 +647,12 @@ public class PrintProgressService extends Service {
             // Keep an already-live, online MQTT socket alive when JS re-invokes connectMqttAuto() on open/resume!
             if (running && printerOnline && !credsChanged && mqttSocket != null && !mqttSocket.isClosed()) {
                 replayOnlineStateToUi();
+                return START_STICKY;
+            }
+            if (running && !credsChanged && workerThread != null && workerThread.isAlive()
+                    && !serial.isEmpty() && hasExplicitCreds && !lastSessionWasAuthFailed) {
+                // A second WebView startup callback must not cancel an in-flight handshake.
+                wakeOrRetryIfOffline();
                 return START_STICKY;
             }
             startMqttBackground();
@@ -896,6 +905,8 @@ public class PrintProgressService extends Service {
     private void runPersistentLoop() {
         mqttFailStreak = 0;
         while (isCurrentWorker()) {
+            long routeAtStart = routeRevision;
+            long startedNs = System.nanoTime();
             try {
                 reloadUserPrefsFromStore();
                 JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(this));
@@ -977,7 +988,9 @@ public class PrintProgressService extends Service {
                         try { stopSelf(); } catch (Exception ignored) {}
                         break;
                     }
-                    Thread.sleep(10000);
+                    synchronized (backoffLock) {
+                        if (isCurrentWorker()) backoffLock.wait(10000L);
+                    }
                     continue;
                 }
 
@@ -988,19 +1001,20 @@ public class PrintProgressService extends Service {
                 String lanError = "";
                 if (isCurrentWorker() && canLan) {
                     connectedOk = connectAndReadOnce(lan.host, lan.port, "bblp", code, serial,
-                            "Home Wi-Fi (LAN)", 4500, false, false);
+                            "Home Wi-Fi (LAN)", 3000, false, false);
                     lastLanAuthFailed = lastSessionWasAuthFailed;
                     if (!connectedOk && lastLanAuthFailed && hasCloudCreds && isCurrentWorker()) {
                         String refreshed = refreshAccessCodeFromCloudIfNeeded(token, region, serial, true);
                         if (!refreshed.isEmpty() && !refreshed.equals(code) && isCurrentWorker()) {
                             activeCode = overrideCode = refreshed;
                             connectedOk = connectAndReadOnce(lan.host, lan.port, "bblp", refreshed, serial,
-                                    "Home Wi-Fi (LAN)", 4500, false, false);
+                                    "Home Wi-Fi (LAN)", 3000, false, false);
                             lastLanAuthFailed = lastSessionWasAuthFailed;
                         }
                     }
                     if (!connectedOk) lanError = lastLanAuthFailed ? "Check LAN access code" : lastSessionError;
                 }
+                if (routeAtStart != routeRevision) continue;
                 if (!connectedOk && isCurrentWorker() && hasCloudCreds) {
                     String cloudHost = ("china".equalsIgnoreCase(region) || "cn".equalsIgnoreCase(region))
                             ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";
@@ -1014,8 +1028,11 @@ public class PrintProgressService extends Service {
                     lastConnDiag = canLan ? lanError : "Check printer LAN address, access code and Wi-Fi";
                     notifyUiStatus("disconnected", lastConnDiag);
                 }
+                if (!isCurrentWorker()) break;
                 if (connectedOk) {
-                    mqttFailStreak = 0;
+                    // A long session ended; retry promptly. Bound rapid connect/drop loops.
+                    mqttFailStreak = System.nanoTime() - startedNs >= 15_000_000_000L
+                            ? 0 : Math.min(mqttFailStreak + 1, 5);
                 } else {
                     mqttFailStreak = Math.min(mqttFailStreak + 1, 5);
                     boolean activeOrCool = "RUNNING".equals(gcodeState) || "PREPARE".equals(gcodeState)
@@ -1035,8 +1052,11 @@ public class PrintProgressService extends Service {
             if (isCurrentWorker()) {
                 long maxBackoffMs = (uiListener != null) ? 10_000L : 60_000L;
                 long delayMs = mqttFailStreak <= 1 ? 4500L : Math.min(maxBackoffMs, 4500L * (1L << Math.min(mqttFailStreak - 1, 4)));
+                if (uiListener != null && !lastLanAuthFailed && !lastSessionWasAuthFailed) {
+                    delayMs = PrinterMqtt.retryDelayMs(mqttFailStreak);
+                }
                 synchronized (backoffLock) {
-                    if (isCurrentWorker()) {
+                    if (isCurrentWorker() && routeRevision == routeAtStart) {
                         try { backoffLock.wait(delayMs); } catch (InterruptedException ie) { break; }
                     }
                 }
@@ -1138,6 +1158,7 @@ public class PrintProgressService extends Service {
         SSLSocket sock = null;
         final int myGen = workerGen;
         final boolean isCloudBroker = !"bblp".equals(user);
+        final AtomicBoolean receivedState = new AtomicBoolean(false);
         lastSessionWasAuthFailed = false;
         lastSessionError = "";
         try {
@@ -1193,6 +1214,27 @@ public class PrintProgressService extends Service {
                     long lastProbeSentMs = sessionConnectMs;
                     long offlineSinceMs = sessionConnectMs;
                     boolean offlineNotifiedThisSession = false;
+                    // Recover a lost first state without waiting for the normal heartbeat.
+                    // This is read-only. Never replay a user's printer control command.
+                    try {
+                        long[] waits = isCloudBroker ? new long[]{3000L} : new long[]{800L, 1700L, 5500L};
+                        for (long pause : waits) {
+                            Thread.sleep(pause);
+                            if (!running || myGen != workerGen || mqttSocket != activeSock || activeSock.isClosed()) return;
+                            if (receivedState.get()) break;
+                            if (!isCloudBroker && pause == 5500L) {
+                                activeSock.close();
+                                return;
+                            }
+                            synchronized (out) {
+                                out.write(MqttHelper.buildPublishPacket("device/" + sessionSn + "/request", PUSHALL_PAYLOAD));
+                                out.flush();
+                            }
+                        }
+                    } catch (Exception firstReportError) {
+                        try { activeSock.close(); } catch (Exception ignored) {}
+                        return;
+                    }
                     while (running && myGen == workerGen && mqttSocket == activeSock && !activeSock.isClosed()) {
                         try {
                             Thread.sleep(16000);
@@ -1295,12 +1337,13 @@ public class PrintProgressService extends Service {
                         String topic = new String(payload, 2, tlen, StandardCharsets.UTF_8);
                         if (!topic.equals("device/" + sessionSn + "/report")) continue;
                         String jsonMsg = new String(payload, offset, rlen - offset, StandardCharsets.UTF_8);
-                        handleIncomingTelemetry(topic, jsonMsg);
+                        handleIncomingTelemetry(topic, jsonMsg, receivedState);
                     }
                 }
             }
-            return true;
+            return receivedState.get();
         } catch (Exception e) {
+            if (!isCurrentWorker() || myGen != workerGen) return false;
             String errMsg = e.getMessage();
             lastSessionError = (errMsg != null && !errMsg.trim().isEmpty())
                     ? (e.getClass().getSimpleName() + ": " + errMsg.trim())
@@ -1308,7 +1351,7 @@ public class PrintProgressService extends Service {
             if (!suppressOfflineOnFail) {
                 markPrinterOfflineInternal(modeLabel, false, myGen, false);
             }
-            return false;
+            return receivedState.get();
         } finally {
             if (myGen == workerGen) {
                 brokerConnected = false;
@@ -1360,7 +1403,7 @@ public class PrintProgressService extends Service {
         }
     }
 
-    private void handleIncomingTelemetry(String topic, String jsonStr) {
+    private void handleIncomingTelemetry(String topic, String jsonStr, AtomicBoolean receivedState) {
         if (jsonStr != null && !jsonStr.isEmpty()) {
             lastTelemetry = new TelemetryFrame(topic, jsonStr);
         }
@@ -1374,6 +1417,7 @@ public class PrintProgressService extends Service {
             JSONObject pr = root.optJSONObject("print");
             JSONObject infoObj = root.optJSONObject("info");
             if (pr == null && infoObj == null) return;
+            if (pr != null && pr.length() > 0) receivedState.set(true);
 
             boolean cameOnline = !printerOnline;
             printerOnline = true;

@@ -221,6 +221,7 @@ public final class MqttHelper {
     }
 
     public static boolean canAttemptHost(Context ctx, String host) {
+        if ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host)) return true;
         if (isTailscaleOrVpnHost(host)) return true;
         if (!isPrivateLanHost(host)) return true;
         return isOnWifiOrVpn(ctx);
@@ -344,7 +345,7 @@ public final class MqttHelper {
                 raw.connect(new InetSocketAddress(targetIp, port), timeoutMs);
             }
             ssl = (SSLSocket) factory.createSocket(raw, cleanHost, port, true);
-            ssl.setSoTimeout(Math.max(timeoutMs, 10000));
+            ssl.setSoTimeout(isPrivateLan ? timeoutMs : Math.max(timeoutMs, 10000));
             ssl.startHandshake();
             ssl.setSoTimeout(40000);
             if (validate && !javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(cleanHost, ssl.getSession())) {

@@ -62,7 +62,7 @@ export interface OfflineSliceState {
   cloudSession: CloudSessionSnapshot | null;
   pairing: PairingConfig;
   pendingOpsCount: number;
-  persistSnapshot: () => void;
+  persistSnapshot: (synchronous?: boolean) => void;
 }
 
 export interface OfflineActions {
@@ -912,7 +912,8 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         },
         pendingOpsCount: loadPendingOps().length,
       } as Partial<T>);
-      get().persistSnapshot();
+      // The service reads the saved profile as soon as startMqtt is called.
+      get().persistSnapshot(true);
       if (changed || printer.clear_lan) getNativeBridge()?.stopMqtt?.();
       maybeStartAndroidMqtt(saved, s.cloudSession);
     },

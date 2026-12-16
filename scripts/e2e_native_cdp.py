@@ -380,6 +380,90 @@ async def run_android_emulator_e2e(session: NativeCdpSession, artifacts_dir: Pat
     print("[E2E-AND] 100% PASSED: Real Android Emulator APK + Java NativeBridge + WebView verified!")
 
 
+async def verify_native_lan(session: NativeCdpSession, artifacts_dir: Path, android: bool) -> None:
+    """Bind the app to a local TLS MQTT simulator, cut the wire and check new on-screen progress."""
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root))
+    from tests.simulators.bambu_lan_emulator import BambuLanPrinterEmulator
+
+    case = json.loads((root / "tests/fixtures/mqtt_ams_telemetry.json").read_text())["initial_link"]
+    printer = BambuLanPrinterEmulator(serial_number=case["serial"], model=case["model"])
+    printer.state.update(subtask_name="NativeLanJob", total_layer_num=100)
+    printer.simulate_print_progress(percent=case["first"], layer=34, remaining_min=66)
+    port = f"tcp:{printer.mqtt_port}"
+    forwarded = False
+    platform = "android" if android else "windows"
+    nav = "mob-nav-" if android else "nav-"
+    measurements = {}
+
+    async def click(tid):
+        target = f"document.querySelector('[data-testid=\"{tid}\"]')"
+        await session.wait_for(target, timeout=8)
+        await session.eval_js(target + ".click()")
+
+    async def expect_progress(phase, start):
+        pct = str(case[phase]) + "%"
+        await session.wait_for(
+            "document.querySelector('main').innerText.includes('NativeLanJob') && "
+            f"document.querySelector('main').innerText.includes('{pct}')", timeout=10.0,
+        )
+        measurements[phase] = round(1000 * (time.monotonic() - start))
+        print(f"[LAN-{platform}] {phase} -> {pct} on dashboard in {measurements[phase]} ms", flush=True)
+
+    printer.start()
+    try:
+        if android:
+            subprocess.run(["adb", "reverse", port, port], check=True, timeout=10)
+            forwarded = True
+        await click(nav + "settings")
+        await click("btn-add-printer")
+        await session.wait_for("document.querySelector('[data-testid=\"input-printer-ip\"]')")
+        fields = {"name": case["name"], "serial": printer.serial_number, "ip": printer.ip_with_mqtt_port,
+                  "access-code": printer.access_code}
+        await session.eval_js("""((fields) => {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+            for (const [field, value] of Object.entries(fields)) {
+                const el = document.querySelector('[data-testid="input-printer-' + field + '"]');
+                setter.call(el, value);
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        })(""" + json.dumps(fields) + ")")
+        start = time.monotonic()
+        await click("btn-save-printer")
+        await session.wait_for("!document.querySelector('[data-testid=\"modal-printer-bind\"]')", timeout=8)
+        await click(nav + "dashboard")
+        await expect_progress("first", start)
+        await session.screenshot(artifacts_dir / f"{platform}_lan_first.png")
+        # No JS telemetry injection. Only a fresh subscription can receive this progress update.
+        start = time.monotonic()
+        printer.disconnect_clients()
+        printer.state.update(mc_percent=case["reconnected"], layer_num=57)
+        await expect_progress("reconnected", start)
+        if android:
+            subprocess.run(["adb", "shell", "input", "keyevent", "3"], check=True, timeout=10)
+            await asyncio.sleep(1.0)
+            printer.simulate_print_progress(percent=case["resumed"], layer=72, remaining_min=28)
+            start = time.monotonic()
+            subprocess.run(["adb", "shell", "am", "start", "-n", "app.bambuspool/.MainActivity"], check=True, timeout=12)
+        else:
+            start = time.monotonic()
+            printer.simulate_print_progress(percent=case["resumed"], layer=72, remaining_min=28)
+        await expect_progress("resumed", start)
+        assert any(p.get("pushing", {}).get("command") == "pushall" for p in printer.received_commands)
+        assert not session.page_errors and not session.console_errors, (session.page_errors, session.console_errors)
+        assert not session.http_errors, session.http_errors
+        await session.screenshot(artifacts_dir / f"{platform}_lan_recovered.png")
+        (artifacts_dir / "lan_ms.json").write_text(json.dumps(measurements, indent=2))
+    except Exception:
+        if android:
+            print("[LAN-android] Connection diagnostic:", await session.eval_js("NativeBridge.getMqttDiagnostic()"))
+        raise
+    finally:
+        printer.stop()
+        if forwarded:
+            subprocess.run(["adb", "reverse", "--remove", port], check=False, timeout=10)
+
+
 async def _async_main(args: argparse.Namespace) -> int:
     artifacts_dir = Path(args.artifacts_dir)
     artifacts_dir.mkdir(parents=True, exist_ok=True)
@@ -390,6 +474,7 @@ async def _async_main(args: argparse.Namespace) -> int:
                 await run_windows_webview2_e2e(session, artifacts_dir)
             else:
                 await run_android_emulator_e2e(session, artifacts_dir, adb_back_test=args.adb_back_test)
+            await verify_native_lan(session, artifacts_dir, android=args.platform == "android")
         except Exception:
             await session.screenshot(artifacts_dir / f"{args.platform}_failure.png")
             raise

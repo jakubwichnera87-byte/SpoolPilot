@@ -78,6 +78,14 @@ def test_controls_and_read_only_mode(machine):
         eventually(lambda: emu.state["ams"].get("startup_read_option") is startup)
     for arm in (True, False):
         assert api.post("/api/printer/bed-cooldown-watch", json={"arm": arm, "active_fan": False}).is_success
+    for auto in (False, True):
+        opts = {"auto_switch_filament": auto, "auto_recovery": auto}
+        assert api.post("/api/lan/ams/print-options", json=opts).raise_for_status().json()["ok"]
+        eventually(lambda: emu.state["auto_switch_filament"] is auto)
+    emu.state["print_error"] = 1
+    assert api.post("/api/lan/control/clear-error").raise_for_status().json()["ok"]
+    eventually(lambda: any(p.get("print", {}).get("command") == "clean_print_error" for p in emu.received_commands))
+    eventually(lambda: emu.state["print_error"] == 0)
 
 
 def test_telemetry_reconnect_and_cancellation(machine):

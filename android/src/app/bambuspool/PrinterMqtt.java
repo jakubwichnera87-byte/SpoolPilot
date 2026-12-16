@@ -11,6 +11,14 @@ final class PrinterMqtt {
     final String host;
     final int port;
 
+    static long retryDelayMs(int failures) {
+        if (failures <= 1) return 250L;
+        if (failures == 2) return 750L;
+        if (failures == 3) return 1500L;
+        if (failures == 4) return 3000L;
+        return 6000L;
+    }
+
     private PrinterMqtt(String host, int port) {
         this.host = host;
         this.port = port;

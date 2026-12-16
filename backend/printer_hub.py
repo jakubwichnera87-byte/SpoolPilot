@@ -2903,7 +2903,7 @@ class PrinterHub:
         self._seq_id += 1
         return str(self._seq_id)
 
-    def _request_initial_push(self, client: mqtt.Client, serial: str) -> None:
+    def _request_initial_push(self, client: mqtt.Client, serial: str, *, version: bool = True) -> None:
         topic = f"device/{serial}/request"
         try:
             client.publish(
@@ -2911,6 +2911,8 @@ class PrinterHub:
                 json.dumps({"pushing": {"sequence_id": self._next_seq(), "command": "pushall"}}),
                 qos=0,
             )
+            if not version:
+                return
             client.publish(
                 topic,
                 json.dumps({"info": {"sequence_id": self._next_seq(), "command": "get_version"}}),
@@ -2919,9 +2921,19 @@ class PrinterHub:
         except Exception as exc:
             logger.debug("Initial MQTT request publish error: %s", exc)
 
+    async def _wait_for_reconnect(self, seconds: float) -> None:
+        # A saved profile or a user retry must wake an idle supervisor immediately.
+        try:
+            await asyncio.wait_for(self._reconnect_event.wait(), timeout=seconds)
+        except asyncio.TimeoutError:
+            pass
+
     async def _connection_supervisor(self) -> None:
         auth_fail_streak = 0
+        failures = 0
         while not self._stop_event.is_set():
+            if self._reconnect_event.is_set():
+                failures = auth_fail_streak = 0
             self._reconnect_event.clear()
             try:
                 conn = await get_db()
@@ -2947,11 +2959,11 @@ class PrinterHub:
                 raise
             except Exception as exc:
                 logger.warning("Printer supervisor DB read failed (will retry): %s", exc)
-                await asyncio.sleep(5.0)
+                await self._wait_for_reconnect(5.0)
                 continue
 
             if not printer:
-                await asyncio.sleep(5.0)
+                await self._wait_for_reconnect(5.0)
                 continue
 
             prev_id = self.state.get("printer_id")
@@ -2968,11 +2980,11 @@ class PrinterHub:
                     raise
                 except Exception as exc:
                     logger.warning("REST printer polling loop error (will retry): %s", exc)
-                    await asyncio.sleep(5.0)
+                    await self._wait_for_reconnect(5.0)
                 continue
 
             if not printer["serial_number"]:
-                await asyncio.sleep(5.0)
+                await self._wait_for_reconnect(5.0)
                 continue
 
             serial = printer["serial_number"].strip()
@@ -2985,8 +2997,10 @@ class PrinterHub:
             lan_host, lan_port = parse_host_and_mqtt_port(raw_ip_sup, explicit_port=raw_port_sup, default_port=8883)
             conn_pref = str(settings.get("bambu_connection_preference") or "auto").strip().lower()
             lan_attempted_auth_fail = False
+            attempted = False
+            cycle_start = time.monotonic()
 
-            # 1. Direct LAN TLS MQTT (:8883, user 'bblp' + 8-digit access_code) — works 100% in LAN-Only Mode!
+            # 1. Direct LAN TLS MQTT, also available in LAN-only mode.
             if (
                 lan_host
                 and lan_code
@@ -2994,6 +3008,7 @@ class PrinterHub:
                 and not self._stop_event.is_set()
                 and not self._reconnect_event.is_set()
             ):
+                attempted = True
                 rc_lan = await self._run_single_mqtt_session(
                     host=lan_host,
                     port=lan_port,
@@ -3007,6 +3022,15 @@ class PrinterHub:
                     break
                 if self._reconnect_event.is_set():
                     continue
+                # Give a recently working local route one quick retry before
+                # handing off to Cloud. Do not retry rejected credentials here.
+                if rc_lan == "disconnected" and self._last_rx_mono >= cycle_start:
+                    if time.monotonic() - cycle_start >= 15.0:
+                        failures = 0
+                    if failures == 0:
+                        failures = 1
+                        await self._wait_for_reconnect(0.25)
+                        continue
                 if rc_lan == "auth_failed":
                     lan_attempted_auth_fail = True
                     self.state["lan_error"] = (
@@ -3026,6 +3050,7 @@ class PrinterHub:
                 and not self._reconnect_event.is_set()
             ):
                 reprobe_sec = 180.0 if (lan_host and lan_code and not lan_attempted_auth_fail and conn_pref == "auto") else None
+                attempted = True
                 rc_reason = await self._run_single_mqtt_session(
                     host=get_cloud_mqtt_host(region),
                     port=8883,
@@ -3057,11 +3082,14 @@ class PrinterHub:
                 self._mark_disconnected()
 
             if not self._stop_event.is_set() and not self._reconnect_event.is_set():
-                wait_sec = 60.0 if self.state.get("cloud_session_expired") else (5.0 if auth_fail_streak < 3 else 15.0)
-                try:
-                    await asyncio.wait_for(self._reconnect_event.wait(), timeout=wait_sec)
-                except asyncio.TimeoutError:
-                    pass
+                if not attempted or lan_attempted_auth_fail or auth_fail_streak:
+                    wait_sec = 60.0 if self.state.get("cloud_session_expired") else (5.0 if auth_fail_streak < 3 else 15.0)
+                else:
+                    if self._last_rx_mono >= cycle_start and time.monotonic() - cycle_start >= 15.0:
+                        failures = 0
+                    wait_sec = (0.25, 0.75, 1.5, 3.0, 5.0)[min(failures, 4)]
+                    failures += 1
+                await self._wait_for_reconnect(wait_sec)
 
     async def _run_rest_driver_polling_loop(self) -> None:
         while not self._stop_event.is_set() and not self._reconnect_event.is_set():
@@ -3240,7 +3268,11 @@ class PrinterHub:
         loop = asyncio.get_running_loop()
 
         client_id = f"bambuspool_{mode}_{secrets.token_hex(4)}"
-        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id, protocol=mqtt.MQTTv311)
+        # Only the supervisor owns retries. Paho's second retry loop can keep
+        # the previous printer alive after a switch and delay loop_stop().
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id, protocol=mqtt.MQTTv311,
+                             reconnect_on_failure=False)
+        client.connect_timeout = 2.5 if mode == "lan" else 5.0
         client.username_pw_set(username, password)
 
         tls_ctx = ssl.create_default_context()
@@ -3253,6 +3285,7 @@ class PrinterHub:
             "connect_mono": 0.0,
             "last_rx_mono": 0.0,
             "last_probe_mono": 0.0,
+            "has_state": False,
         }
 
         def _safe_call_soon(fn: Any, *args: Any) -> None:
@@ -3301,15 +3334,20 @@ class PrinterHub:
             _safe_call_soon(disconnected_ev.set)
 
         def on_message(cl: mqtt.Client, _userdata: Any, msg: mqtt.MQTTMessage) -> None:
-            if not _is_current_session(cl):
+            if not _is_current_session(cl) or msg.topic != f"device/{serial}/report":
                 return
-            now_m = time.monotonic()
-            session_meta["last_rx_mono"] = now_m
-            self._last_rx_mono = now_m
             try:
                 data = json.loads(msg.payload.decode("utf-8", errors="ignore"))
             except Exception:
                 return
+            if not isinstance(data, dict):
+                return
+            if isinstance(data.get("print"), dict) or isinstance(data.get("info"), dict):
+                now_m = time.monotonic()
+                session_meta["last_rx_mono"] = now_m
+                self._last_rx_mono = now_m
+                if isinstance(data.get("print"), dict) and data["print"]:
+                    session_meta["has_state"] = True
             _safe_call_soon(
                 lambda d=data, c=cl, sn=serial: _is_current_session(c)
                 and asyncio.create_task(self._handle_mqtt_payload(d, source_client=c, source_serial=sn))
@@ -3319,35 +3357,70 @@ class PrinterHub:
         client.on_disconnect = on_disconnect
         client.on_message = on_message
 
-        self._mqtt_client = client
-        self._active_mqtt_mode = mode
         keepalive_sec = 20 if mode == "lan" else 30
+        opening = loop.run_in_executor(None, lambda: client.connect(host, port, keepalive=keepalive_sec))
+        changed = asyncio.create_task(self._reconnect_event.wait())
+
+        def _discard_opening(future: asyncio.Future[Any]) -> None:
+            if not future.cancelled():
+                future.exception()  # Consume a failed handshaking socket after a switch.
+                self._close_mqtt_client(client)
+
         try:
-            await loop.run_in_executor(None, lambda: client.connect(host, port, keepalive=keepalive_sec))
-            if self._mqtt_client is not client or self._stop_event.is_set() or self._reconnect_event.is_set():
-                await self._disconnect_mqtt_async(client)
+            await asyncio.wait([opening, changed], return_when=asyncio.FIRST_COMPLETED,
+                               timeout=4.0 if mode == "lan" else 10.0)
+            if self._stop_event.is_set() or self._reconnect_event.is_set():
+                opening.add_done_callback(_discard_opening)
                 return "reconnecting" if self._reconnect_event.is_set() else "disconnected"
+            if not opening.done():
+                opening.add_done_callback(_discard_opening)
+                if mode == "lan":
+                    self.state["lan_error"] = "LAN MQTT connection timeout"
+                return "connect_error"
+            opening.result()
+            self._mqtt_client = client
+            self._active_mqtt_mode = mode
             client.loop_start()
         except asyncio.CancelledError:
-            await self._disconnect_mqtt_async(client)
+            opening.add_done_callback(_discard_opening)
             raise
         except Exception as exc:
             logger.debug("MQTT connect to %s:%d (%s) failed: %s", host, port, mode, exc)
             self.state["lan_error"] = str(exc) if mode == "lan" else self.state.get("lan_error")
             await self._disconnect_mqtt_async(client)
             return "connect_error"
+        finally:
+            changed.cancel()
 
         async def _staleness_watchdog() -> None:
             cloud_checked_initial = False
             last_cloud_api_probe_mono = 0.0
+            waiting_since = time.monotonic()
+            probes = [0.8, 2.5] if mode == "lan" else [3.0]
             while not disconnected_ev.is_set() and not self._stop_event.is_set() and not self._reconnect_event.is_set():
-                await asyncio.sleep(5.0)
+                await asyncio.sleep(0.2 if not session_meta["has_state"] and
+                                    (not session_meta["connect_mono"] or probes or mode == "lan") else 5.0)
                 if not _is_current_session(client):
                     return
                 conn_m = float(session_meta["connect_mono"] or 0.0)
                 if conn_m <= 0.0:
+                    if time.monotonic() - waiting_since >= (3.0 if mode == "lan" else 8.0):
+                        exit_reason["reason"] = "connack_timeout"
+                        if mode == "lan":
+                            self.state["lan_error"] = "LAN MQTT CONNACK timeout"
+                        disconnected_ev.set()
+                        return
                     continue
                 now_m = time.monotonic()
+                if not session_meta["has_state"]:
+                    if probes and now_m - conn_m >= probes[0]:
+                        probes.pop(0)
+                        self._request_initial_push(client, serial, version=False)
+                    if mode == "lan" and now_m - conn_m >= 8.0:
+                        exit_reason["reason"] = "no_telemetry"
+                        self.state["lan_error"] = "LAN MQTT no initial state"
+                        disconnected_ev.set()
+                        return
                 last_rx = float(session_meta["last_rx_mono"] or 0.0)
                 is_on = bool(self.state.get("printer_online"))
 

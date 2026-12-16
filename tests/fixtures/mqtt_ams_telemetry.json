@@ -1,4 +1,8 @@
 {
+  "initial_link": {
+    "serial": "0309LINK0000123", "model": "A1 Mini", "name": "Direct LAN test",
+    "first": 34, "reconnected": 57, "resumed": 72
+  },
   "mount_review": {
     "tray_type":"PLA", "tray_color":"D3AA4FFF", "tag_uid":"AB235567",
     "other_mount":{"printer_id":12,"name":"Garaż","label":"A1"}

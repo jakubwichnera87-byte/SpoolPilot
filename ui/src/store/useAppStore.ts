@@ -402,7 +402,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     if (opts?.persist !== false) {
-      get().persistSnapshot();
+      const old = cur.dashboard?.printer_config;
+      const changed = old?.serial_number !== nextPrCfg?.serial_number || old?.ip_address !== nextPrCfg?.ip_address ||
+        old?.access_code !== nextPrCfg?.access_code || cur.cloudSession?.token !== nextCloudSession?.token;
+      get().persistSnapshot(!!opts?.startMqtt && changed);
     }
     if (opts?.startMqtt) {
       maybeStartAndroidMqtt(nextPrCfg, nextCloudSession);
@@ -1013,7 +1016,7 @@ export const useAppStore = create<AppState>((set, get) => ({
               }
             : s.dashboard,
         }));
-        get().persistSnapshot();
+        get().persistSnapshot(true);
         if (apiClient.isAndroidEnv()) {
           maybeStartAndroidMqtt(get().dashboard?.printer_config ?? null, nextCs);
         }
@@ -1094,7 +1097,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         },
       },
     });
-    get().persistSnapshot();
+    get().persistSnapshot(true);
     if (apiClient.isAndroidEnv()) {
       maybeStartAndroidMqtt(nextPrCfg, normalizedSession);
     }
