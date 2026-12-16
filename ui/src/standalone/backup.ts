@@ -1,5 +1,5 @@
 import type { PersistedSnapshot } from "../store/storeHelpers";
-import type { BackupCounts, Spool } from "../types/domain";
+import type { BackupCounts, MaterialChange, Spool } from "../types/domain";
 import { splitAndDedupeSpools } from "../store/storeHelpers";
 import { validateLimits } from "./restock";
 
@@ -110,8 +110,23 @@ export function phoneCounts(state: PersistedSnapshot): BackupCounts {
     shopping_list: state.shopping_items?.length ?? 0,
     spool_drying_logs: state.drying_logs?.length ?? 0,
     maintenance_items: state.maintenance_items?.length ?? 0,
+    maintenance_logs: state.maintenance_logs?.length ?? 0,
+    favorites: state.prints?.filter(p => p.is_favorite).length ?? 0,
     printers: state.printers_list?.length ?? 0,
   };
+}
+
+function materialTotals(rows: Spool[] = []) {
+  const stock = new Map<string, { count: number; grams: number }>();
+  for (const row of rows) {
+    if (row.archived) continue;
+    const material = row.material?.trim().toUpperCase() || "—";
+    const amount = stock.get(material) ?? { count: 0, grams: 0 };
+    amount.count++;
+    amount.grams += Math.max(0, row.label_weight - row.weight_used);
+    stock.set(material, amount);
+  }
+  return stock;
 }
 
 export function phonePreview(current: PersistedSnapshot, next: PersistedSnapshot) {
@@ -119,5 +134,13 @@ export function phonePreview(current: PersistedSnapshot, next: PersistedSnapshot
   for (const [k, value] of Object.entries(next)) {
     if (value !== undefined) Object.assign(merged, { [k]: value });
   }
-  return { before: phoneCounts(current), after: phoneCounts(merged) };
+  const before = materialTotals(current.spools), after = materialTotals(merged.spools);
+  const materials: MaterialChange[] = [];
+  for (const material of [...new Set([...before.keys(), ...after.keys()])].sort()) {
+    const start = before.get(material), end = after.get(material);
+    const from = Number(start?.grams.toFixed(2) ?? 0), to = Number(end?.grams.toFixed(2) ?? 0);
+    if (start?.count === end?.count && from === to) continue;
+    materials.push({ material, from_count: start?.count ?? 0, from_g: from, to_count: end?.count ?? 0, to_g: to });
+  }
+  return { before: phoneCounts(current), after: phoneCounts(merged), materials };
 }

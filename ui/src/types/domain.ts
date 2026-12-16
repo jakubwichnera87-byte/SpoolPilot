@@ -12,9 +12,20 @@ export interface BackupCounts {
   shopping_list: number;
   spool_drying_logs: number;
   maintenance_items: number;
+  maintenance_logs?: number;
+  favorites?: number;
+}
+
+export interface MaterialChange {
+  material: string;
+  from_count: number;
+  from_g: number;
+  to_count: number;
+  to_g: number;
 }
 
 export interface BackupPreview {
+  materials?: MaterialChange[];
   before: BackupCounts;
   after: BackupCounts;
   revision: string;

@@ -227,6 +227,10 @@ export const pl: Record<I18nKey, string> = {
   "sync.damaged": "Nie można odczytać oczekujących zmian. Synchronizacja i przywracanie są wstrzymane. Sprawdź wolne miejsce i spróbuj ponownie. Nie usuwaj danych aplikacji.",
   "sync.reread": "Spróbuj odczytać ponownie",
 
+  "restore.journal": "Wpisy serwisowe",
+  "restore.materials": "Zmiany według materiału",
+  "restore.materialHint": "Liczba aktywnych szpul i pozostałe gramy przed przywróceniem i po nim.",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

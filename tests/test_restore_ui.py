@@ -38,6 +38,10 @@ def test_phone_review_cancel_pending_changes_and_persistence():
         tid("restore-cancel").click()
         choose()
         assert "876.55" in tid("restore-plan").inner_text()
+        tid("restore-materials").locator("summary").click()
+        assert "PLA" in tid("restore-materials").inner_text()
+        assert "PETG" not in tid("restore-materials").inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
         tid("restore-cancel").click()
         assert not page.evaluate("JSON.parse(window.name || '{}').spools?.length")
         choose()
@@ -120,6 +124,9 @@ def test_review_targets_server_and_requires_two_actions(tmp_path, paired):
         tid("restore-preview").click()
         tid("restore-plan").wait_for()
         assert "876,55" in tid("restore-plan").inner_text()
+        tid("restore-materials").locator("summary").click()
+        for material in ("ABS", "PLA"):
+            assert material in tid("restore-materials").inner_text()
         assert len(calls) == 1 and calls[0].endswith("/preview-json")
         assert api.get("/api/backup/export-json").json()["spools"][0]["material"] == "ABS"
         tid("restore-apply").click()

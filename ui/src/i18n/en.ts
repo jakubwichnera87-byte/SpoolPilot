@@ -225,6 +225,10 @@ export const en = {
   "sync.damaged": "Pending changes could not be read. Sync and restore are paused. Check free space and retry. Keep the app data intact.",
   "sync.reread": "Retry reading changes",
 
+  "restore.journal": "Service records",
+  "restore.materials": "Changes by material",
+  "restore.materialHint": "Active rolls and grams remaining before and after restoring.",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

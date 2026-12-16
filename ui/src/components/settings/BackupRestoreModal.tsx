@@ -10,7 +10,8 @@ import { useAppStore, maybeStartAndroidMqtt } from "../../store/useAppStore";
 
 const rows: [keyof BackupCounts, I18nKey][] = [
   ["active", "restore.active"], ["remaining_g", "restore.mass"], ["archived", "restore.archived"],
-  ["prints", "restore.prints"], ["spool_drying_logs", "spools.drying_history"],
+  ["prints", "restore.prints"], ["favorites", "hist.favorites"], ["spool_drying_logs", "spools.drying_history"],
+  ["maintenance_logs", "restore.journal"],
   ["shopping_list", "spools.sub_shopping"], ["maintenance_items", "restore.service"], ["printers", "restore.printers"],
 ];
 
@@ -18,7 +19,7 @@ function phoneState(): PersistedSnapshot {
   const s = useAppStore.getState();
   return {
     spools: s.spools, archived_spools: s.archivedSpools, prints: s.prints, slots: s.slots,
-    maintenance_items: s.maintenance, shopping_items: s.shoppingItems, drying_logs: s.dryingLogs,
+    maintenance_items: s.maintenance, maintenance_logs: s.maintenanceLogs, shopping_items: s.shoppingItems, drying_logs: s.dryingLogs,
     settings: s.settings, printers_list: s.dashboard?.printers_list, printer_config: s.dashboard?.printer_config,
   };
 }
@@ -138,6 +139,7 @@ export function BackupRestoreModal({ raw }: { raw: string }) {
           <tbody>
             {rows.map(([key, label]) => {
               const before = plan.before[key], after = plan.after[key];
+              if (before == null || after == null) return null;
               return <tr key={key} className="border-b border-slate-200 dark:border-cockpit-border">
                 <th scope="row" className="text-left font-medium py-2 pr-1">{t(label)}</th>
                 <td>{before.toLocaleString(language)}</td>
@@ -149,6 +151,22 @@ export function BackupRestoreModal({ raw }: { raw: string }) {
             })}
           </tbody>
         </table>}
+        {!!plan?.materials?.length && <details className="text-xs space-y-2" data-testid="restore-materials">
+          <summary className="cursor-pointer font-semibold py-1">{t("restore.materials")} ({plan.materials.length})</summary>
+          <p className="text-slate-600 dark:text-slate-400">{t("restore.materialHint")}</p>
+          <ul className="space-y-2 tabular-nums">
+            {plan.materials.map(m => <li key={m.material} className="rounded-xl p-3 bg-slate-100 dark:bg-cockpit-card">
+              <strong className="block [overflow-wrap:anywhere]">{m.material}</strong>
+              <span className="flex items-center flex-wrap gap-2 mt-1 [overflow-wrap:anywhere]">
+                <span>{m.from_count} · {m.from_g.toLocaleString(language)} g</span>
+                <ArrowRight size={12} />
+                <span className={m.to_g < m.from_g || m.to_count < m.from_count ? "text-amber-700 dark:text-amber-300 font-bold" : ""}>
+                  {m.to_count} · {m.to_g.toLocaleString(language)} g
+                </span>
+              </span>
+            </li>)}
+          </ul>
+        </details>}
         <p className="flex gap-2 text-xs leading-relaxed text-amber-800 dark:text-amber-200" role={problem ? "alert" : undefined}>
           <TriangleAlert className="shrink-0" size={16} />
           {t(problem ?? (plan ? "restore.warning" : "restore.upload"))}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../../../../tests/fixtures/backup_preview.json";
+import changes from "../../../../tests/fixtures/backup_materials.json";
 import unconfigured from "../../../../tests/fixtures/backup_unconfigured.json";
 import { phoneBackup, phonePreview, readBackup } from "../backup";
 
@@ -25,7 +26,16 @@ describe("portable backup import", () => {
     expect(next.slots?.[0]?.spool_id).toBe(-44);
     expect(next.spools?.[0]?.core_weight).toBe(0);
     expect(phonePreview({}, next).after).toEqual({ active: 1, archived: 1, remaining_g: 876.55, printers: 0,
-      prints: 1, shopping_list: 1, spool_drying_logs: 1, maintenance_items: 0 });
+      prints: 1, shopping_list: 1, spool_drying_logs: 1, maintenance_items: 0, favorites: 0, maintenance_logs: 0 });
+  });
+
+  it("compares active materials even when the roll count is unchanged", () => {
+    const current = parse({ spools: [{ id: 8, material: " ABS ", label_weight: 1000, weight_used: 120 }] });
+    const next = parse({ ...fixture, prints: fixture.prints.map(p => ({ ...p, is_favorite: true })) });
+    expect(phonePreview(current, next).materials).toEqual(changes);
+    expect(phonePreview(current, next).after.favorites).toBe(1);
+    expect(phonePreview(next, next).materials).toEqual([]);
+    expect(phonePreview(next, parse({ prints: [] })).materials).toEqual([]);
   });
 
   it("keeps omitted history, clears explicitly empty history and removes old slot assignments", () => {

@@ -25,6 +25,8 @@ def test_preview_isolated_apply_exactly_reviewed_data(tmp_path, monkeypatch):
         assert plan["before"]["remaining_g"] == 880
         assert plan["after"]["active"] == plan["after"]["archived"] == 1
         assert plan["after"]["remaining_g"] == 876.55
+        assert plan["materials"] == json.loads((Path(__file__).parent / "fixtures/backup_materials.json").read_text())
+        assert plan["after"]["favorites"] == plan["after"]["maintenance_logs"] == 0
         assert plan["after"]["prints"] == plan["after"]["shopping_list"] == plan["after"]["spool_drying_logs"] == 1
         assert "Jade" not in preview.text and "safety_backup_path" not in preview.text
         assert not safety.exists()
@@ -51,6 +53,7 @@ def test_preview_isolated_apply_exactly_reviewed_data(tmp_path, monkeypatch):
         again = client.post(PREVIEW, json={"bundle": exported})
         assert again.is_success, again.text
         assert again.json()["before"] == again.json()["after"]
+        assert again.json()["materials"] == []
         assert client.post(PREVIEW, json={"bundle": {"path": str(safety)}}).status_code == 400
 
 

@@ -950,9 +950,22 @@ def _restore_counts(conn: sqlite3.Connection) -> dict[str, int | float]:
         FROM spools
     """).fetchone()
     result = {"active": active, "archived": archived, "remaining_g": round(remaining, 2)}
-    for table in ("prints", "printers", "shopping_list", "spool_drying_logs", "maintenance_items"):
+    for table in ("prints", "printers", "shopping_list", "spool_drying_logs", "maintenance_items", "maintenance_logs"):
         result[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    result["favorites"] = conn.execute("SELECT COUNT(*) FROM prints WHERE is_favorite = 1").fetchone()[0]
     return result
+
+
+def _material_totals(conn: sqlite3.Connection) -> dict[str, tuple[int, float]]:
+    # Material summaries contain neither printer configuration nor individual spool labels.
+    totals: dict[str, tuple[int, float]] = {}
+    for raw, grams in conn.execute(
+        "SELECT material, MAX(0, label_weight - weight_used) FROM spools WHERE NOT archived"
+    ):
+        name = str(raw or "").strip().upper() or "—"
+        count, mass = totals.get(name, (0, 0.0))
+        totals[name] = (count + 1, mass + float(grams or 0))
+    return {k: (n, round(g, 2)) for k, (n, g) in totals.items()}
 
 
 def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: bool = False,
@@ -1075,6 +1088,7 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: b
             current = _restore_revision(conn, raw_bytes, settings_in)
             if preview:
                 before = _restore_counts(conn)
+                stock = _material_totals(conn)
             elif not hmac.compare_digest(current, revision):
                 return {"ok": False, "stale": True, "error": "Data changed. Preview the backup again."}
         if not preview:
@@ -1759,7 +1773,16 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: b
                 )
 
         if preview:
-            return {"ok": True, "before": before, "after": _restore_counts(conn), "revision": current}
+            after_stock = _material_totals(conn)
+            changes = []
+            for material in sorted(stock.keys() | after_stock.keys()):
+                start = stock.get(material, (0, 0.0))
+                end = after_stock.get(material, (0, 0.0))
+                if start != end:
+                    changes.append({"material": material, "from_count": start[0], "from_g": start[1],
+                                    "to_count": end[0], "to_g": end[1]})
+            return {"ok": True, "before": before, "after": _restore_counts(conn),
+                    "materials": changes, "revision": current}
         # A print can start while waiting for the backup lock or importing a large history.
         if can_apply is not None and not can_apply():
             conn.rollback()
