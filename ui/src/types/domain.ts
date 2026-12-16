@@ -38,6 +38,7 @@ export interface Spool {
   total_deducted_g?: number;
   remaining_pct?: number;
   cost_per_kg: number;
+  diameter_mm?: number | null;
   density_g_cm3?: number | null;
   flow_ratio?: number | null;
   pa_k?: number | null;

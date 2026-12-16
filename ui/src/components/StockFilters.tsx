@@ -1,0 +1,69 @@
+import { useState } from "react";
+import { CsvDownload } from "./CsvDownload";
+import { SlidersHorizontal, RotateCcw } from "lucide-react";
+import { useAppStore } from "../store/useAppStore";
+import { initialFilter, stockFilters, stockOrder, type StockFilter, type StockList } from "../standalone/inventory";
+
+const control = "mt-1 w-full min-w-0 px-2 py-2 rounded-lg text-xs bg-white dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border";
+
+export function StockFilters({ filter, change, list, materials }: {
+  filter: StockFilter; change: (next: StockFilter) => void; list: StockList; materials: string[];
+}) {
+  const t = useAppStore(s => s.t);
+  const lang = useAppStore(s => s.settings.language);
+  const threshold = useAppStore(s => s.settings.low_spool_threshold_g);
+  const [open, setOpen] = useState(false);
+  const enabled = filter.status !== "any" || !!filter.minimum || !!filter.material || filter.order !== "normal";
+  const fmt = (n: number) => n.toLocaleString(lang, { maximumFractionDigits: 2 });
+  return <section className="space-y-3 rounded-xl p-3 border border-slate-200 dark:border-cockpit-border bg-white dark:bg-cockpit-panel text-xs">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <dl className="flex flex-wrap items-center gap-x-4 gap-y-2" data-testid="stock-summary">
+        {([[t("inv.active"), list.count], [t("inv.total"), (list.projected ? "≈ " : "") + fmt(list.grams) + " g"],
+           [t("inv.value"), list.worth === null ? "—" :
+             list.worth.toLocaleString(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " PLN"]] as const).map(([label, amount]) =>
+          <div key={label}>
+            <dt className="text-slate-600 dark:text-slate-400">{label}</dt>
+            <dd className="font-bold text-sm tabular-nums">{amount}</dd>
+          </div>)}
+      </dl>
+      <div className="flex flex-wrap items-center gap-1">
+        <button data-testid="inv-options" type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-cockpit-border font-semibold">
+          <SlidersHorizontal size={14} />{t("inv.filters")}{enabled && <span className="w-2 h-2 rounded-full bg-bambu-500" />}
+        </button>
+        {enabled && <button type="button" className="inline-flex items-center gap-1.5 px-2 py-2 font-semibold"
+          data-testid="inv-reset" onClick={() => change(initialFilter)}><RotateCcw size={13} />{t("inv.reset")}</button>}
+        <CsvDownload data={{ kind: "inventory", rows: list.rows }} />
+      </div>
+    </div>
+    {open && <div className="grid gap-2 grid-cols-2 md:grid-cols-4">
+      <label className="min-w-0">{t("inv.material")}
+        <select className={control} data-testid="inv-material" value={filter.material}
+          onChange={e => change({ ...filter, material: e.target.value })}>
+          <option value="">{t("inv.any")}</option>
+          {materials.map(name => <option key={name}>{name}</option>)}
+        </select>
+      </label>
+      <label className="min-w-0">{t("inv.status")}
+        <select className={control} data-testid="inv-status" value={filter.status}
+          onChange={e => change({ ...filter, status: e.target.value as StockFilter["status"] })}>
+          {stockFilters.map(id => <option key={id} value={id} disabled={id === "low" && threshold <= 0}>
+            {t(`inv.${id}`)}{id === "low" && threshold > 0 ? " ≤ " + fmt(threshold) + " g" : ""}
+          </option>)}
+        </select>
+      </label>
+      <label className="min-w-0">{t("inv.minimum")}
+        <input className={control} data-testid="inv-min" inputMode="decimal" placeholder="0" aria-invalid={!list.valid}
+          value={filter.minimum} onChange={e => change({ ...filter, minimum: e.target.value })} />
+      </label>
+      <label className="min-w-0">{t("inv.sort")}
+        <select className={control} data-testid="inv-order" value={filter.order}
+          onChange={e => change({ ...filter, order: e.target.value as StockFilter["order"] })}>
+          {stockOrder.map(id => <option key={id} value={id}>{t(`inv.${id}`)}</option>)}
+        </select>
+      </label>
+      <div className="col-span-full leading-relaxed text-slate-600 dark:text-slate-400">{t("inv.hint")}</div>
+    </div>}
+    {!list.valid && <p role="alert" className="text-red-600 dark:text-red-300">{t("inv.invalid")}</p>}
+  </section>;
+}

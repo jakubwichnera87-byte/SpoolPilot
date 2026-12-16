@@ -4,6 +4,9 @@ import { localUsage, type UsageLog } from "../standalone/spoolHistory";
 import { CatalogBrowser } from "../components/CatalogBrowser";
 import { Reel } from "../components/Reel";
 import { Restock } from "../components/Restock";
+import { StockFilters } from "../components/StockFilters";
+import { CsvDownload } from "../components/CsvDownload";
+import { initialFilter, stockList } from "../standalone/inventory";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Plus,
@@ -62,6 +65,8 @@ export const SpoolsScreen: React.FC = () => {
   const t = useAppStore((s) => s.t);
   const lang = useAppStore((s) => s.settings.language);
   const spools = useAppStore((s) => s.spools);
+  const slots = useAppStore(s => s.slots);
+  const settings = useAppStore(s => s.settings);
   const archivedSpools = useAppStore((s) => s.archivedSpools);
   const dashboard = useAppStore((s) => s.dashboard);
   const active = useAppStore(s => s.live.active_print_filament);
@@ -94,6 +99,7 @@ export const SpoolsScreen: React.FC = () => {
   const [subTab, setSubTab] = useState<SpoolsSubTab>("inventory");
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
+  const [inventoryFilter, setInventoryFilter] = useState(initialFilter);
 
   // Modals
   const [editSpool, setEditSpool] = useState<Partial<Spool> | null>(null);
@@ -153,6 +159,11 @@ export const SpoolsScreen: React.FC = () => {
       `${swatchHex(s.rgba)} #${s.id} ${s.brand} ${s.material} ${s.subtype} ${s.color_name} ${s.notes || ""}`.toLowerCase().includes(q),
     );
   }, [spools, archivedSpools, showArchived, search]);
+
+  const materials = useMemo(() => [...new Set([...spools, ...archivedSpools]
+    .map(sp => sp.material.trim().toUpperCase()).filter(Boolean))].sort(), [spools, archivedSpools]);
+  const inventory = useMemo(() => stockList(displayedSpools, slots, active, settings, inventoryFilter),
+    [displayedSpools, slots, active, settings, inventoryFilter]);
 
   const openAddSpool = () => {
     setIsNewSpool(true);
@@ -668,22 +679,21 @@ export const SpoolsScreen: React.FC = () => {
             </label>
           </div>
 
-          {displayedSpools.length === 0 ? (
+          <StockFilters filter={inventoryFilter} change={setInventoryFilter} list={inventory} materials={materials} />
+          {inventory.rows.length === 0 ? (
             <div className="rounded-2xl p-10 text-center bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-sm text-slate-400">
               {t("spools.empty_state")}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {displayedSpools.map((sp) => {
+              {inventory.rows.map(({ sp, projected, left, slots: assigned }) => {
                 const hex = swatchHex(sp.rgba);
-                const estimate = active?.spool_id === sp.id
-                  ? active.now_remaining_g ?? active.spool_live_g ?? active.remaining_now_g
-                  : undefined;
-                const left = estimate ?? sp.remaining_g;
                 const pct = sp.label_weight > 0 ? Math.max(0, Math.min(100, (left / sp.label_weight) * 100)) : 0;
                 return (
                   <div
                     key={sp.id}
+                    data-testid="inventory-roll"
+                    data-roll-id={sp.id}
                     className={`rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border flex flex-col justify-between gap-3 ${
                       sp.archived ? "opacity-65" : ""
                     }`}
@@ -726,7 +736,8 @@ export const SpoolsScreen: React.FC = () => {
                       <div className="space-y-1">
                         <div className="flex justify-between text-xs font-mono tabular-nums">
                           <span>
-                            {estimate != null ? t("work.estimate") : t("spools.remaining")}: <strong>{Math.round(left)} g</strong>
+                            {projected ? t("work.estimate") : t("spools.remaining")}: <strong>{Math.round(left)} g</strong>
+                            {!!assigned.length && <span className="ml-1 font-semibold">· {assigned.join(", ")}</span>}
                           </span>
                           <span className="text-slate-400">{Math.round(pct)}%</span>
                         </div>
@@ -965,7 +976,10 @@ export const SpoolsScreen: React.FC = () => {
           )}
 
           <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
-            <h3 className="font-bold text-sm">{t("spools.shop_manual")}</h3>
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <h3 className="font-bold text-sm">{t("spools.shop_manual")}</h3>
+              <CsvDownload data={{ kind: "shopping", rows: shoppingItems.filter(it => !it.bought) }} />
+            </div>
             {shoppingItems.length === 0 ? (
               <div className="text-xs text-slate-400 py-6 text-center">{t("stock.empty")}</div>
             ) : (

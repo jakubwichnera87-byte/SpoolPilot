@@ -26,7 +26,7 @@ it("simulates whole replacement rolls and re-prices the batch without touching t
 
 it("requires the same roll specification and excludes incomplete or ambiguous history", () => {
   for (const patch of [{ material: "PETG" }, { brand: "Other" }, { color_name: "Yellow" }, { rgba: "FC76AFFF" },
-    { subtype: "Basic" }, { archived: true }, { dryer_active: { remaining_minutes: 20 } }]) {
+    { subtype: "Basic" }, { diameter_mm: 2.85 }, { archived: true }, { dryer_active: { remaining_minutes: 20 } }]) {
     expect(simulate(stock.map(s => s.id === 15 ? { ...s, ...patch } : s))).toBeNull();
   }
   expect(simulate(stock, 1, 10, { ...job, filament_grams: 280 })).toBeNull();

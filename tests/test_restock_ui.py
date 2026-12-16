@@ -1,5 +1,7 @@
 """Restock a nonstandard roll from combined stock on a phone and on the server."""
 from contextlib import ExitStack
+import csv
+import io
 import json
 from pathlib import Path
 
@@ -65,6 +67,15 @@ def test_threshold_and_one_click_purchase(tmp_path, offline):
         tid("restock-add").click()
         tid("shopping-item").wait_for()
         assert "750 g" in tid("shopping-summary").inner_text()
+        if not offline:
+            with page.expect_download() as downloading:
+                tid("csv-shopping").click()
+            download = downloading.value
+            assert download.suggested_filename.endswith(".csv")
+            data = download.path().read_bytes()
+            assert data.startswith(b"\xef\xbb\xbf")
+            lines = list(csv.reader(io.StringIO(data.decode("utf-8-sig")), delimiter=";"))
+            assert len(lines) == 2 and lines[1][-4:] == ["1", "1", "750", "750"]
         assert "Dune" not in tid("restock").inner_text()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
         page.reload()
@@ -89,3 +100,39 @@ def test_threshold_and_one_click_purchase(tmp_path, offline):
         assert len(new) == 1
         assert new[0]["label_weight"] == new[0]["remaining_g"] == 750
         assert new[0]["core_weight"] == 170 and new[0]["cost_per_kg"] == 68 and new[0]["is_refill"]
+
+
+def test_inventory_filters_and_active_totals():
+    pw = pytest.importorskip("playwright.sync_api")
+    with pw.sync_playwright() as runtime:
+        browser = runtime.chromium.launch()
+        page = browser.new_page(viewport={"width": 320, "height": 720}, offline=True)
+        page.add_init_script('localStorage.spoolpilot_v10_snapshot = JSON.stringify(' + json.dumps(SAMPLE) + ')')
+        page.add_init_script('window.NativeBridge = {saveExportViaSafPicker: (...args) => {window.saved = args}}')
+        page.goto((ROOT / "android/assets/www/index.html").as_uri())
+        page.set_default_timeout(6500)
+        tid = page.get_by_test_id
+        tid("mob-nav-spools").click()
+        summary = tid("stock-summary")
+        assert "309 g" in summary.inner_text()
+        tid("inv-options").click()
+        tid("inv-material").select_option("PLA")
+        assert "300 g" in summary.inner_text()
+        tid("inv-order").select_option("most")
+        assert tid("inventory-roll").first.get_attribute("data-roll-id") == "14"
+        tid("inv-min").fill("149,52")
+        assert tid("inventory-roll").count() == 1
+        assert "150,49 g" in summary.inner_text()
+        tid("csv-inventory").click()
+        name, mime, content = page.evaluate("window.saved")
+        assert name.startswith("SpoolPilot_inventory_") and name.endswith(".csv") and mime == "text/csv"
+        lines = list(csv.reader(io.StringIO(content), delimiter=";"))
+        assert len(lines) == 2 and lines[1][0] == "14" and "150,49" in lines[1]
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+        tid("inv-reset").click()
+        tid("inv-status").select_option("low")
+        assert tid("inventory-roll").count() == 1
+        assert "Blue" in tid("inventory-roll").inner_text()
+        tid("inv-reset").click()
+        assert tid("inventory-roll").count() == 3
+        browser.close()

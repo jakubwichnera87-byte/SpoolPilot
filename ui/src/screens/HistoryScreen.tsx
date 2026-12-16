@@ -1,4 +1,5 @@
 import { ManualPrintModal } from "../components/ManualPrintModal";
+import { CsvDownload } from "../components/CsvDownload";
 import { CorrectUsage, HistoryAssignment } from "../components/HistoryAssignment";
 import { RepeatPlan } from "../components/PrintPlanning";
 import { canRepeat, isCompleted, replacementIndex } from "../standalone/printPlanning";
@@ -489,6 +490,7 @@ export const HistoryScreen: React.FC = () => {
             >
               {t("hist.showing_count")} {filteredPrints.length} {t("hist.of_total")} {totalKnownPrints}
             </div>
+            <CsvDownload data={{ kind: "history", rows: filteredPrints }} />
           </div>
 
           {statusFilter === "ready" && (

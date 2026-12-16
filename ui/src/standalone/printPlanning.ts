@@ -91,7 +91,9 @@ function replacementKey(spool: Spool) {
   const part = (x?: string) => String(x || "").trim().toUpperCase();
   const hex = part(spool.rgba || spool.hex).replace(/^#/, "");
   if (!part(spool.brand) || !part(spool.material) || !/^[0-9A-F]{6}([0-9A-F]{2})?$/.test(hex)) return null;
-  return JSON.stringify([part(spool.brand), part(spool.material), part(spool.subtype), part(spool.color_name), hex.slice(0, 6)]);
+  const diameter = spool.diameter_mm ?? 1.75;
+  if (!Number.isFinite(diameter) || diameter <= 0) return null;
+  return JSON.stringify([part(spool.brand), part(spool.material), part(spool.subtype), part(spool.color_name), hex.slice(0, 6), diameter]);
 }
 
 export function replacementIndex(stock: ReadonlyMap<number, Spool>) {

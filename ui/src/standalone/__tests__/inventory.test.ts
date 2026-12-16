@@ -1,0 +1,33 @@
+import { expect, it } from "vitest";
+import fixture from "../../../../tests/fixtures/restock.json";
+import { initialFilter, stockList, type StockFilter } from "../inventory";
+import type { SlotView, Spool } from "../../types/domain";
+
+const rolls: Spool[] = fixture.spools.map(sp => ({
+  ...sp, is_rfid: false, archived: sp.archived ?? false, cost_per_kg: sp.cost_per_kg ?? 60,
+}));
+const slots: SlotView[] = [{ ams_id: 0, slot_id: 1, title: "A2", spool_id: 13, spool: null }];
+const cfg = { ...fixture.settings, default_cost_per_kg: 50 };
+const list = (patch: Partial<StockFilter>, spools = rolls) => stockList(spools, slots, null, cfg, { ...initialFilter, ...patch });
+const ids = (patch: Partial<StockFilter>) => list(patch).rows.map(r => r.sp.id);
+
+it("calculates filtered active totals in centigrams and excludes the archive from valuation", () => {
+  const snapshot = JSON.stringify(rolls);
+  expect(list({})).toMatchObject({ count: 3, grams: 309, projected: false });
+  expect(list({}).worth).toBeCloseTo(20.94);
+  expect(ids({ material: "PLA", minimum: "149,52", order: "most" })).toEqual([15, 14]);
+  expect(ids({ status: "free", order: "least" })).toEqual([16, 14]);
+  expect(ids({ status: "mounted" })).toEqual([13]);
+  expect(ids({ status: "low" })).toEqual([16]);
+  expect(list({ minimum: "-1" }).valid).toBe(false);
+  expect(JSON.stringify(rolls)).toBe(snapshot);
+});
+
+it("uses live readings for the mounted roll and separates drying from available rolls", () => {
+  const view = stockList(rolls, slots, { spool_id: 13, now_remaining_g: 65.12 }, cfg, { ...initialFilter, status: "low" });
+  expect(view).toMatchObject({ count: 2, grams: 74.12, projected: true });
+  const drying = [{ ...rolls[1]!, dryer_active: { remaining_minutes: 20 } }];
+  expect(list({ status: "free" }, drying).count).toBe(0);
+  expect(list({ status: "drying" }, drying).count).toBe(1);
+  expect(list({ status: "due" }, [{ ...rolls[0]!, drying_status: { level: "overdue" } }]).count).toBe(1);
+});

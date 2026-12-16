@@ -29,6 +29,7 @@ def test_repeat_from_current_inventory(tmp_path, mode):
         tid = page.get_by_test_id
         if offline:
             page.add_init_script('localStorage.spoolpilot_v10_snapshot = JSON.stringify(' + json.dumps(sample) + ')')
+            page.add_init_script('window.NativeBridge = {saveExportViaSafPicker: (...args) => {window.saved = args}}')
             url = (ROOT / "android/assets/www/index.html").as_uri()
         else:
             srv = stack.enter_context(IsolatedSpoolPilotServer(tmp_path))
@@ -46,6 +47,11 @@ def test_repeat_from_current_inventory(tmp_path, mode):
         tid("filter-ready").click()
         tid("history-print-row").get_by_text("Coaster set", exact=False).first.wait_for()
         assert tid("history-print-row").count() == 1
+        if offline:
+            tid("csv-history").click()
+            name, mime, report = page.evaluate("window.saved")
+            assert name.startswith("SpoolPilot_history_") and mime == "text/csv"
+            assert "Coaster set" in report and "Out of stock" not in report and "#13 / #14" in report
         tid("btn-expand-print").click()
         plan = tid("repeat-plan")
         plan.locator("summary").click()
