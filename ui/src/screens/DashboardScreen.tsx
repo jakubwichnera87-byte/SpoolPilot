@@ -27,6 +27,7 @@ import {
   buildBambuSpeedCmd,
   dispatchAndroidMqttCommand,
 } from "../standalone/mqttCommands";
+import { Reel } from "../components/Reel";
 import { Modal } from "../components/Modal";
 import { ColorTimelineBar } from "../components/ColorTimelineBar";
 import { LanProPanel } from "../components/lan/LanProPanel";
@@ -216,12 +217,14 @@ export const DashboardScreen: React.FC = () => {
     }
   };
 
-  const riskStyle =
-    activeSpool?.risk_level === "shortage"
-      ? "border-red-500/50 bg-red-500/10 text-red-300"
-      : activeSpool?.risk_level === "risk"
-        ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
-        : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300";
+  const risk = activeSpool?.risk_level || activeSpool?.runout_risk || "unknown";
+  const loaded = slots.find(sl => sl.spool && (sl.spool.id === activeSpool?.spool_id ||
+    (sl.ams_id === activeSpool?.active_ams_id && sl.slot_id === activeSpool?.active_slot_id)));
+  const stock = activeSpool?.now_remaining_g ?? activeSpool?.spool_live_g ?? activeSpool?.remaining_now_g;
+  const hasReel = !!(activeSpool?.spool_name || activeSpool?.spool_label);
+  const progress = Math.max(0, Math.min(100, Math.round(live.progress_pct || 0)));
+  const status = !live.online && !isActiveJob ? t("status.offline") : isPrinting
+    ? t("status.printing") : isPaused ? t("status.paused") : t("status.idle");
 
   return (
     <div className="space-y-5" data-testid="screen-dashboard">
@@ -242,46 +245,117 @@ export const DashboardScreen: React.FC = () => {
         </div>
       )}
 
-      {/* Hero Live Telemetry Card */}
-      <section className="rounded-2xl p-5 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border shadow-sm space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            {live.cover_url && (
-              <img
-                src={live.cover_url}
-                alt=""
-                onError={(e) => {
-                  (e.currentTarget as HTMLImageElement).style.display = "none";
-                }}
-                className="w-12 h-12 rounded-xl object-cover bg-slate-900 border border-slate-200 dark:border-cockpit-border shrink-0"
-              />
-            )}
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-cockpit-muted">
-                  {t("dash.live_telemetry")}
+      <section className={hasReel ? "monitor with-reel" : "monitor"}>
+        <article className="job">
+          <div className="job-head">
+            <div className={`job-state ${isPaused ? "paused" : isPrinting ? "running" : ""}`}>
+              <span />{status}
+            </div>
+              {typeof live.chamber_temp === "number" && live.chamber_temp > 0 && (
+                <span className="text-[11px] font-normal text-sky-400">
+                  {t("dash.chamber")} {Math.round(live.chamber_temp)}°C
                 </span>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                    isPrinting
-                      ? "bg-bambu-500/20 text-bambu-400"
-                      : isPaused
-                        ? "bg-amber-500/20 text-amber-400"
-                        : "bg-slate-500/20 text-slate-400"
-                  }`}
-                >
-                  {isPrinting ? t("status.printing") : isPaused ? t("status.paused") : t("status.idle")}
-                </span>
-              </div>
-              <h1 className="text-lg md:text-xl font-bold truncate mt-1">
-                {live.subtask_name || dashboard?.printer_config?.name || t("status.idle")}
-              </h1>
+              )}
+          </div>
+          <div className="job-name">
+            {live.cover_url && <img alt="" src={live.cover_url} onError={e => { e.currentTarget.hidden = true; }} />}
+            <h2>{live.subtask_name || dashboard?.printer_config?.name || status}</h2>
+          </div>
+          <div className="job-progress">
+            <strong>{progress}%</strong>
+            <div role="progressbar" aria-label={t("dash.progress")} aria-valuenow={progress}
+              aria-valuemin={0} aria-valuemax={100}>
+              <span style={{ width: progress + "%" }} />
+            </div>
+          </div>
+        {/* Telemetry Readout Grid */}
+        <div className="metrics">
+          <div className="rounded-xl p-3 bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-cockpit-muted">
+              <Flame className="w-3.5 h-3.5 text-orange-400" />
+              {t("dash.nozzle")}
+            </div>
+            <div className="mt-1 font-mono font-bold text-base tabular-nums">
+              {Math.round(live.nozzle_temp || 0)}°C
+              <span className="text-xs font-normal text-slate-400"> / {Math.round(live.nozzle_target || 0)}°</span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="rounded-xl p-3 bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-cockpit-muted">
+              <Thermometer className="w-3.5 h-3.5 text-rose-400" />
+              {t("dash.bed")}
+            </div>
+            <div className="mt-1 font-mono font-bold text-base tabular-nums">
+              {Math.round(live.bed_temp || 0)}°C
+              <span className="text-xs font-normal text-slate-400"> / {Math.round(live.bed_target || 0)}°</span>
+            </div>
+          </div>
+
+          <div className="rounded-xl p-3 bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-cockpit-muted">
+              <Layers className="w-3.5 h-3.5 text-sky-400" />
+              {t("dash.layer")}
+            </div>
+            <div className="mt-1 font-mono font-bold text-base tabular-nums">
+              {live.current_layer || 0}
+              <span className="text-xs font-normal text-slate-400"> / {live.total_layers || 0}</span>
+            </div>
+          </div>
+
+          <div className="rounded-xl p-3 bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-cockpit-muted">
+              <Clock className="w-3.5 h-3.5 text-bambu-400" />
+              {t("dash.eta")}
+            </div>
+            <div className="mt-1 font-mono font-bold text-base tabular-nums flex items-baseline gap-2 flex-wrap">
+              <strong>{formatEta(live.remaining_minutes)}</strong>
+              {isActiveJob && (live.remaining_minutes || 0) > 0 && (
+                <span className="text-[11px] font-normal text-slate-400">
+                  ({t("dash.finish_at")}{" "}
+                  {new Date(Date.now() + Math.max(0, Number(live.remaining_minutes || 0)) * 60000).toLocaleTimeString(
+                    lang === "pl" ? "pl-PL" : undefined,
+                    { hour: "2-digit", minute: "2-digit" },
+                  )}
+                  )
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Speed level switcher during active prints (PC, Paired Android, and Standalone Android MQTT) */}
+        {isActiveJob && (
+          <div className="speed-row">
+            <span className="text-slate-400 font-semibold">{t("dash.speed")}:</span>
+            {[
+              { lvl: 1, label: t("dash.speed_silent") },
+              { lvl: 2, label: t("dash.speed_standard") },
+              { lvl: 3, label: t("dash.speed_sport") },
+              { lvl: 4, label: t("dash.speed_ludicrous") },
+            ].map((spOpt) => (
+              <button
+                key={spOpt.lvl}
+                aria-pressed={live.speed_level === spOpt.lvl}
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void runPrinterPost("/api/printer/speed", { level: spOpt.lvl }, spOpt.label)}
+                className={`px-2.5 py-1 rounded-lg font-medium border transition-colors ${
+                  live.speed_level === spOpt.lvl
+                    ? "bg-bambu-500 text-white border-bambu-500"
+                    : "bg-slate-100 dark:bg-cockpit-card border-slate-300 dark:border-cockpit-border hover:border-bambu-500/50"
+                }`}
+              >
+                {spOpt.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+          <div className="job-buttons">
             {isPrinting && (
               <button
+                data-control="pause"
                 type="button"
                 disabled={busyAction !== null}
                 onClick={() => void runPrinterPost("/api/printer/action", { action: "pause" }, t("dash.pause"))}
@@ -374,146 +448,24 @@ export const DashboardScreen: React.FC = () => {
               {t("dash.clear_plate")}
             </button>
           </div>
-        </div>
-
-        {/* Speed level switcher during active prints (PC, Paired Android, and Standalone Android MQTT) */}
-        {isActiveJob && (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-slate-400 font-semibold">{t("dash.speed")}:</span>
-            {[
-              { lvl: 1, label: t("dash.speed_silent") },
-              { lvl: 2, label: t("dash.speed_standard") },
-              { lvl: 3, label: t("dash.speed_sport") },
-              { lvl: 4, label: t("dash.speed_ludicrous") },
-            ].map((spOpt) => (
-              <button
-                key={spOpt.lvl}
-                type="button"
-                disabled={busyAction !== null}
-                onClick={() => void runPrinterPost("/api/printer/speed", { level: spOpt.lvl }, spOpt.label)}
-                className={`px-2.5 py-1 rounded-lg font-medium border transition-colors ${
-                  live.speed_level === spOpt.lvl
-                    ? "bg-bambu-500 text-white border-bambu-500"
-                    : "bg-slate-100 dark:bg-cockpit-card border-slate-300 dark:border-cockpit-border hover:border-bambu-500/50"
-                }`}
-              >
-                {spOpt.label}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {/* Progress bar */}
-        <div className="space-y-1.5">
-          <div className="flex justify-between text-xs font-mono tabular-nums">
-            <span className="text-slate-500 dark:text-cockpit-muted">{t("dash.progress")}</span>
-            <span className="font-bold text-bambu-500">{Math.round(live.progress_pct || 0)}%</span>
-          </div>
-          <div className="h-2.5 rounded-full bg-slate-200 dark:bg-cockpit-card overflow-hidden">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-bambu-600 to-emerald-400 transition-all duration-500"
-              style={{ width: `${Math.max(0, Math.min(100, live.progress_pct || 0))}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Telemetry Readout Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="rounded-xl p-3 bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-cockpit-muted">
-              <Flame className="w-3.5 h-3.5 text-orange-400" />
-              {t("dash.nozzle")}
-            </div>
-            <div className="mt-1 font-mono font-bold text-base tabular-nums">
-              {Math.round(live.nozzle_temp || 0)}°C
-              <span className="text-xs font-normal text-slate-400"> / {Math.round(live.nozzle_target || 0)}°</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl p-3 bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-cockpit-muted">
-              <Thermometer className="w-3.5 h-3.5 text-rose-400" />
-              {t("dash.bed")}
-            </div>
-            <div className="mt-1 font-mono font-bold text-base tabular-nums">
-              {Math.round(live.bed_temp || 0)}°C
-              <span className="text-xs font-normal text-slate-400"> / {Math.round(live.bed_target || 0)}°</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl p-3 bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-cockpit-muted">
-              <Layers className="w-3.5 h-3.5 text-sky-400" />
-              {t("dash.layer")}
-            </div>
-            <div className="mt-1 font-mono font-bold text-base tabular-nums">
-              {live.current_layer || 0}
-              <span className="text-xs font-normal text-slate-400"> / {live.total_layers || 0}</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl p-3 bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-cockpit-muted">
-              <Clock className="w-3.5 h-3.5 text-bambu-400" />
-              {t("dash.eta")}
-            </div>
-            <div className="mt-1 font-mono font-bold text-base tabular-nums flex items-baseline gap-2 flex-wrap">
-              <span>{formatEta(live.remaining_minutes)}</span>
-              {isActiveJob && (live.remaining_minutes || 0) > 0 && (
-                <span className="text-[11px] font-normal text-slate-400">
-                  ({t("dash.finish_at")}{" "}
-                  {new Date(Date.now() + Math.max(0, Number(live.remaining_minutes || 0)) * 60000).toLocaleTimeString(
-                    lang === "pl" ? "pl-PL" : undefined,
-                    { hour: "2-digit", minute: "2-digit" },
-                  )}
-                  )
-                </span>
-              )}
-              {typeof live.chamber_temp === "number" && live.chamber_temp > 0 && (
-                <span className="text-[11px] font-normal text-sky-400">
-                  • {t("dash.chamber")} {Math.round(live.chamber_temp)}°C
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Active HMS Printer Alerts */}
-        {Array.isArray(live.hms_alerts) && live.hms_alerts.length > 0 && (
-          <div
-            className="rounded-xl p-3 bg-red-500/10 border border-red-500/40 text-xs text-red-300 space-y-1"
-            data-testid="hms-alerts-banner"
-          >
-            <div className="font-bold flex items-center gap-1.5 text-red-400">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              {t("dash.hms_alerts")} ({live.hms_alerts.length})
-            </div>
-            {live.hms_alerts.slice(0, 4).map((al, i) => (
-              <div key={i} className="font-mono text-[11px]">
-                {al.code ? `[${al.code}] ` : ""}
-                {al.msg || al.title || "Printer warning"}
-              </div>
-            ))}
-          </div>
-        )}
+        </article>
 
         {/* Active Spool Live Filament Accounting Banner + Color Change Timeline Bar */}
         {activeSpool && (activeSpool.spool_name || activeSpool.spool_label) && (
-          <div className={`rounded-xl p-4 border ${riskStyle} space-y-2.5`} data-testid="active-spool-card">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span
-                  className="w-4 h-4 rounded-full border border-white/30 shrink-0"
-                  style={{ backgroundColor: activeSpool.spool_color_hex || activeSpool.hex || "#00AE42" }}
-                />
-                <span className="font-semibold text-sm truncate">
-                  {t("dash.active_spool")}: {activeSpool.spool_name || activeSpool.spool_label}
-                </span>
+          <div className="material" data-risk={risk} data-testid="active-spool-card">
+            <div className="reel-header">
+              <div>
+                <span className="material-title">{t("dash.active_spool")}</span>
                 {(activeSpool.active_slot_label || activeSpool.slot_label) && (
-                  <span className="px-2 py-0.5 rounded bg-black/25 text-[11px] font-mono">
-                    {activeSpool.active_slot_label || activeSpool.slot_label}
-                  </span>
+                  <span className="tray-label">{activeSpool.active_slot_label || activeSpool.slot_label}</span>
                 )}
+              </div>
+              <h3>{activeSpool.spool_name || activeSpool.spool_label}</h3>
+              <Reel color={swatchHex(activeSpool.spool_color_hex || activeSpool.hex || loaded?.spool?.rgba)}
+                fraction={stock != null && loaded?.spool?.label_weight ? stock / loaded.spool.label_weight : 1} />
+            </div>
+            <div className="risk-info">
+              <div className="empty:hidden">
                 {Number(activeSpool.skipped_objects_count || live.skipped_objects_count || 0) > 0 && (
                   <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[11px] font-mono">
                     {t("dash.skipped_objects")}: {activeSpool.skipped_objects_count || live.skipped_objects_count}
@@ -536,11 +488,13 @@ export const DashboardScreen: React.FC = () => {
                       <AlertTriangle className="w-4 h-4 text-amber-400" />
                       <span>{t("dash.risk_tight")}</span>
                     </>
-                  ) : (
+                  ) : risk === "safe" ? (
                     <>
                       <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      <span>{t("dash.risk_safe")}</span>
+                      <span>{t("work.safe")}</span>
                     </>
+                  ) : (
+                    <span>{t("dash.no_usage_est")}</span>
                   )}
                 </div>
               ) : (
@@ -549,7 +503,7 @@ export const DashboardScreen: React.FC = () => {
             </div>
 
             {(activeSpool.has_usage_estimate || Number(activeSpool.estimated_total_g || 0) > 0) && (
-              <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums pt-1 border-t border-white/10">
+              <div className="material-amounts tabular-nums">
                 <div>
                   <div className="opacity-70">{t("dash.before_print")}</div>
                   <div className="font-bold text-sm">
@@ -632,11 +586,30 @@ export const DashboardScreen: React.FC = () => {
         )}
       </section>
 
+        {/* Active HMS Printer Alerts */}
+        {Array.isArray(live.hms_alerts) && live.hms_alerts.length > 0 && (
+          <div
+            className="rounded-xl p-3 bg-red-500/10 border border-red-500/40 text-xs text-red-300 space-y-1"
+            data-testid="hms-alerts-banner"
+          >
+            <div className="font-bold flex items-center gap-1.5 text-red-400">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              {t("dash.hms_alerts")} ({live.hms_alerts.length})
+            </div>
+            {live.hms_alerts.slice(0, 4).map((al, i) => (
+              <div key={i} className="font-mono text-[11px]">
+                {al.code ? `[${al.code}] ` : ""}
+                {al.msg || al.title || "Printer warning"}
+              </div>
+            ))}
+          </div>
+        )}
+
       {/* AMS & External Slots Grid */}
-      <section className="space-y-3">
+      <section className="trays space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500 dark:text-cockpit-muted">
-            {t("dash.ams_slots")}
+            {t("work.slots")}
           </h2>
           <button
             type="button"
@@ -650,15 +623,13 @@ export const DashboardScreen: React.FC = () => {
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="tray-grid">
           {slots.map((slot) => {
             const sp = slot.spool;
             const hex = swatchHex(sp?.rgba || slot.live_tray?.tray_color);
-            const pct = sp && sp.label_weight > 0 ? Math.max(0, Math.min(100, (sp.remaining_g / sp.label_weight) * 100)) : 0;
-            const isSlotActive =
-              activeSpool &&
-              activeSpool.active_ams_id === slot.ams_id &&
-              activeSpool.active_slot_id === slot.slot_id;
+            const isSlotActive = !!(hasReel && sp && loaded === slot);
+            const left = isSlotActive && stock != null ? stock : sp?.remaining_g || 0;
+            const pct = sp && sp.label_weight > 0 ? Math.max(0, Math.min(100, (left / sp.label_weight) * 100)) : 0;
             const liveTrayLabel = [slot.live_tray?.tray_sub_brands, slot.live_tray?.tray_type]
               .filter(Boolean)
               .join(" ")
@@ -667,6 +638,7 @@ export const DashboardScreen: React.FC = () => {
             return (
               <div
                 key={`${slot.ams_id}:${slot.slot_id}`}
+                data-active={isSlotActive}
                 className={`rounded-2xl p-4 bg-white dark:bg-cockpit-panel border transition-colors ${
                   isSlotActive
                     ? "border-bambu-500 ring-1 ring-bambu-500/40"
@@ -678,6 +650,7 @@ export const DashboardScreen: React.FC = () => {
                     <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-cockpit-card font-mono text-xs font-bold">
                       {slot.title}
                     </span>
+                    {isSlotActive && <span className="active-mark">{t("work.active")}</span>}
                     {slot.is_external && (
                       <span className="text-[10px] uppercase font-semibold text-sky-400">
                         {t("dash.external_slot")}
@@ -707,10 +680,7 @@ export const DashboardScreen: React.FC = () => {
                 {sp ? (
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-2.5">
-                      <span
-                        className="w-8 h-8 rounded-full border-2 border-white/20 shrink-0 shadow-inner"
-                        style={{ backgroundColor: hex }}
-                      />
+                      <Reel color={hex} fraction={pct/100} />
                       <div className="min-w-0">
                         <div className="font-semibold text-sm truncate">{sp.color_name}</div>
                         <div className="text-xs text-slate-500 dark:text-cockpit-muted truncate">
@@ -721,7 +691,7 @@ export const DashboardScreen: React.FC = () => {
 
                     <div className="space-y-1">
                       <div className="flex justify-between text-xs font-mono tabular-nums">
-                        <span className="font-bold">{Math.round(sp.remaining_g)} g</span>
+                        <span className="font-bold">{Math.round(left)} g</span>
                         <span className="text-slate-400">{Math.round(pct)}%</span>
                       </div>
                       <div className="h-1.5 rounded-full bg-slate-200 dark:bg-cockpit-card overflow-hidden">

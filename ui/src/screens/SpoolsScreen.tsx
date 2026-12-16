@@ -1,3 +1,4 @@
+import { Reel } from "../components/Reel";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Plus,
@@ -71,6 +72,7 @@ export const SpoolsScreen: React.FC = () => {
   const spools = useAppStore((s) => s.spools);
   const archivedSpools = useAppStore((s) => s.archivedSpools);
   const dashboard = useAppStore((s) => s.dashboard);
+  const active = useAppStore(s => s.live.active_print_filament) || dashboard?.active_print_filament;
   const shoppingItems = useAppStore((s) => s.shoppingItems);
   const dryingLogs = useAppStore((s) => s.dryingLogs);
   const catalogColors = useAppStore((s) => s.catalogColors);
@@ -649,7 +651,11 @@ export const SpoolsScreen: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
               {displayedSpools.map((sp) => {
                 const hex = swatchHex(sp.rgba);
-                const pct = sp.label_weight > 0 ? Math.max(0, Math.min(100, (sp.remaining_g / sp.label_weight) * 100)) : 0;
+                const estimate = active?.spool_id === sp.id
+                  ? active.now_remaining_g ?? active.spool_live_g ?? active.remaining_now_g
+                  : undefined;
+                const left = estimate ?? sp.remaining_g;
+                const pct = sp.label_weight > 0 ? Math.max(0, Math.min(100, (left / sp.label_weight) * 100)) : 0;
                 return (
                   <div
                     key={sp.id}
@@ -660,10 +666,7 @@ export const SpoolsScreen: React.FC = () => {
                     <div className="space-y-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className="w-10 h-10 rounded-full border-2 border-white/20 shrink-0 shadow"
-                            style={{ backgroundColor: hex }}
-                          />
+                          <div className="w-16 shrink-0"><Reel color={hex} fraction={pct/100} /></div>
                           <div className="min-w-0">
                             <div className="font-bold text-sm truncate">{sp.color_name}</div>
                             <div className="text-xs text-slate-500 dark:text-cockpit-muted truncate">
@@ -698,7 +701,7 @@ export const SpoolsScreen: React.FC = () => {
                       <div className="space-y-1">
                         <div className="flex justify-between text-xs font-mono tabular-nums">
                           <span>
-                            {t("spools.remaining")}: <strong>{Math.round(sp.remaining_g)} g</strong>
+                            {estimate != null ? t("work.estimate") : t("spools.remaining")}: <strong>{Math.round(left)} g</strong>
                           </span>
                           <span className="text-slate-400">{Math.round(pct)}%</span>
                         </div>

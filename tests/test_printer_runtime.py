@@ -234,3 +234,11 @@ def test_real_phone_ui_to_printer_and_pc(machine):
             browser.close()
     finally:
         emu.simulate_print_finish(bed_temp_c=45.0)
+
+
+def test_clear_lan_refuses_stale_printer_id(machine):
+    api, _, cfg, _ = machine
+    active = api.get("/api/mobile/bundle").json()["printer"]
+    path = f"/api/printers/{active['id']}"
+    assert api.patch(path, json={"clear_lan": True, "expected_serial": "different"}).status_code == 409
+    assert api.get("/api/mobile/bundle").json()["printer"]["ip_address"] == cfg["ip_address"]

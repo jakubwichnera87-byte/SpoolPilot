@@ -2,6 +2,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { registerAndroidBridgeCallbacks } from "./platform/androidBridge";
 import { App } from "./App";
+import "@fontsource-variable/manrope";
 import "./index.css";
 
 /**

@@ -6,20 +6,20 @@ export default {
     extend: {
       colors: {
         bambu: {
-          500: "#00AE42",
-          600: "#009438",
-          400: "#22C55E",
+          500: "#B9F462",
+          600: "#8DCB32",
+          400: "#B9F462",
         },
         cockpit: {
-          bg: "#0B0F14",
-          panel: "#111821",
-          card: "#161F2B",
-          border: "#233041",
-          muted: "#8A9BB0",
+          bg: "#0D1014",
+          panel: "#171B21",
+          card: "#20252D",
+          border: "#2B323B",
+          muted: "#A3ACBA",
         },
       },
       fontFamily: {
-        sans: ["Inter", "system-ui", "-apple-system", "Segoe UI", "Roboto", "sans-serif"],
+        sans: ["Manrope Variable", "system-ui", "-apple-system", "Segoe UI", "Roboto", "sans-serif"],
         mono: ["JetBrains Mono", "ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
       },
     },

@@ -773,6 +773,7 @@ class PrinterHoursOffsetRequest(BaseModel):
 
 class PrinterConfigUpdate(BaseModel):
     clear_lan: bool = False
+    expected_serial: str | None = None
     name: str | None = None
     brand: str | None = None
     driver_type: str | None = None

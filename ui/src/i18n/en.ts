@@ -1,5 +1,13 @@
 export const en = {
   // Navigation (5 clean top-level tabs, zero More drawer)
+  "work.dashboard": "Printer overview",
+  "work.spools": "Filament inventory",
+  "work.history": "History & maintenance",
+  "work.slots": "Filament slots",
+  "work.safe": "Enough filament",
+  "work.estimate": "Live estimate",
+  "work.queue": "Pending",
+  "work.active": "Active",
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

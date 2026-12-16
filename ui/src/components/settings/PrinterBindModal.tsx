@@ -186,6 +186,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
             serial_number: sn,
             ip_address: form.ip_address.trim(),
             clear_lan: clearLan,
+            expected_serial: editingPrinter.serial_number,
             ...(form.access_code.trim() ? { access_code: form.access_code.trim() } : {}),
             ams_type: form.ams_type,
             ams_count: Number(form.ams_count || 1),

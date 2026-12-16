@@ -2,6 +2,14 @@ import type { I18nKey } from "./en";
 
 export const pl: Record<I18nKey, string> = {
   // Nawigacja (5 czystych zakładek, zero ukrytego menu Więcej)
+  "work.dashboard": "Przegląd drukarki",
+  "work.spools": "Magazyn filamentu",
+  "work.history": "Historia i serwis",
+  "work.slots": "Zasobniki filamentu",
+  "work.safe": "Wystarczy filamentu",
+  "work.estimate": "Szacunek teraz",
+  "work.queue": "W kolejce",
+  "work.active": "Aktywna",
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

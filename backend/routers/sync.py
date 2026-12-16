@@ -603,6 +603,9 @@ async def patch_printer_in_fleet(printer_id: int, payload: PrinterConfigUpdate, 
         pr = await cur.fetchone()
         if not pr:
             raise HTTPException(status_code=404, detail="Printer not found.")
+        if payload.clear_lan and payload.expected_serial is not None:
+            if payload.expected_serial.strip() != str(pr["serial_number"] or "").strip():
+                raise HTTPException(status_code=409, detail="Printer changed. Refresh the fleet first.")
         is_act = bool(pr["is_active"])
         p_keys = pr.keys()
         eff_drv = normalize_driver_type(payload.driver_type or (pr["driver_type"] if "driver_type" in p_keys else "bambu"))

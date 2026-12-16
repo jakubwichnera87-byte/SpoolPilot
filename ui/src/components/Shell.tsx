@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
-  Activity,
+  LayoutDashboard,
+  Layers3,
   Disc3,
   History,
   FileCode2,
@@ -30,7 +31,7 @@ interface NotificationRow {
 }
 
 const NAV_ITEMS: Array<{ id: TabId; labelKey: I18nKey; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: "dashboard", labelKey: "nav.dashboard", icon: Activity },
+  { id: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
   { id: "spools", labelKey: "nav.spools", icon: Disc3 },
   { id: "history", labelKey: "nav.history", icon: History },
   { id: "gcode", labelKey: "nav.gcode", icon: FileCode2 },
@@ -145,19 +146,15 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
         : { label: t("status.cloud_standalone"), icon: Cloud, cls: "bg-sky-500/15 text-sky-400 border-sky-500/30" };
 
   const ModeIcon = modeBadge.icon;
+  React.useEffect(() => { window.scrollTo(0, 0); }, [activeTab]);
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-[#f3f6fa] dark:bg-cockpit-bg text-slate-900 dark:text-slate-100">
+    <div className="workshop min-h-screen flex flex-col md:flex-row bg-[#f3f6fa] dark:bg-cockpit-bg text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar (PC >= 768px) */}
-      <aside className="hidden md:flex md:flex-col md:w-60 md:shrink-0 border-r border-slate-200 dark:border-cockpit-border bg-white dark:bg-cockpit-panel">
-        <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-200 dark:border-cockpit-border">
-          <div className="w-9 h-9 rounded-xl bg-bambu-500/15 border border-bambu-500/40 flex items-center justify-center">
-            <Disc3 className="w-5 h-5 text-bambu-500" />
-          </div>
-          <div className="min-w-0">
-            <div className="font-bold tracking-tight text-base leading-tight">SpoolPilot</div>
-            <div className="text-[11px] font-mono text-slate-500 dark:text-cockpit-muted">v10.0 Alpha</div>
-          </div>
+      <aside className="hidden md:flex md:flex-col md:w-52 md:shrink-0 md:sticky md:top-0 md:h-screen border-r border-slate-200 dark:border-cockpit-border bg-white dark:bg-cockpit-panel">
+        <div className="brand">
+          <Layers3 size={32} strokeWidth={2.5} />
+          <span>SpoolPilot</span><small>TEST</small>
         </div>
 
         <nav className="flex-1 p-3 space-y-1" aria-label="Main navigation">
@@ -168,6 +165,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
               <button
                 key={item.id}
                 type="button"
+                aria-current={active ? "page" : undefined}
                 data-testid={`nav-${item.id}`}
                 onClick={() => setTab(item.id)}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
@@ -190,7 +188,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
           </div>
           {pendingOpsCount > 0 && (
             <div className="text-[11px] px-3 py-1 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">
-              Pending offline ops: {pendingOpsCount}
+              {t("work.queue")} · {pendingOpsCount}
             </div>
           )}
         </div>
@@ -202,7 +200,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
         <header className="sticky top-0 z-20 h-14 px-3 md:px-6 flex items-center justify-between gap-2 border-b border-slate-200 dark:border-cockpit-border bg-white/90 dark:bg-cockpit-panel/90 backdrop-blur">
           <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
             <div className="md:hidden w-7 h-7 rounded-lg bg-bambu-500/15 border border-bambu-500/40 flex items-center justify-center shrink-0">
-              <Disc3 className="w-4 h-4 text-bambu-500" />
+              <Layers3 className="w-5 h-5 text-bambu-500" />
             </div>
 
             {printers.length > 1 ? (
@@ -247,7 +245,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
             )}
             <span className={`md:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium ${modeBadge.cls}`}>
               <ModeIcon className="w-3 h-3 shrink-0" />
-              <span className="max-w-[78px] truncate">{modeBadge.label}</span>
+              <span className="max-w-[100px] truncate">{modeBadge.label}</span>
             </span>
 
             {transportMode !== "android_standalone" && (
@@ -269,6 +267,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
             <button
               type="button"
+              aria-label={t("status.sync_now")}
               onClick={() => void refreshAll(false)}
               disabled={syncing}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border transition-colors disabled:opacity-50"
@@ -298,6 +297,12 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
         {/* Main Scrollable Screen */}
         <main className="flex-1 p-4 md:p-6 pb-24 md:pb-8 max-w-7xl w-full mx-auto">
+          {activeTab !== "gcode" && (
+            <div className="page-title">
+              <h1>{activeTab === "settings" ? t("nav.settings") : t(`work.${activeTab}`)}</h1>
+              <small className="md:hidden">TEST</small>
+            </div>
+          )}
           {children}
         </main>
       </div>
@@ -314,6 +319,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
             <button
               key={item.id}
               type="button"
+              aria-current={active ? "page" : undefined}
               data-testid={`mob-nav-${item.id}`}
               onClick={() => setTab(item.id)}
               className={`flex flex-col items-center justify-center flex-1 py-1.5 rounded-xl transition-colors ${
