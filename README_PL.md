@@ -1,6 +1,6 @@
 # SpoolPilot 20.0
 
-**Polski · [English](README.md)** &nbsp; / &nbsp; [Pobierz 20.0.1](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.1) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Raspberry Pi](docs/RASPBERRY_PI_3B.md) · [Co się zmieniło](docs/releases/v20.0.1.md)
+**Polski · [English](README.md)** &nbsp; / &nbsp; [Pobierz 20.0.2](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.2) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Raspberry Pi](docs/RASPBERRY_PI_3B.md) · [Co się zmieniło](docs/releases/v20.0.2.md)
 
 **Znajdź szpulę, sprawdź, czy wystarczy materiału, i obserwuj wydruk na telefonie.** SpoolPilot łączy podgląd drukarek Bambu Lab, przypisania AMS, magazyn filamentu i koszty wydruków na Windows, Androidzie i Raspberry Pi.
 
@@ -8,15 +8,15 @@
 
 *SpoolPilot 20 z emulowaną drukarką P1S. Na aktywnej szpuli pozostało około 726 g. Po wydruku powinno zostać 712 g. Następna zmiana koloru wypada na czwartej warstwie.*
 
-## Zainstaluj wersję stabilną 20.0.1
+## Zainstaluj wersję stabilną 20.0.2
 
 | Urządzenie | Pobierz | Pierwszy krok |
 | --- | --- | --- |
-| Windows 10/11 x64 | [Instalator Windows · EXE](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.1/SpoolPilot_Setup_v20.0.1.exe) | Uruchom instalator i otwórz SpoolPilot. Okno aplikacji korzysta z WebView2. |
-| Android 8 lub nowszy | [Aplikacja Android · APK](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.1/SpoolPilot-v20.0.1.apk) | Zainstaluj APK. Wybierz pracę samodzielną lub sparuj telefon z PC albo Pi. Aktualizuj Android System WebView. |
-| Raspberry Pi OS 64-bit | [Serwer · TAR.GZ](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.1/SpoolPilot-Raspberry-Pi-v20.0.1.tar.gz) | Zainstaluj serwer według [instrukcji dla Pi](docs/RASPBERRY_PI_3B.md). Może działać po wyłączeniu komputera. |
+| Windows 10/11 x64 | [Instalator Windows · EXE](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.2/SpoolPilot_Setup_v20.0.2.exe) | Uruchom instalator i otwórz SpoolPilot. Okno aplikacji korzysta z WebView2. |
+| Android 8 lub nowszy | [Aplikacja Android · APK](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.2/SpoolPilot-v20.0.2.apk) | Zainstaluj APK. Wybierz pracę samodzielną lub sparuj telefon z PC albo Pi. Aktualizuj Android System WebView. |
+| Raspberry Pi OS 64-bit | [Serwer · TAR.GZ](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.2/SpoolPilot-Raspberry-Pi-v20.0.2.tar.gz) | Zainstaluj serwer według [instrukcji dla Pi](docs/RASPBERRY_PI_3B.md). Może działać po wyłączeniu komputera. |
 
-[Podręcznik offline · ZIP](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.1/SpoolPilot-Guide-v20.0.1.zip) · [Sumy kontrolne SHA-256](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.1/SHA256SUMS.txt) · [Weryfikacja i migracja](docs/DOKUMENTACJA_PL.md#install) · [Kod i rozwój](CONTRIBUTING.md#pl)
+[Podręcznik offline · ZIP](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.2/SpoolPilot-Guide-v20.0.2.zip) · [Sumy kontrolne SHA-256](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.2/SHA256SUMS.txt) · [Weryfikacja i migracja](docs/DOKUMENTACJA_PL.md#install) · [Kod i rozwój](CONTRIBUTING.md#pl)
 
 > [!IMPORTANT]
 > **Przechodzisz z 9.5.8 lub TEST?** Poczekaj na zakończenie druku, zsynchronizuj oczekujące zmiany z telefonu i zapisz prywatną kopię. Aplikacja Android TEST i usługa Pi TEST mają osobne dane. Zachowaj starą instalację do sprawdzenia magazynu i historii w wersji stabilnej. Kopia może zawierać kody dostępu i tokeny konta.

@@ -2,10 +2,11 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md)
 
-## [20.0.1 Stable] - 2026-12-17
+## [20.0.2 Stable] - 2026-12-17
 
-[Downloads and upgrade notes](docs/releases/v20.0.1.md) · [Manual](docs/DOCUMENTATION_EN.md) · [Verification](docs/TESTING.md)
+[Downloads and upgrade notes](docs/releases/v20.0.2.md) · [Manual](docs/DOCUMENTATION_EN.md) · [Verification](docs/TESTING.md)
 
+- After a server restart, SpoolPilot remembers which reels fed the printer and when their slot assignments changed. When it resumes the same job with layer data, it splits usage between the previous reel and its replacement.
 - If you weigh a reel after a print, SpoolPilot preserves that measurement when the job arrives late from Bambu Cloud or you correct its history. The check runs per reel, including after a JSON restore.
 - Start LAN monitoring on save, distinguish a fresh reading from an acknowledgement and recover from a silent connection. Show separate printer and file diagnostics.
 - Filter by required length or mass, copies and reserve. Edit filament diameter, print QR labels for A4 or 50 × 25 mm, and scan them offline or from an Android widget.

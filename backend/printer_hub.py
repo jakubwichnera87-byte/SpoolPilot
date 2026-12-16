@@ -69,6 +69,7 @@ from .drivers import (
 from .filament_catalog import resolve_bambu_rfid_color_name, resolve_bambu_rfid_line
 from .notifier import emit_notification, evaluate_spool_drying, get_average_energy_rate, get_effective_energy_rate
 from .printer_presets import get_printer_preset_by_model
+from .services.active_feed import restore_feed, save_feed
 from .services.spool_split import allocate_reels, feeding_weights
 from .gcode_analysis import (
     analyze_gcode_in_3mf,
@@ -565,6 +566,8 @@ class ActivePrintSession:
     tray_log: list[tuple[int, tuple[int, int]]] = field(default_factory=list)
     # Spool (re)assignments made while printing: [(layer, (ams_id, slot_id), spool_id)].
     assign_log: list[tuple[int, tuple[int, int], int]] = field(default_factory=list)
+    feed_revision: tuple | None = field(default=None, repr=False, compare=False)
+    feed_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     # Objects skipped on the printer: object id -> layer at which it was skipped.
     skipped_objects: dict[int, int] = field(default_factory=dict)
     # Rich chronological skip snapshots: [{"object_id", "skip_layer", "skip_progress", "used_at_skip", "saved_grams"}]
@@ -936,7 +939,8 @@ class PrinterHub:
             cur_sub = _norm_title(subtask)
             saved_sub = str(data.get("subtask") or "")
             same_job = (
-                data.get("printer_id") == self.state.get("printer_id")
+                (print_db_id is None or data.get("print_db_id") is None)
+                and data.get("printer_id") == self.state.get("printer_id")
                 and bool(cur_sub)
                 and cur_sub == saved_sub
             )
@@ -4185,6 +4189,9 @@ class PrinterHub:
             if added_skip:
                 await self._save_skipped_objects(sess_o)
 
+        if sess_o is not None and not sess_o.finalized:
+            await save_feed(sess_o)
+
         await self._tick_runtime_counter()
 
         if stage_changed_to is not None and self._active_session is not None and not self._active_session.finalized:
@@ -5199,6 +5206,8 @@ class PrinterHub:
                             if not sess.assign_log or sess.assign_log[-1][1:] != ((ams_id, slot_id), matched_id):
                                 sess.assign_log.append((cur_layer_now, (ams_id, slot_id), matched_id))
                 await conn.commit()
+                if self._active_session is not None:
+                    await save_feed(self._active_session)
                 self._last_bambu_slot_sig[(ams_id, slot_id)] = sig
                 if self._ws_clients:
                     await self.broadcast("slots_updated")
@@ -5563,6 +5572,7 @@ class PrinterHub:
                     if effective_prev is not None and int(effective_prev) != new_sid:
                         cur_layer = int(self.state.get("current_layer") or sess.max_layer or 0)
                         sess.assign_log.append((cur_layer, pair, new_sid))
+                        await save_feed(sess)
                         logger.info(
                             "Print #%s: auto-detected mid-print RFID swap on %s at layer %s (spool #%s -> #%s)",
                             sess.print_db_id,
@@ -6095,8 +6105,11 @@ class PrinterHub:
         finally:
             await conn.close()
         for r in rows:
-            if sub_id and sub_id != "0" and str(r["subtask_id"] or "") == sub_id:
-                return True
+            saved_id = str(r["subtask_id"] or "").strip()
+            if sub_id and sub_id != "0" and saved_id and saved_id != "0":
+                if saved_id == sub_id:
+                    return True
+                continue
             r_norm = _norm_title(r["title"]) or _norm_title(r["filename"])
             if cur_norm and r_norm and r_norm == cur_norm:
                 return True
@@ -6347,7 +6360,7 @@ class PrinterHub:
 
             default_job_lbl = "Aktywny wydruk" if is_pl else "Active Print"
             title = self.state["subtask_name"] or self.state["gcode_file"] or default_job_lbl
-            subtask_id = self.state["subtask_id"] or None
+            subtask_id = str(self.state["subtask_id"] or "").strip() or None
             cur_norm = _norm_title(self.state["subtask_name"]) or _norm_title(self.state["gcode_file"])
 
             existing_id = None
@@ -6391,7 +6404,7 @@ class PrinterHub:
             # Inspect open 'printing'/'finalizing' rows: attach ONLY if same subtask_name, close any mismatched orphaned rows!
             cur_act = await conn.execute(
                 """
-                SELECT id, thumbnail_file, started_at, title, filename, filament_grams, grams_deducted
+                SELECT id, thumbnail_file, started_at, title, filename, filament_grams, grams_deducted, subtask_id
                 FROM prints
                 WHERE status IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)
                 ORDER BY id DESC
@@ -6412,6 +6425,9 @@ class PrinterHub:
                         and (not cur_norm or r_act["title"] in ("Aktywny wydruk", "Active Print"))
                     )
                 )
+                prior_task = str(r_act["subtask_id"] or "").strip()
+                if prior_task and prior_task != "0" and subtask_id and subtask_id != "0" and prior_task != subtask_id:
+                    same_job = False
                 if existing_id is None and same_job:
                     existing_id = rid
                     existing_thumb = r_act["thumbnail_file"]
@@ -6439,7 +6455,17 @@ class PrinterHub:
                     )
 
             src_tag = drv_type if drv_type != "bambu" else ("lan" if self.state["lan_connected"] else "cloud")
-            if existing_id is None:
+            feed_json = None
+            if existing_id is not None:
+                # Use the exact open row, never a title or a previous printer's mapping.
+                feed = await conn.execute(
+                    "SELECT active_feed_json FROM prints WHERE id = ? AND printer_id = ? "
+                    "AND status IN ('printing', 'finalizing') AND grams_deducted = 0",
+                    (existing_id, printer_id),
+                )
+                saved = await feed.fetchone()
+                feed_json = saved["active_feed_json"] if saved else None
+            else:
                 cur3 = await conn.execute(
                     """
                     INSERT INTO prints (
@@ -6538,21 +6564,26 @@ class PrinterHub:
             notified_milestones=already_passed,
             wet_spool_checked=attaching_mid_print,
         )
+        restore_feed(sess, feed_json)
         # During PREPARE / layer 0, Bambu often still reports the PREVIOUS print's loaded tray in tray_now.
         # Only record the initial tray in active_trays_seen once extrusion has actually started (RUNNING or layer >= 1).
         if self.state["active_slot"]:
             init_tray = (self.state["active_slot"]["ams_id"], self.state["active_slot"]["slot_id"])
             if cur_layer >= 1 or str(self.state.get("gcode_state") or "").upper() == "RUNNING":
-                sess.active_trays_seen.append(init_tray)
-                sess.tray_log.append((cur_layer, init_tray))
+                if init_tray not in sess.active_trays_seen:
+                    sess.active_trays_seen.append(init_tray)
+                if not sess.tray_log or sess.tray_log[-1][1] != init_tray:
+                    sess.tray_log.append((cur_layer, init_tray))
         # The job's mapping may arrive in the same MQTT report as the state change, just before this session:
         # adopt it only if it is fresh, never a previous job's.
-        if self.state.get("ams_mapping") and (time.monotonic() - self._ams_mapping_mono) < 180.0:
+        if (not sess.mapping_from_command and self.state.get("ams_mapping")
+                and (time.monotonic() - self._ams_mapping_mono) < 180.0):
             sess.ams_mapping = list(self.state["ams_mapping"])
             sess.mapping_from_command = bool(self._ams_mapping_from_command)
         self._active_session = sess
         if printer_id is not None:
             self._printer_sessions[int(printer_id)] = sess
+        await save_feed(sess)
         if restored_skipped:
             self._sync_skipped_state(sess)
         self._bed_cooldown_armed = False

@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.1"
+APP_VERSION = "20.0.2"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -150,6 +150,7 @@ from .gcode_analysis import (
     update_material_waste_factors,
 )
 
+from .services.active_feed import save_feed
 from .db import (
     BASE_DIR,
     DB_PATH,
@@ -6071,6 +6072,7 @@ async def _set_printer_mounted_spool(printer_id: int | None, spool_id: int | Non
     ):
         cur_layer = int(hub.state.get("current_layer") or 0)
         sess.assign_log.append((cur_layer, (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID), int(clean_sid)))
+        await save_feed(sess)
     await hub.broadcast("refresh")
     return {"ok": True, "printer_id": printer_id, "mounted_spool_id": clean_sid}
 

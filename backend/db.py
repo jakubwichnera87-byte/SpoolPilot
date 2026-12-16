@@ -508,6 +508,7 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("energy_cost_pln", "REAL"),
         ("grams_deducted", "INTEGER DEFAULT 0"),
         ("slot_breakdown_json", "TEXT"),
+        ("active_feed_json", "TEXT"),
         ("started_at", "TEXT"),
         ("completed_at", "TEXT"),
         ("settings_json", "TEXT"),
@@ -715,6 +716,15 @@ async def init_db() -> None:
                 if col_name not in existing_cols:
                     await conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col_name} {col_def}")
 
+        # Keep recovery data until the accounting transaction commits, including
+        # when a print finishes while the server is away or is reconciled later.
+        await conn.execute("""
+            CREATE TRIGGER IF NOT EXISTS clear_terminal_feed AFTER UPDATE OF status ON prints
+            WHEN NEW.active_feed_json IS NOT NULL AND NEW.status NOT IN ('printing', 'finalizing')
+            BEGIN
+                UPDATE prints SET active_feed_json = NULL WHERE id = NEW.id;
+            END
+        """)
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_prints_subtask_id ON prints(subtask_id)")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_prints_started_at ON prints(started_at)")
         await conn.execute("CREATE INDEX IF NOT EXISTS idx_prints_status_completed ON prints(status, completed_at)")

@@ -3,6 +3,10 @@
     "plates": [1, 2, 3], "used_g": 40.0, "support_g": 0.01,
     "layer_counts": [10, 20, 30], "support_after_layer": 5
   },
+  "server_restart_after_swap": {
+    "change_layer": 4, "restart_layer": 6, "label_g": 1000, "used_before_g": 100,
+    "debits_g": [13.19, 15.33, 12.29], "total_g": 40.81
+  },
   "refill_then_swap": {
     "layer_mm": [100, 200, 300, 400],
     "slicer_g": 100, "waste_pct": 2, "startup_g": 1.5,

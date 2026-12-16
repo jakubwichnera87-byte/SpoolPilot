@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from ..services.active_feed import save_feed
 from ..core import *  # noqa: F401, F403
 
 router = APIRouter()
@@ -76,6 +77,7 @@ async def assign_slot(payload: SlotAssignRequest):
             prev_sid_a = last_sid_a if last_sid_a is not None else sess_a.slot_snapshot.get(pair_a)
             if prev_sid_a is None or int(prev_sid_a) != new_sid_a:
                 sess_a.assign_log.append((cur_layer_a, pair_a, new_sid_a))
+                await save_feed(sess_a)
         except (TypeError, ValueError, AttributeError):
             pass
     # Always reload: moving the spool OUT of the external holder (into an AMS slot) also clears

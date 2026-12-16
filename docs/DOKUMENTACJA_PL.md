@@ -1,6 +1,6 @@
-# SpoolPilot 20.0.1 · Podręcznik użytkownika
+# SpoolPilot 20.0.2 · Podręcznik użytkownika
 
-[English](DOCUMENTATION_EN.md) · [Strona główna](../README_PL.md) · [Pobierz](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.1) · [Raspberry Pi](RASPBERRY_PI_3B.md)
+[English](DOCUMENTATION_EN.md) · [Strona główna](../README_PL.md) · [Pobierz](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.2) · [Raspberry Pi](RASPBERRY_PI_3B.md)
 
 [Instalacja i migracja](#install) · [Połączenie](#connect) · [Android](#phone) · [Pulpit](#live) · [Szpule](#stock) · [Historia](#history) · [G-code](#files) · [Ustawienia i kopie](#backup) · [Diagnostyka](#help)
 
@@ -18,8 +18,8 @@ Do wspólnego magazynu wybierz jeden serwer. Dwa niezależne serwery mogą rozli
 <a id="install"></a>
 ## Instalacja, weryfikacja i migracja
 
-1. Pobierz właściwy plik i `SHA256SUMS.txt` z [tego samego wydania](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.1). Wybieraj pliki z nazwą SpoolPilot. Automatyczne archiwa kodu źródłowego wymagają samodzielnej kompilacji.
-2. Sprawdź SHA-256 dla dokładnej nazwy pliku. W PowerShell użyj `Get-FileHash .\SpoolPilot_Setup_v20.0.1.exe -Algorithm SHA256` lub `Get-FileHash .\SpoolPilot-v20.0.1.apk -Algorithm SHA256`. W Linuksie wpisz `sha256sum SpoolPilot-v20.0.1.apk`, a dla Pi podstaw nazwę archiwum. Porównaj wszystkie 64 znaki szesnastkowe. W razie różnicy przerwij instalację.
+1. Pobierz właściwy plik i `SHA256SUMS.txt` z [tego samego wydania](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.2). Wybieraj pliki z nazwą SpoolPilot. Automatyczne archiwa kodu źródłowego wymagają samodzielnej kompilacji.
+2. Sprawdź SHA-256 dla dokładnej nazwy pliku. W PowerShell użyj `Get-FileHash .\SpoolPilot_Setup_v20.0.2.exe -Algorithm SHA256` lub `Get-FileHash .\SpoolPilot-v20.0.2.apk -Algorithm SHA256`. W Linuksie wpisz `sha256sum SpoolPilot-v20.0.2.apk`, a dla Pi podstaw nazwę archiwum. Porównaj wszystkie 64 znaki szesnastkowe. W razie różnicy przerwij instalację.
 3. **Windows 10/11 x64** · Zamknij poprzednią instancję również w zasobniku systemowym. Uruchom EXE, wybierz język instalacji i zdecyduj, czy program ma się włączać przy logowaniu. Jeżeli okno nie startuje, sprawdź Microsoft Edge WebView2 Runtime. Przenośna wersja TEST i aplikacja z instalatora mogą korzystać z różnych baz.
 4. **Android 8 lub nowszy** · Zaktualizuj Android System WebView. Zezwól na instalowanie APK z wybranego menedżera plików tylko na czas instalacji. Otwórz SpoolPilot i włącz powiadomienia, jeśli potrzebujesz alertów. Dostęp do aparatu jest opcjonalny.
 5. **Raspberry Pi** · Skorzystaj z [instrukcji instalacji i aktualizacji](RASPBERRY_PI_3B.md). Instalator Windows nie aktualizuje Pi.
@@ -112,6 +112,7 @@ Sprawdź bezpieczne parametry zalecane przez producenta filamentu i szpuli, zani
 
 - Wyszukuj według nazwy, materiału lub notatki. Filtruj po drukarce, wyniku, ulubionych i datach. Daty odnoszą się do lokalnego kalendarza urządzenia i obejmują dzień końcowy. Wpisy bez daty nie wchodzą do zakresu. Przy informacji o niepełnej historii wczytaj dalsze wpisy.
 - Po ustawieniu dwóch dat rozwiń **Porównaj z poprzednim okresem**. Oba okresy mają te same filtry i liczbę dni kalendarzowych. Przy niepełnych kosztach aplikacja ukrywa różnicę w złotych. CSV zawiera tylko wybrany okres. W polskiej wersji separatorem jest średnik, a znakiem dziesiętnym przecinek.
+- **Wymiana szpuli podczas druku**. Po ponownym uruchomieniu serwera SpoolPilot pamięta, które szpule podawały filament i na której warstwie zmieniono przypisanie. Gdy wraca do tego samego wydruku z danymi warstw, rozdziela zużycie między poprzednią i nową szpulę. Przy wymianie od razu przypisz nową szpulę do gniazda. Jeśli zmiana nastąpiła przy wyłączonym serwerze lub telefon jeszcze jej nie zsynchronizował, po wydruku porównaj historię z ważeniem i w razie potrzeby popraw zużycie.
 - Rozwiń wydruk, aby przejrzeć sloty, gramy bazowe, korektę gęstości, narzut startowy, straty materiału i AMS. Dane warstw mogą pochodzić z pliku po cięciu. Zobacz [przykład wymiany szpul](COMPARISON_PL.md). Dla przerwanego wydruku granica zużycia na ostatniej warstwie jest przybliżona.
 - **Popraw gramy** pozwala zmienić zużycie osobno dla każdej szpuli. Jeśli wydruk zużył 30 g z pierwszej szpuli i 15 g z drugiej, a po druku zważono tylko pierwszą, korekta do 32 g i 12 g zmieni oba wpisy w historii. Stan pierwszej szpuli pozostanie zgodny z ważeniem. Na drugiej przybędą 3 g. SpoolPilot porównuje czas zakończenia z czasem ostatniego ważenia. Jeśli w chmurze brakuje czasu zakończenia, sprawdź stan ręcznie.
 - Przed powiązaniem zużycia sprawdź ID szpuli i odjętą masę. Ręczny wpis z wybraną szpulą może odjąć materiał również po nieudanym wydruku. Nie dubluj wydruków zarejestrowanych automatycznie. Przed powtórką sprawdź zapas i przypisania.

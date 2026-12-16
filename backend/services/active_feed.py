@@ -1,0 +1,101 @@
+"""Recover physical reel use for one open print, independently of current slot assignments."""
+from __future__ import annotations
+
+import json
+import logging
+from typing import TYPE_CHECKING
+
+from ..db import get_db
+
+if TYPE_CHECKING:
+    from ..printer_hub import ActivePrintSession
+
+logger = logging.getLogger(__name__)
+
+
+def _revision(session: ActivePrintSession) -> tuple:
+    # Histories are append-only. A temperature or progress frame must not
+    # serialize an entire multi-colour job, let alone write it to the SD card.
+    return (
+        len(session.tray_log), len(session.assign_log), tuple(session.slot_snapshot.items()),
+        tuple(session.ams_mapping), session.mapping_from_command, session.live_ams_swaps,
+        session.saw_flow_cali, session.saw_prepare_stages, len(session.mid_print_swaps),
+    )
+
+
+def _encode(session: ActivePrintSession) -> str:
+    return json.dumps({
+        "version": 1,
+        "slots": [[*key, sid] for key, sid in session.slot_snapshot.items()],
+        "feed": [[layer, *key] for layer, key in session.tray_log],
+        "changes": [[layer, *key, sid] for layer, key, sid in session.assign_log],
+        "mapping": session.ams_mapping,
+        "from_command": session.mapping_from_command,
+        "switches": session.live_ams_swaps,
+        "flow": session.saw_flow_cali,
+        "prepared": session.saw_prepare_stages,
+        "swaps": session.mid_print_swaps,
+        "finished": sorted(session.finished_swap_spools),
+    }, separators=(",", ":"))
+
+
+async def save_feed(session: ActivePrintSession) -> None:
+    """Serialize concurrent slot edits and telemetry. Retry failed writes on the next report."""
+    if not session.print_db_id or not session.printer_id or session.finalized:
+        return
+    if session.feed_revision == _revision(session):
+        return
+    async with session.feed_lock:
+        revision = _revision(session)
+        if session.finalized or session.feed_revision == revision:
+            return
+        try:
+            payload = _encode(session)
+            conn = await get_db()
+            try:
+                await conn.execute(
+                    "UPDATE prints SET active_feed_json = ? WHERE id = ? AND printer_id = ? "
+                    "AND status IN ('printing', 'finalizing') AND grams_deducted = 0",
+                    (payload, session.print_db_id, session.printer_id),
+                )
+                await conn.commit()
+                session.feed_revision = revision
+            finally:
+                await conn.close()
+        except Exception:
+            logger.warning("Could not save reel changes for print %s", session.print_db_id, exc_info=True)
+
+
+def restore_feed(session: ActivePrintSession, raw: str | None) -> None:
+    """Load all or nothing. Older databases have no saved timeline."""
+    if not raw:
+        return
+    try:
+        data = json.loads(raw)
+        if data["version"] != 1:
+            return
+        slots = {(int(a), int(b)): int(sid) for a, b, sid in data["slots"]}
+        feed = [(int(layer), (int(a), int(b))) for layer, a, b in data["feed"]]
+        changes = [(int(layer), (int(a), int(b)), int(sid)) for layer, a, b, sid in data["changes"]]
+        mapping = [int(item) for item in data["mapping"]]
+        finished = {int(sid) for sid in data["finished"]}
+        swaps = [dict(item) for item in data["swaps"]]
+        switches = int(data["switches"])
+        from_command, flow, prepared = data["from_command"], data["flow"], data["prepared"]
+    except (KeyError, TypeError, ValueError, OverflowError):
+        logger.warning("Ignoring invalid reel history for print %s", session.print_db_id)
+        return
+
+    session.slot_snapshot = slots
+    session.tray_log = feed
+    session.active_trays_seen = list(dict.fromkeys(key for _, key in feed))
+    session.assign_log = changes
+    session.mid_print_swaps = swaps
+    session.finished_swap_spools = finished
+    session.live_ams_swaps = switches
+    session.saw_flow_cali = bool(flow)
+    session.saw_prepare_stages = bool(prepared)
+    if mapping:
+        session.ams_mapping = mapping
+        session.mapping_from_command = bool(from_command)
+    session.feed_revision = _revision(session)
