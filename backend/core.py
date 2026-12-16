@@ -3495,6 +3495,7 @@ class AmsSyncNowRequest(BaseModel):
 
 class ManualPrintCreateRequest(BaseModel):
     title: str
+    printer_id: int | None = None
     op_id: str | None = Field(default=None, max_length=160)
     spool_id: int | None = None
     filament_grams: float = 0.0
@@ -3532,13 +3533,20 @@ async def _insert_manual_print_record(
     settings = await get_all_settings(conn)
     default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)
     watts = _float_set(settings, "printer_avg_watts", 95.0)
-    cur_pr = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
+    if payload.printer_id is not None:
+        cur_pr = await conn.execute("SELECT * FROM printers WHERE id = ?", (payload.printer_id,))
+    else:
+        cur_pr = await conn.execute("SELECT * FROM printers WHERE is_active = 1 ORDER BY id LIMIT 1")
     pr_row = await cur_pr.fetchone()
+    if payload.printer_id is not None and not pr_row:
+        raise HTTPException(status_code=404, detail="Printer not found")
     printer_id = int(pr_row["id"]) if pr_row else None
     if pr_row and pr_row["avg_watts"]:
         watts = float(pr_row["avg_watts"])
 
     comp_dt = _parse_mobile_op_ts(payload.completed_at) if payload.completed_at else None
+    if payload.completed_at and not comp_dt:
+        raise HTTPException(status_code=422, detail="Invalid time of completion")
     grams = round(max(0.0, float(payload.filament_grams or 0.0)), 2)
     dur_sec = int(round(max(0.0, float(payload.duration_minutes or 0.0)) * 60.0))
     energy_rate = get_average_energy_rate(settings, dur_sec, comp_dt)
@@ -3577,9 +3585,13 @@ async def _insert_manual_print_record(
         fil_col = (payload.filament_color or "#00AE42").strip() or "#00AE42"
         bd_json = None
 
-    # Duplicate comp_dt removed safely below (kept in one place above)
-    now_iso = (comp_dt or datetime.now(timezone.utc)).strftime("%Y-%m-%d %H:%M:%S")
-    should_deduct = bool(payload.deduct_spool and sp_row is not None and grams > 0.0)
+    finished = comp_dt or datetime.now(timezone.utc)
+    now_iso = finished.strftime("%Y-%m-%d %H:%M:%S")
+    start_iso = (finished - timedelta(seconds=dur_sec)).strftime("%Y-%m-%d %H:%M:%S")
+    # A physical measurement already includes older jobs, even if they arrive from a phone later.
+    measured = _parse_drying_dt(sp_row["last_weighed_at"]) if sp_row else None
+    historical = bool(measured and finished < measured)
+    should_deduct = bool(payload.deduct_spool and sp_row is not None and grams > 0.0 and not historical)
 
     cur_ins = await conn.execute(
         """
@@ -3605,7 +3617,7 @@ async def _insert_manual_print_record(
             en_cost,
             1 if should_deduct else 0,
             bd_json,
-            now_iso,
+            start_iso,
             now_iso,
         ),
     )
@@ -5028,6 +5040,13 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 applied += 1
             elif op.kind == "print_manual" and isinstance(op.print_data, dict):
                 pdata = dict(op.print_data)
+                if op.printer_serial or op.printer_id:
+                    owner = await _target_printer(op)
+                    if not owner:
+                        if op_id:
+                            unapplied_op_ids.append(op_id)
+                        continue
+                    pdata["printer_id"] = owner
                 if eff_spool_id and eff_spool_id > 0:
                     pdata["spool_id"] = int(eff_spool_id)
                 elif pdata.get("spool_id") is not None:

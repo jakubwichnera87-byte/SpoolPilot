@@ -47,3 +47,37 @@ def test_range_on_phone(zone, expected):
         assert rows.count() == len(DATA["prints"])
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
         browser.close()
+
+
+def test_historical_manual_entry_in_phone_time():
+    pw = pytest.importorskip("playwright.sync_api")
+    manual = json.loads((ROOT / "tests/fixtures/manual_print.json").read_text())
+    bundle = {**DATA, "spools": [{**manual["spool"], "last_weighed_at": manual["historical"]["last_weighed_at"]}]}
+    with pw.sync_playwright() as runtime:
+        browser = runtime.chromium.launch()
+        page = browser.new_page(viewport={"width": 320, "height": 700}, timezone_id="Europe/Warsaw", offline=True)
+        page.add_init_script('''window.NativeBridge = {
+            loadState: () => JSON.stringify(''' + json.dumps(bundle) + '''),
+            saveStateAsync: () => {}, startMqtt: () => {}
+        };''')
+        page.goto((ROOT / "android/assets/www/index.html").as_uri())
+        page.set_default_timeout(7000)
+        tid = page.get_by_test_id
+        tid("mob-nav-history").click()
+        tid("btn-add-manual-print").click()
+        tid("manual-title").fill("Backfill")
+        tid("manual-spool").select_option("13")
+        tid("manual-printer").select_option("12")
+        tid("manual-advanced").locator("summary").click()
+        tid("manual-date").fill("2025-03-30T02:30")
+        assert tid("save-manual-print").is_disabled()
+        tid("manual-date").fill("2025-03-30T00:15")
+        assert tid("manual-log-only").is_checked() and tid("manual-history-only").is_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+        tid("save-manual-print").click()
+        pw.expect(tid("manual-title")).to_have_count(0)
+        payload = page.evaluate("JSON.parse(localStorage.spoolpilot_v10_pending_ops).at(-1).payload")
+        assert payload["printer_serial"] == "030000000000002"
+        assert payload["print_data"]["completed_at"] == manual["historical"]["completed_at"].replace("Z", ".000Z")
+        assert payload["print_data"]["deduct_spool"] is False
+        browser.close()

@@ -312,6 +312,7 @@ export interface LivePrinterState {
 
 export interface PrinterConfig {
   id: number;
+  avg_watts?: number;
   name: string;
   model: string;
   serial_number: string;
@@ -370,6 +371,7 @@ export interface PrintSlotUsage {
 
 export interface PrintJob {
   id: number;
+  source?: string;
   printer_id?: number | null;
   manual_op_id?: string;
   is_favorite?: boolean | number;

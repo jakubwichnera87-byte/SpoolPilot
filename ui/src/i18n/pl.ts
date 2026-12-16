@@ -215,6 +215,14 @@ export const pl: Record<I18nKey, string> = {
   "range.localTime": "Zakończenie (czas lokalny)",
   "range.machineId": "ID drukarki",
 
+  "manual.active": "Aktywna drukarka",
+  "manual.earlier": "Starszy wydruk i rozliczenie szpuli",
+  "manual.date": "Data i godzina zakończenia (puste pole oznacza teraz)",
+  "manual.invalidDate": "Podaj poprawny czas lokalny od 1970 roku do teraz.",
+  "manual.logOnly": "Zapisz w historii bez odejmowania filamentu ze szpuli",
+  "manual.weighed": "Po tym wydruku szpula była już ważona. Wpis trafi do historii bez zmiany jej stanu.",
+  "manual.savedOnly": "Wpis dodano bez pomniejszania stanu szpuli.",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

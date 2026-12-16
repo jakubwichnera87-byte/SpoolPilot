@@ -135,6 +135,7 @@ export const HistoryScreen: React.FC = () => {
   const [serviceNote, setServiceNote] = useState("");
   const [logging, setLogging] = useState(false);
   const saveLocalService = useAppStore(s => s.saveLocalService);
+  const configured = !!(dashboard?.printer_config?.id || dashboard?.printer_config?.serial_number);
   const [editingId, setEditingId] = useState<number>();
   const [taskReceipt, setTaskReceipt] = useState("");
   const [newMaint, setNewMaint] = useState({ name: "", interval_hours: 100, description: "" });
@@ -441,12 +442,12 @@ export const HistoryScreen: React.FC = () => {
           <button
             type="button"
             onClick={() => openTask()}
-            disabled={!dashboard?.printer_config}
+            disabled={!configured}
             data-testid="service-add"
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-bambu-500 hover:bg-bambu-600 text-white"
           >
             <Plus className="w-4 h-4" />
-            {t(dashboard?.printer_config ? "hist.service_add" : "service.configure")}
+            {t(configured ? "hist.service_add" : "service.configure")}
           </button>
         )}
       </div>
@@ -556,6 +557,8 @@ export const HistoryScreen: React.FC = () => {
                 const statusLow = String(p.status || "").toLowerCase();
                 const isOk = isCompleted(statusLow);
                 const isFail = statusLow.includes("fail") || statusLow.includes("cancel");
+                const recordedOnly = p.source === "manual" && !p.grams_deducted && p.filament_grams > 0 &&
+                  p.slot_breakdown?.some(row => !!row.spool_id);
                 const thumbUrl = resolvePrintThumbUrl(p);
 
                 return (
@@ -633,13 +636,14 @@ export const HistoryScreen: React.FC = () => {
                     {expanded && (
                       <div className="px-4 pb-4 pt-2 border-t border-slate-200 dark:border-cockpit-border bg-slate-50/70 dark:bg-cockpit-card/50 space-y-2.5">
                         {p.notes && <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-xs leading-relaxed">{p.notes}</p>}
+                        {recordedOnly && <p className="text-xs text-slate-600 dark:text-slate-300">{t("manual.savedOnly")}</p>}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                             {t("hist.breakdown")}
                           </div>
                           {transportMode !== "android_standalone" && (
                             <div className="flex flex-wrap items-center gap-2">
-                              {isFail && !p.grams_deducted && (p.planned_grams ?? 0) > 0 && (
+                              {isFail && !recordedOnly && !p.grams_deducted && (p.planned_grams ?? 0) > 0 && (
                                 <div className="inline-flex items-center gap-1" data-testid="quick-deduct-group">
                                   <span className="text-[11px] text-amber-400 font-semibold mr-0.5">
                                     {t("hist.quick_deduct")}:
@@ -666,7 +670,7 @@ export const HistoryScreen: React.FC = () => {
                                   {t("hist.download_3mf")}
                                 </button>
                               )}
-                              {!hasUnlinkedUsage(p) && !p.slot_breakdown?.some(row => !row.spool_id) && <button
+                              {!recordedOnly && !hasUnlinkedUsage(p) && !p.slot_breakdown?.some(row => !row.spool_id) && <button
                                 type="button"
                                 onClick={() => setCorrecting(p)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-200 dark:bg-cockpit-panel hover:border-bambu-500 border border-slate-300 dark:border-cockpit-border"

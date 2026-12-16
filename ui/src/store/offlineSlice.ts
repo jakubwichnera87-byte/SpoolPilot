@@ -482,9 +482,16 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       const current = get();
       const id = temporaryIdAllocator(current.prints)();
       const spool = current.spools.find(sp => sp.id === draft.spool_id);
-      const op = newPendingOp("print_manual", { print_data: draft });
+      const active = current.dashboard?.printer_config;
+      const printer = draft.printer_id == null || draft.printer_id === active?.id ? active :
+        current.dashboard?.printers_list?.find(p => p.id === draft.printer_id);
+      if (draft.printer_id != null && !printer) throw new Error("Missing printer");
+      const op = newPendingOp("print_manual", {
+        print_data: draft, printer_id: printer?.id || undefined, printer_serial: printer?.serial_number || undefined,
+      });
       if (operationId) op.id = operationId;
-      const { print, updated } = manualRecord(draft, spool, current.settings, op.ts, id, op.id);
+      const settings = { ...current.settings, printer_avg_watts: printer?.avg_watts || current.settings.printer_avg_watts };
+      const { print, updated } = manualRecord({ ...draft, printer_id: printer?.id }, spool, settings, op.ts, id, op.id);
       savePendingOps([...loadPendingOps(), op]);
       set(s => {
         const spools = updated ? s.spools.map(sp => sp.id === updated.id ? updated : sp) : s.spools;

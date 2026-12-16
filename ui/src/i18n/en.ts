@@ -213,6 +213,14 @@ export const en = {
   "range.localTime": "Finished (local time)",
   "range.machineId": "Printer ID",
 
+  "manual.active": "Active printer",
+  "manual.earlier": "Earlier print and spool deduction",
+  "manual.date": "Completion date and time (leave blank for now)",
+  "manual.invalidDate": "Enter a valid local time between 1970 and now.",
+  "manual.logOnly": "Save to history without deducting filament from this spool",
+  "manual.weighed": "This spool was weighed after the print. The entry will be saved without changing the balance.",
+  "manual.savedOnly": "This entry was saved without reducing the spool balance.",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

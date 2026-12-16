@@ -47,6 +47,38 @@ def test_manual_offline_reconnect_then_star_and_remove(tmp_path, monkeypatch):
             assert not db.execute("PRAGMA foreign_key_check").fetchall()
 
 
+def test_backfill_before_last_weigh_and_different_printer(tmp_path, monkeypatch):
+    path = _setup_isolated_db(tmp_path, monkeypatch)
+    with TestClient(app) as api:
+        sid = api.post("/api/spools", json=DATA["spool"]).json()["id"]
+        when = DATA["historical"]
+        with sqlite3.connect(path) as db:
+            db.execute("UPDATE spools SET last_weighed_at=?, weight_used=300 WHERE id=?", (when["last_weighed_at"], sid))
+            for n in [8, 12]:
+                db.execute("INSERT INTO printers(id,name,model,serial_number,is_active,avg_watts) VALUES (?,?,?,?,?,?)",
+                           (n, f"Workshop {n}", "A1", f"PR{n}", int(n == 8), 200))
+        draft = {**DATA["draft"], "spool_id": sid, "completed_at": when["completed_at"], "printer_id": 8}
+        op = dict(kind="print_manual", op_id="archive", print_data=draft, printer_serial="PR12")
+        for serial, key in [("gone", "unapplied_op_ids"), ("PR12", "applied"), ("PR12", "skipped_duplicates")]:
+            ack = api.post("/api/mobile/sync-ops", json={"ops": [{**op, "printer_serial": serial}]}).json()
+            assert ack[key] == (["archive"] if serial == "gone" else 1)
+        job, = api.get("/api/prints").json()["items"]
+        assert job["printer_id"] == when["printer_id"] and job["started_at"] == "2025-03-29 22:00:00"
+        assert not job["grams_deducted"] and job["energy_kwh"] == 0.25
+        api.delete(f"/api/prints/{job['id']}?restore_grams=true").raise_for_status()
+        newer = {**draft, "completed_at": "2025-04-04T20:01:02Z"}
+        added = api.post("/api/prints/manual", json={**newer, "deduct_spool": False}).raise_for_status().json()
+        assert not added["print"]["grams_deducted"] and added["print"]["printer_id"] == 8
+        assert api.post("/api/prints/manual", json={**newer, "printer_id": 999}).status_code == 404
+        assert api.post("/api/prints/manual", json={**newer, "completed_at": "broken"}).status_code == 422
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT weight_used FROM spools WHERE id=?", (sid,)).fetchone()[0] == 300
+            assert db.execute("SELECT COUNT(*) FROM spool_usage_logs").fetchone()[0] == 0
+        assert api.post("/api/prints/manual", json=newer).json()["print"]["grams_deducted"]
+        with sqlite3.connect(path) as db:
+            assert db.execute("SELECT weight_used FROM spools WHERE id=?", (sid,)).fetchone()[0] == 334.59
+
+
 def test_manual_retry_when_ack_is_lost_after_commit(tmp_path, monkeypatch):
     from backend.core import hub
     path = _setup_isolated_db(tmp_path, monkeypatch)

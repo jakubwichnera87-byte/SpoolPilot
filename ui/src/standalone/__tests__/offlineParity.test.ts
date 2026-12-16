@@ -22,6 +22,21 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it("keeps measured inventory intact for earlier manual entries", () => {
+  const { state, addLocalPrint } = setup();
+  const { last_weighed_at, completed_at } = manual.historical;
+  state.spools = [{ ...manual.spool, last_weighed_at }];
+  const draft = { ...manual.draft, status: "failed" as const, completed_at };
+  addLocalPrint(draft);
+  expect(state.prints[0]).toMatchObject({
+    completed_at: "2025-03-29 23:15:00", started_at: "2025-03-29 22:00:00", grams_deducted: false,
+  });
+  addLocalPrint({ ...draft, completed_at: "2025-03-31T23:00:00Z", deduct_spool: false });
+  expect(state.spools[0]?.weight_used).toBe(manual.spool.weight_used);
+  addLocalPrint({ ...draft, completed_at: "2025-03-31T23:00:00Z" });
+  expect(state.spools[0]?.weight_used).toBe(manual.expected.weight_used);
+});
+
 function setup() {
   const spool: Spool = {
     id: 1, brand: "Bambu Lab", material: "PLA", subtype: "Matte", color_name: "Ash Gray",
