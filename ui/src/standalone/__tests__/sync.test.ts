@@ -1,0 +1,61 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ApiClient, enqueuePendingOp, loadPendingOps } from "../../platform/transport";
+import { queueRows, type SyncAck } from "../sync";
+
+function target() {
+  const client = new ApiClient();
+  client.setPairing({ pcBaseUrl: "http://127.0.0.1:8090", pairToken: "test" });
+  return client;
+}
+
+beforeEach(() => {
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  });
+  vi.stubGlobal("NativeBridge", { stopMqtt: vi.fn() });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it.each([
+  { applied: 0 }, { applied: 1, ok: false }, { applied: 1, skipped_duplicates: 1 },
+  { applied: 0, rejected_op_ids: ["unknown"] }, { applied: 1, id_map: { "-5": -2 } },
+  { applied: 0, skipped_stale: -1 }, { applied: 0, failed_op_ids: ["unknown"] },
+])("retains the queue on an invalid reply %#", async reply => {
+  const client = target();
+  const op = enqueuePendingOp("slot", { spool_id: 4 });
+  vi.spyOn(client, "request").mockResolvedValue(reply);
+  await expect(client.flushPendingOpsToPc()).rejects.toThrow("INVALID_SYNC_ACK");
+  expect(loadPendingOps()).toEqual([op]);
+  expect(client.getSyncReceipt()).toBeNull();
+});
+
+it("coalesces a manual retry and poll, preserving new changes and partitioning server replies", async () => {
+  const client = target();
+  enqueuePendingOp("spool_create", { client_temp_id: -4 });
+  const retry = enqueuePendingOp("slot", { spool_id: -4 });
+  const waiting = enqueuePendingOp("history_link", { spool_id: -4 });
+  const rejected = enqueuePendingOp("shop_del", { shop_item_id: 8 });
+  enqueuePendingOp("spool_weigh", { spool_id: 1, gross_weight_g: 160 });
+  enqueuePendingOp("settings_patch", { settings_data: { ui_theme: "dark" } });
+  const reply: SyncAck = { ok: true, applied: 1, skipped_duplicates: 1, skipped_stale: 1, rejected_op_ids: [rejected.id],
+    failed_op_ids: [retry.id], unapplied_op_ids: [waiting.id], id_map: { "-4": 91 } };
+  const upload = vi.spyOn(client, "request").mockResolvedValue(reply);
+  const a = client.flushPendingOpsToPc();
+  const b = client.flushPendingOpsToPc();
+  const added = enqueuePendingOp("dry", { spool_id: -4 });
+  expect(a).toBe(b);
+  expect(await a).toEqual({ applied: 1, remaining: 3 });
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(client.getSyncReceipt()).toMatchObject({ applied: 1, stale: 1, duplicate: 1, retry: 1, waiting: 1, rejected: 1 });
+  expect(loadPendingOps().map(op => [op.id, op.payload.spool_id])).toEqual([[retry.id, 91], [waiting.id, 91], [added.id, 91]]);
+});
+
+it("does not display raw payloads or unknown operation names", () => {
+  const known = enqueuePendingOp("printer_save", { printer_data: { access_code: "private" } });
+  const unknown = enqueuePendingOp("private", { value: "private" });
+  const rows = queueRows([known, unknown]);
+  expect(rows.map(row => row.label)).toEqual(["sync.printer", "sync.other"]);
+  expect(JSON.stringify(rows)).not.toContain("private");
+});

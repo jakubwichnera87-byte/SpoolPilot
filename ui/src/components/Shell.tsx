@@ -20,6 +20,7 @@ import type { TabId } from "../types/domain";
 import type { I18nKey } from "../i18n";
 import { apiClient } from "../platform/transport";
 import { Modal } from "./Modal";
+import { SyncCenter } from "./settings/SyncCenter";
 
 interface NotificationRow {
   id: number;
@@ -48,6 +49,8 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   const dashboard = useAppStore((s) => s.dashboard);
   const live = useAppStore((s) => s.live);
   const pendingOpsCount = useAppStore((s) => s.pendingOpsCount);
+  const syncCenterOpen = useAppStore(s => s.syncCenterOpen);
+  const openSync = () => useAppStore.setState({ syncCenterOpen: true });
   const toasts = useAppStore((s) => s.toasts);
   const dismissToast = useAppStore((s) => s.dismissToast);
   const addToast = useAppStore((s) => s.addToast);
@@ -190,9 +193,9 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
             <span className="truncate">{modeBadge.label}</span>
           </div>
           {pendingOpsCount > 0 && (
-            <div className="text-[11px] px-3 py-1 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">
+            <button type="button" onClick={openSync} className="text-xs px-3 py-2 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
               {t("work.queue")} · {pendingOpsCount}
-            </div>
+            </button>
           )}
         </div>
       </aside>
@@ -239,12 +242,12 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {pendingOpsCount > 0 && (
-              <span
+              <button type="button" aria-label={t("sync.pending") + " " + pendingOpsCount} onClick={openSync}
                 data-testid="mobile-pending-ops-badge"
-                className="md:hidden inline-flex items-center px-1.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30"
+                className="md:hidden inline-flex items-center px-2 py-2 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30"
               >
                 +{pendingOpsCount}
-              </span>
+              </button>
             )}
             <span className={`md:hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-medium ${modeBadge.cls}`}>
               <ModeIcon className="w-3 h-3 shrink-0" />
@@ -337,6 +340,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
       </nav>
 
       {/* Notifications Modal */}
+      {syncCenterOpen && <SyncCenter />}
       <Modal open={notifOpen} title={t("notif.title")} onClose={() => setNotifOpen(false)} maxWidthClass="max-w-lg">
         <div className="space-y-3" data-testid="modal-notifications">
           <div className="flex flex-wrap justify-end gap-2">

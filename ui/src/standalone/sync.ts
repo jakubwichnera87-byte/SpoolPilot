@@ -1,0 +1,67 @@
+import type { PendingMobileOp } from "../types/domain";
+import type { I18nKey } from "../i18n";
+
+export interface SyncReceipt {
+  at: number;
+  applied: number;
+  duplicate: number;
+  stale: number;
+  rejected: number;
+  retry: number;
+  waiting: number;
+}
+
+export interface SyncAck {
+  ok?: boolean;
+  applied: number;
+  skipped_duplicates?: number;
+  skipped_stale?: number;
+  rejected_op_ids?: string[];
+  failed_op_ids?: string[];
+  unapplied_op_ids?: string[];
+  id_map?: Record<string, number>;
+}
+
+/** Never delete an operation unless the entire reply accounts for the submitted batch. */
+export function verifySyncReply(res: SyncAck, sent: PendingMobileOp[]) {
+  const submitted = new Set(sent.map(op => op.id));
+  const invalid = () => { throw new Error("INVALID_SYNC_ACK"); };
+  if (!res || (res.ok !== undefined && res.ok !== true) || submitted.size !== sent.length ||
+      sent.some(op => !op.id || typeof op.id !== "string")) invalid();
+  const counts = [res.applied, res.skipped_duplicates ?? 0, res.skipped_stale ?? 0];
+  if (counts.some(n => !Number.isSafeInteger(n) || n < 0)) invalid();
+  const seen = new Set<string>();
+  for (const ids of [res.failed_op_ids, res.unapplied_op_ids, res.rejected_op_ids]) {
+    if (ids === undefined) continue;
+    if (!Array.isArray(ids)) invalid();
+    for (const id of ids) {
+      if (!submitted.has(id) || seen.has(id)) invalid();
+      seen.add(id);
+    }
+  }
+  if (counts.reduce((sum, n) => sum + n, 0) + seen.size !== sent.length) invalid();
+  if (res.id_map !== undefined && (!res.id_map || Array.isArray(res.id_map) ||
+      typeof res.id_map !== "object" || Object.values(res.id_map).some(n => !Number.isSafeInteger(n) || n <= 0))) invalid();
+  const receipt: SyncReceipt = {
+    at: Date.now(), applied: res.applied, duplicate: res.skipped_duplicates ?? 0,
+    stale: res.skipped_stale ?? 0, rejected: res.rejected_op_ids?.length ?? 0,
+    retry: res.failed_op_ids?.length ?? 0, waiting: res.unapplied_op_ids?.length ?? 0,
+  };
+  return { receipt, retryIds: new Set([...(res.failed_op_ids || []), ...(res.unapplied_op_ids || [])]) };
+}
+
+const labels = new Map<string, I18nKey>([
+  ["spool_create", "sync.newSpool"], ["spool_update", "sync.editSpool"], ["spool_weigh", "sync.weigh"],
+  ["spool_finish", "sync.finish"], ["spool_restore", "sync.reactivate"], ["spool_delete", "sync.deleteSpool"],
+  ["slot", "sync.slot"], ["dryer_start", "sync.dryerStart"], ["dryer_stop", "sync.dryerStop"],
+  ["dry", "sync.dry"], ["dry_snooze", "sync.snooze"], ["maint_done", "sync.maintenance"],
+  ["history_link", "sync.link"], ["cloud_task_spool_map", "sync.link"], ["print_del", "sync.deletePrint"],
+  ["print_manual", "sync.newPrint"], ["shop_add", "sync.shopAdd"], ["shop_del", "sync.shopDelete"],
+  ["shop_to_stock", "sync.purchase"], ["repair_accounting", "sync.accounting"], ["printer_save", "sync.printer"],
+  ["settings_patch", "sync.settings"],
+]);
+
+// Deliberately omit payloads (including printer access codes), raw error details and pairing keys.
+export function queueRows(ops: PendingMobileOp[]) {
+  return ops.map(({ id, ts, kind }) => ({ id, ts: Date.parse(ts), label: labels.get(kind) ?? "sync.other" as I18nKey }));
+}

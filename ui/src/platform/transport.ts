@@ -7,6 +7,7 @@
  *    + automatic lossless v9 -> v10 state migration.
  */
 import type { PendingMobileOp, TransportMode } from "../types/domain";
+import { verifySyncReply, type SyncAck, type SyncReceipt } from "../standalone/sync";
 import { getNativeBridge, isAndroidNativeEnv, nativeHttpRequestAsync } from "./androidBridge";
 
 const PAIRING_STORAGE_KEY = "spoolpilot_v10_pairing";
@@ -297,6 +298,13 @@ export function loadLocalSnapshot<T>(): T | null {
 }
 
 export class ApiClient {
+  private flushRequest?: Promise<{ applied: number; remaining: number }>;
+  private receipt: SyncReceipt | null = null;
+
+  public getSyncReceipt(): SyncReceipt | null {
+    return this.receipt;
+  }
+
   private pairing: PairingConfig;
   private isAndroid: boolean;
   private pcReachable: boolean;
@@ -581,42 +589,40 @@ export class ApiClient {
     throw lastErr;
   }
 
-  public async flushPendingOpsToPc(): Promise<{ applied: number; remaining: number }> {
+  public flushPendingOpsToPc(): Promise<{ applied: number; remaining: number }> {
+    // A user retry can overlap the 10-second poll. Only one request owns a batch.
+    this.flushRequest ??= this.sendPendingOps().finally(() => { this.flushRequest = undefined; });
+    return this.flushRequest;
+  }
+
+  private async sendPendingOps(): Promise<{ applied: number; remaining: number }> {
     if (!this.isAndroid || !this.hasPcBaseUrl()) {
       return { applied: 0, remaining: loadPendingOps().length };
     }
     const ops = loadPendingOps();
     if (ops.length === 0) return { applied: 0, remaining: 0 };
 
+    const pairing = this.pairing;
     const wireOps = ops.map((o) => ({
+      ...(o.payload || {}),
       op_id: o.id,
       kind: o.kind,
       ts: o.ts,
-      ...(o.payload || {}),
     }));
 
-    const res = await this.request<{
-      applied?: number;
-      id_map?: Record<string, number>;
-      failed_op_ids?: string[];
-      unapplied_op_ids?: string[];
-    }>("/api/mobile/sync-ops", {
+    const res = await this.request<SyncAck>("/api/mobile/sync-ops", {
       method: "POST",
       body: { ops: wireOps },
     });
 
-    if (!res || !Number.isSafeInteger(res.applied) || res.applied! < 0 || res.applied! > ops.length ||
-        [res.failed_op_ids, res.unapplied_op_ids].some(ids => ids !== undefined &&
-          (!Array.isArray(ids) || !ids.every(id => typeof id === "string")))) {
-      throw new Error("INVALID_SYNC_ACK");
-    }
+    if (pairing !== this.pairing) throw new Error("SYNC_CONNECTION_CHANGED");
+    const { receipt, retryIds } = verifySyncReply(res, ops);
     const remap = (id: unknown) => {
       const resolved = typeof id === "number" && id < 0 ? res.id_map?.[String(id)] : undefined;
       return resolved && Number.isSafeInteger(resolved) && resolved > 0 ? resolved : id;
     };
-    const keepIds = new Set([...(res.failed_op_ids || []), ...(res.unapplied_op_ids || [])]);
     // Changes queued while the request was in flight belong to the next batch.
-    const acknowledged = new Set(ops.filter((o) => !keepIds.has(o.id)).map((o) => o.id));
+    const acknowledged = new Set(ops.filter((o) => !retryIds.has(o.id)).map((o) => o.id));
     const remaining = loadPendingOps().filter((o) => !acknowledged.has(o.id)).map((op) => {
       // A create in the acknowledged batch may have resolved a queued offline spool.
       const payload = { ...op.payload };
@@ -632,6 +638,7 @@ export class ApiClient {
       return { ...op, payload };
     });
     savePendingOps(remaining);
+    this.receipt = receipt;
     return { applied: Number(res.applied || 0), remaining: remaining.length };
   }
 }

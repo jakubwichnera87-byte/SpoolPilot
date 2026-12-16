@@ -1002,6 +1002,9 @@ export const SettingsScreen: React.FC = () => {
           )}
         </div>
 
+        {apiClient.isAndroidEnv() && <button type="button" data-testid="sync-open"
+          className="px-3 py-2.5 text-xs font-semibold border rounded-xl border-slate-300 dark:border-cockpit-border"
+          onClick={() => useAppStore.setState({ syncCenterOpen: true })}>{t("sync.title")}</button>}
         {transportMode === "pc_local" ? (
           pairInfo ? (
             <div className="flex flex-col sm:flex-row items-center gap-5">

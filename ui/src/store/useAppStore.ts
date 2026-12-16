@@ -1,4 +1,5 @@
 import { dryerClock } from "../standalone/dryer";
+import type { SyncReceipt } from "../standalone/sync";
 import { slotIssue } from "../standalone/slotCheck";
 import { catalogSpool } from "../standalone/spoolHistory";
 import { create } from "zustand";
@@ -94,6 +95,9 @@ interface AppState extends OfflineActions {
   pairing: PairingConfig;
   desktopRemoteInfo: DesktopRemoteInfo | null;
   pendingOpsCount: number;
+  syncCenterOpen: boolean;
+  syncReceipt: SyncReceipt | null;
+  syncInterrupted: boolean;
   backupFile: string | null;
   dashboard: DashboardPayload | null;
   live: LivePrinterState;
@@ -157,6 +161,11 @@ let wsRef: WebSocket | null = null;
 let wsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
+// A local edit may be queued while a remote read is in flight.
+function protectPhoneState() {
+  return apiClient.isAndroidEnv() && (!apiClient.hasPcBaseUrl() || loadPendingOps().length > 0);
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   booted: false,
   loading: true,
@@ -168,6 +177,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   pairing: apiClient.getPairing(),
   desktopRemoteInfo: null,
   pendingOpsCount: loadPendingOps().length,
+  syncCenterOpen: false,
+  syncReceipt: null,
+  syncInterrupted: false,
   backupFile: null,
   dashboard: null,
   live: DEFAULT_LIVE,
@@ -611,6 +623,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     attachAndroidBridgeHandler({
       onEvent: (ev) => get().handleNativeEvent(ev),
       onAndroidBack: () => {
+        if (get().syncCenterOpen) {
+          set({ syncCenterOpen: false });
+          return true;
+        }
         if (get().backupFile !== null) {
           window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
           return true;
@@ -726,18 +742,35 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       }
 
-      // Flush offline mobile queue to PC BEFORE pulling fresh state (prevents stale overwrites)
-      if (apiClient.isAndroidEnv()) {
+      // Do not replace local inventory with a stale server response after an interrupted upload.
+      if (apiClient.isAndroidEnv() && loadPendingOps().length) {
         try {
-          await apiClient.flushPendingOpsToPc();
+          const result = await apiClient.flushPendingOpsToPc();
+          const receipt = apiClient.getSyncReceipt();
+          if (receipt && receipt !== get().syncReceipt && (receipt.rejected || receipt.stale)) {
+            get().addToast(get().t("sync.review"), "error");
+          }
+          set({ syncReceipt: receipt, pendingOpsCount: result.remaining, syncInterrupted: false });
         } catch {
-          // PC might be sleeping; handled below
+          set({ syncInterrupted: true, pendingOpsCount: loadPendingOps().length });
         }
+        if (protectPhoneState()) {
+          const wasPaired = get().transportMode === "android_paired";
+          set({ transportMode: "android_standalone", loading: false, syncing: false });
+          if (wasPaired && apiClient.getMode() === "android_standalone") {
+            const state = get();
+            set({ live: { ...state.live, online: false, mqtt_connected: false } });
+            maybeStartAndroidMqtt(state.dashboard?.printer_config, state.cloudSession);
+          }
+          return;
+        }
+        // A successful batch can replace temporary IDs in purchases, print links and archived spools.
+        await get().syncMobileBundleFromPc();
       }
 
       const dash = await apiClient.request<DashboardPayload>("/api/dashboard",
         apiClient.isAndroidEnv() ? { timeoutMs: 4500 } : undefined);
-      if (apiClient.isAndroidEnv() && !apiClient.hasPcBaseUrl()) {
+      if (protectPhoneState()) {
         set({ syncing: false, loading: false });
         return;
       }
@@ -814,6 +847,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const qs = includeArchived ? "?include_archived=true" : "";
       const res = await apiClient.request<{ spools?: Spool[]; items?: Spool[] } | Spool[]>(`/api/spools${qs}`);
+      if (protectPhoneState()) return;
       const list = (Array.isArray(res) ? res : res.spools ?? res.items ?? []).map(catalogSpool);
       if (includeArchived) {
         set({
@@ -834,6 +868,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const res = await apiClient.request<{ items?: PrintJob[]; prints?: PrintJob[]; total?: number } | PrintJob[]>(
         "/api/prints?limit=5000",
       );
+      if (protectPhoneState()) return;
       const list = Array.isArray(res) ? res : res.items ?? res.prints ?? [];
       const total = Array.isArray(res) ? list.length : Math.max(Number(res.total || 0), list.length);
       set({ prints: list, totalPrintsCount: total });
@@ -846,6 +881,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshMaintenance: async () => {
     try {
       const res = await apiClient.request<{ items?: MaintenanceItem[] }>("/api/maintenance");
+      if (protectPhoneState()) return;
       set({ maintenance: res.items || [] });
       get().persistSnapshot();
     } catch {
@@ -856,6 +892,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   refreshShopping: async () => {
     try {
       const res = await apiClient.request<{ items?: ShoppingItem[] }>("/api/shopping-list");
+      if (protectPhoneState()) return;
       set({ shoppingItems: res.items || [] });
       get().persistSnapshot();
     } catch {
@@ -868,6 +905,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const res = await apiClient.request<{ items?: DryingLog[]; logs?: DryingLog[] } | DryingLog[]>(
         "/api/drying-logs",
       );
+      if (protectPhoneState()) return;
       const logs = Array.isArray(res) ? res : res.items ?? res.logs ?? [];
       set({ dryingLogs: logs });
       get().persistSnapshot();
@@ -1066,12 +1104,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   syncMobileBundleFromPc: async () => {
+    if (protectPhoneState()) return false;
     try {
       const lang = get().settings.language === "pl" ? "pl" : "en";
       const bundle = await apiClient.request<PersistedSnapshot>(
         `/api/mobile/bundle?full_export=true&lang=${lang}`,
       );
-      if (bundle && typeof bundle === "object") {
+      if (bundle && typeof bundle === "object" && !protectPhoneState()) {
         get().hydrateFromBundle(bundle, { persist: true, startMqtt: apiClient.isAndroidEnv() });
         await get().pullCloudSessionFromPc();
         return true;
@@ -1314,7 +1353,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           qrScannerOpen: false,
         });
 
-        if (res.bundle && typeof res.bundle === "object") {
+        if (res.bundle && typeof res.bundle === "object" && !protectPhoneState()) {
           get().hydrateFromBundle(res.bundle, { persist: true, startMqtt: apiClient.isAndroidEnv() });
         }
         await get().pullCloudSessionFromPc();
