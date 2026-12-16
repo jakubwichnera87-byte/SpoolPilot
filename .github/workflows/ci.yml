@@ -61,7 +61,8 @@ jobs:
       - name: Install backend & test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
+          pip install -r requirements-pi.txt pytest pytest-asyncio playwright
+          python -m playwright install --with-deps chromium
 
       - name: Backend syntax, SQLite init, English default & cross-file version parity check
         env:
@@ -99,7 +100,7 @@ jobs:
           asyncio.run(main())
           EOF
 
-      - name: Run SpoolPilot v10 Pytest & Chromium E2E Suite
+      - name: Run SpoolPilot Pytest & Chromium E2E Suite
         env:
           PYTHONPATH: .
           SPOOLPILOT_DATA_DIR: /tmp/spoolpilot_pytest_data

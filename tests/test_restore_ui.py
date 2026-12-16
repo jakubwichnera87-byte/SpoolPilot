@@ -138,7 +138,11 @@ def test_review_targets_server_and_requires_two_actions(tmp_path, paired):
         browser.close()
 
 
-def test_manual_update_check_uses_public_test_releases_only():
+def test_manual_update_check_uses_public_test_releases_only(tmp_path):
+    from scripts.build_apk_linux import _inject_build_meta_into_staged_html
+    test_apk = tmp_path / "test.html"
+    test_apk.write_bytes(MOBILE.read_bytes())
+    _inject_build_meta_into_staged_html(test_apk, "test")
     playwright = pytest.importorskip("playwright.sync_api")
     with playwright.sync_playwright() as pw:
         browser = pw.chromium.launch()
@@ -150,18 +154,44 @@ def test_manual_update_check_uses_public_test_releases_only():
             requests.append(route.request)
             route.fulfill(json=[
                 {"tag_name": "v99.0.0", "published_at": "2026-12-20"},
-                {"tag_name": "test-11.0.0-abcdef1", "prerelease": True, "published_at": "2026-12-16"},
+                {"tag_name": "test-98.0.0-abcdef1", "prerelease": True, "published_at": "2026-12-16"},
             ], headers={"Access-Control-Allow-Origin": "*"})
 
         page.route("https://api.github.com/**", fake_github)
-        page.goto(MOBILE.as_uri())
+        page.goto(test_apk.as_uri())
         page.get_by_test_id("mob-nav-settings").click()
         assert not requests
         page.get_by_test_id("btn-check-updates").click()
         panel = page.get_by_test_id("test-updates")
-        panel.get_by_text("TEST 11.0.0", exact=False).wait_for()
+        panel.get_by_text("TEST 98.0.0", exact=False).wait_for()
         assert len(requests) == 1 and "authorization" not in requests[0].headers
         assert "v99" not in panel.inner_text()
         assert not page.get_by_test_id("select-update-channel").count()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        browser.close()
+
+
+def test_production_android_uses_stable_release_by_default():
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 320, "height": 700})
+        page.set_default_timeout(6500)
+        requests = []
+
+        def fake_github(route):
+            requests.append(route.request)
+            route.fulfill(json={"tag_name": "v99.0.0", "prerelease": False, "assets": []},
+                          headers={"Access-Control-Allow-Origin": "*"})
+
+        page.route("https://api.github.com/**", fake_github)
+        page.goto(MOBILE.as_uri())
+        page.get_by_test_id("mob-nav-settings").click()
+        assert page.get_by_test_id("select-update-channel").input_value() == "stable"
+        assert not requests
+        page.get_by_test_id("btn-check-updates").click()
+        page.get_by_text("v99.0.0", exact=False).first.wait_for()
+        assert len(requests) == 1 and requests[0].url.endswith("/releases/latest")
+        assert "authorization" not in requests[0].headers
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         browser.close()

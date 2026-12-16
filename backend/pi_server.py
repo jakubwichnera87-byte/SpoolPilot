@@ -54,22 +54,36 @@ font:16px/1.5 system-ui,sans-serif}main{width:min(88%,25rem);margin:2rem auto}b{
 h1{font-size:1.55rem}p{color:#afb9c6}input,button{box-sizing:border-box;font:inherit;width:100%;
 border:1px solid #434c53;background:#1a2028;color:inherit;padding:.75rem;border-radius:.75rem;margin:.5rem 0}
 button{color:#111820;background:#baf251;font-weight:650;cursor:pointer}code{color:#f6f7fa;overflow-wrap:anywhere}
-[role=alert]{color:#ffb481}</style></head>
-<body><main><b>SpoolPilot · Raspberry Pi</b><h1>Połącz z serwerem</h1>
-<p>Na Raspberry Pi otwórz katalog aplikacji i uruchom <code>python3 scripts/pi_control.py pair</code>.
-Wklej klucz wyświetlony w terminalu.</p>
-<form id="gate" method="post"><label>Klucz parowania<input id="key" type="password" maxlength="256" required
-autocomplete="current-password"></label><button>Połącz</button><div role="alert"></div></form></main>
+[role=alert]{color:#ffb481}#lang{width:auto;float:right;font-size:.86rem;padding:.25rem .65rem;margin:0;
+background:none;color:#bbf253}h1{clear:both;padding-top:.75rem}</style></head>
+<body><main><button type="button" id="lang">English</button><b>SpoolPilot · Raspberry Pi</b>
+<h1></h1><p><span id="help"></span> <code>python3 scripts/pi_control.py pair</code>.<br><span id="paste"></span></p>
+<form id="gate" method="post"><label><span id="label"></span><input id="key" type="password" maxlength="256" required
+autocomplete="current-password"></label><button></button><div role="alert"></div></form></main>
 <script>
 const form = document.querySelector('form');
+const toggle = document.querySelector('#lang');
+let pl = navigator.language.startsWith('pl');
+function translate(){
+  document.documentElement.lang = pl ? 'pl' : 'en';
+  toggle.textContent = pl ? 'English' : 'Polski';
+  document.querySelector('h1').textContent = pl ? 'Połącz z serwerem' : 'Connect to your server';
+  document.querySelector('#help').textContent = pl ? 'Na Raspberry Pi otwórz katalog aplikacji i uruchom' : 'On the Pi, open the app folder and run';
+  document.querySelector('#paste').textContent = pl ? 'Wklej klucz wyświetlony w terminalu.' : 'Paste the key shown in your terminal.';
+  form.querySelector('#label').textContent = pl ? 'Klucz parowania' : 'Pairing key';
+  form.querySelector('button').textContent = pl ? 'Połącz' : 'Connect';
+  form.querySelector('[role=alert]').textContent = '';
+}
+toggle.onclick=()=>{pl=!pl;translate()};
+translate();
 async function enter(key) {
   const err = form.querySelector('[role=alert]');
   err.textContent = '';
   try {
     const resp = await fetch('/pi/session', {method:'POST', headers:{Authorization:'Bearer '+key.trim()}});
     if (resp.ok) { location.replace('/'); return; }
-    err.textContent = 'Sprawdź klucz parowania.';
-  } catch {err.textContent = 'Serwer jest niedostępny.';}
+    err.textContent = pl ? 'Sprawdź klucz parowania.' : 'Check your pairing key.';
+  } catch {err.textContent = pl ? 'Serwer jest niedostępny.' : 'Server unavailable.';}
 }
 form.onsubmit = e => {e.preventDefault();enter(document.getElementById('key').value)};
 async function desktop(){

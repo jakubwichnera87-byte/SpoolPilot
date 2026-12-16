@@ -10,10 +10,17 @@ import subprocess
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FOLDER = "SpoolPilot-Raspberry-Pi-test"
+FOLDER = "SpoolPilot-Raspberry-Pi"
 
 
-def build(output: Path) -> None:
+def build(output: Path, *, channel: str = "stable") -> None:
+    if channel not in {"test", "stable"}:
+        raise ValueError("Invalid channel")
+    folder = FOLDER + ("-test" if channel == "test" else "")
+    version = json.loads((ROOT / "ui/package.json").read_text())["version"]
+    html = (ROOT / "frontend/dist/index.html").read_text()
+    if f'MOB_BUILD_CHANNEL = "{channel}"' not in html or f'MOB_APP_VERSION = "{version}"' not in html:
+        raise ValueError("Build the matching frontend before packaging")
     subprocess.run(["bash", "scripts/install_pi.sh", "--check"], cwd=ROOT, check=True)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     inputs = [ROOT / name for name in (
@@ -29,14 +36,14 @@ def build(output: Path) -> None:
         for path in inputs:
             if path.is_symlink() or not path.resolve().is_relative_to(ROOT) or not path.is_file():
                 raise ValueError(f"Missing or unsafe package input {path.name}")
-            info = archive.gettarinfo(str(path), arcname=f"{FOLDER}/{path.relative_to(ROOT).as_posix()}")
+            info = archive.gettarinfo(str(path), arcname=f"{folder}/{path.relative_to(ROOT).as_posix()}")
             info.uid = info.gid = 0
             info.uname = info.gname = ""
             info.mode = 0o755 if path.suffix == ".sh" else 0o644
             with path.open("rb") as src:
                 archive.addfile(info, src)
-        data = json.dumps({"commit_sha":revision, "channel":"test","variant":"test-pi"}).encode()
-        info = tarfile.TarInfo(f"{FOLDER}/build_info.json")
+        data = json.dumps({"commit_sha":revision, "channel":channel, "version": version, "variant":channel+"-pi"}).encode()
+        info = tarfile.TarInfo(f"{folder}/build_info.json")
         info.size = len(data)
         archive.addfile(info, io.BytesIO(data))
     print(output.name, output.stat().st_size, revision)

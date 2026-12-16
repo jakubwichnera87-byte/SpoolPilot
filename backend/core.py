@@ -1,4 +1,4 @@
-"""Shared core state, serializers, schemas, and domain helpers for SpoolPilot v10.0."""
+"""Shared core state, serializers, schemas, and domain helpers for SpoolPilot."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "10.0.5"
+APP_VERSION = "20.0.0"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("

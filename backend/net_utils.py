@@ -127,13 +127,9 @@ def render_mobile_pair_landing_page(
     """Renders the 1-tap Mobile QR Pairing landing page when scanned with Android's system camera."""
     is_pl = str(lang or "en").strip().lower().startswith("pl")
     qs = urlencode({"lan": lan_url, "ts": tailscale_url or "", "t": pair_token})
-    deep_link = f"spoolpilot://pair?{qs}"
     package = "app.bambuspool.test" if test_build else "app.bambuspool"
-    intent_link = f"intent://pair?{qs}#Intent;scheme=spoolpilot;package={package};end"
-    # Both APKs register the same custom scheme. On TEST use an explicit
-    # Android intent so the stable app cannot intercept the pairing attempt.
-    if test_build:
-        deep_link = intent_link
+    # Both channels register the same scheme. Address the matching Android app.
+    deep_link = f"intent://pair?{qs}#Intent;scheme=spoolpilot;package={package};end"
 
     esc_pr = html.escape(printer_name or "SpoolPilot PC", quote=True)
     esc_lan = html.escape(lan_url, quote=True)
@@ -166,7 +162,7 @@ def render_mobile_pair_landing_page(
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>SpoolPilot — QR Pairing</title>
+<title>SpoolPilot · {'Parowanie QR' if is_pl else 'QR pairing'}</title>
 <style>
   body {{ font-family: -apple-system, Segoe UI, Roboto, sans-serif; background: #090d14; color: #f8fafc; padding: 20px; max-width: 460px; margin: 0 auto; }}
   .card {{ background: #131b26; border: 1.5px solid rgba(0,174,66,0.55); border-radius: 20px; padding: 22px; text-align: center; box-shadow: 0 18px 40px rgba(0,0,0,0.45); }}
@@ -195,12 +191,6 @@ def render_mobile_pair_landing_page(
   setTimeout(function() {{
     window.location.href = {json.dumps(deep_link)};
   }}, 250);
-  document.getElementById('btn-deep').addEventListener('click', function() {{
-    if (this.href.startsWith("intent:")) return;
-    setTimeout(function() {{
-      window.location.href = {json.dumps(intent_link)};
-    }}, 600);
-  }});
 </script>
 </body>
 </html>"""

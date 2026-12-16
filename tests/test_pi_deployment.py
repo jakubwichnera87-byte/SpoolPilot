@@ -119,6 +119,28 @@ def test_pi_installer_preflight_and_service(tmp_path):
         run("--check",port=bad,ok=False)
 
 
+@pytest.mark.parametrize("locale,labels", [("pl-PL", ["Połącz", "Connect"]), ("en-US", ["Connect", "Połącz"])])
+def test_pi_sign_in_switches_language_without_exposing_key(locale, labels):
+    from backend.pi_server import sign_in_page
+    runtime = pytest.importorskip("playwright.sync_api")
+    with runtime.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 320, "height": 650}, locale=locale)
+        page.route("**/pi/session", lambda route: route.fulfill(status=401))
+        page.route("http://server/", lambda route: route.fulfill(
+            status=200, body=sign_in_page().body, content_type="text/html; charset=utf-8"))
+        page.goto("http://server/")
+        page.fill("#key", "local-test-key")
+        for label in labels:
+            page.get_by_role("button", name=label, exact=True).click()
+            alert = page.get_by_role("alert")
+            runtime.expect(alert).to_have_text("Check your pairing key." if label == "Connect" else "Sprawdź klucz parowania.")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert "local-test-key" not in page.content() + page.url
+            page.locator("#lang").click()
+        browser.close()
+
+
 def test_paired_phone_loads_protected_thumbnail_without_url_key(tmp_path):
     """Android images have no browser session. Only the paired origin gets a header."""
     from tests._cdp_browser import AndroidStaticServer

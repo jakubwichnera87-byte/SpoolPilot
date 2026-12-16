@@ -1,4 +1,4 @@
-name: SpoolPilot Stable Cloud Release Factory (v*)
+name: Verify and stage stable release
 
 on:
   push:
@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v10.0.0)"
+        description: "Release tag (e.g. v20.0.0)"
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   verify-stable:
@@ -27,13 +27,17 @@ jobs:
 
       - name: Resolve release tag & version
         id: meta
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.tag }}"
-          else
-            TAG="${GITHUB_REF_NAME}"
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            TAG="$REQUESTED_TAG"
           fi
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           VER="${TAG#v}"
+          test "$(jq -r .version ui/package.json)" = "$VER"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "Resolved Stable Release: tag=${TAG}, version=${VER}"
@@ -72,7 +76,8 @@ jobs:
       - name: Install backend & test dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install fastapi "uvicorn[standard]" aiosqlite httpx websockets Pillow "qrcode[pil]" python-multipart paho-mqtt pytest pytest-asyncio
+          pip install -r requirements-pi.txt pytest pytest-asyncio playwright
+          python -m playwright install --with-deps chromium
 
       - name: Python syntax & release version parity check
         env:
@@ -103,6 +108,20 @@ jobs:
           BAMBUSPOOL_DATA_DIR: /tmp/spoolpilot_stable_pytest_data
         run: |
           python -m pytest tests/ -v
+      - name: Assemble and check the matching headless server
+        run: |
+          set -euo pipefail
+          python scripts/build_pi_bundle.py --output "SpoolPilot-Raspberry-Pi-${{ steps.meta.outputs.tag }}.tar.gz"
+          tar -xzf "SpoolPilot-Raspberry-Pi-${{ steps.meta.outputs.tag }}.tar.gz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/SpoolPilot-Raspberry-Pi"
+          bash scripts/install_pi.sh --check
+          test "$(jq -r .channel build_info.json)" = stable
+          test "$(jq -r .commit_sha build_info.json)" = "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: pi-stable
+          path: SpoolPilot-Raspberry-Pi-${{ steps.meta.outputs.tag }}.tar.gz
+          if-no-files-found: error
 
   build-windows-exe:
     name: Build Windows Stable Installer (.exe)
@@ -277,6 +296,10 @@ jobs:
           TAG="${{ needs.verify-stable.outputs.tag }}"
           python scripts/build_apk_linux.py --output "dist/SpoolPilot-${TAG}.apk" "${KS_ARGS[@]}"
           test -f "dist/SpoolPilot-${TAG}.apk"
+          # The installed stable app must accept this APK as an in-place update.
+          signer=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs "dist/SpoolPilot-${TAG}.apk" | tee "$RUNNER_TEMP/cert.txt"
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: 323e64cd6e0d597cb3c950b30c4e6ccadeaaeb961df90e60dc777ea16f1dd946' "$RUNNER_TEMP/cert.txt"
 
       - name: Upload Android Stable APK Artifact
         uses: actions/upload-artifact@v6
@@ -285,83 +308,34 @@ jobs:
           path: dist/SpoolPilot-${{ needs.verify-stable.outputs.tag }}.apk
           if-no-files-found: error
 
-  publish-stable-release:
-    name: Publish Stable GitHub Release (Latest)
+  stage-stable-release:
+    name: Prepare verified stable assets for publication
     needs: [verify-stable, build-windows-exe, build-android-apk]
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-
-      - name: Download both cloud-built stable artifacts
-        uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v7
         with:
           path: ./release_assets
           merge-multiple: true
-
-      - name: Publish GitHub Stable Release
+      - name: Stage a new draft without overwriting published files
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.verify-stable.outputs.tag }}
-          VER: ${{ needs.verify-stable.outputs.version }}
         run: |
-          set -e
-          ls -lh ./release_assets/
-          EXE="./release_assets/SpoolPilot_Setup_${TAG}.exe"
-          APK="./release_assets/SpoolPilot-${TAG}.apk"
-          test -f "$EXE"
-          test -f "$APK"
-
-          python3 - << 'PYEOF'
-          import os, subprocess
-          from pathlib import Path
-          tag = os.environ["TAG"]
-          sha = os.environ["GITHUB_SHA"][:7]
-          custom = Path("docs/releases") / f"{tag}.md"
-          downloads = (
-              "\n\n### Downloads\n"
-              f"- `SpoolPilot_Setup_{tag}.exe` — Windows 10/11 installer\n"
-              f"- `SpoolPilot-{tag}.apk` — Android companion app (SDK 34)\n"
-          )
-          if custom.is_file():
-              body = custom.read_text(encoding="utf-8").strip()
-              notes = body.replace("{BUILD_SHA}", sha)
-              if "### Downloads" not in notes:
-                  notes += downloads
-          else:
-              try:
-                  prev = subprocess.check_output(["git", "describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD^"], text=True, stderr=subprocess.DEVNULL).strip()
-                  rng = f"{prev}..HEAD"
-              except subprocess.CalledProcessError:
-                  prev, rng = "", "-n 15"
-              log_args = ["git", "log", "--pretty=format:- %s (%h)"] + (rng.split() if rng.startswith("-n") else [rng])
-              changelog = subprocess.check_output(log_args, text=True).strip() or "- (no commits)"
-              notes = (
-                  f"- **Build SHA:** `{sha}`\n\n"
-                  f"### Changes{(' since ' + prev) if prev else ''}\n{changelog}" + downloads
-              )
-          title = f"SpoolPilot {tag}"
-          first = notes.splitlines()[0].strip() if notes.strip() else ""
-          if custom.is_file() and first.startswith("# "):
-              title = first[2:].strip()
-              notes = "\n".join(notes.splitlines()[1:]).lstrip("\n")
-          Path("/tmp/stable_release_notes.md").write_text(notes, encoding="utf-8")
-          Path("/tmp/stable_release_title.txt").write_text(title, encoding="utf-8")
-          PYEOF
-          REL_TITLE="$(cat /tmp/stable_release_title.txt)"
-
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" \
-              --title "$REL_TITLE" \
-              --notes-file /tmp/stable_release_notes.md \
-              --prerelease=false \
-              --latest
-            gh release upload "$TAG" "$EXE" "$APK" --clobber
-          else
-            gh release create "$TAG" "$EXE" "$APK" \
-              --title "$REL_TITLE" \
-              --notes-file /tmp/stable_release_notes.md \
-              --latest
-          fi
+          set -euo pipefail
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          test -s "docs/releases/$TAG.md"
+          sed "s/{BUILD_SHA}/${GITHUB_SHA:0:7}/g" "docs/releases/$TAG.md" > "$RUNNER_TEMP/notes.md"
+          cd release_assets
+          files=("SpoolPilot_Setup_$TAG.exe" "SpoolPilot-$TAG.apk" "SpoolPilot-Raspberry-Pi-$TAG.tar.gz")
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "SpoolPilot $TAG · Stable" --notes-file "$RUNNER_TEMP/notes.md" \
+            "${files[@]}" SHA256SUMS.txt

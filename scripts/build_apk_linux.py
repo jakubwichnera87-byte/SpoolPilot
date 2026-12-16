@@ -97,7 +97,7 @@ def _run(cmd: list[str], *, desc: str) -> subprocess.CompletedProcess[str]:
     if res.returncode != 0:
         raise RuntimeError(
             f"{desc} failed (exit {res.returncode}):\n"
-            f"CMD: {' '.join(cmd)}\n"
+            f"Tool: {Path(cmd[0]).name}\n"
             f"STDOUT:\n{res.stdout}\n"
             f"STDERR:\n{res.stderr}"
         )

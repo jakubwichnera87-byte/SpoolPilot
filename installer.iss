@@ -1,6 +1,6 @@
 ; Inno Setup Script for SpoolPilot — Focused Bambu Lab Command Center (PL + EN)
 #ifndef AppVersion
-  #define AppVersion "10.0.5"
+  #define AppVersion "20.0.0"
 #endif
 #ifndef OutputBaseFilename
   #define OutputBaseFilename "SpoolPilot_Setup_v" + AppVersion
@@ -77,12 +77,11 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
 begin
-  // Cleanly stop any running SpoolPilot.exe, legacy BambuSpool.exe, or background run_server.py before replacing binaries (100% preserves user DB!)
+  // Only stop packaged apps. Standalone Python servers may belong to another project.
   // NO "/T" (kill process tree): an in-app update starts this installer as a CHILD of SpoolPilot.exe, so killing
   // the tree killed the installer itself halfway — the app vanished and the update was never installed.
   Exec('taskkill.exe', '/F /IM SpoolPilot.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/F /IM BambuSpool.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('powershell.exe', '-NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process -Filter ''Name = ''''python.exe'''' OR Name = ''''pythonw.exe'''''' | Where-Object { $_.CommandLine -match ''run_server\.py|desktop_app\.py'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(400);
   Result := '';
 end;

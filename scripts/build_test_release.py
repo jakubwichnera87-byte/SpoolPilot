@@ -68,15 +68,16 @@ def assemble(runtime: Path, out: Path) -> None:
     out.mkdir(exist_ok=True, parents=True)
     index = WEB / "index.html"
     raw = index.read_text(encoding="utf-8")
-    if f'MOB_APP_VERSION = "{version}"' not in raw or 'MOB_BUILD_CHANNEL = "test"' not in raw:
-        raise ValueError("Rebuild the TEST frontend first")
+    if f'MOB_APP_VERSION = "{version}"' not in raw or 'MOB_BUILD_CHANNEL = "stable"' not in raw:
+        raise ValueError("Rebuild the unmodified frontend first")
     if 'MOB_BUILD_SHA = "dev"' not in raw:
         raise ValueError("Expected a fresh Vite build")
-    stamped = raw.replace('MOB_BUILD_SHA = "dev"', f'MOB_BUILD_SHA = "{revision[:7]}"')
+    test_ui = raw.replace('MOB_BUILD_CHANNEL = "stable"', 'MOB_BUILD_CHANNEL = "test"')
+    stamped = test_ui.replace('MOB_BUILD_SHA = "dev"', f'MOB_BUILD_SHA = "{revision[:7]}"')
     index.write_text(stamped, encoding="utf-8")
     try:
         build_windows(runtime, out / WINDOWS, version, revision)
-        build_pi(out / "SpoolPilot-Raspberry-Pi-test.tar.gz")
+        build_pi(out / "SpoolPilot-Raspberry-Pi-test.tar.gz", channel="test")
         with tarfile.open(out / "SpoolPilot-webui-test.tar.gz", "w:gz") as web:
             web.add(WEB, arcname=".")
     finally:
