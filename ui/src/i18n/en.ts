@@ -101,6 +101,10 @@ export const en = {
   "manual.hint": "Enter actual usage. It will be deducted from the selected roll even for a failed print. Only add prints that were not recorded automatically.",
   "manual.error": "Save unconfirmed. Check print history and available device storage.",
 
+  "plan.include": "Include matching spares",
+  "plan.preview": "Preview with spare rolls",
+  "plan.same": "Same brand, material, variant, color name and RGB code. Check the shade and profile before printing. Preview only.",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

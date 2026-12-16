@@ -1,0 +1,16 @@
+{
+  "base": {"brand": "Workshop", "material": "PLA", "subtype": "Silk", "color_name": "Dune", "rgba": "D3AA4FFF", "label_weight": 750, "core_weight": 170, "cost_per_kg": 68, "archived": false, "is_rfid": false},
+  "rolls": [
+    {"id": 13, "weight_used": 675, "remaining_g": 75, "archived": true},
+    {"id": 14, "weight_used": 740, "remaining_g": 10},
+    {"id": 15, "weight_used": 570, "remaining_g": 180, "cost_per_kg": 60},
+    {"id": 16, "weight_used": 670, "remaining_g": 80, "cost_per_kg": 70},
+    {"id": 17, "weight_used": 570.01, "remaining_g": 180},
+    {"id": 18, "weight_used": 0, "remaining_g": 750, "material": "PETG"},
+    {"id": 19, "weight_used": 0, "remaining_g": 750, "rgba": "DEAA4FFF"},
+    {"id": 20, "weight_used": 0, "remaining_g": 750, "dryer_active": {"remaining_minutes": 120}}
+  ],
+  "job": {"id": 99, "title": "Stone tray", "status": "completed", "filament_grams": 240, "duration_seconds": 5400,
+    "slot_breakdown": [{"spool_id": 13, "grams": 70}, {"spool_id": 14, "grams": 160}, {"spool_id": 14, "grams": 10}]},
+  "expected": [[14, 15], [13, 16]]
+}

@@ -103,6 +103,10 @@ export const pl: Record<I18nKey, string> = {
   "manual.hint": "Wpisz faktyczne zużycie. Odliczymy je z wybranej szpuli także przy nieudanym wydruku. Dodaj tylko wydruk, którego nie zarejestrowano automatycznie.",
   "manual.error": "Brak potwierdzenia zapisu. Sprawdź historię i dostępną pamięć urządzenia.",
 
+  "plan.include": "Uwzględnij szpule zastępcze",
+  "plan.preview": "Przelicz z zamiennikami",
+  "plan.same": "Zgodna marka, materiał, odmiana, nazwa i kod koloru. Sprawdź odcień i profil przed drukiem. To tylko podgląd.",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

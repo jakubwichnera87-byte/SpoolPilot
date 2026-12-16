@@ -78,3 +78,42 @@ def test_repeat_from_current_inventory(tmp_path, mode):
             assert [(op["kind"], op["payload"]["is_favorite"]) for op in ops] == [("print_fav", True), ("print_fav", False)]
         else:
             assert api.get("/api/spools").json() == before
+
+
+def test_equivalent_rolls_are_only_a_preview():
+    pw = pytest.importorskip("playwright.sync_api")
+    sample = json.loads((ROOT / "tests/fixtures/substitutions.json").read_text())
+    snapshot = {
+        "settings": {"language": "pl"},
+        "prints": [sample["job"]],
+        "spools": [{**sample["base"], **row} for row in sample["rolls"]],
+    }
+    with pw.sync_playwright() as runtime:
+        browser = runtime.chromium.launch()
+        page = browser.new_page(viewport={"width": 320, "height": 690}, offline=True)
+        page.add_init_script('localStorage.spoolpilot_v10_snapshot = JSON.stringify(' + json.dumps(snapshot) + ')')
+        page.goto((ROOT / "android/assets/www/index.html").as_uri())
+        page.set_default_timeout(6500)
+        tid = page.get_by_test_id
+        tid("mob-nav-history").click()
+        tid("filter-ready").click()
+        assert not tid("history-print-row").count()
+        tid("include-equivalent").check()
+        tid("btn-expand-print").click()
+        plan = tid("repeat-plan")
+        plan.locator("summary").click()
+        assert "1×" in tid("repeat-capacity").inner_text()
+        assert "#13 → #16" in tid("preview-swaps").inner_text()
+        assert "#14 → #15" in tid("preview-swaps").inner_text()
+        assert "15,10 PLN" in tid("batch-summary").inner_text()
+        tid("use-equivalent").uncheck()
+        assert tid("batch-total").count() == 0
+        tid("use-equivalent").check()
+        plan.locator("input").first.fill("2")
+        assert tid("batch-total").count() == 0
+        assert tid("preview-swaps").count() == 0
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+        assert not page.evaluate("JSON.parse(localStorage.spoolpilot_v10_pending_ops || '[]').length")
+        original = page.evaluate("JSON.parse(localStorage.spoolpilot_v10_snapshot).prints[0]")
+        assert original["slot_breakdown"] == sample["job"]["slot_breakdown"]
+        browser.close()

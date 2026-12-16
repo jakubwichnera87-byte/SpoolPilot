@@ -2,6 +2,13 @@ import type { AppSettings, PrintJob, SlotView, Spool } from "../types/domain";
 
 export type A1Model = "A1 Mini" | "A1";
 
+export function netCentigrams(spool: Spool) {
+  // remaining_g is rounded to a tenth for display. Prefer the actual net mass.
+  const net = Number.isFinite(spool.label_weight) && Number.isFinite(spool.weight_used)
+    ? spool.label_weight - spool.weight_used : spool.remaining_g;
+  return Number.isFinite(net) ? Math.floor(Math.max(0, net) * 100 + 1e-7) : null;
+}
+
 export function a1Model(input?: string): A1Model | undefined {
   const name = input?.trim().toUpperCase().replace(/^BAMBU LAB\s*/, "").replace(/[ _-]/g, "");
   if (name === "A1MINI" || name === "A1M" || name === "N1") return "A1 Mini";
@@ -28,11 +35,8 @@ export function planRepeat(job: PrintJob, spools: Spool[] | ReadonlyMap<number, 
     const spool = current?.archived ? undefined : current;
     const slot = slots.find(s => (s.spool_id ?? s.spool?.id) === id);
     const needed = Math.ceil(grams * 100 - 1e-7) * copies;
-    // remaining_g is rounded to a tenth for display. Prefer the actual net mass.
-    const net = spool && Number.isFinite(spool.label_weight) && Number.isFinite(spool.weight_used)
-      ? spool.label_weight - spool.weight_used : spool?.remaining_g;
-    const available = net != null && Number.isFinite(net)
-      ? Math.floor(Math.max(0, net) * 100 + 1e-7) - Math.ceil(reserve * 100 - 1e-7) : null;
+    const net = spool ? netCentigrams(spool) : null;
+    const available = net === null ? null : net - Math.ceil(reserve * 100 - 1e-7);
     return {
       id, spool, slot: slot?.title,
       need: needed / 100,
@@ -44,7 +48,7 @@ export function planRepeat(job: PrintJob, spools: Spool[] | ReadonlyMap<number, 
   if (Math.abs(accounted - job.filament_grams) > 0.005 || !Number.isFinite(job.filament_grams) || job.filament_grams <= 0) complete = false;
   const capacity = complete && rows.length && rows.every(r => r.max !== null)
     ? Math.min(...rows.map(r => r.max!)) : null;
-  return { rows, capacity, copies };
+  return { rows, capacity, copies, reserve, complete };
 }
 
 export const DEFAULT_RESERVE = 10;
@@ -53,9 +57,10 @@ export function isCompleted(status: string) {
   return /^(completed?|finish(?:ed)?|success(?:ful)?|done)$/i.test(String(status || "").trim());
 }
 
-export function canRepeat(job: PrintJob, stock: ReadonlyMap<number, Spool>) {
+export function canRepeat(job: PrintJob, stock: ReadonlyMap<number, Spool>, equivalents?: ReturnType<typeof replacementIndex>) {
   if (!isCompleted(job.status)) return false;
-  return (planRepeat(job, stock, [], 1, DEFAULT_RESERVE)?.capacity ?? 0) > 0;
+  const original = planRepeat(job, stock, [], 1, DEFAULT_RESERVE);
+  return (original?.capacity ?? 0) > 0 || !!(equivalents && replacementPlan(job, original, equivalents, []));
 }
 
 type Rates = Pick<AppSettings, "energy_cost_per_kwh" | "printer_avg_watts" | "default_cost_per_kg">;
@@ -78,4 +83,57 @@ export function batchUsage(job: PrintJob, plan: NonNullable<ReturnType<typeof pl
   const energy = kwh !== null && price(settings.energy_cost_per_kwh) ? kwh * settings.energy_cost_per_kwh : null;
   const total = filament !== null && energy !== null ? filament + energy : null;
   return { seconds, kwh, grams, filament, energy, total };
+}
+
+// A matching label on a roll of a different shade is not sufficient. A replacement
+// must match the brand, material, variant, label and RGB code of the saved reel.
+function replacementKey(spool: Spool) {
+  const part = (x?: string) => String(x || "").trim().toUpperCase();
+  const hex = part(spool.rgba || spool.hex).replace(/^#/, "");
+  if (!part(spool.brand) || !part(spool.material) || !/^[0-9A-F]{6}([0-9A-F]{2})?$/.test(hex)) return null;
+  return JSON.stringify([part(spool.brand), part(spool.material), part(spool.subtype), part(spool.color_name), hex.slice(0, 6)]);
+}
+
+export function replacementIndex(stock: ReadonlyMap<number, Spool>) {
+  const groups = new Map<string, { id: number; left: number }[]>();
+  for (const spool of stock.values()) {
+    if (spool.archived || spool.dryer_active) continue;
+    const key = replacementKey(spool);
+    const left = netCentigrams(spool);
+    if (!key || !left) continue;
+    const group = groups.get(key) || [];
+    group.push({ id: spool.id, left });
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) group.sort((a, b) => a.left - b.left || a.id - b.id);
+  return { stock, groups };
+}
+
+export function replacementPlan(job: PrintJob, original: ReturnType<typeof planRepeat>,
+  index: ReturnType<typeof replacementIndex>, slots: SlotView[]) {
+  if (!original || !original.complete || (original.capacity ?? 0) >= original.copies) return null;
+  const { stock, groups } = index;
+  const claimed = new Set(original.rows.map(r => r.id));
+  const swaps = new Map<number, number>();
+  // Allocate the largest request first. Use the smallest sufficient roll,
+  // never rely on automatic spool switching and never count one reel twice.
+  const short = original.rows.filter(r => r.balance === null || r.balance < 0);
+  for (const row of short.sort((a, b) => b.need - a.need)) {
+    const source = stock.get(row.id);
+    const key = source && replacementKey(source);
+    if (!key) return null;
+    const required = Math.round(row.need * 100) + Math.ceil(original.reserve * 100 - 1e-7);
+    const candidate = groups.get(key)?.find(s => !claimed.has(s.id) && s.left >= required);
+    if (!candidate) return null;
+    claimed.add(candidate.id);
+    swaps.set(row.id, candidate.id);
+  }
+  if (!swaps.size) return null;
+  const replaced = (id?: number | null) => id ? (swaps.get(id) ?? id) : id;
+  const simulated = {
+    ...job, spool_id: replaced(job.spool_id),
+    slot_breakdown: job.slot_breakdown?.map(r => ({ ...r, spool_id: replaced(r.spool_id) })),
+  };
+  const plan = planRepeat(simulated, stock, slots, original.copies, original.reserve);
+  return plan && (plan.capacity ?? 0) >= original.copies ? { swaps, plan } : null;
 }

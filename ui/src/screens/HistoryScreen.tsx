@@ -1,7 +1,7 @@
 import { ManualPrintModal } from "../components/ManualPrintModal";
 import { CorrectUsage, HistoryAssignment } from "../components/HistoryAssignment";
 import { RepeatPlan } from "../components/PrintPlanning";
-import { canRepeat, isCompleted } from "../standalone/printPlanning";
+import { canRepeat, isCompleted, replacementIndex } from "../standalone/printPlanning";
 import { interruptedLayerRange, unlinkedMaterials, uncertainArchiveColor, historyId, hasUnlinkedUsage, unlinkedGrams, usageLabel } from "../standalone/spoolHistory";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -119,6 +119,7 @@ export const HistoryScreen: React.FC = () => {
   const [subTab, setSubTab] = useState<HistorySubTab>("prints");
   const [searchQuery, setSearchQuery] = useState("");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [includeEquivalent, setIncludeEquivalent] = useState(false);
   const [savingFavorite, setSavingFavorite] = useState<number | null>(null);
   const [orphanMaterial, setOrphanMaterial] = useState("");
   const [statusFilter, setStatusFilter] = useState<PrintStatusFilter>("all");
@@ -148,6 +149,8 @@ export const HistoryScreen: React.FC = () => {
     if (transportMode !== "android_standalone") void refreshSpools(true);
   }, [transportMode, refreshSpools]);
   const byId = useMemo(() => new Map([...archived, ...spools].map(sp => [sp.id, sp])), [spools, archived]);
+  const equivalents = useMemo(() => statusFilter === "ready" && includeEquivalent ? replacementIndex(byId) : undefined,
+    [statusFilter, includeEquivalent, byId]);
   const searchedPrints = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return prints.filter((p) => {
@@ -158,7 +161,7 @@ export const HistoryScreen: React.FC = () => {
       if (statusFilter === "completed" && !isOk) return false;
       if (statusFilter === "failed" && !isFail) return false;
       if (statusFilter === "unlinked" && !hasUnlinkedUsage(p)) return false;
-      if (statusFilter === "ready" && !canRepeat(p, byId)) return false;
+      if (statusFilter === "ready" && !canRepeat(p, byId, equivalents)) return false;
       if (/^#-?\d+$/.test(q) && q.length !== 7) {
         return p.slot_breakdown?.length ? p.slot_breakdown.some(sb => "#" + historyId(sb) === q) : "#" + p.spool_id === q;
       }
@@ -178,7 +181,7 @@ export const HistoryScreen: React.FC = () => {
       }
       return true;
     });
-  }, [prints, searchQuery, statusFilter, byId, favoritesOnly]);
+  }, [prints, searchQuery, statusFilter, byId, favoritesOnly, equivalents]);
 
   const groups = useMemo(() => statusFilter === "unlinked" ? unlinkedMaterials(searchedPrints) : [],
     [statusFilter, searchedPrints]);
@@ -489,7 +492,14 @@ export const HistoryScreen: React.FC = () => {
           </div>
 
           {statusFilter === "ready" && (
-            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">{t("plan.readyHint")}</p>
+            <div className="text-xs leading-relaxed space-y-1">
+              <p className="text-slate-600 dark:text-slate-300">{t("plan.readyHint")}</p>
+              <label className="inline-flex items-center gap-2 cursor-pointer py-1 font-semibold">
+                <input type="checkbox" className="accent-bambu-500" data-testid="include-equivalent"
+                  checked={includeEquivalent} onChange={e => { setIncludeEquivalent(e.target.checked); setVisibleLimit(100); }} />
+                {t("plan.include")}
+              </label>
+            </div>
           )}
           {statusFilter === "unlinked" && (
             <div className="space-y-2">
@@ -705,7 +715,7 @@ export const HistoryScreen: React.FC = () => {
                             {p.filament_grams} g {p.filament_type || ""} {p.spool_id ? "#" + p.spool_id : t("hist.filter_unlinked")}
                           </div>
                         )}
-                        {isOk && p.filament_grams > 0 && <RepeatPlan job={p} />}
+                        {isOk && p.filament_grams > 0 && <RepeatPlan job={p} preferEquivalent={!!equivalents} />}
                       </div>
                     )}
                   </div>

@@ -1,19 +1,25 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { PrintJob } from "../types/domain";
 import { useAppStore } from "../store/useAppStore";
-import { batchUsage, DEFAULT_RESERVE, planRepeat } from "../standalone/printPlanning";
+import { batchUsage, DEFAULT_RESERVE, planRepeat, replacementIndex, replacementPlan } from "../standalone/printPlanning";
 
 const panel = "rounded-xl border border-slate-200 dark:border-cockpit-border p-3 bg-white dark:bg-cockpit-panel text-xs";
 const field = "mt-1 w-full min-w-0 rounded-lg bg-slate-100 dark:bg-cockpit-card px-2 py-2 font-mono text-sm";
 const heading = "cursor-pointer font-semibold text-slate-700 dark:text-slate-200";
 
-export function RepeatPlan({ job }: { job: PrintJob }) {
+export function RepeatPlan({ job, preferEquivalent }: { job: PrintJob; preferEquivalent?: boolean }) {
   const t = useAppStore(s => s.t);
   const spools = useAppStore(s => s.spools);
+  const archived = useAppStore(s => s.archivedSpools);
   const slots = useAppStore(s => s.slots);
+  const index = useMemo(() => replacementIndex(new Map([...archived, ...spools].map(s => [s.id, s]))), [archived, spools]);
+  const [preview, setPreview] = useState<boolean>();
   const [copies, setCopies] = useState("1");
   const [reserve, setReserve] = useState(String(DEFAULT_RESERVE));
-  const plan = planRepeat(job, spools, slots, Number(copies), reserve.trim() ? Number(reserve.replace(",", ".")) : NaN);
+  const original = planRepeat(job, index.stock, slots, Number(copies), reserve.trim() ? Number(reserve.replace(",", ".")) : NaN);
+  const equivalent = replacementPlan(job, original, index, slots);
+  const show = !!equivalent && (preview ?? !!preferEquivalent);
+  const plan = show ? equivalent.plan : original;
   return <details className={panel} data-testid="repeat-plan">
     <summary className={heading}>{t("plan.repeat")}</summary>
     <p className="mt-2 text-slate-500 dark:text-slate-400">{t("plan.repeat_hint")}</p>
@@ -23,6 +29,17 @@ export function RepeatPlan({ job }: { job: PrintJob }) {
       <label>{t("plan.reserve")}<input className={field} inputMode="decimal"
         value={reserve} onChange={e => setReserve(e.target.value)} /></label>
     </div>
+    {equivalent && <div className="mt-3 p-2.5 rounded-lg border border-sky-500/40 space-y-1.5">
+      <label className="flex items-center gap-2 cursor-pointer font-semibold">
+        <input type="checkbox" data-testid="use-equivalent" className="accent-bambu-500"
+          checked={show} onChange={e => setPreview(e.target.checked)} />
+        {t("plan.preview")}
+      </label>
+      <div className="flex gap-2 flex-wrap font-mono" data-testid="preview-swaps">
+        {[...equivalent.swaps].map(([oldId, newId]) => <span key={oldId}>#{oldId} → #{newId}</span>)}
+      </div>
+      <p className="text-slate-600 dark:text-slate-400 leading-relaxed">{t("plan.same")}</p>
+    </div>}
     <div className="mt-2 space-y-2" aria-live="polite">
       {!plan ? <p>{t("plan.invalid")}</p> : <>
         {plan.rows.map(r => <div key={r.id} className="rounded-lg p-2.5 bg-slate-100 dark:bg-cockpit-card">
