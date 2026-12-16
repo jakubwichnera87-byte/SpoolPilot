@@ -1,4 +1,8 @@
 {
+  "mount_review": {
+    "tray_type":"PLA", "tray_color":"D3AA4FFF", "tag_uid":"AB235567",
+    "other_mount":{"printer_id":12,"name":"Garaż","label":"A1"}
+  },
   "material_conflict": {
     "print": {"gcode_state": "IDLE", "ams": {"ams": [{"id": "0", "tray": [
       {"id": "0", "tray_type": "PETG", "tray_color": "000000FF"},

@@ -71,7 +71,7 @@ export function phoneBackup(bundle: PersistedSnapshot): PersistedSnapshot {
   }
   const inventory = bundle.spools || bundle.archived_spools || bundle.archivedSpools;
   const list = [...rows.values()].map(sp => ({
-    ...sp, remaining_g: Math.max(0, Number((sp.label_weight - sp.weight_used).toFixed(2))),
+    ...sp, other_mount: undefined, remaining_g: Math.max(0, Number((sp.label_weight - sp.weight_used).toFixed(2))),
   }));
   const split = splitAndDedupeSpools(list);
   // An unconfigured PC exports a sample printer solely for its dashboard.

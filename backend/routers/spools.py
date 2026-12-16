@@ -96,6 +96,7 @@ async def list_spools(include_archived: bool = False):
         )
         cur = await conn.execute(sql)
         out_spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur.fetchall()]
+        await _mark_other_mounts(conn, out_spools, int(pr["id"]) if pr else None)
         await enrich_spools_with_burn_rate(conn, out_spools, settings)
         return out_spools
     finally:

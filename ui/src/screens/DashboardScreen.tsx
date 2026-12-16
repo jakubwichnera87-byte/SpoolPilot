@@ -1,4 +1,5 @@
-import { sameMaterialOptions, slotIssue, slotReading } from "../standalone/slotCheck";
+import { MountPicker } from "../components/MountPicker";
+import { slotIssue, slotReading } from "../standalone/slotCheck";
 import React, { useState } from "react";
 import {
   Flame,
@@ -32,7 +33,7 @@ import { Reel } from "../components/Reel";
 import { Modal } from "../components/Modal";
 import { ColorTimelineBar } from "../components/ColorTimelineBar";
 import { LanProPanel } from "../components/lan/LanProPanel";
-import type { SlotView } from "../types/domain";
+import type { SlotView, Spool } from "../types/domain";
 
 function formatEta(minutes: number): string {
   const m = Math.max(0, Math.round(minutes || 0));
@@ -54,7 +55,7 @@ export const DashboardScreen: React.FC = () => {
   const dashboard = useAppStore((s) => s.dashboard);
   const live = useAppStore((s) => s.live);
   const slots = useAppStore((s) => s.slots);
-  const spools = useAppStore((s) => s.spools);
+  const [savingSlot, setSavingSlot] = useState(false);
   const setTab = useAppStore((s) => s.setTab);
   const refreshAll = useAppStore((s) => s.refreshAll);
   const autoSyncAmsSlots = useAppStore((s) => s.autoSyncAmsSlots);
@@ -182,49 +183,37 @@ export const DashboardScreen: React.FC = () => {
     }
   };
 
-  const handleAssignSpool = async (slot: SlotView, spoolId: number) => {
-    if (transportMode === "android_standalone") {
-      applyLocalSlotAssign(slot.ams_id, slot.slot_id, spoolId, assignManualLock);
-      setAssignModalSlot(null);
-      setAssignManualLock(false);
-      addToast(t("common.saved"), "success");
-      return;
-    }
-    try {
-      await apiClient.request("/api/slots/assign", {
-        method: "POST",
-        body: {
-          ams_id: slot.ams_id,
-          slot_id: slot.slot_id,
-          spool_id: spoolId,
-          manual_lock: assignManualLock,
-        },
-      });
-      setAssignModalSlot(null);
-      setAssignManualLock(false);
-      addToast(t("common.saved"), "success");
-      await refreshAll(true);
-    } catch (err) {
-      addToast(err instanceof Error ? err.message : t("common.error"), "error");
-    }
-  };
+  React.useEffect(() => {
+    setAssignModalSlot(null);
+    setAssignManualLock(false);
+  }, [dashboard?.printer_config?.id, dashboard?.printer_config?.serial_number]);
 
-  const handleUnassignSlot = async (slot: SlotView) => {
-    if (transportMode === "android_standalone") {
-      applyLocalSlotAssign(slot.ams_id, slot.slot_id, null);
-      addToast(t("common.saved"), "success");
-      return;
-    }
+  const handleAssignSpool = async (slot: SlotView, spool: Spool | null) => {
+    if (savingSlot) return;
+    setSavingSlot(true);
     try {
-      await apiClient.request("/api/slots/unassign", {
-        method: "POST",
-        body: { ams_id: slot.ams_id, slot_id: slot.slot_id },
-      });
+      if (transportMode === "android_standalone") {
+        applyLocalSlotAssign(slot.ams_id, slot.slot_id, spool?.id ?? null, !!spool && assignManualLock);
+      } else {
+        await apiClient.request(spool ? "/api/slots/assign" : "/api/slots/unassign", {
+          method: "POST",
+          body: {
+            ams_id: slot.ams_id, slot_id: slot.slot_id, printer_id: dashboard?.printer_config?.id || undefined,
+            ...(spool && { spool_id: spool.id, manual_lock: assignManualLock,
+              expected_owner_id: spool.other_mount?.printer_id ?? 0 }),
+          },
+        });
+        await refreshAll(true);
+      }
+      setAssignModalSlot(null);
+      setAssignManualLock(false);
       addToast(t("common.saved"), "success");
-      await refreshAll(true);
     } catch (err) {
-      addToast(err instanceof Error ? err.message : t("common.error"), "error");
-    }
+      if ((err as {status?: number}).status === 412) {
+        addToast(t("mount.moved"), "error");
+        await refreshAll(true);
+      } else addToast(t(transportMode === "android_standalone" ? "set.storage_error" : "common.error"), "error");
+    } finally { setSavingSlot(false); }
   };
 
   const risk = activeSpool?.risk_level || activeSpool?.runout_risk || "unknown";
@@ -726,6 +715,7 @@ export const DashboardScreen: React.FC = () => {
                     <div className="flex items-center gap-2 pt-1">
                       <button
                         type="button"
+                        data-testid="choose-slot" disabled={savingSlot}
                         onClick={() => {
                           setAssignManualLock(Boolean(slot.manual_lock));
                           setAssignModalSlot(slot);
@@ -736,7 +726,7 @@ export const DashboardScreen: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void handleUnassignSlot(slot)}
+                        onClick={() => void handleAssignSpool(slot, null)}
                         aria-label={t("dash.unassign")}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10"
                       >
@@ -757,6 +747,7 @@ export const DashboardScreen: React.FC = () => {
                     <div>
                       <button
                         type="button"
+                        data-testid="choose-slot" disabled={savingSlot}
                         onClick={() => {
                           setAssignManualLock(false);
                           setAssignModalSlot(slot);
@@ -806,7 +797,7 @@ export const DashboardScreen: React.FC = () => {
       <Modal
         open={assignModalSlot !== null}
         title={`${t("dash.assign_spool")} — ${assignModalSlot?.title || ""}`}
-        onClose={() => setAssignModalSlot(null)}
+        onClose={() => { if (!savingSlot) setAssignModalSlot(null); }}
       >
         <div className="space-y-3">
           <label className="flex items-center gap-2 text-xs p-2.5 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border cursor-pointer">
@@ -819,35 +810,8 @@ export const DashboardScreen: React.FC = () => {
             <span>{t("dash.ams_manual_lock_label")}</span>
           </label>
 
-          <div className="space-y-2 max-h-80 overflow-y-auto">
-            {spools.length === 0 ? (
-              <div className="text-sm text-slate-400 text-center py-6">{t("spools.empty_state")}</div>
-            ) : (
-              (assignModalSlot ? sameMaterialOptions(assignModalSlot, spools) : spools).map((sp) => (
-                <button
-                  key={sp.id}
-                  type="button"
-                  onClick={() => assignModalSlot && void handleAssignSpool(assignModalSlot, sp.id)}
-                  className="w-full flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-cockpit-card hover:border-bambu-500 border border-slate-200 dark:border-cockpit-border text-left transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className="w-6 h-6 rounded-full border border-white/20 shrink-0"
-                      style={{ backgroundColor: swatchHex(sp.rgba) }}
-                    />
-                    <div className="min-w-0">
-                      <div className="font-semibold text-sm truncate">
-                        {sp.brand} {sp.material} {sp.subtype} — {sp.color_name}
-                      </div>
-                      <div className="text-xs text-slate-400 font-mono">
-                        {sp.id > 0 ? `#${sp.id}` : "Offline"} • {Math.round(sp.remaining_g)} g / {Math.round(sp.label_weight)} g
-                      </div>
-                    </div>
-                  </div>
-                </button>
-              ))
-            )}
-          </div>
+          {assignModalSlot && <MountPicker slot={assignModalSlot} busy={savingSlot}
+            assign={spool => void handleAssignSpool(assignModalSlot, spool)} />}
         </div>
       </Modal>
     </div>

@@ -2,7 +2,7 @@ import type { SlotView, Spool } from "../types/domain";
 import { estimatedGross, round2 } from "./accountingLocal";
 
 export function canWeigh(sp: Spool, slots: SlotView[], active?: number | null) {
-  return !sp.archived && !sp.dryer_active && sp.id !== active &&
+  return !sp.archived && !sp.other_mount && !sp.dryer_active && sp.id !== active &&
     !slots.some(sl => (sl.spool_id ?? sl.spool?.id) === sp.id);
 }
 

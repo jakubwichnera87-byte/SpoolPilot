@@ -99,7 +99,7 @@ function replacementKey(spool: Spool) {
 export function replacementIndex(stock: ReadonlyMap<number, Spool>) {
   const groups = new Map<string, { id: number; left: number }[]>();
   for (const spool of stock.values()) {
-    if (spool.archived || spool.dryer_active) continue;
+    if (spool.archived || spool.dryer_active || spool.other_mount) continue;
     const key = replacementKey(spool);
     const left = netCentigrams(spool);
     if (!key || !left) continue;

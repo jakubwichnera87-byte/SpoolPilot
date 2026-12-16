@@ -34,6 +34,7 @@ export interface BackupPreview {
 export interface Spool {
   id: number;
   storage_location?: string;
+  other_mount?: { printer_id: number; name: string; label: string };
   ean_barcode?: string;
   brand: string;
   material: string;

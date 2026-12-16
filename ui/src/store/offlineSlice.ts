@@ -296,7 +296,10 @@ export function createOfflineSlice<T extends OfflineSliceState>(
     },
 
     applyLocalSlotAssign: (amsId, slotId, spoolId, manualLock = false) => {
+      const current = spoolId ? get().spools.find(sp => sp.id === spoolId) : undefined;
+      if (spoolId && !current) throw new Error("Missing spool");
       enqueuePendingOp("slot", {
+        expected_owner_id: current?.other_mount?.printer_id ?? 0,
         printer_serial: get().dashboard?.printer_config?.serial_number,
         ams_id: amsId,
         slot_id: slotId,
@@ -304,7 +307,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         spool_id: spoolId ?? 0,
       });
       set((s) => {
-        const chosen = spoolId ? s.spools.find((sp) => sp.id === spoolId) || null : null;
+        const chosen = current?.other_mount ? { ...current, other_mount: undefined } : current ?? null;
         const nextSlots = s.slots.map((sl) => {
           if (sl.ams_id === amsId && sl.slot_id === slotId) {
             return { ...sl, spool_id: chosen ? chosen.id : null, spool: chosen, manual_lock: !!chosen && manualLock };
@@ -315,6 +318,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           return sl;
         });
         return {
+          spools: chosen ? s.spools.map(sp => sp.id === chosen.id ? chosen : sp) : s.spools,
           slots: nextSlots,
           pendingOpsCount: loadPendingOps().length,
         } as Partial<T>;

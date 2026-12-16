@@ -702,6 +702,7 @@ class SpoolSnoozeDryingRequest(BaseModel):
         return int(_check_int_bounds(v, 1, 3650, "days"))
 
 class SlotAssignRequest(BaseModel):
+    expected_owner_id: int | None = None
     ams_id: int
     slot_id: int
     spool_id: int
@@ -1536,6 +1537,36 @@ def _json_or(raw: Any, default: Any) -> Any:
         return json.loads(raw)
     except (TypeError, ValueError):
         return default
+
+async def _other_mounts(conn: Any, current_id: int | None) -> dict[int, dict[str, Any]]:
+    """Include remote holders without changing the active printer's slot layout."""
+    cursor = await conn.execute(
+        """
+        SELECT p.id AS pid, p.name, p.ams_type, a.spool_id, a.ams_id, a.slot_id
+        FROM slot_assignments a JOIN printers p ON p.id = a.printer_id
+        WHERE p.id != ? AND a.spool_id IS NOT NULL
+        UNION ALL
+        SELECT p.id, p.name, p.ams_type, p.mounted_spool_id, 255, 0
+        FROM printers p WHERE p.id != ? AND p.mounted_spool_id IS NOT NULL
+        ORDER BY pid
+        """,
+        (current_id or -1, current_id or -1),
+    )
+    result = {}
+    for row in await cursor.fetchall():
+        label = "EXT" if row["ams_id"] == 255 else format_slot_label(
+            int(row["ams_id"]), int(row["slot_id"]), row["ams_type"] or "ams_lite", lang="en"
+        )
+        result[int(row["spool_id"])] = {"printer_id": int(row["pid"]), "name": row["name"] or "", "label": label}
+    return result
+
+
+async def _mark_other_mounts(conn: Any, spools: list[dict[str, Any]], current_id: int | None) -> None:
+    other = await _other_mounts(conn, current_id)
+    for spool in spools:
+        if spool["id"] in other:
+            spool["other_mount"] = other[spool["id"]]
+
 
 async def _build_slots_view(
     conn: Any,
@@ -3921,6 +3952,7 @@ class MobilePendingOp(BaseModel):
     deduct_grams: float | None = None
     maint_id: int | None = None
     maint_op_id: str | None = None
+    expected_owner_id: int | None = None
     queue_id: int | None = None
     duration_hours: float | None = None
     temp_c: float | None = None
@@ -4755,6 +4787,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 if eff_spool_id and eff_spool_id > 0:
                     await assign_slot(SlotAssignRequest(
                         printer_id=target_pr_id, ams_id=op.ams_id, slot_id=op.slot_id,
+                        expected_owner_id=op.expected_owner_id,
                         spool_id=int(eff_spool_id), manual_lock=bool(op.manual_lock),
                     ))
                 else:
@@ -5452,6 +5485,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
             active_spools = spools
             cur_arch = await conn.execute("SELECT * FROM spools WHERE archived = 1 ORDER BY id DESC LIMIT 200")
             archived_spools = [_serialize_spool(r, default_cost_kg, assignments_by_spool, settings) for r in await cur_arch.fetchall()]
+        await _mark_other_mounts(conn, active_spools, printer_id)
         filament_shopping_list = await enrich_spools_with_burn_rate(conn, active_spools, settings)
         waste_summary = await _compute_waste_summary(conn)
         spools_lookup_mob = await _load_spools_lookup(conn)
@@ -6661,6 +6695,8 @@ __all__ = [
     "_serialize_print",
     "_json_or",
     "_build_slots_view",
+    "_other_mounts",
+    "_mark_other_mounts",
     "_compute_active_print_filament",
     "_gcode_total_min",
     "_start_filament",

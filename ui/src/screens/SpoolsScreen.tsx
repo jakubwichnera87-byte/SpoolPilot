@@ -178,7 +178,7 @@ export const SpoolsScreen: React.FC = () => {
     if (/^#-?\d+$/.test(q) && q.length !== 7) return base.filter(s => "#" + s.id === q);
     return base.filter((s) =>
       [swatchHex(s.rgba), "#" + s.id, s.brand, s.material, s.subtype, s.color_name, s.notes, s.storage_location,
-        s.ean_barcode].filter(Boolean).join(" ").toLowerCase().includes(q),
+        s.ean_barcode, s.other_mount?.name].filter(Boolean).join(" ").toLowerCase().includes(q),
     );
   }, [spools, archivedSpools, showArchived, search, dryerNow, settings, transportMode]);
 
@@ -772,7 +772,7 @@ export const SpoolsScreen: React.FC = () => {
                         <div className="flex justify-between text-xs font-mono tabular-nums">
                           <span>
                             {projected ? t("work.estimate") : t("spools.remaining")}: <strong>{Math.round(left)} g</strong>
-                            {!!assigned.length && <span className="ml-1 font-semibold">· {assigned.join(", ")}</span>}
+                            {!!assigned.length && <span className="ml-1 font-semibold [overflow-wrap:anywhere]">· {assigned.join(", ")}</span>}
                           </span>
                           <span className="text-slate-400">{Math.round(pct)}%</span>
                         </div>

@@ -14,6 +14,7 @@ async def assign_slot(payload: SlotAssignRequest):
     is_ext_slot = (int(payload.ams_id), int(payload.slot_id)) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
     conn = await get_db()
     try:
+        await conn.execute("BEGIN IMMEDIATE")
         cur_s = await conn.execute("SELECT id, archived FROM spools WHERE id = ? AND archived = 0", (int(payload.spool_id),))
         if await cur_s.fetchone() is None:
             raise HTTPException(status_code=404, detail="Spool not found")
@@ -27,6 +28,10 @@ async def assign_slot(payload: SlotAssignRequest):
             raise HTTPException(status_code=400, detail="No printer configured")
 
         pr_id = int(pr["id"])
+        if payload.expected_owner_id is not None:
+            owner = (await _other_mounts(conn, pr_id)).get(int(payload.spool_id))
+            if (owner["printer_id"] if owner else 0) != payload.expected_owner_id:
+                raise HTTPException(status_code=412, detail="Spool moved to another printer. Review the current mounts.")
         await _release_spool_from_other_slots(conn, int(payload.spool_id), pr_id, int(payload.ams_id), int(payload.slot_id))
         await conn.execute(
             """

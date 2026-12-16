@@ -33,7 +33,10 @@ export function stockList(spools: Spool[], slots: SlotView[], active: ActivePrin
     const left = projected ? Math.max(0, Math.round(estimate * 100)) / 100 : (netCentigrams(sp) ?? 0) / 100;
     const price = sp.cost_per_kg ?? settings.default_cost_per_kg;
     const value = Number.isFinite(price) && price >= 0 ? left * price / 1000 : null;
-    return { sp, left, projected, value, slots: mounts.get(sp.id) || [] };
+    const assigned = mounts.get(sp.id) || [];
+    const other = sp.other_mount;
+    const label = other ? (other.name || "#" + other.printer_id) + " · " + other.label : "";
+    return { sp, left, projected, value, slots: label ? [...assigned, label] : assigned };
   }).filter(({ sp, left, slots }) => {
     if (!valid || left < minimum || (filter.material && sp.material.trim().toUpperCase() !== filter.material)) return false;
     if (filter.location !== undefined && (sp.storage_location?.trim() || "") !== filter.location) return false;

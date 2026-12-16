@@ -123,6 +123,7 @@ async def get_dashboard(request: Request, lang: str = ""):
             sd["free_after_queue_g"] = round(max(0.0, sd["remaining_g"] - res_g), 1)
             spools.append(sd)
 
+        await _mark_other_mounts(conn, spools, printer_id)
         filament_shopping_list = await enrich_spools_with_burn_rate(conn, spools, settings)
 
         # Also enrich slot spool dicts with queue reservation & burn-rate forecast

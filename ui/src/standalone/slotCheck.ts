@@ -13,7 +13,7 @@ export function slotReading(slot: SlotView): Tray | undefined {
   return { ...tray, tray_color: tray.tray_color || tray.rgba || tray.hex };
 }
 
-export function slotIssue(slot: SlotView) {
+export function slotIssue(slot: SlotView): "dash.no_link" | "dash.wrong_material" | "dash.wrong_tag" | undefined {
   const reading = slotReading(slot);
   const reported = material(reading?.tray_type);
   if (!reading) return;
@@ -25,8 +25,35 @@ export function slotIssue(slot: SlotView) {
   if ((c && d && c !== d) || (a && b && a !== b && b !== c && !(c && c === d))) return "dash.wrong_tag";
 }
 
-export function sameMaterialOptions(slot: SlotView, spools: Spool[]) {
-  const reported = material(slotReading(slot)?.tray_type);
-  return !reported ? spools : [...spools].sort((a, b) =>
-    Number(material(b.material) === reported) - Number(material(a.material) === reported));
+// Rank explicit tag and tray readings ahead of guesses. An exact color is just a hint.
+export function mountOptions(slot: SlotView, spools: Spool[], slots: SlotView[], online: boolean, query: string, free: boolean) {
+  const reading = online ? slotReading(slot) : undefined;
+  const reported = material(reading?.tray_type);
+  const shade = (hex?: string) => String(hex || "").replace(/^#/, "").slice(0, 6).toUpperCase();
+  const color = shade(reading?.tray_color);
+  const tags = [tag(reading?.tag_uid), tag(reading?.tray_uuid)].filter(Boolean);
+  const q = query.trim().toLowerCase();
+  const mounts = new Map<number, SlotView>();
+  for (const sl of slots) {
+    const id = sl.spool_id ?? sl.spool?.id;
+    if (id) mounts.set(id, sl);
+  }
+  return spools.flatMap(sp => {
+    if (sp.archived) return [];
+    const source = mounts.get(sp.id);
+    const current = source && source.ams_id === slot.ams_id && source.slot_id === slot.slot_id;
+    const owner = sp.other_mount;
+    const from = owner ? (owner.name || "#" + owner.printer_id) + " · " + owner.label : source?.title;
+    if (free && (from || sp.dryer_active || sp.remaining_g <= 0)) return [];
+    const fields = [sp.brand, sp.material, sp.subtype, sp.color_name, sp.ean_barcode,
+      "#" + sp.id, "#" + shade(sp.rgba), sp.storage_location, from];
+    if (q && !fields.filter(Boolean).join(" ").toLowerCase().includes(q)) return [];
+    const match = !!reported && material(sp.material) === reported;
+    const rgb = match && /^[A-F0-9]{6}$/.test(color) && shade(sp.rgba) === color;
+    const identified = tags.some(id => [tag(sp.tag_uid), tag(sp.tray_uuid)].includes(id));
+    const issue = reading ? slotIssue({ ...slot, spool: sp }) : undefined;
+    const rank = (identified ? 20 : 0) + (rgb ? 8 : match ? 4 : 0) + (current ? 2 : 0) +
+      (from || sp.dryer_active || sp.remaining_g <= 0 ? 0 : 1);
+    return [{ sp, from, current, match, rgb, identified, issue, rank, locked: source?.manual_lock }];
+  }).sort((a, b) => b.rank - a.rank);
 }
