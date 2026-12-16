@@ -1,4 +1,8 @@
 {
+  "multiple_plates": {
+    "plates": [1, 2, 3], "used_g": 40.0, "support_g": 0.01,
+    "layer_counts": [10, 20, 30], "support_after_layer": 5
+  },
   "refill_then_swap": {
     "layer_mm": [100, 200, 300, 400],
     "slicer_g": 100, "waste_pct": 2, "startup_g": 1.5,

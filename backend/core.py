@@ -545,6 +545,7 @@ class SpoolUpdate(BaseModel):
     diameter_mm: float | None = None
     density_g_cm3: float | None = None
     expected_updated_at: str | None = None
+    expected_fields: dict[str, str | float | bool | None] | None = Field(default=None, max_length=24)
 
     @field_validator("label_weight")
     @classmethod

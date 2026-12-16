@@ -1,45 +1,52 @@
-# SpoolPilot 10.0.5 TEST
+# SpoolPilot 20.0
 
-[Polska instrukcja instalacji i obsługi GitHub](README_PL.md) · [Raspberry Pi](docs/RASPBERRY_PI_3B.md) · [Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases)
+**[Polski](README_PL.md) · English** &nbsp; / &nbsp; [Download 20.0.0](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.0) · [Manual](docs/DOCUMENTATION_EN.md) · [Raspberry Pi](docs/RASPBERRY_PI_EN.md) · [What changed](docs/releases/v20.0.0.md)
 
-This branch combines Windows, Android and Raspberry Pi support for a Bambu Lab workshop. Use the **TEST** pre-release assets from the same commit. Back up your inventory before switching builds. The Android package uses a separate application ID and a test signature. Export data before uninstalling any previous test APK. The Windows portable build stores its data beside the launch scripts. Use manual TEST updates while testing this channel.
+**Find a reel, check if it will last and follow the print from your phone.** SpoolPilot brings Bambu Lab printer status, AMS assignments, filament inventory and job costs together on Windows, Android and Raspberry Pi.
 
-## New in this build
+[![SpoolPilot showing print progress, the next colour change, remaining filament and AMS slots](docs/screenshots/dashboard-en.png)](docs/DOCUMENTATION_EN.md)
 
-The dashboard reconnects after network changes and requests fresh printer data when the first reports are lost. Inventory now includes shelf locations, guided weighing, core calibration and partial deliveries. Filter print history by printer, date and favorites, add notes and export the current selection. The sync center keeps unacknowledged edits on the phone until the shared server supports them.
+*SpoolPilot 20 with a simulated P1S. The active reel has an estimated 726 g left now and 712 g after the job. The next colour change is due on layer 4.*
 
-## Moving to TEST 10.0.5
+## Install stable 20.0.0
 
-1. Finish any print and sync outstanding phone edits. Export a JSON backup from Settings and verify you can open it somewhere outside the app. It is unencrypted and may contain account credentials and printer codes. Keep it private.
-2. Update the shared server first. Extract Windows into a fresh folder and keep the original data directory. Each TEST APK has a new signing key, so back up before removing the old TEST app. Android removes its local data when you uninstall.
-3. In Settings, import your JSON file. For a shared database, **Preview on server** sends the file to your server and runs a trial import. For a phone-only restore, explicitly select standalone mode first. Review the destination, inventory, grams and history before confirming. Equal counts can still mean different records.
-4. If the server is already up to date, pair the phone and sync. Restoring a second copy can replace newer changes. See the [TEST release notes](docs/releases/v10.0.5.md) in Polish.
+| Where you want to work | Download | Start here |
+| --- | --- | --- |
+| Windows 10/11 x64 | [Windows installer · EXE](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.0/SpoolPilot_Setup_v20.0.0.exe) | Run the installer and open SpoolPilot. The desktop window uses WebView2. |
+| Android 8 or later | [Android app · APK](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.0/SpoolPilot-v20.0.0.apk) | Install the APK, then choose standalone use or pair with your PC or Pi. Keep Android System WebView current. |
+| Raspberry Pi OS 64-bit | [Server · TAR.GZ](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.0/SpoolPilot-Raspberry-Pi-v20.0.0.tar.gz) | Follow the [Pi guide](docs/RASPBERRY_PI_EN.md) to install a server that stays on when the PC is off. |
 
-The GitHub update check in Settings looks for TEST pre-releases. Installation remains manual.
+[Offline guide · ZIP](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.0/SpoolPilot-Guide-v20.0.0.zip) · [SHA-256 checksums](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.0/SHA256SUMS.txt) · [Verify the download and migrate](docs/DOCUMENTATION_EN.md#install) · [Source and development](CONTRIBUTING.md)
 
-## Workflows
+> [!IMPORTANT]
+> **Upgrading from 9.5.8 or TEST?** Let the print finish, sync pending phone changes and make a private backup. The TEST Android package and Pi service have separate data. Keep the old copy until you have checked your inventory and history in stable. A backup can contain access codes and account tokens.
 
-- Track active AMS and external rolls, live progress, material warnings and a color-change timeline when a sliced plan is available.
-- Inspect per-spool usage, weigh rolls, set tare, track drying and estimate material for repeat prints.
-- Link older history without charging stock a second time. Correct actual debits separately and review uncertainty for interrupted layers.
-- Preview a local G-code header or 3MF summary on Android. Use the server for full G-code Studio analysis, changes and LAN transfers. Confirm the printer, sliced plate and material mapping before printing.
-- Use one Raspberry Pi server for shared storage when the PC is off. Direct Android LAN and cloud modes depend on printer firmware, network access and Android background restrictions. Completion percentage alone cannot determine weight.
+## First connection
 
-## Development
+1. Put the printer and your server on the same trusted network. Find the printer’s IP address, serial number and LAN access code on the printer.
+2. Open **Settings → Add Printer**. Choose the model and AMS type. Enter the three values, test the connection where available and save. Cloud sign-in is optional for direct LAN monitoring.
+3. On **Dashboard**, look for a fresh reading and compare the reported temperature with the printer display. If the broker responds but readings are missing, check the serial number and [connection guide](docs/DOCUMENTATION_EN.md#connect).
+4. In **Spools**, add the actual reel and its empty weight. Assign it to the correct slot, including external feed when used. Check the preview before starting the job in your slicer.
 
-Use Python 3.11+ in a virtual environment and a recent Node.js LTS.
+## Will the reel last?
 
-```bash
-python -m pip install -r requirements.txt
-cd ui
-npm ci
-npm run typecheck
-npm run lint
-npm test
-npm run build:all
-cd ..
-python -m pytest tests
-python run_server.py
-```
+In **Spools → Filters**, enter the slicer estimate including waste and choose a reserve. For a 125 g job with a 45 g reserve, a 608 g reel can cover **four copies**. The reserve is kept once per reel. Switch to metres if you have length instead of grams.
 
-Open `http://127.0.0.1:8090`. Use `python desktop_app.py` for the native Windows window. For the browser integration tests install Playwright and its Chromium runtime. Use `python scripts/build_pi_bundle.py` after the frontend build to package the headless server with the matching web client.
+[![Light inventory with location, copy count, remaining length and weight](docs/screenshots/inventory-en.png)](docs/DOCUMENTATION_EN.md#stock)
+
+- **At the shelf** · Print QR labels for A4 or 50 × 25 mm stock. Scan a label, load a photo or type its short code offline.
+- **During a print** · See the age of the last report, layer, temperatures, colour changes and estimated remaining stock. Available actions depend on model and firmware.
+- **Afterwards** · Review material, electricity and failed prints. Compare two matching periods, save notes, export the selection as CSV and plan maintenance.
+
+### Know the limits
+
+The default desktop and Pi data store is local SQLite. The standalone phone stores its own state. The independent Android client has no desktop slicer. A paired phone can use server features. File access, AMS data, write commands and Cloud history vary by firmware and setup. Estimated grams can differ from scale readings. Use a private LAN or VPN and keep pairing codes private.
+
+| Explore | What you will find |
+| --- | --- |
+| [User manual](docs/DOCUMENTATION_EN.md) | Five tabs, phone sync, labels, cost calculations, recovery and troubleshooting |
+| [Project comparison](docs/COMPARISON.md) | Fourteen reference projects, ten failure scenarios and a three-reel example |
+| [Testing and hardware checklist](docs/TESTING.md) | Reproducible checks and the boundary between simulation and physical validation |
+| [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) | Data protection, previous releases and licensing |
+
+SpoolPilot is an independent project. Bambu Lab products and names belong to their respective owners.

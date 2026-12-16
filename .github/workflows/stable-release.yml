@@ -78,6 +78,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-pi.txt pytest pytest-asyncio playwright
           python -m playwright install --with-deps chromium
+          if ! command -v pandoc >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends pandoc
+          fi
 
       - name: Python syntax & release version parity check
         env:
@@ -121,6 +125,18 @@ jobs:
         with:
           name: pi-stable
           path: SpoolPilot-Raspberry-Pi-${{ steps.meta.outputs.tag }}.tar.gz
+          if-no-files-found: error
+      - name: Assemble offline site and check bilingual navigation
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python scripts/build_guide.py --tag "$TAG" --output "SpoolPilot-Guide-$TAG.zip"
+          python -m zipfile -t "SpoolPilot-Guide-$TAG.zip"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: guide-stable
+          path: SpoolPilot-Guide-${{ steps.meta.outputs.tag }}.zip
           if-no-files-found: error
 
   build-windows-exe:
@@ -228,6 +244,49 @@ jobs:
             exit 1
           }
 
+      - name: Exercise Polish install and English in-place update on the disposable runner
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = "dist\SpoolPilot_Setup_${{ needs.verify-stable.outputs.tag }}.exe"
+          $install = Join-Path $env:RUNNER_TEMP "SpoolPilot Install"
+          $app = Join-Path $install "SpoolPilot.exe"
+          $env:SPOOLPILOT_DATA_DIR = Join-Path $env:RUNNER_TEMP "stable-test-data"
+          $env:SPOOLPILOT_ALLOW_TEMP_DATA_DIR = "1"
+          $env:SPOOLPILOT_NO_AUTO_CONNECT = "1"
+          $env:SPOOLPILOT_PORT = "18090"
+          $base = "http://127.0.0.1:18090/api"
+          $digest = (Get-FileHash "dist\SpoolPilot\SpoolPilot.exe").Hash
+          try {
+            foreach ($lang in @("polish", "english")) {
+              $opts = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=$lang /DIR=`"$install`""
+              # The installer relaunches the application. Wait only for Setup itself.
+              $proc = Start-Process -FilePath $setup -ArgumentList $opts -PassThru
+              if (!$proc.WaitForExit(90000) -or $proc.ExitCode -ne 0) { throw "Setup failed ($lang)" }
+              if ((Get-FileHash $app).Hash -ne $digest) { throw "Installed EXE differs from tested file" }
+              $ready = $null
+              for ($i = 0; $i -lt 40; $i++) {
+                try {
+                  $ready = Invoke-RestMethod "$base/health" -TimeoutSec 2
+                  if ($ready.ok) { break }
+                } catch { Start-Sleep -Seconds 1 }
+              }
+              if ($ready.version -ne "${{ needs.verify-stable.outputs.version }}") { throw "No matching server after $lang setup" }
+              if ($lang -eq "polish") {
+                $body = @{brand="QA"; material="PLA"; color_name="Blue"; rgba="0000FFFF"; notes="Próba 20"} | ConvertTo-Json
+                $row = Invoke-RestMethod "$base/spools" -Method Post -Body $body -ContentType "application/json; charset=utf-8"
+              } else {
+                $rows = @(Invoke-RestMethod "$base/spools" | ForEach-Object { $_ } | Where-Object { $_.notes -eq "Próba 20" })
+                if ($rows.Count -ne 1 -or $rows[0].id -ne $row.id) { throw "Update did not preserve the test spool" }
+              }
+              Write-Host "Verified installed EXE and automatic start after $lang setup"
+            }
+          } finally {
+            Get-Process -Name SpoolPilot -ErrorAction SilentlyContinue |
+              Where-Object { $_.Path -eq $app } | Stop-Process -Force
+          }
+
       - name: Upload Windows Stable Installer Artifact
         uses: actions/upload-artifact@v6
         with:
@@ -333,9 +392,9 @@ jobs:
           set -euo pipefail
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           test -s "docs/releases/$TAG.md"
-          sed "s/{BUILD_SHA}/${GITHUB_SHA:0:7}/g" "docs/releases/$TAG.md" > "$RUNNER_TEMP/notes.md"
+          sed "s|<!-- {BUILD_SHA} -->|· [${GITHUB_SHA:0:7}](https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)|" "docs/releases/$TAG.md" > "$RUNNER_TEMP/notes.md"
           cd release_assets
-          files=("SpoolPilot_Setup_$TAG.exe" "SpoolPilot-$TAG.apk" "SpoolPilot-Raspberry-Pi-$TAG.tar.gz")
+          files=("SpoolPilot_Setup_$TAG.exe" "SpoolPilot-$TAG.apk" "SpoolPilot-Raspberry-Pi-$TAG.tar.gz" "SpoolPilot-Guide-$TAG.zip")
           sha256sum "${files[@]}" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \

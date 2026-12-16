@@ -2,6 +2,17 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md)
 
+## [20.0.0 Stable] - 2026-12-16
+
+[Downloads and upgrade notes](docs/releases/v20.0.0.md) · [Manual](docs/DOCUMENTATION_EN.md) · [Verification](docs/TESTING.md)
+
+- Start LAN monitoring on save, distinguish a fresh reading from an acknowledgement and recover from a silent connection. Show separate printer and file diagnostics.
+- Filter by required length or mass, copies and reserve. Edit filament diameter, print QR labels for A4 or 50 × 25 mm, and scan them offline or from an Android widget.
+- Keep concurrent edits to different fields, compare conflicts on shared servers and preserve zero-cost stock.
+- Combine AMS backup switching with mid-job spool replacement, reset stale progress between jobs and compare history with an equal preceding date range.
+- Prevent one print from being charged the total of several plates in a 3MF project when the active plate cannot be identified.
+- Ship Polish and English Windows, Android and Raspberry Pi guides, interface and diagnostics. Verify the Android signing certificate and publish SHA-256 checksums for the three application packages and the offline guide.
+
 ## [10.0.5 TEST] - 2026-12-16
 
 - The pairing page targets the matching TEST app and release. A selectable field lets you copy pairing details when browser clipboard access is unavailable.

@@ -1,45 +1,35 @@
-# Contributing to SpoolPilot
+# Contributing · Współpraca
 
-Thank you for helping improve **SpoolPilot** — the open-source, local-first 3D Printer & Filament Command Center!
+[Polski](#pl) · [English](#en) · [Architecture](AGENTS.md)
 
-## Development Setup
+<a id="en"></a>
+## Run and test a change
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\pip install -r requirements.txt
-.\.venv\Scripts\pip install pytest pytest-asyncio httpx
+Follow [the setup and verification guide](docs/TESTING.md). Use a separate development profile with Python 3.12 and Node.js 22. For the native desktop shell also install `requirements.txt`. After the dual build, run the following in a Bash shell with the virtual environment active and open [the local server](http://127.0.0.1:8090). Keep the temporary directory private.
+
+```bash
+export SPOOLPILOT_DATA_DIR="$(mktemp -d)"
+export SPOOLPILOT_NO_AUTO_CONNECT=1
+python run_server.py
 ```
 
-Run the backend locally (always using an isolated data directory during testing):
+1. Reproduce the problem with a small synthetic fixture. Add a regression test for the expected outcome.
+2. Keep the two interface languages in sync. For shared accounting, RFID and printer state, run the same fixtures through Python and TypeScript. Keep the Android asset a single classic script bundle.
+3. Run the full checks in [AGENTS.md](AGENTS.md). Include the generated Android HTML when the UI changes. Exclude real databases, job files, logs, exports, signing keys, secrets and local seed data.
+4. Describe the affected mode, device and before/after result in the pull request. Include sanitized screenshots for UI changes. State which checks used a simulator. Report sensitive problems [privately](SECURITY.md#en).
 
-```powershell
-$env:SPOOLPILOT_DATA_DIR = "$env:TEMP\spoolpilot_dev_data"
-.\.venv\Scripts\python.exe run_server.py
+<a id="pl"></a>
+## Jak uruchomić i przetestować zmianę
+
+Skorzystaj z [instrukcji instalacji i testów](docs/TESTING_PL.md). Przygotuj osobny profil roboczy z Pythonem 3.12 i Node.js 22. Do aplikacji okienkowej doinstaluj zależności z `requirements.txt`. Po zbudowaniu obu wariantów interfejsu uruchom poniższe polecenia w powłoce Bash z aktywnym środowiskiem wirtualnym. Otwórz [lokalny serwer](http://127.0.0.1:8090). Chroń katalog tymczasowy.
+
+```bash
+export SPOOLPILOT_DATA_DIR="$(mktemp -d)"
+export SPOOLPILOT_NO_AUTO_CONNECT=1
+python run_server.py
 ```
 
-## Required Quality Checks Before Opening a PR
-
-All checks below are enforced automatically in `.github/workflows/ci.yml`:
-
-1. **Pytest suite (isolated temp data directory):**
-   ```powershell
-   .\.venv\Scripts\python.exe -m pytest tests/ -v
-   ```
-2. **Static Zero-Polish-Leak EN & Anti-AI-Slop Gate:**
-   ```powershell
-   .\.venv\Scripts\python.exe scripts/qa_browser_audit.py --static-only
-   ```
-3. **JS bundle syntax checks (Node.js 22+):**
-   ```powershell
-   node --check frontend/app.js
-   node --check frontend/i18n.js
-   node --check frontend/gcode_studio.js
-   node --check android/assets/www/gcode_studio_mobile.js
-   node --check android/assets/www/gcode_studio_offline.js
-   ```
-4. **Never commit secrets or personal data:** Databases (`*.db`, `*.sqlite`), keystores (`*.keystore`, `*.jks`), `seed_bundle.json`, and `data/` are strictly forbidden by the CI Security Gate.
-
-## Localization Guidelines
-- Default UI language is **English (`en`)**; Polish (`pl`) must have 100% key parity.
-- Always use `data-i18n` / `data-i18n-placeholder` / `data-i18n-title` attributes for new UI elements so the Zero-Polish-Leak EN Gate stays 100% green.
-- If you update G-code Studio offline data, regenerate `android/assets/www/gcode_studio_offline.js` via `python scripts/export_gcode_studio_offline.py`.
+1. Odtwórz problem na małym, sztucznym zestawie danych. Dodaj test, który sprawdza oczekiwany wynik.
+2. Zachowaj zgodność wersji polskiej i angielskiej. Przy zmianach rozliczeń, RFID i stanu drukarki sprawdź te same dane w Pythonie i TypeScripcie. Android potrzebuje jednego pliku HTML z klasycznym skryptem.
+3. Wykonaj pełne testy opisane w [AGENTS.md](AGENTS.md). Po zmianach interfejsu dołącz wygenerowany HTML Androida. Pomiń prawdziwe bazy, pliki wydruków, dzienniki, eksporty, klucze podpisu, hasła i lokalne dane początkowe.
+4. W propozycji zmian podaj tryb, urządzenie i wynik przed poprawką oraz po niej. Do zmian wyglądu dołącz zrzuty bez prywatnych danych. Zaznacz, które próby korzystały z symulatora. Problemy z bezpieczeństwem [zgłaszaj prywatnie](SECURITY.md#pl).

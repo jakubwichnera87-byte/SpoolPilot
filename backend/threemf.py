@@ -61,6 +61,17 @@ def _read_plate_idx(plate_el: ET.Element) -> int | None:
     return None
 
 
+def _slice_plate(plates: list[ET.Element], index: int | None) -> ET.Element | None:
+    """Only one unambiguous slice can contribute to the current job."""
+    if len(plates) == 1:
+        actual = _read_plate_idx(plates[0])
+        return plates[0] if index is None or actual is None or actual == index else None
+    if index is None:
+        return None
+    matches = [plate for plate in plates if _read_plate_idx(plate) == index]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _read_zip_member_capped(zf: zipfile.ZipFile, name: str, max_bytes: int) -> bytes | None:
     """Stream-reads a zip member up to `max_bytes`, ignoring spoofable central-directory sizes."""
     try:
@@ -88,13 +99,14 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
             names = set(zf.namelist())
-            gcode_candidates = [n for n in names if n.endswith(".gcode")]
+            gcode_candidates = [n for n in names if n.lower().endswith(".gcode")]
             effective_wanted_plate = wanted_plate
             if effective_wanted_plate is None and len(gcode_candidates) == 1:
                 m_single = re.search(r"plate_(\d+)\.gcode$", gcode_candidates[0], re.IGNORECASE)
                 if m_single:
                     effective_wanted_plate = int(m_single.group(1))
 
+            out.plate_index = effective_wanted_plate
             # 1. Parse Metadata/slice_info.config
             if "Metadata/slice_info.config" in names:
                 raw_slice = _read_zip_member_capped(zf, "Metadata/slice_info.config", 16 * 1024 * 1024)
@@ -108,21 +120,19 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     logger.warning("Malformed Metadata/slice_info.config in %s: %s", file_path, exc)
                     root = None
                 plates = root.findall(".//plate") if root is not None else []
-                selected_plates = plates
-                if effective_wanted_plate is not None and len(plates) > 1:
-                    matched = [p for p in plates if _read_plate_idx(p) == effective_wanted_plate]
-                    if matched:
-                        selected_plates = matched
-                        out.plate_index = effective_wanted_plate
-                elif len(plates) == 1:
-                    out.plate_index = _read_plate_idx(plates[0]) or effective_wanted_plate or 1
+                selected = _slice_plate(plates, effective_wanted_plate)
+                if effective_wanted_plate is None and len(gcode_candidates) > 1:
+                    selected = None
+                if selected is not None:
+                    out.plate_index = _read_plate_idx(selected) or effective_wanted_plate or 1
 
                 total_sec = 0
                 has_sec = False
                 total_purge_g = 0.0
                 slot_totals: dict[int, FilamentSlotEstimate] = {}
 
-                for plate in selected_plates:
+                if selected is not None:
+                    plate = selected
                     plate_flush_g = 0.0
                     plate_wipe_g = 0.0
                     for meta in plate.findall("metadata"):
@@ -265,10 +275,8 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     pass
 
             # 4. Parse G-code header (total layers & fallback grams) + per-layer extrusion
-            if gcode_candidates:
-                plate_num = out.plate_index or effective_wanted_plate or 1
-                wanted_gcode = f"Metadata/plate_{plate_num}.gcode"
-                gcode_entry = wanted_gcode if wanted_gcode in gcode_candidates else sorted(gcode_candidates)[0]
+            gcode_entry = _plate_gcode(gcode_candidates, out.plate_index)
+            if gcode_entry:
                 try:
                     with zf.open(gcode_entry) as gf:
                         head_raw = gf.read(65536)
@@ -359,10 +367,8 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     sl_obj.pa_k = out.slot_pa_k[sl_obj.slot_id]
 
             # 5. Extract best thumbnail PNG
-            p_idx = out.plate_index or effective_wanted_plate or 1
             thumb_candidates = [
-                f"Metadata/plate_{p_idx}.png",
-                "Metadata/plate_1.png",
+                *([f"Metadata/plate_{out.plate_index}.png"] if out.plate_index else []),
                 "Metadata/thumbnail.png",
                 "Metadata/model_thumbnail.png",
                 "Auxiliaries/.thumbnails/thumbnail_middle.png",
@@ -384,7 +390,7 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
 def _plate_gcode(names: list[str], index: int | None) -> str | None:
     """Avoid using another plate's extrusion or colour timeline as a fallback."""
     entries = [n for n in names if n.lower().endswith(".gcode")]
-    if not entries:
+    if not entries or (index is None and len(entries) > 1):
         return None
     expected = f"plate_{index or 1}.gcode"
     if f"Metadata/{expected}" in entries:

@@ -76,5 +76,5 @@ def test_scan_and_group_by_shelf_offline():
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
         queue = page.evaluate("JSON.parse(localStorage.spoolpilot_v10_pending_ops)")
         assert [o["kind"] for o in queue] == ["spool_create", "spool_update"]
-        assert queue[1]["payload"]["spool_data"]["storage_location"] == "Regał C"
+        assert queue[1]["payload"]["spool_data"] == {"storage_location": "Regał C"}
         browser.close()

@@ -11,6 +11,7 @@ import { Reel } from "../components/Reel";
 import { Restock } from "../components/Restock";
 import { StockFilters } from "../components/StockFilters";
 import { CsvDownload } from "../components/CsvDownload";
+import { changedFields, fieldLabels, rebaseDraft, selectEdits, spoolDraft } from "../standalone/spoolEdits";
 import { initialFilter, shelfNames, stockList } from "../standalone/inventory";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -120,6 +121,9 @@ export const SpoolsScreen: React.FC = () => {
 
   // Modals
   const [editSpool, setEditSpool] = useState<Partial<Spool> | null>(null);
+  const [editBase, setEditBase] = useState<Spool | null>(null);
+  const [conflict, setConflict] = useState<Spool | null>(null);
+  const [savingSpool, setSavingSpool] = useState(false);
   const [isNewSpool, setIsNewSpool] = useState(false);
   const [weighTarget, setWeighTarget] = useState<Spool | null>(null);
   const [dryTarget, setDryTarget] = useState<Spool | null>(null);
@@ -214,6 +218,8 @@ export const SpoolsScreen: React.FC = () => {
     [displayedSpools, slots, active, settings, inventoryFilter]);
 
   const openAddSpool = () => {
+    setEditBase(null);
+    setConflict(null);
     setIsNewSpool(true);
     setEditSpool({
       brand: "Bambu Lab",
@@ -224,6 +230,7 @@ export const SpoolsScreen: React.FC = () => {
       label_weight: 1000,
       core_weight: 250,
       cost_per_kg: settings.default_cost_per_kg,
+      diameter_mm: 1.75,
       density_g_cm3: 1.24,
       flow_ratio: null,
       pa_k: null,
@@ -233,12 +240,15 @@ export const SpoolsScreen: React.FC = () => {
 
   const openEditSpool = (sp: Spool) => {
     setIsNewSpool(false);
-    setEditSpool({ ...sp, dry_interval_days: sp.dry_interval_days ?? sp.drying?.custom_interval_days ?? null });
+    const original = spoolDraft(sp);
+    setConflict(null);
+    setEditBase(original);
+    setEditSpool(original);
   };
 
   const handleSaveSpool = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editSpool) return;
+    if (!editSpool || conflict || savingSpool) return;
     const rgbaClean = String(editSpool.rgba || "00AE42").replace(/^#/, "").toUpperCase();
     const rgbaFull = rgbaClean.length === 6 ? rgbaClean + "FF" : rgbaClean;
 
@@ -253,6 +263,7 @@ export const SpoolsScreen: React.FC = () => {
       cost_per_kg: Number(editSpool.cost_per_kg ?? settings.default_cost_per_kg),
       dry_interval_days: editSpool.dry_interval_days ?? null,
       clear_custom_dry_interval: !isNewSpool && editSpool.dry_interval_days == null,
+      diameter_mm: Number(editSpool.diameter_mm),
       density_g_cm3: editSpool.density_g_cm3 ? Number(editSpool.density_g_cm3) : null,
       flow_ratio: editSpool.flow_ratio ? Number(editSpool.flow_ratio) : null,
       pa_k: editSpool.pa_k ?? null,
@@ -261,12 +272,18 @@ export const SpoolsScreen: React.FC = () => {
       ean_barcode: editSpool.ean_barcode?.trim() || "",
     };
 
+    const patch = editBase ? selectEdits(editBase, editSpool, payload) : null;
+    if (patch && !Object.keys(patch.changes).length) {
+      setEditSpool(null);
+      return;
+    }
+    setSavingSpool(true);
     try {
       if (transportMode === "android_standalone") {
         if (isNewSpool) {
           applyLocalSpoolCreate(payload);
-        } else if (editSpool.id) {
-          applyLocalSpoolUpdate(editSpool.id, payload);
+        } else if (editSpool.id && patch) {
+          applyLocalSpoolUpdate(editSpool.id, patch.changes);
         }
         setEditSpool(null);
         addToast(t("common.saved"), "success");
@@ -275,14 +292,26 @@ export const SpoolsScreen: React.FC = () => {
 
       if (isNewSpool) {
         await apiClient.request("/api/spools", { method: "POST", body: payload });
-      } else if (editSpool.id) {
-        await apiClient.request(`/api/spools/${editSpool.id}`, { method: "PATCH", body: payload });
+      } else if (editSpool.id && patch) {
+        await apiClient.request(`/api/spools/${editSpool.id}`, {
+          method: "PATCH", body: { ...patch.changes, expected_fields: patch.expected },
+        });
       }
       setEditSpool(null);
       addToast(t("common.saved"), "success");
       await refreshAll(true);
     } catch (err) {
+      if (editBase && (err as { status?: number })?.status === 409) {
+        const rows = await apiClient.request<Spool[]>("/api/spools?include_archived=true").catch(() => []);
+        const current = rows.find(row => row.id === editBase.id);
+        if (current) {
+          setConflict(spoolDraft(current));
+          return;
+        }
+      }
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    } finally {
+      setSavingSpool(false);
     }
   };
 
@@ -1075,11 +1104,12 @@ export const SpoolsScreen: React.FC = () => {
       <Modal
         open={editSpool !== null}
         title={isNewSpool ? t("spools.add_spool") : `${t("spools.edit")} #${editSpool?.id ?? ""}`}
-        onClose={() => setEditSpool(null)}
+        onClose={() => { if (!savingSpool) setEditSpool(null); }}
         maxWidthClass="max-w-2xl"
       >
         {editSpool && (
           <form onSubmit={(e) => void handleSaveSpool(e)} className="space-y-3 text-sm">
+            <fieldset disabled={savingSpool} className="min-w-0 space-y-3">
             {/* Full Built-in + Custom Filament & Color Catalog Picker */}
             <FilamentCatalogPicker
               colors={catalogColors}
@@ -1160,7 +1190,7 @@ export const SpoolsScreen: React.FC = () => {
                 <span className="text-xs text-slate-400">{t("spools.cost_per_kg")}</span>
                 <input
                   type="number"
-                  step="0.5"
+                  step="any" min={0} max={100000} data-testid="roll-cost"
                   value={editSpool.cost_per_kg ?? settings.default_cost_per_kg}
                   onChange={(e) => setEditSpool({ ...editSpool, cost_per_kg: Number(e.target.value) })}
                   className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
@@ -1170,6 +1200,7 @@ export const SpoolsScreen: React.FC = () => {
                 <span className="text-xs text-slate-400">{t("spools.label_weight")}</span>
                 <input
                   type="number"
+                  step="any" min={1} max={50000} required
                   value={editSpool.label_weight ?? 1000}
                   onChange={(e) => setEditSpool({ ...editSpool, label_weight: Number(e.target.value) })}
                   className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
@@ -1179,6 +1210,7 @@ export const SpoolsScreen: React.FC = () => {
                 <span className="text-xs text-slate-400">{t("spools.core_weight")}</span>
                 <input
                   type="number"
+                  step="any" min={0} max={10000} required data-testid="roll-core"
                   value={editSpool.core_weight ?? 250}
                   onChange={(e) => setEditSpool({ ...editSpool, core_weight: Number(e.target.value) })}
                   className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
@@ -1213,17 +1245,25 @@ export const SpoolsScreen: React.FC = () => {
                 <span className="text-xs text-slate-400">{t("spools.density")}</span>
                 <input
                   type="number"
-                  step="0.01"
+                  step="any" min="0.6" max="3" data-testid="roll-density"
                   value={editSpool.density_g_cm3 ?? ""}
                   onChange={(e) => setEditSpool({ ...editSpool, density_g_cm3: e.target.value ? Number(e.target.value) : null })}
                   className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
                 />
               </label>
               <label className="space-y-1">
+                <span className="text-xs text-slate-400">{t("spools.diameter")}</span>
+                <input type="number" step="any" min="1" max="3.5" required data-testid="roll-diameter"
+                  value={editSpool.diameter_mm ?? ""}
+                  onChange={e => setEditSpool({ ...editSpool, diameter_mm: e.target.value ? Number(e.target.value) : null })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border" />
+                <span className="block text-xs text-slate-500 dark:text-slate-400">{t("spools.diameterHint")}</span>
+              </label>
+              <label className="space-y-1">
                 <span className="text-xs text-slate-400">{t("spools.flow_ratio")}</span>
                 <input
                   type="number"
-                  step="0.001"
+                  step="any" min={0.5} max={1.5}
                   value={editSpool.flow_ratio ?? ""}
                   onChange={(e) => setEditSpool({ ...editSpool, flow_ratio: e.target.value ? Number(e.target.value) : null })}
                   className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
@@ -1260,7 +1300,7 @@ export const SpoolsScreen: React.FC = () => {
                 <span className="text-xs text-slate-400">{t("spools.pa_k")}</span>
                 <input
                   type="number"
-                  step="0.001"
+                  step="any" min={0} max={2}
                   value={editSpool.pa_k ?? ""}
                   onChange={(e) => setEditSpool({ ...editSpool, pa_k: e.target.value ? Number(e.target.value) : null })}
                   className="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
@@ -1300,11 +1340,38 @@ export const SpoolsScreen: React.FC = () => {
                 <button type="button" onClick={() => setEditSpool(null)} className="px-4 py-2 rounded-xl text-xs font-medium bg-slate-200 dark:bg-cockpit-card">
                   {t("common.cancel")}
                 </button>
-                <button type="submit" data-testid="roll-save" className="px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
+                <button type="submit" disabled={Boolean(conflict)} data-testid="roll-save" className="disabled:opacity-50 px-4 py-2 rounded-xl text-xs font-semibold bg-bambu-500 text-white">
                   {t("common.save")}
                 </button>
               </div>
             </div>
+            </fieldset>
+            {conflict && editBase && (
+              <section role="alert" data-testid="edit-conflict" className="space-y-3 rounded-xl border border-amber-500 p-3 text-sm">
+                <strong>{t("edit.changed")}</strong>
+                {Boolean(editBase.archived) !== Boolean(conflict.archived) ?
+                  <p>{t("edit.archived")}</p> : <>
+                    <p>{t("edit.compare")}</p>
+                    {changedFields(editBase, editSpool).filter(key => editBase[key] !== conflict[key]).map(key => (
+                      <div key={key} className="break-words [overflow-wrap:anywhere]">
+                        <b>{t(fieldLabels[key])}</b>
+                        <p>{t("edit.there")} · {String(conflict[key] ?? "—") || "—"}</p>
+                        <p>{t("edit.here")} · {String(editSpool[key] ?? "—") || "—"}</p>
+                      </div>
+                    ))}
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" data-testid="edit-load" className="rounded-lg border border-slate-400 px-3 py-2"
+                        onClick={() => openEditSpool(conflict)}>{t("edit.useServer")}</button>
+                      <button type="button" data-testid="edit-keep" className="rounded-lg bg-bambu-600 px-3 py-2 text-white"
+                        onClick={() => {
+                          setEditSpool(rebaseDraft(editBase, editSpool, conflict));
+                          setEditBase(conflict);
+                          setConflict(null);
+                        }}>{t("edit.keep")}</button>
+                    </div>
+                  </>}
+              </section>
+            )}
           </form>
         )}
       </Modal>

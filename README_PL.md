@@ -1,43 +1,52 @@
-# SpoolPilot 10.0.5 TEST
+# SpoolPilot 20.0
 
-Windows, Android i Raspberry Pi korzystają z jednego interfejsu do obsługi szpul i historii druku. To gałąź testowa. Przed przejściem na inną wersję zrób kopię bazy i zapisz ją również poza urządzeniem.
+**Polski · [English](README.md)** &nbsp; / &nbsp; [Pobierz 20.0.0](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.0) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Raspberry Pi](docs/RASPBERRY_PI_3B.md) · [Co się zmieniło](docs/releases/v20.0.0.md)
 
-## Nowości w tej wersji
+**Znajdź szpulę, sprawdź, czy wystarczy materiału, i obserwuj wydruk na telefonie.** SpoolPilot łączy podgląd drukarek Bambu Lab, przypisania AMS, magazyn filamentu i koszty wydruków na Windows, Androidzie i Raspberry Pi.
 
-Aplikacja szybciej wznawia połączenie i ponawia prośbę o stan, jeśli zaginie pierwszy raport. W magazynie możesz oznaczyć półki, ważyć szpule po kolei, zmieniać tarę i przyjmować częściowe dostawy. W historii znajdziesz ulubione, notatki, filtry po dacie i drukarce oraz eksport CSV. W centrum synchronizacji sprawdzisz zmiany oczekujące na potwierdzenie serwera.
+[![Postęp wydruku, kolejna zmiana koloru, dostępny filament i sloty AMS](docs/screenshots/dashboard-pl.png)](docs/DOKUMENTACJA_PL.md)
 
-## Pobieranie i instalacja
+*SpoolPilot 20 z emulowaną drukarką P1S. Na aktywnej szpuli pozostało około 726 g. Po wydruku powinno zostać 712 g. Następna zmiana koloru wypada na czwartej warstwie.*
 
-1. Wejdź w [Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases). Odszukaj wydanie **TEST** z etykietą **Pre-release**. Strona „Latest” może wskazywać inną wersję. Numer po nazwie wydania to skrót identyfikatora wersji kodu. W widoku repozytorium kliknij nazwę gałęzi i wybierz [test](https://github.com/jakubwichnera87-byte/SpoolPilot/tree/test), aby zobaczyć zmiany.
-2. Rozwiń **Assets** i pobierz plik dla urządzenia, raport i sumy kontrolne z tego samego wydania. Na Windows możesz sprawdzić plik w PowerShell poleceniem `Get-FileHash .\SpoolPilot-Windows-x64-test.zip -Algorithm SHA256`. Porównaj wynik z `SHA256SUMS.txt`.
-3. **Windows x64** — rozpakuj cały ZIP w osobnym katalogu z prawem zapisu, uruchom `Start-SpoolPilot-test.cmd`. Potrzebne są WebView2 i .NET Framework 4.8. Awaryjnie po zamknięciu programu uruchom `Start-Web.cmd` i otwórz `http://127.0.0.1:8091`. Ten drugi tryb obsługuje wyłącznie lokalny komputer. Dane są w podkatalogu `data`.
-4. **Android** — pobierz `SpoolPilot-test.apk`. Nazwa pakietu to `app.bambuspool.test`. Jeśli instalator odrzuca podpis, zapisz kopię z poprzedniej aplikacji TEST, sprawdź plik kopii i dopiero wtedy odinstaluj poprzednie TEST. Zostaw aplikację produkcyjną. Odinstalowanie usuwa lokalne dane.
-5. **Raspberry Pi** — użyj `SpoolPilot-Raspberry-Pi-test.tar.gz` oraz [instrukcji instalacji i parowania](docs/RASPBERRY_PI_3B.md). Archiwum zawiera serwer i zbudowany interfejs. Serwer przechowuje wspólny magazyn, nawet gdy komputer jest wyłączony.
+## Zainstaluj wersję stabilną 20.0.0
 
-W gałęzi testowej aktualizuj program ręcznie z kolejnych wydań TEST. Przed migracją wyłącz drugą kopię programu rozliczającą te same wydruki. Przywracaj dane w Ustawieniach po zakończeniu drukowania. Import może zastąpić istniejące rekordy.
+| Urządzenie | Pobierz | Pierwszy krok |
+| --- | --- | --- |
+| Windows 10/11 x64 | [Instalator Windows · EXE](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.0/SpoolPilot_Setup_v20.0.0.exe) | Uruchom instalator i otwórz SpoolPilot. Okno aplikacji korzysta z WebView2. |
+| Android 8 lub nowszy | [Aplikacja Android · APK](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.0/SpoolPilot-v20.0.0.apk) | Zainstaluj APK. Wybierz pracę samodzielną lub sparuj telefon z PC albo Pi. Aktualizuj Android System WebView. |
+| Raspberry Pi OS 64-bit | [Serwer · TAR.GZ](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.0/SpoolPilot-Raspberry-Pi-v20.0.0.tar.gz) | Zainstaluj serwer według [instrukcji dla Pi](docs/RASPBERRY_PI_3B.md). Może działać po wyłączeniu komputera. |
 
-## Przenoszenie danych do TEST 10.0.5
+[Podręcznik offline · ZIP](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.0/SpoolPilot-Guide-v20.0.0.zip) · [Sumy kontrolne SHA-256](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.0/SHA256SUMS.txt) · [Weryfikacja i migracja](docs/DOKUMENTACJA_PL.md#install) · [Kod i rozwój](CONTRIBUTING.md#pl)
 
-1. Poczekaj na zakończenie druku. Zsynchronizuj oczekujące zmiany z telefonu, a następnie wybierz **Ustawienia → Eksportuj kopię JSON**. Sprawdź zapisany plik poza aplikacją. Kopia jest nieszyfrowana i może zawierać dane logowania oraz kody drukarek. Przechowuj ją prywatnie.
-2. Zaktualizuj najpierw wspólny serwer. Zachowaj poprzedni katalog z danymi. Każdy APK TEST ma nowy klucz podpisu, więc przed usunięciem poprzedniej aplikacji TEST upewnij się, że masz kopię poza telefonem.
-3. Jeśli na serwerze są już aktualne dane, wystarczy ponownie sparować telefon i pobrać dane. Kolejny import mógłby nadpisać nowsze wpisy.
-4. Gdy potrzebujesz przywrócić kopię, w **Ustawieniach** wybierz **Importuj kopię JSON**. Dla wspólnej bazy wybierz **Sprawdź na serwerze**. Plik trafi na Twój serwer, gdzie próbny import wykona się w tymczasowej bazie. Aby przywrócić kopię wyłącznie na telefonie, najpierw wybierz tryb **Bez PC**.
-5. Porównaj stan magazynu, liczbę wydruków i pozostałe wpisy. Równe liczby mogą oznaczać różne rekordy. Potwierdź dopiero po sprawdzeniu miejsca zapisu. Jeżeli w międzyczasie zmieniły się dane, ponownie otwórz plik.
+> [!IMPORTANT]
+> **Przechodzisz z 9.5.8 lub TEST?** Poczekaj na zakończenie druku, zsynchronizuj oczekujące zmiany z telefonu i zapisz prywatną kopię. Aplikacja Android TEST i usługa Pi TEST mają osobne dane. Zachowaj starą instalację do sprawdzenia magazynu i historii w wersji stabilnej. Kopia może zawierać kody dostępu i tokeny konta.
 
-Przycisk **Sprawdź aktualizacje GitHub** w wydaniu TEST wyszukuje wyłącznie wersje testowe. Szczegóły znajdziesz w [raporcie wydania](docs/releases/v10.0.5.md).
+## Pierwsze połączenie
 
-## Gdy komputer jest wyłączony
+1. Podłącz drukarkę i serwer do tej samej zaufanej sieci. Odczytaj z drukarki adres IP, numer seryjny i kod dostępu LAN.
+2. Otwórz **Ustawienia → Dodaj drukarkę**. Wybierz model i rodzaj AMS. Wpisz trzy odczytane wartości, użyj testu połączenia, jeśli jest dostępny, i zapisz ustawienia. Do lokalnego podglądu nie potrzebujesz konta w chmurze.
+3. Na **Pulpicie** sprawdź wiek ostatniego odczytu. Porównaj temperaturę z odczytem na drukarce. Jeśli połączenie działa, a brakuje danych, sprawdź numer seryjny i [instrukcję połączenia](docs/DOKUMENTACJA_PL.md#connect).
+4. W zakładce **Szpule** dodaj rzeczywistą szpulę i podaj masę pustego rdzenia. Przypisz ją do właściwego slotu lub podajnika zewnętrznego. Sprawdź podgląd w slicerze przed uruchomieniem druku.
 
-- Aby mieć jeden wspólny magazyn przez całą dobę, podłącz oba urządzenia do serwera Pi. Wyświetl QR na stronie serwera i zeskanuj go aplikacją TEST.
-- Bez serwera wybierz w Ustawieniach tryb **Bez PC (LAN lub chmura)**. W sieci lokalnej skonfiguruj adres IP, numer seryjny i kod drukarki. Do pracy przez Bambu Cloud zaloguj się na telefonie. Tryb **Auto** próbuje najpierw połączenia z serwerem.
-- Dostępne polecenia zależą od modelu, firmware i konfiguracji drukarki. Telefon bez serwera nie inicjuje analizy pełnego G-code dla nowego zadania. Pasek AMS potrzebuje planu zmian z pliku. Odsetek ukończenia sam nie mówi, ile gramów zużyto. Oszczędzanie energii w Androidzie może ograniczać pracę w tle.
+## Na ile wydruków wystarczy szpula?
 
-## Historia i rzeczywiste zużycie
+W **Szpule → Filtry** wpisz zużycie ze slicera razem z odpadem i ustaw zapas. Jeżeli jeden wydruk wymaga 125 g, a chcesz zostawić 45 g zapasu, ze szpuli 608 g wykonasz **cztery kopie**. Zapas liczymy raz na szpulę. Możesz przełączyć jednostkę na metry.
 
-**Historia → Bez szpuli** pokazuje wydruki, w których brakuje identyfikatora szpuli. Rozwiń wydruk i wybierz szpulę w odpowiednim wierszu. Powiązanie historyczne można cofnąć i nie zmienia stanu magazynowego. Korekta zużycia jest oddzielną operacją zmieniającą stan. Po przerwaniu w połowie warstwy zobaczysz, w miarę dostępności G-code, zakres przed korektami i doliczeniem strat. Po zważeniu szpuli wprowadź masę brutto wraz z opakowaniem.
+[![Jasny motyw magazynu z miejscem przechowywania, liczbą kopii, długością i masą pozostałego filamentu](docs/screenshots/inventory-pl.png)](docs/DOKUMENTACJA_PL.md#stock)
 
-W G-code Studio wybieraj tę samą płytę, którą przygotowano w slicerze dla konkretnego modelu. Po zmianie maszyny potnij projekt od nowa. Android offline odczytuje nagłówek G-code lub podsumowanie zapisane w 3MF. Pełna analiza, modyfikacja i wysyłka do drukarki wymagają serwera. Na Pi dostępność lokalnych profili i funkcji uruchamiających slicer zależy od instalacji Bambu Studio lub OrcaSlicer.
+- **Przy regale** wydrukuj etykiety QR na A4 lub rolce 50 × 25 mm. Zeskanuj etykietę, wczytaj zdjęcie albo wpisz krótki kod. Działa również bez internetu.
+- **Podczas druku** obserwuj wiek odczytu, warstwę, temperatury, zmiany koloru i prognozę zapasu. Dostępne polecenia zależą od modelu i firmware.
+- **Po zakończeniu** sprawdź zużycie, energię i nieudane wydruki. Porównaj dwa okresy, zapisz notatki, wyeksportuj wyniki do CSV i zaplanuj serwis.
 
-## Zgłaszanie błędów
+### Ograniczenia
 
-Otwórz [Issues](https://github.com/jakubwichnera87-byte/SpoolPilot/issues) i wybierz **New issue**. Dodaj identyfikator wydania, model i firmware drukarki, tryb połączenia, kroki, oczekiwany i faktyczny wynik. Ukryj numer seryjny, adresy, konta, klucze i QR. Nie dołączaj prywatnych baz ani kopii zapasowych do publicznego zgłoszenia.
+Domyślnie komputer i Pi zapisują dane w lokalnej bazie SQLite. Samodzielna aplikacja na telefonie ma własny magazyn danych. Do funkcji wymagających slicera potrzebuje połączenia z serwerem. Dostęp do plików, danych AMS, poleceń sterujących i historii w chmurze zależy od konfiguracji i firmware. Szacunki zużycia mogą różnić się od wyniku ważenia. Korzystaj z prywatnej sieci LAN lub VPN i chroń kody parowania.
+
+| Czytaj dalej | Zawartość |
+| --- | --- |
+| [Podręcznik](docs/DOKUMENTACJA_PL.md) | Pięć zakładek, synchronizacja telefonu, etykiety, koszty, odzyskiwanie danych i diagnostyka |
+| [Porównanie projektów](docs/COMPARISON_PL.md) | Czternaście projektów, dziesięć przypadków testowych i rozliczenie trzech szpul |
+| [Testy i kontrola na sprzęcie](docs/TESTING_PL.md) | Powtarzalne próby i różnice między symulacją a testem fizycznej drukarki |
+| [Bezpieczeństwo](SECURITY.md#pl) · [Historia zmian](CHANGELOG_PL.md) · [Licencja MIT](LICENSE) | Ochrona danych, starsze wydania i licencja |
+
+SpoolPilot jest niezależnym projektem. Nazwy i produkty Bambu Lab należą do ich właścicieli.

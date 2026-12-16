@@ -271,6 +271,15 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
             raise HTTPException(status_code=404, detail="Spool not found")
         if payload.expected_updated_at is not None and str(row["updated_at"] or "") != str(payload.expected_updated_at):
             raise HTTPException(status_code=409, detail="Spool was modified concurrently (updated_at mismatch).")
+        # Compare only the values being edited, inside the write transaction.
+        # A weigh-in must not block a note, and two edits can share a timestamp.
+        if payload.expected_fields:
+            current = _serialize_spool(row, _float_set(settings, "default_cost_per_kg", 60.0), None, settings)
+            for name, old_value in payload.expected_fields.items():
+                if name not in SpoolUpdate.model_fields or name not in current:
+                    raise HTTPException(status_code=422, detail="Unknown spool field.")
+                if current[name] != old_value:
+                    raise HTTPException(status_code=409, detail="Spool field changed on another device.")
 
         old_label_w = float(row["label_weight"] or 1000.0)
         old_used_w = float(row["weight_used"] or 0.0)

@@ -846,7 +846,7 @@ def compute_self_calibrated_waste_pct(
     }
 
 
-from backend.threemf import _read_zip_member_capped
+from backend.threemf import _plate_gcode, _read_zip_member_capped, _slice_plate
 
 
 def _read_slice_info_objects(zf: zipfile.ZipFile, plate_index: int) -> dict[int, str]:
@@ -858,10 +858,8 @@ def _read_slice_info_objects(zf: zipfile.ZipFile, plate_index: int) -> dict[int,
         if not raw_xml:
             return out
         root = ET.fromstring(raw_xml)
-        for plate in root.findall("plate"):
-            idx = next((m.get("value") for m in plate.findall("metadata") if m.get("key") == "index"), None)
-            if idx is not None and str(idx) != str(plate_index):
-                continue
+        plate = _slice_plate(root.findall(".//plate"), plate_index)
+        if plate is not None:
             for obj in plate.findall("object"):
                 try:
                     oid = int(obj.get("identify_id") or 0)
@@ -883,13 +881,11 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
     out = GcodeAnalysis()
     try:
         with zipfile.ZipFile(file_path, "r") as zf:
-            gcodes = [n for n in zf.namelist() if n.endswith(".gcode")]
-            if not gcodes:
+            entry = _plate_gcode(zf.namelist(), plate_index)
+            if entry is None:
                 return None
             p_idx = plate_index or 1
-            wanted = f"Metadata/plate_{p_idx}.gcode"
-            entry = wanted if wanted in gcodes else sorted(gcodes)[0]
-            m_idx = re.search(r"plate_(\d+)\.gcode$", entry)
+            m_idx = re.search(r"plate_(\d+)\.gcode$", entry, re.I)
             out.objects = _read_slice_info_objects(zf, int(m_idx.group(1)) if m_idx else p_idx)
             obj_name_to_id = {name: oid for oid, name in out.objects.items() if name}
 

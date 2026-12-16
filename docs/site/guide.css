@@ -1,0 +1,43 @@
+.guide main { display:grid; grid-template-columns:12rem minmax(0,51rem); justify-content:center; gap:5%; padding:3rem 0 5rem }
+.guide nav { display:flex; flex-direction:column; gap:6px; align-items:stretch; align-self:start; position:sticky; top:2rem; margin:0 }
+.guide nav a { padding:.7rem 1rem; border-radius:.6rem }
+.guide nav a[aria-current] { background:var(--ink); color:var(--lime) }
+.guide article { min-width:0; line-height:1.75; overflow-wrap:anywhere }
+.guide article a { color:var(--leaf); font-weight:700 }
+.guide article p, .guide li { margin:.75em 0 }
+.guide li, .guide td { color:var(--muted) }
+.guide article img { border-radius:1rem; border:1px solid var(--line); margin:1.6rem 0 }
+.guide h1 { font-size:clamp(2rem,4vw,3.8rem); margin:.1em 0 .65em; line-height:1.1 }
+.guide h2 { font-size:clamp(1.6rem,2.4vw,2.1rem); margin:1.7em 0 .5em; border-top:1px solid var(--line); padding-top:1em }
+.guide h3 { font-size:1.25rem; margin:1.7em 0 .4em }
+.guide ul, .guide ol { padding-left:1.4rem }
+.guide code { font: .9em/1.6 var(--mono); overflow-wrap:anywhere }
+.guide pre { background:var(--ink); color:var(--paper); border-radius:.75rem; padding:1rem; white-space:pre-wrap }
+.guide .table-wrap { overflow:auto; margin:1.2rem 0; border:1px solid var(--line); border-radius:.75rem }
+.guide table { border-collapse:collapse; text-align:left; font-size:.94rem; line-height:1.55; width:100% }
+.guide th { background:#e9efdf }
+.guide td, .guide th { padding:.9rem; min-width:8rem; vertical-align:top }
+.guide td { border-top:1px solid var(--line) }
+@media (max-width:900px) {
+  .guide main { display:block; padding:1.2rem 0 3rem }
+  .guide nav { position:static; flex-flow:row wrap; justify-content:start; margin-bottom:2rem }
+  .guide nav a { padding:.5rem .65rem; font-size:.83rem }
+}
+@media screen and (max-width:680px) {
+  .guide .table-wrap { border:none; border-radius:0 }
+  .guide table, .guide tbody, .guide tr, .guide td { display:block; min-width:0 }
+  .guide thead { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden }
+  .guide tr { margin:0 0 1rem; border:1px solid var(--line); border-radius:.75rem; overflow:hidden }
+  .guide td { padding:.64rem .92rem }
+  .guide td:first-child { border:0; background:#e9efdf; color:var(--ink); font-weight:750 }
+  .guide td:not(:first-child)::before { content:attr(data-title); display:block; font-size:.8rem; color:var(--leaf); font-weight:800; margin-bottom:.2em }
+}
+@media print {
+  .guide main { display:block; padding:0; width:100% }
+  .guide header,.guide nav { display:none }
+  .guide article h2,.guide article h3 { break-after:avoid }
+  .guide table { font-size:9pt }
+  .guide td,.guide th { min-width:0 }
+  .guide pre { color:black }
+  .guide tr,.guide pre { break-inside:avoid }
+}

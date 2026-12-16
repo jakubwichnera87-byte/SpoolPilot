@@ -52,4 +52,17 @@ def test_compare_length_on_device_and_export(language, width):
         assert tid("inventory-roll").count() == 2
         assert tid("inv-unit").input_value() == "g"
         assert not tid("roll-fit").count()
+        example = bundle["diameter_example"]
+        tid("roll-edit").first.click()
+        assert float(tid("roll-diameter").input_value()) == 1.75
+        for field, invalid in [("roll-diameter", "3.51"), ("roll-density", "0.5")]:
+            tid(field).fill(invalid)
+            assert not tid(field).evaluate("e => e.checkValidity()")
+        tid("roll-diameter").fill(str(example["diameter_mm"]))
+        tid("roll-density").fill(str(example["density_g_cm3"]))
+        tid("roll-save").click()
+        tid("roll-save").wait_for(state="detached")
+        assert str(example["metres"]) in tid("roll-metres").first.inner_text().replace(",", ".")
+        tid("roll-edit").first.click()
+        assert float(tid("roll-diameter").input_value()) == example["diameter_mm"]
         browser.close()

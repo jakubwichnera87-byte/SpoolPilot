@@ -2,6 +2,17 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md)
 
+## [20.0.0 Stable] - 2026-12-16
+
+[Pobieranie i aktualizacja](docs/releases/v20.0.0.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)
+
+- Po zapisaniu profilu program rozpoczyna monitorowanie w sieci lokalnej. Odróżnia aktualny odczyt od potwierdzenia połączenia i ponawia żądanie po ustaniu raportów. Osobno sprawdza dostęp do plików.
+- Szpule można wybierać według długości lub masy, liczby kopii i rezerwy. Dodano zmianę średnicy filamentu oraz etykiety QR na A4 i rolkę 50 × 25 mm z odczytem offline i skrótem z widżetu Androida.
+- Zapis zachowuje równoczesne zmiany różnych pól oraz zerową cenę materiału. Przy konflikcie na wspólnym serwerze można porównać obie wersje.
+- Rozliczenia uwzględniają jednocześnie przełączenie AMS i wymianę szpuli w trakcie druku. Kolejne zadania mają niezależny postęp. Historię można porównać z poprzednim okresem tej samej długości.
+- Gdy nie można ustalić drukowanej płyty, program pomija sumę mas ze wszystkich płyt projektu 3MF.
+- Interfejs, diagnostyka i instrukcje dla Windows, Androida i Raspberry Pi są po polsku i angielsku. Wydanie zawiera kontrolę certyfikatu Androida i sumy SHA-256 trzech pakietów aplikacji i podręcznika offline.
+
 ## [10.0.5 TEST] - 2026-12-16
 
 - Strona QR otwiera aplikację i wydanie pasujące do serwera TEST. Dostępne jest ręczne kopiowanie tokenu również przy zablokowanym schowku.

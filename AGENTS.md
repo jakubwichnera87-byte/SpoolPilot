@@ -1,15 +1,15 @@
-# SpoolPilot v10.0 — AI Agent & Developer Architecture Guide
+# SpoolPilot 20.0 — AI Agent & Developer Architecture Guide
 
-This repository uses the **SpoolPilot v10.0 Clean Architecture** (focused Bambu Lab ecosystem: PC native desktop app + Android companion/standalone app). **Read this file completely before making any code changes.**
+This repository uses the **SpoolPilot 20.0 Clean Architecture** (focused Bambu Lab ecosystem: Windows desktop, Raspberry Pi server and paired or standalone Android). **Read this file completely before making any code changes.**
 
 ---
 
 ## 1. Architecture Map
 
 ### Backend (`backend/` — Python 3.12 + FastAPI + SQLite)
-- `backend/main.py` — Thin FastAPI app factory (~145 lines): mounts all 11 routers, CORS, remote Bearer-token middleware, media routes (`/thumbnails`, `/photos`), and serves unified `frontend/dist/`.
+- `backend/main.py` — Thin FastAPI app factory mounts domain routers, CORS, remote Bearer-token middleware, media routes (`/thumbnails`, `/photos`), and serves unified `frontend/dist/`.
 - `backend/core.py` — Shared state (`hub`, `APP_VERSION`, `_CORS_ORIGIN_REGEX`), lifespan, Pydantic request models, serializers, Precision Accounting v2 repair/calibration helpers, and mobile standalone sync/bundle helpers.
-- `backend/routers/` — 10 modular domain `APIRouter` files (+ `backend/gcode_studio/router.py` = 11 routers):
+- `backend/routers/` — domain `APIRouter` files plus `backend/gcode_studio/router.py`:
   - `dashboard.py` (`/api/dashboard`, `/ws`, live printer controls, `/api/notifications*`)
   - `spools.py` (`/api/spools*`, drying timers/logs, color catalog, duplicates/merge)
   - `slots.py` (`/api/slots/*`, `/api/printer/mount-spool`, `/api/ams/sync-now`)
@@ -19,6 +19,7 @@ This repository uses the **SpoolPilot v10.0 Clean Architecture** (focused Bambu 
   - `shopping.py` (`/api/shopping-list*`)
   - `sync.py` (`/api/cloud/*`, `/api/mobile/*`, `/pair`, `/api/printers*`, `/api/hardware/*`)
   - `settings.py` (`/api/settings`, `/api/backup/*`, `/api/backups/*`, `/api/updater/*`, `/api/desktop/autostart`)
+  - `lan.py` (printer discovery and LAN diagnostics)
   - `debug.py` (`/api/debug/logs*`)
 - Domain engines: `backend/bambu_cloud.py`, `backend/printer_hub.py`, `backend/gcode_analysis.py`, `backend/filament_catalog.py`, `backend/burn_rate.py`, `backend/notifier.py`, `backend/backup_sync.py`, `backend/debug_logger.py`, `backend/updater.py`, `backend/drivers/bambu_driver.py`, `backend/gcode_studio/`.
 
@@ -90,22 +91,22 @@ Unless the user explicitly reverses a decision, DO NOT re-introduce:
    python scripts/build_apk_linux.py --output /tmp/spoolpilot-test.apk
    ```
 5. **Version Bump Checklist (for Releases `vX.Y.Z`):**
-   Update version in ALL 7 places:
+   Synchronize these version markers AND the lockfile:
    - `backend/core.py` (`APP_VERSION = "X.Y.Z"`)
    - `desktop_app.py` (`APP_VERSION = "X.Y.Z"`)
    - `installer.iss` (`#define AppVersion "X.Y.Z"`)
    - `android/AndroidManifest.xml` (`android:versionName="X.Y.Z"` + increment `android:versionCode`)
    - `android/src/app/bambuspool/MainActivity.java` (`getAppVersion()`)
    - `android/src/app/bambuspool/MqttHelper.java` (`SpoolPilot-Android/X.Y.Z`)
-   - `ui/package.json` (`"version": "X.Y.Z"`) & `ui/index.html` (`MOB_APP_VERSION = "X.Y.Z"`)
+   - `ui/package.json` and `ui/package-lock.json` (`"version": "X.Y.Z"`) & `ui/index.html` (`MOB_APP_VERSION = "X.Y.Z"`)
    Plus add release notes in `docs/releases/vX.Y.Z.md` and update `CHANGELOG.md` / `CHANGELOG_PL.md`.
 
 ---
 
 ## 5. CI & Native Runtime Verification Workflows
 
-- `.github/workflows/ci.yml` — Fast per-commit gate: Security Gate, TypeScript + ESLint + Vitest + Dual Vite Build, Non-ESM check, Pytest + Chromium CDP E2E, APK compile.
+- `.github/workflows/ci.yml` — Main branch and pull requests: Security Gate, TypeScript + ESLint + Vitest + Dual Vite Build, Non-ESM check, Pytest + Chromium CDP E2E, APK compile.
 - `.github/workflows/e2e-native.yml` — Full native runtime gate (`workflow_dispatch`, PRs to `main`, release branches):
   - `e2e-windows-exe` (`windows-latest`): real `SpoolPilot.exe` WebView2 CDP E2E on port `9222`.
   - `e2e-android-emulator` (`ubuntu-latest`): real Android Emulator API 34 + CI-debuggable APK (`SPOOLPILOT_WEBVIEW_DEBUG=1`) + `adb forward` WebView CDP E2E on port `9223` + hardware Back button test + zero `FATAL EXCEPTION` logcat check.
-- `.github/workflows/stable-release.yml` — Triggered on `v*` tag push: builds & publishes signed `SpoolPilot_Setup_v*.exe` + `SpoolPilot-v*.apk` to GitHub Releases.
+- `.github/workflows/stable-release.yml` — A manual run tests all builds. A `v*` tag pushed for a commit on `main` stages the Windows installer, signed APK, Raspberry Pi archive, offline guide and SHA-256 manifest in a draft. Verify the downloads and native checks before publishing that draft as stable.

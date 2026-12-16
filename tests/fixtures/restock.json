@@ -1,4 +1,5 @@
 {
+  "diameter_example": {"diameter_mm":2.85, "density_g_cm3":1.24, "metres":126.41},
   "delivery": {"count":2,"refill_count":1,"expected_qty":5,"expected_refill_qty":3},
   "mixed_order": {"material":"PLA","color_name":"Sunrise","note":"Sklep 24","spool_qty":2,"refill_qty":3,"qty":5,"label_weight":1000},
   "settings": {"language": "pl", "low_spool_threshold_g": 100, "material_reserves_g": {"PLA": 300, "PETG": 0}},

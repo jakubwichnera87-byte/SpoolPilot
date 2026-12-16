@@ -1,5 +1,5 @@
 # =====================================================================
-# BambuSpool Ultimate — Git Ignore Rules (Strict Secret & Binary Shield)
+# SpoolPilot — local data and build artifacts
 # =====================================================================
 
 # Live SQLite Databases, User Prints, Thumbnails, Backups & Logs (PRIVATE!)
@@ -42,7 +42,6 @@ __pycache__/
 dist/
 ui/node_modules/
 build/*
-!build/BambuSpool.spec
 !build/SpoolPilot.spec
 android/build/
 

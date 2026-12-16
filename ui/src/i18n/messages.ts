@@ -208,6 +208,8 @@ const polish: Record<string, string> = {
   "Spool not found": "Nie znaleziono szpuli.",
   "Spool not found.": "Nie znaleziono szpuli.",
   "Spool was modified concurrently (updated_at mismatch).": "Zmieniono dane szpuli na innym urządzeniu. Odśwież je i spróbuj ponownie.",
+  "Unknown spool field.": "Nieznane pole szpuli.",
+  "Spool field changed on another device.": "Dane szpuli zmieniły się na innym urządzeniu.",
   "Stop one of the two dryer timers before merging.": "Przed połączeniem szpul zatrzymaj jeden z dwóch liczników suszenia.",
   "Storage unavailable": "Pamięć lokalna jest niedostępna.",
   "Temperatures must be between 160°C and 320°C.": "Podaj temperaturę od 160 do 320°C.",
