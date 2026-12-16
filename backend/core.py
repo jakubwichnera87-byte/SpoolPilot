@@ -4086,7 +4086,6 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
     from .routers.prints import (
         create_manual_print,
         delete_print,
-        patch_print,
         quick_deduct_cancelled_print,
     )
     from .routers.shopping import delete_shopping_item, _transfer_to_stock, _add_shopping_item
@@ -4867,27 +4866,36 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 _ = qd_res
                 applied += 1
             elif op.kind == "print_fav" and op.is_favorite is not None and (op.print_id or op.cloud_task_id):
-                target_pid_fav: int | None = None
+                # An imported mobile print can have a different local row id.
+                # Prefer the stable task id, or match the local id and its original title.
                 c_pf = await get_db()
                 try:
-                    if op.print_id:
-                        cur_pf = await c_pf.execute("SELECT id FROM prints WHERE id = ? LIMIT 1", (int(op.print_id),))
-                        r_pf = await cur_pf.fetchone()
-                        if r_pf:
-                            target_pid_fav = int(r_pf["id"])
-                    if target_pid_fav is None and op.cloud_task_id:
-                        cur_pf2 = await c_pf.execute("SELECT id FROM prints WHERE cloud_task_id = ? LIMIT 1", (str(op.cloud_task_id),))
-                        r_pf2 = await cur_pf2.fetchone()
-                        if r_pf2:
-                            target_pid_fav = int(r_pf2["id"])
+                    await c_pf.execute("BEGIN IMMEDIATE")
+                    task = str(op.cloud_task_id or "").strip()
+                    if task and task != "0":
+                        cur_pf = await c_pf.execute("SELECT id, title FROM prints WHERE cloud_task_id = ? LIMIT 2", (task,))
+                    else:
+                        cur_pf = await c_pf.execute("SELECT id, title FROM prints WHERE id = ?", (op.print_id,))
+                    found = await cur_pf.fetchall()
+                    if not found and task and task != "0":
+                        if op_id:
+                            unapplied_op_ids.append(op_id)
+                        continue
+                    expect_title = (op.print_data or {}).get("title") if task in ("", "0") else None
+                    matches = len(found) == 1 and (expect_title is None or found[0]["title"] == expect_title)
+                    if matches:
+                        await c_pf.execute("UPDATE prints SET is_favorite = ? WHERE id = ?",
+                                           (int(op.is_favorite), found[0]["id"]))
+                    if op_id:
+                        await c_pf.execute("INSERT INTO processed_sync_ops (op_id) VALUES (?)", (op_id,))
+                    await c_pf.commit()
+                    if matches:
+                        applied += 1
+                    else:
+                        skipped_stale += 1
+                    continue
                 finally:
                     await c_pf.close()
-                if target_pid_fav is None:
-                    if op_id:
-                        unapplied_op_ids.append(op_id)
-                    continue
-                await patch_print(int(target_pid_fav), PrintPatchRequest(is_favorite=bool(op.is_favorite)))
-                applied += 1
             elif op.kind == "bookmark_add" and isinstance(op.bookmark_data, dict):
                 await save_model_bookmark(
                     ModelBookmarkPayload(**{k: v for k, v in op.bookmark_data.items() if k in ModelBookmarkPayload.model_fields})

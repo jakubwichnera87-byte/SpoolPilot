@@ -11,6 +11,7 @@ import {
   Plus,
   Clock,
   Search,
+  Star,
   CloudDownload,
   Download,
   RefreshCw,
@@ -116,6 +117,8 @@ export const HistoryScreen: React.FC = () => {
 
   const [subTab, setSubTab] = useState<HistorySubTab>("prints");
   const [searchQuery, setSearchQuery] = useState("");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [savingFavorite, setSavingFavorite] = useState<number | null>(null);
   const [orphanMaterial, setOrphanMaterial] = useState("");
   const [statusFilter, setStatusFilter] = useState<PrintStatusFilter>("all");
   const [visibleLimit, setVisibleLimit] = useState(100);
@@ -154,6 +157,7 @@ export const HistoryScreen: React.FC = () => {
   const searchedPrints = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return prints.filter((p) => {
+      if (favoritesOnly && !p.is_favorite) return false;
       const st = String(p.status || "").toLowerCase();
       const isOk = isCompleted(st);
       const isFail = st.includes("fail") || st.includes("cancel");
@@ -180,7 +184,7 @@ export const HistoryScreen: React.FC = () => {
       }
       return true;
     });
-  }, [prints, searchQuery, statusFilter, byId]);
+  }, [prints, searchQuery, statusFilter, byId, favoritesOnly]);
 
   const groups = useMemo(() => statusFilter === "unlinked" ? unlinkedMaterials(searchedPrints) : [],
     [statusFilter, searchedPrints]);
@@ -192,6 +196,27 @@ export const HistoryScreen: React.FC = () => {
     () => filteredPrints.slice(0, visibleLimit),
     [filteredPrints, visibleLimit],
   );
+
+  const toggleFavorite = async (job: PrintJob) => {
+    if (savingFavorite !== null) return;
+    setSavingFavorite(job.id);
+    try {
+      const value = !job.is_favorite;
+      if (transportMode === "android_standalone") {
+        useAppStore.getState().setLocalFavorite(job, value);
+      } else {
+        const saved = await apiClient.request<PrintJob>(`/api/prints/${job.id}`, {
+          method: "PATCH", body: { is_favorite: value },
+        });
+        if (saved.id !== job.id || !!saved.is_favorite !== value) throw new Error("Save failed");
+        useAppStore.setState(s => ({
+          prints: s.prints.map(p => p.id === job.id ? { ...p, is_favorite: value } : p),
+        }));
+        useAppStore.getState().persistSnapshot();
+      }
+    } catch { addToast(t("common.error"), "error"); }
+    finally { setSavingFavorite(null); }
+  };
 
   const handleDeletePrint = async (printId: number) => {
     if (!window.confirm(`${t("hist.delete_print")} #${printId}?`)) return;
@@ -434,7 +459,7 @@ export const HistoryScreen: React.FC = () => {
         <div className="space-y-3">
           {/* Search + status filters + count badge */}
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative flex-1 min-w-[200px]">
+            <div className="relative flex-1 min-w-[150px]">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -448,6 +473,12 @@ export const HistoryScreen: React.FC = () => {
                 className="w-full pl-9 pr-3 py-2 rounded-xl text-xs bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border"
               />
             </div>
+            <button type="button" aria-pressed={favoritesOnly} data-testid="filter-favorites"
+              onClick={() => { setFavoritesOnly(!favoritesOnly); setVisibleLimit(100); }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-cockpit-border aria-pressed:border-amber-500 aria-pressed:bg-amber-400/10">
+              <Star size={15} className="text-amber-600 dark:text-amber-400" fill={favoritesOnly ? "currentColor" : "none"} />
+              {t("hist.favorites")}
+            </button>
 
             <div className="inline-flex flex-wrap p-0.5 rounded-xl bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border text-xs">
               {(
@@ -563,6 +594,13 @@ export const HistoryScreen: React.FC = () => {
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        <button type="button" data-testid="print-favorite" aria-pressed={!!p.is_favorite}
+                          title={t(p.is_favorite ? "hist.unstar" : "hist.star")}
+                          aria-label={t(p.is_favorite ? "hist.unstar" : "hist.star") + " · " + p.title}
+                          disabled={savingFavorite !== null} onClick={() => void toggleFavorite(p)}
+                          className="p-2 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-amber-500/10 aria-pressed:text-amber-600 dark:aria-pressed:text-amber-400">
+                          <Star size={16} fill={p.is_favorite ? "currentColor" : "none"} />
+                        </button>
                         <button
                           type="button"
                           data-testid="btn-expand-print"

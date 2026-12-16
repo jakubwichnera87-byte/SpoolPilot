@@ -1,4 +1,5 @@
 import weighFixture from "../../../../tests/fixtures/precision_accounting_v2.json";
+import batch from "../../../../tests/fixtures/repeat_batch.json";
 import { estimatedGross } from "../accountingLocal";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import telemetry from "../../../../tests/fixtures/mqtt_ams_telemetry.json";
@@ -171,6 +172,21 @@ it("does not discard operations on a malformed sync acknowledgement", async () =
   vi.spyOn(client, "request").mockResolvedValue({});
   await expect(client.flushPendingOpsToPc()).rejects.toThrow();
   expect(loadPendingOps()).toEqual([queued]);
+});
+
+it("stars offline print records with their stable identifiers, leaving debits unchanged", () => {
+  const { state, setLocalFavorite } = setup();
+  const jobs = batch.jobs as PrintJob[];
+  state.prints = [jobs[0]!, { ...jobs[2]!, id: -10 }];
+  const before = JSON.stringify(state.spools);
+  setLocalFavorite(state.prints[0]!, true);
+  setLocalFavorite(state.prints[1]!, false);
+  expect(state.prints.map(p => p.is_favorite)).toEqual([true, false]);
+  expect(loadPendingOps()).toMatchObject([
+    { kind: "print_fav", payload: { print_id: 31, is_favorite: true, print_data: { title: "Coaster set" } } },
+    { kind: "print_fav", payload: { cloud_task_id: "9923901", is_favorite: false } },
+  ]);
+  expect(JSON.stringify(state.spools)).toBe(before);
 });
 
 it("remaps nested references queued during upload", async () => {

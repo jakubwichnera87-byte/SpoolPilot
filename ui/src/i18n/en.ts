@@ -84,6 +84,12 @@ export const en = {
   "plan.currentRates": "Filament and electricity at current rates. If energy use is missing, we use the print duration and average printer power.",
   "plan.partial": "Total unavailable. Check roll assignments, consumption, print time and prices.",
 
+  "hist.favorites": "Favorites",
+  "hist.star": "Add to favorites",
+  "hist.unstar": "Remove from favorites",
+
+  "sync.favorite": "Change print favorites",
+
   "nav.dashboard": "Dashboard",
   "nav.spools": "Spools",
   "nav.history": "History",

@@ -57,6 +57,7 @@ const labels = new Map<string, I18nKey>([
   ["dry", "sync.dry"], ["dry_snooze", "sync.snooze"], ["maint_done", "sync.maintenance"],
   ["history_link", "sync.link"], ["cloud_task_spool_map", "sync.link"], ["print_del", "sync.deletePrint"],
   ["print_manual", "sync.newPrint"], ["shop_add", "sync.shopAdd"], ["shop_del", "sync.shopDelete"],
+  ["print_fav", "sync.favorite"],
   ["shop_to_stock", "sync.purchase"], ["repair_accounting", "sync.accounting"], ["printer_save", "sync.printer"],
   ["settings_patch", "sync.settings"],
 ]);

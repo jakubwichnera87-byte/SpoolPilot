@@ -71,6 +71,7 @@ export interface OfflineActions {
   applyLocalRecordDrying: (spoolId: number, durationHours: number, tempC: number) => void;
   applyLocalDrySnooze: (spoolId: number, days: number) => void;
   linkLocalHistory: (job: PrintJob, index: number, spool?: Spool) => void;
+  setLocalFavorite: (job: PrintJob, value: boolean) => void;
   applyLocalDeletePrint: (printId: number) => void;
   applyLocalPerformMaint: (maintId: number) => void;
   applyLocalShopAdd: (draft: {
@@ -459,6 +460,22 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       if (payload.print_id || payload.cloud_task_id) enqueuePendingOp("history_link", payload);
       set(s => ({
         prints: s.prints.map(p => p.id === current.id ? annotateUsage(p, index, spool) : p),
+        pendingOpsCount: loadPendingOps().length,
+      } as Partial<T>));
+      get().persistSnapshot();
+    },
+
+    setLocalFavorite: (job, value) => {
+      if (!get().prints.includes(job)) throw new Error("Print changed");
+      const task = job.cloud_task_id && String(job.cloud_task_id) !== "0" ? String(job.cloud_task_id) : undefined;
+      if (job.id > 0 || task) enqueuePendingOp("print_fav", {
+        print_id: job.id > 0 ? job.id : undefined,
+        cloud_task_id: task,
+        is_favorite: value,
+        print_data: { title: job.title },
+      });
+      set(s => ({
+        prints: s.prints.map(p => p === job ? { ...p, is_favorite: value } : p),
         pendingOpsCount: loadPendingOps().length,
       } as Partial<T>));
       get().persistSnapshot();

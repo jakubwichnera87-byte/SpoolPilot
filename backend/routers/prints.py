@@ -863,6 +863,15 @@ async def list_prints(
 async def patch_print(print_id: int, payload: PrintPatchRequest):
     conn = await get_db()
     try:
+        # A star toggled during a live print must not rewrite concurrent usage or status.
+        if payload.model_fields_set == {"is_favorite"} and payload.is_favorite is not None:
+            await conn.execute("UPDATE prints SET is_favorite = ? WHERE id = ?", (int(payload.is_favorite), print_id))
+            await conn.commit()
+            cur = await conn.execute("SELECT * FROM prints WHERE id = ?", (print_id,))
+            saved = await cur.fetchone()
+            if not saved:
+                raise HTTPException(status_code=404, detail="Print not found")
+            return _serialize_print(saved, await _load_spools_lookup(conn))
         cur = await conn.execute("SELECT * FROM prints WHERE id = ?", (print_id,))
         row = await cur.fetchone()
         if not row:

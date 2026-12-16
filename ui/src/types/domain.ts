@@ -363,6 +363,7 @@ export interface PrintSlotUsage {
 
 export interface PrintJob {
   id: number;
+  is_favorite?: boolean | number;
   cloud_task_id?: string | null;
   title: string;
   status: string;

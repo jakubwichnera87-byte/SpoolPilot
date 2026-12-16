@@ -61,5 +61,20 @@ def test_repeat_from_current_inventory(tmp_path, mode):
         assert tid("batch-total").count() == 0
         if offline:
             assert not page.evaluate("JSON.parse(localStorage.spoolpilot_v10_pending_ops || '[]').length")
+        # Favorites are an independent switch, combinable with status and free text.
+        star = tid("print-favorite")
+        star.click()
+        pw.expect(star).to_have_attribute("aria-pressed", "true")
+        tid("filter-favorites").click()
+        assert tid("history-print-row").count() == 1
+        tid("filter-all").click()
+        assert tid("history-print-row").count() == 2
+        tid("input-history-search").fill("coaster")
+        assert tid("history-print-row").count() == 1
+        star.click()
+        tid("history-print-row").wait_for(state="detached")
+        if offline:
+            ops = page.evaluate("JSON.parse(localStorage.spoolpilot_v10_pending_ops)")
+            assert [(op["kind"], op["payload"]["is_favorite"]) for op in ops] == [("print_fav", True), ("print_fav", False)]
         else:
             assert api.get("/api/spools").json() == before

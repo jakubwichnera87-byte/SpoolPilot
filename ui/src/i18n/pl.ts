@@ -86,6 +86,12 @@ export const pl: Record<I18nKey, string> = {
   "plan.currentRates": "Filament i prąd według obecnych cen. Jeśli brakuje pomiaru energii, używamy czasu druku i średniej mocy drukarki.",
   "plan.partial": "Nie można obliczyć sumy. Sprawdź przypisania szpul, zużycie, czas druku i ceny.",
 
+  "hist.favorites": "Ulubione",
+  "hist.star": "Dodaj do ulubionych",
+  "hist.unstar": "Usuń z ulubionych",
+
+  "sync.favorite": "Zmiana ulubionych wydruków",
+
   "nav.dashboard": "Pulpit",
   "nav.spools": "Szpule",
   "nav.history": "Historia",

@@ -10,7 +10,7 @@
       ]
     },
     {"id": 30, "title": "Out of stock", "status": "completed", "filament_grams": 140, "duration_seconds": 2700, "spool_id": 13},
-    {"id": 29, "title": "Archived", "status": "finished", "filament_grams": 1, "duration_seconds": 180, "spool_id": 15},
+    {"id": 29, "title": "Archived", "status": "finished", "filament_grams": 1, "duration_seconds": 180, "spool_id": 15, "is_favorite": true, "cloud_task_id": "9923901"},
     {"id": 28, "title": "Cancelled", "status": "cancelled", "filament_grams": 2, "duration_seconds": 500, "spool_id": 13},
     {"id": 27, "title": "Unfinished", "status": "unfinished", "filament_grams": 3, "duration_seconds": 40, "spool_id": 14},
     {"id": 26, "title": "History only", "status": "success", "filament_grams": 5, "duration_seconds": 70,
