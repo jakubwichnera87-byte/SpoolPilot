@@ -65,7 +65,7 @@ export interface OfflineSliceState {
 export interface OfflineActions {
   applyLocalSpoolCreate: (draft: Omit<Spool, "id" | "remaining_g" | "weight_used" | "is_rfid" | "archived">) => Spool;
   applyLocalSpoolUpdate: (spoolId: number, patch: Partial<Spool>) => void;
-  applyLocalSpoolWeigh: (spoolId: number, grossWeightG: number) => EmaCalibrationResult | null;
+  applyLocalSpoolWeigh: (spoolId: number, grossWeightG: number, receipt?: string) => EmaCalibrationResult | null;
   applyLocalSpoolFinish: (spoolId: number) => void;
   applyLocalSpoolRestore: (spoolId: number) => void;
   applyLocalSpoolDelete: (spoolId: number) => void;
@@ -161,7 +161,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       get().persistSnapshot();
     },
 
-    applyLocalSpoolWeigh: (spoolId, grossWeightG) => {
+    applyLocalSpoolWeigh: (spoolId, grossWeightG, receipt) => {
       const st = get();
       const target = st.spools.find((sp) => sp.id === spoolId);
       if (!target || !Number.isFinite(grossWeightG) || grossWeightG < 0 || grossWeightG > 50000) return null;
@@ -208,7 +208,11 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       const newLabel = measuredRem > labelW ? round2(measuredRem) : labelW;
       const newUsed = round2(Math.max(0, newLabel - measuredRem));
       const displayed = roundDecimal(newLabel - newUsed, 1);
-      enqueuePendingOp("spool_weigh", { spool_id: spoolId, gross_weight_g: grossWeightG });
+      const op = newPendingOp("spool_weigh", { spool_id: spoolId, gross_weight_g: grossWeightG });
+      if (receipt) op.id = receipt;
+      const pending = requirePendingOps();
+      if (pending.some(row => row.id === op.id)) return null;
+      savePendingOps([...pending, op]);
       set((s) => {
         const nextSpools = s.spools.map((sp) =>
           sp.id === spoolId
@@ -217,7 +221,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
                 weight_used: newUsed,
                 label_weight: newLabel,
                 grams_used_since_last_weigh: 0,
-                last_weighed_at: new Date().toISOString(),
+                last_weighed_at: op.ts,
                 remaining_g: displayed,
                 theoretical_remaining_g: displayed,
               }

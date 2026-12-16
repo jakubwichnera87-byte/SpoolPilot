@@ -1,4 +1,9 @@
 {
+  "weigh_replay": {
+    "label": 750, "core": 170, "gross": 310.01, "previous_used": 600.49, "remaining": 140.01,
+    "after_print": 127.51, "print_grams": 12.5,
+    "measured_at": "2025-03-16T13:03:00Z", "printed_at": "2025-03-16T14:00:00Z"
+  },
   "weigh_cases": [
     {"gross": 883.62, "label": 1000, "core": 231.5, "used": 347.88, "after_label": 1000},
     {"gross": 652.12, "label": 1000, "core": 0, "used": 347.88, "after_label": 1000},

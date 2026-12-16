@@ -262,6 +262,7 @@ async def create_spool(payload: SpoolCreate):
 async def update_spool(spool_id: int, payload: SpoolUpdate):
     conn = await get_db()
     try:
+        await conn.execute("BEGIN IMMEDIATE")
         settings = await get_all_settings(conn)
         cur = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         row = await cur.fetchone()
@@ -459,6 +460,10 @@ async def update_spool(spool_id: int, payload: SpoolUpdate):
 
 @router.post("/api/spools/{spool_id}/weigh")
 async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
+    return await _weigh_spool(spool_id, payload)
+
+
+async def _weigh_spool(spool_id: int, payload: SpoolWeighRequest, *, measured_at: datetime | None = None):
     conn = await get_db()
     try:
         await conn.execute("BEGIN IMMEDIATE")
@@ -469,6 +474,20 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
             await conn.rollback()
             raise HTTPException(status_code=404, detail="Spool not found")
 
+        op_id = (payload.op_id or "").strip()
+        if op_id:
+            previous = await conn.execute("SELECT 1 FROM processed_sync_ops WHERE op_id = ?", (op_id,))
+            if await previous.fetchone():
+                default_cost = _float_set(settings, "default_cost_per_kg", 60.0)
+                return {**_serialize_spool(row, default_cost, None, settings), "deduplicated": True}
+        expected = (
+            (payload.expected_weight_used, float(row["weight_used"] or 0)),
+            (payload.expected_label_weight, float(row["label_weight"] or 1000)),
+            (payload.expected_core_weight, _core_weight_or_default(row["core_weight"])),
+        )
+        if any(value is not None for value, _ in expected):
+            if row["archived"] or any(value is not None and abs(value - current) > 0.00001 for value, current in expected):
+                raise HTTPException(status_code=409, detail="Inventory changed. Review the current weight before saving.")
         core_w = float(payload.core_weight_g) if payload.core_weight_g is not None else _core_weight_or_default(row["core_weight"])
         label_w = float(row["label_weight"] or 1000.0)
         prev_used_w = float(row["weight_used"] or 0.0)
@@ -529,19 +548,20 @@ async def weigh_spool(spool_id: int, payload: SpoolWeighRequest):
                     await set_setting(conn, "material_waste_factors_json", serialized_mf)
                     settings["material_waste_factors_json"] = serialized_mf
 
+        # A print recorded after weighing but before reconnect must still consume filament.
+        now = datetime.now(timezone.utc)
+        stamp = min(now, measured_at) if measured_at is not None else now
         await conn.execute(
             """
             UPDATE spools
-            SET core_weight = ?,
-                label_weight = ?,
-                weight_used = ?,
-                grams_used_since_last_weigh = 0.0,
-                last_weighed_at = datetime('now'),
-                updated_at = datetime('now')
+            SET core_weight = ?, label_weight = ?, weight_used = ?,
+                grams_used_since_last_weigh = 0.0, last_weighed_at = ?, updated_at = datetime('now')
             WHERE id = ?
             """,
-            (core_w, label_w, used_w, spool_id),
+            (core_w, label_w, used_w, stamp.strftime("%Y-%m-%d %H:%M:%S"), spool_id),
         )
+        if op_id:
+            await conn.execute("INSERT INTO processed_sync_ops (op_id) VALUES (?)", (op_id,))
         await conn.commit()
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         default_cost_kg = _float_set(settings, "default_cost_per_kg", 60.0)

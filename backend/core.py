@@ -624,6 +624,10 @@ class SpoolCalibrateTareRequest(BaseModel):
         return _check_finite_float(v, 50.0, 50000.0, "label_weight_g")
 
 class SpoolWeighRequest(BaseModel):
+    op_id: str | None = Field(default=None, max_length=160)
+    expected_weight_used: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    expected_label_weight: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    expected_core_weight: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     gross_weight_g: float | None = None
     remaining_filament_g: float | None = None
     core_weight_g: float | None = None
@@ -4126,7 +4130,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
         start_spool_dryer,
         stop_spool_dryer,
         update_spool,
-        weigh_spool,
+        _weigh_spool,
     )
 
     applied = 0
@@ -4721,15 +4725,21 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     skipped_stale += 1
                 else:
                     eff_gross = op.measured_gross_g if op.measured_gross_g is not None else op.gross_weight_g
-                    await weigh_spool(
+                    result = await _weigh_spool(
                         int(eff_spool_id),
                         SpoolWeighRequest(
+                            op_id=op_id,
                             gross_weight_g=float(eff_gross) if eff_gross is not None else None,
                             remaining_filament_g=float(op.remaining_filament_g) if op.remaining_filament_g is not None else None,
                             core_weight_g=float(op.core_weight_g) if op.core_weight_g is not None else None,
                         ),
+                        measured_at=op_dt,
                     )
-                    applied += 1
+                    if result.get("deduplicated"):
+                        skipped_duplicates += 1
+                    else:
+                        applied += 1
+                    continue
             elif op.kind == "slot" and op.ams_id is not None and op.slot_id is not None:
                 target_pr_id = await _target_printer(op)
                 if target_pr_id is None:

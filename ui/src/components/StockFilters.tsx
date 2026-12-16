@@ -1,6 +1,9 @@
 import { useState } from "react";
 import { CsvDownload } from "./CsvDownload";
-import { SlidersHorizontal, RotateCcw } from "lucide-react";
+import { Scale, SlidersHorizontal, RotateCcw } from "lucide-react";
+import { WeighSeries } from "./WeighSeries";
+import { canWeigh } from "../standalone/weighSeries";
+import type { Spool } from "../types/domain";
 import { useAppStore } from "../store/useAppStore";
 import { initialFilter, stockFilters, stockOrder, type StockFilter, type StockList } from "../standalone/inventory";
 
@@ -13,6 +16,10 @@ export function StockFilters({ filter, change, list, materials, locations }: {
   const t = useAppStore(s => s.t);
   const lang = useAppStore(s => s.settings.language);
   const threshold = useAppStore(s => s.settings.low_spool_threshold_g);
+  const slots = useAppStore(s => s.slots);
+  const active = useAppStore(s => s.live.active_print_filament?.spool_id);
+  const [series, setSeries] = useState<Spool[] | null>(null);
+  const available = list.rows.filter(r => canWeigh(r.sp, slots, active));
   const [open, setOpen] = useState(false);
   const enabled = filter.status !== "any" || !!filter.minimum || !!filter.material || filter.order !== "normal" || filter.location !== undefined;
   const fmt = (n: number) => n.toLocaleString(lang, { maximumFractionDigits: 2 });
@@ -35,6 +42,10 @@ export function StockFilters({ filter, change, list, materials, locations }: {
         {enabled && <button type="button" className="inline-flex items-center gap-1.5 px-2 py-2 font-semibold"
           data-testid="inv-reset" onClick={() => change(initialFilter)}><RotateCcw size={13} />{t("inv.reset")}</button>}
         <CsvDownload data={{ kind: "inventory", rows: list.rows }} />
+        {available.length > 1 && <button type="button" className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-cockpit-border font-semibold"
+          data-testid="series-start" onClick={() => setSeries(available.map(r => r.sp))}>
+          <Scale size={14} />{t("series.title")} ({available.length})
+        </button>}
       </div>
     </div>
     {open && <div className="grid gap-2 grid-cols-2 md:grid-cols-4">
@@ -75,5 +86,6 @@ export function StockFilters({ filter, change, list, materials, locations }: {
       <div className="col-span-full leading-relaxed text-slate-600 dark:text-slate-400">{t("inv.hint")}</div>
     </div>}
     {!list.valid && <p role="alert" className="text-red-600 dark:text-red-300">{t("inv.invalid")}</p>}
+    {series && <WeighSeries items={series} close={() => setSeries(null)} />}
   </section>;
 }
