@@ -96,6 +96,7 @@ interface AppState extends OfflineActions {
   syncing: boolean;
   importingCloudHistory: boolean;
   qrScannerOpen: boolean;
+  inventoryShortcut?: { query?: string } | null;
   activeTab: TabId;
   transportMode: TransportMode;
   pairing: PairingConfig;

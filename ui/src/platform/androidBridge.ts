@@ -72,7 +72,7 @@ export type BufferedNativeEvent =
   | { type: "mqtt_status"; connected: boolean; detail: string; waiting?: boolean }
   | { type: "cloud_auth_failed"; reason: string }
   | { type: "qr_scanned"; raw: string }
-  | { type: "open_qr_scanner" }
+  | { type: "open_qr_scanner"; spool?: boolean }
   | { type: "spool_scanned"; raw: string }
   | { type: "mob_tab"; tab: string }
   | { type: "flush_persist" }
@@ -336,8 +336,8 @@ export function registerAndroidBridgeCallbacks(): void {
   w.onNativeSpoolScanned = (raw: string | number) => {
     enqueueOrDispatch({ type: "spool_scanned", raw: String(raw ?? "") });
   };
-  w.openQrScannerModal = () => {
-    enqueueOrDispatch({ type: "open_qr_scanner" });
+  w.openQrScannerModal = (purpose?: string) => {
+    enqueueOrDispatch({ type: "open_qr_scanner", spool: purpose === "spool" });
   };
 
   // 4. Widget tab intents, Android back button & lifecycle persist

@@ -44,7 +44,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:text="READY"
+        android:text="@string/widget_ready"
         android:textColor="#4ADE80"
         android:textSize="22sp"
         android:textStyle="bold"

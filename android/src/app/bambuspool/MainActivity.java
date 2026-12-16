@@ -345,7 +345,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     contentIntent.addCategory(Intent.CATEGORY_OPENABLE);
                     contentIntent.setType(wantsImage ? "image/*" : "*/*");
 
-                    Intent chooser = Intent.createChooser(contentIntent, wantsImage ? "Select or Capture Photo" : "Choose File");
+                    Intent chooser = Intent.createChooser(contentIntent, wantsImage ? getString(R.string.choose_photo) : getString(R.string.choose_file));
                     if (wantsImage && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                         Uri camUri = createTempMediaImageUri();
                         if (camUri != null) {
@@ -1014,7 +1014,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
             pick.addCategory(Intent.CATEGORY_OPENABLE);
             pick.setType("image/*");
-            launchChildForResult(Intent.createChooser(pick, "Choose Spool Photo"), REQ_LABEL_GALLERY);
+            launchChildForResult(Intent.createChooser(pick, getString(R.string.choose_label)), REQ_LABEL_GALLERY);
         } catch (Exception e) {
             sendToJs("window.onNativeLabelPhoto && window.onNativeLabelPhoto('', " + jsQuote("Gallery error: " + e.getMessage()) + ")");
         }
@@ -1277,7 +1277,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                     send.putExtra(Intent.EXTRA_SUBJECT, fileName);
                     send.setClipData(ClipData.newRawUri(fileName, contentUri));
                     send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    Intent chooser = Intent.createChooser(send, "Save to Cloud (Google Drive / Dropbox) or Share");
+                    Intent chooser = Intent.createChooser(send, getString(R.string.save_or_share));
                     chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivity(chooser);
                 } catch (Exception ignored) {}
@@ -1415,7 +1415,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         if (act != null && !act.isEmpty()) {
             pendingActionShortcut = null;
             if ("scan_label".equals(act)) {
-                sendToJs("(window.openQrScannerModal ? window.openQrScannerModal() : (window.openMobileLabelScanner && window.openMobileLabelScanner()))");
+                sendToJs("(window.openQrScannerModal ? window.openQrScannerModal('spool') : (window.openMobileLabelScanner && window.openMobileLabelScanner()))");
             }
         }
         final String shared = pendingSharedUrl;
@@ -1452,10 +1452,10 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(
                 CHANNEL_ID,
-                "SpoolPilot — Printer Alerts",
+                getString(R.string.notify_alerts),
                 NotificationManager.IMPORTANCE_HIGH
             );
-            ch.setDescription("Print completion, bed cool-down, and filament drying alerts");
+            ch.setDescription(getString(R.string.notify_alerts_about));
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.createNotificationChannel(ch);
         }

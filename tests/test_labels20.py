@@ -56,7 +56,12 @@ def test_export_to_offline_photo_lookup(tmp_path, language, width, paper):
         image = tmp_path / "scan.png"
         output.locator("img").screenshot(path=image)
         page.keyboard.press("Escape")
-        tid("scan-label").click()
+        page.evaluate("window.onNativeSpoolScanned(29)")
+        runtime.expect(tid("roll-search")).to_have_value("#29")
+        assert tid("inventory-roll").count() == 1
+        page.evaluate("window.mobTab('history')")
+        tid("screen-history").wait_for()
+        page.evaluate("window.openQrScannerModal('spool')")
         tid("input-qr-manual-link").fill("spoolpilot://pair?lan=http://192.0.2.1&t=invalid")
         tid("btn-qr-claim-manual").click()
         assert tid("qr-scanner-modal").is_visible()
@@ -64,6 +69,10 @@ def test_export_to_offline_photo_lookup(tmp_path, language, width, paper):
         tid("qr-photo").set_input_files(image)
         runtime.expect(tid("roll-search")).to_have_value(code)
         assert tid("roll-metres").count() == 1
+        tid("scan-label").click()
+        tid("qr-scanner-modal").wait_for()
+        page.evaluate("window.handleAndroidBack()")
+        tid("qr-scanner-modal").wait_for(state="detached")
         assert not errors
         assert not page.evaluate("localStorage.spoolpilot_v10_pending_ops && JSON.parse(localStorage.spoolpilot_v10_pending_ops).length")
         browser.close()

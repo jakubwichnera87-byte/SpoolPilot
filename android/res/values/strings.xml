@@ -8,4 +8,22 @@
     <string name="w_desc_mini">Compact square print monitor with live %, rounded progress bar, finish clock, temps &amp; active spool</string>
     <string name="w_desc_slim">Ultra-slim single-row telemetry bar with progress strip, ETA, temperatures &amp; Cloud status</string>
     <string name="w_desc_rack">Live 4-slot AMS / filament rack with rounded color swatches, remaining grams, fill bars &amp; low-spool alerts</string>
+    <string name="notify_alerts">SpoolPilot · Printer alerts</string>
+    <string name="notify_alerts_about">Print completion, bed cool-down, and filament drying alerts</string>
+    <string name="notify_watch">SpoolPilot · Background monitoring</string>
+    <string name="notify_watch_about">Detect new prints silently when the app is closed</string>
+    <string name="notify_live">SpoolPilot · Print progress</string>
+    <string name="notify_live_about">Print progress and bed cooldown on the lock screen</string>
+    <string name="choose_photo">Select or capture photo</string>
+    <string name="choose_file">Choose file</string>
+    <string name="choose_label">Choose spool photo</string>
+    <string name="save_or_share">Save or share a copy</string>
+    <string name="widget_ready">READY</string>
+    <string name="widget_wifi">Ready to print (Wi-Fi / Tailscale / LTE)</string>
+    <string name="widget_idle">No active print</string>
+    <string name="widget_empty">Empty</string>
+    <string name="widget_slim">🟢 READY · 0°/0° · 12:00</string>
+    <string name="widget_rack">🧵 AMS / Filament rack</string>
+    <string name="scan_roll">Scan a spool label</string>
+    <string name="widget_reload">Refresh printer status</string>
 </resources>

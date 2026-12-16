@@ -8,4 +8,22 @@
     <string name="w_desc_mini">Kompaktowy kafelek 2×2 z dużym %, paskiem postępu, godziną końca, temperaturami i aktywną szpulą</string>
     <string name="w_desc_slim">Smukły pasek 4×1 z postępem druku, ETA, temperaturami i statusem Cloud</string>
     <string name="w_desc_rack">4 sloty AMS / regał szpul z kolorami, pozostałymi gramami, paskami napełnienia i alertem niskiego stanu</string>
+    <string name="notify_alerts">SpoolPilot · Alerty drukarki</string>
+    <string name="notify_alerts_about">Zakończenie druku, schłodzenie stołu i suszenie filamentu</string>
+    <string name="notify_watch">SpoolPilot · Monitorowanie w tle</string>
+    <string name="notify_watch_about">Ciche wykrywanie nowych wydruków, gdy aplikacja jest zamknięta</string>
+    <string name="notify_live">SpoolPilot · Postęp wydruku</string>
+    <string name="notify_live_about">Postęp wydruku i chłodzenie stołu na ekranie blokady</string>
+    <string name="choose_photo">Wybierz lub zrób zdjęcie</string>
+    <string name="choose_file">Wybierz plik</string>
+    <string name="choose_label">Wybierz zdjęcie szpuli</string>
+    <string name="save_or_share">Zapisz lub udostępnij kopię</string>
+    <string name="widget_ready">GOTOWA</string>
+    <string name="widget_wifi">Gotowa do druku (Wi-Fi / Tailscale / LTE)</string>
+    <string name="widget_idle">Brak aktywnego wydruku</string>
+    <string name="widget_empty">Pusty</string>
+    <string name="widget_slim">🟢 GOTOWA · 0°/0° · 12:00</string>
+    <string name="widget_rack">🧵 AMS / Regał szpul</string>
+    <string name="scan_roll">Skanuj etykietę szpuli</string>
+    <string name="widget_reload">Odśwież stan drukarki</string>
 </resources>

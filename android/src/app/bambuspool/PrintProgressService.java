@@ -717,29 +717,29 @@ public class PrintProgressService extends Service {
 
             NotificationChannel prog = new NotificationChannel(
                 CHANNEL_PROGRESS,
-                "SpoolPilot — Live Print Progress",
+                getString(R.string.notify_live),
                 NotificationManager.IMPORTANCE_LOW
             );
-            prog.setDescription("Live print progress and build plate cooldown bar on the lock screen");
+            prog.setDescription(getString(R.string.notify_live_about));
             prog.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             prog.setShowBadge(false);
             nm.createNotificationChannel(prog);
 
             NotificationChannel alerts = new NotificationChannel(
                 CHANNEL_ALERTS,
-                "SpoolPilot — Urgent Printer Alerts",
+                getString(R.string.notify_alerts),
                 NotificationManager.IMPORTANCE_HIGH
             );
-            alerts.setDescription("Notifications for print completion, cooled build plate, and filament drying");
+            alerts.setDescription(getString(R.string.notify_alerts_about));
             alerts.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(alerts);
 
             NotificationChannel watch = new NotificationChannel(
                 CHANNEL_WATCH,
-                "SpoolPilot — Background Watch",
+                getString(R.string.notify_watch),
                 NotificationManager.IMPORTANCE_MIN
             );
-            watch.setDescription("Silent: keeps watching the printer while the app is closed, so a new print is noticed");
+            watch.setDescription(getString(R.string.notify_watch_about));
             watch.setShowBadge(false);
             nm.createNotificationChannel(watch);
         }

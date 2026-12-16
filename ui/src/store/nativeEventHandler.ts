@@ -1,3 +1,4 @@
+import { parseLabel } from "../standalone/spoolLabels";
 import type {
   AppSettings,
   DashboardPayload,
@@ -18,6 +19,7 @@ import { findBestNonRfidSpoolMatch, type CloudSessionSnapshot } from "./storeHel
 export interface NativeEventStoreContext {
   activeTab: TabId;
   qrScannerOpen: boolean;
+  inventoryShortcut?: { query?: string } | null;
   transportMode: TransportMode;
   dashboard: DashboardPayload | null;
   live: LivePrinterState;
@@ -50,8 +52,14 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
       set({ activeTab: mapLegacyTabName(ev.tab) } as Partial<T>);
       break;
     }
+    case "spool_scanned": {
+      const query = parseLabel(ev.raw) || (/^[1-9]\d{0,9}$/.test(ev.raw) ? "#" + ev.raw : "");
+      if (query) set({ activeTab: "spools", inventoryShortcut: { query }, qrScannerOpen: false } as Partial<T>);
+      break;
+    }
     case "open_qr_scanner": {
-      set({ activeTab: "settings", qrScannerOpen: true } as Partial<T>);
+      if (ev.spool) set({ activeTab: "spools", inventoryShortcut: {}, qrScannerOpen: false } as Partial<T>);
+      else set({ activeTab: "settings", qrScannerOpen: true, inventoryShortcut: null } as Partial<T>);
       break;
     }
     case "flush_persist": {

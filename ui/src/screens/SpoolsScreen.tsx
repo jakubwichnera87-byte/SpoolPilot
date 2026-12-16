@@ -107,6 +107,16 @@ export const SpoolsScreen: React.FC = () => {
   const [scan, setScan] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [inventoryFilter, setInventoryFilter] = useState(initialFilter);
+  const shortcut = useAppStore(s => s.inventoryShortcut);
+  useEffect(() => {
+    if (!shortcut) return;
+    useAppStore.setState({ inventoryShortcut: null });
+    setSubTab("inventory");
+    setInventoryFilter(initialFilter);
+    setShowArchived(false);
+    setSearch(shortcut.query ?? "");
+    setScan(!shortcut.query);
+  }, [shortcut]);
 
   // Modals
   const [editSpool, setEditSpool] = useState<Partial<Spool> | null>(null);
