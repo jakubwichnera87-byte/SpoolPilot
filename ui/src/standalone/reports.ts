@@ -19,9 +19,9 @@ export function encodeReport(data: Report, language: string, t: (key: I18nKey) =
   let rows: CsvCell[][];
   if (data.kind === "inventory") {
     rows = [["ID", ...spool, t("csv.nominal"), t("csv.tare"), t("csv.net"), t("csv.estimated"), t("csv.value"),
-      t("csv.slot"), t("csv.archived")], ...data.rows.map(({ sp, left, slots, value, projected }) =>
+      t("csv.slot"), t("csv.archived"), t("csv.metres")], ...data.rows.map(({ sp, left, slots, value, projected, metres }) =>
       [sp.id, ...info(sp), sp.label_weight, sp.core_weight, left, flag(projected), value === null ? null : Number(value.toFixed(2)),
-        sp.other_mount ? "#" + sp.other_mount.printer_id + " · " + sp.other_mount.label : slots.join(" / "), flag(sp.archived)])];
+        sp.other_mount ? "#" + sp.other_mount.printer_id + " · " + sp.other_mount.label : slots.join(" / "), flag(sp.archived), metres])];
   } else if (data.kind === "shopping") {
     rows = [[...spool, t("csv.rolls"), t("csv.refills"), t("csv.nominal"), t("csv.total")],
       ...data.rows.map(s => {

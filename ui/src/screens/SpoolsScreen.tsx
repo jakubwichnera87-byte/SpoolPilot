@@ -660,7 +660,7 @@ export const SpoolsScreen: React.FC = () => {
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {inventory.rows.map(({ sp, projected, left, slots: assigned }) => {
+              {inventory.rows.map(({ sp, projected, left, metres, fit, slots: assigned }) => {
                 const hex = swatchHex(sp.rgba);
                 const pct = sp.label_weight > 0 ? Math.max(0, Math.min(100, (left / sp.label_weight) * 100)) : 0;
                 return (
@@ -733,9 +733,18 @@ export const SpoolsScreen: React.FC = () => {
                             <span className="text-amber-400">Offline</span>
                           )}
                           {sp.density_g_cm3 ? <span>{sp.density_g_cm3} g/cm³</span> : null}
+                          {metres !== null && <span data-testid="roll-metres" title={t("inv.lengthHint")}>
+                            ≈ {metres.toLocaleString(lang, { maximumFractionDigits: 2 })} m
+                          </span>}
                           {sp.flow_ratio ? <span>FR {sp.flow_ratio}</span> : null}
                           {sp.pa_k ? <span>K {sp.pa_k}</span> : null}
                         </div>
+                        {fit && !sp.archived && <div data-testid="roll-fit" className="flex flex-wrap gap-x-3 gap-y-1 text-xs pt-1.5 tabular-nums">
+                          <strong className="text-emerald-700 dark:text-bambu-400">
+                            {t("inv.copies")} · {fit.copies.toLocaleString(lang)}×
+                          </strong>
+                          <span>{t("inv.afterOne")} ≈ {fit.after.toLocaleString(lang, { maximumFractionDigits: 2 })} g</span>
+                        </div>}
                       </div>
                     </div>
 

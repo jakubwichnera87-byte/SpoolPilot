@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import fixture from "../../../../tests/fixtures/restock.json";
-import { initialFilter, shelfNames, stockList, type StockFilter } from "../inventory";
+import { initialFilter, linearDensity, shelfNames, stockList, type StockFilter } from "../inventory";
 import shelf from "../../../../tests/fixtures/roll_shelf.json";
 import type { SlotView, Spool } from "../../types/domain";
 
@@ -39,4 +39,29 @@ it("uses live readings for the mounted roll and separates drying from available 
   expect(list({ status: "free" }, drying).count).toBe(0);
   expect(list({ status: "drying" }, drying).count).toBe(1);
   expect(list({ status: "due" }, [{ ...rolls[0]!, drying_status: { level: "overdue" } }]).count).toBe(1);
+});
+
+it("uses the roll diameter and density and leaves the reserve only once", () => {
+  const thin = { ...rolls[1]!, label_weight: 1000, weight_used: 0, diameter_mm: 1.75, density_g_cm3: 1.24 };
+  const thick = { ...thin, diameter_mm: 2.85, id: 21 };
+  const view = list({ unit: "m", minimum: "100,00", reserve: "100" }, [thin, thick]);
+  expect(linearDensity(thin)).toBeCloseTo(2.9825495, 5);
+  expect(view.rows[0]?.fit).toEqual({ consumption: 298.26, after: 701.74, copies: 3 });
+  expect(view.rows[1]?.fit?.copies).toBe(1);
+  expect(view.rows[0]?.metres).toBe(335.28);
+  expect(list({ minimum: "300", reserve: "100" }, [thin]).rows[0]?.fit?.copies).toBe(3);
+  expect(list({ unit: "m", minimum: "100", reserve: "701.75" }, [thin]).count).toBe(0);
+  expect(list({ minimum: "0", reserve: "1000" }, [thin]).rows[0]?.fit).toBeNull();
+});
+
+it("avoids guessing length with corrupt measurements and avoids rounding up live stock", () => {
+  const invalid = { ...rolls[1]!, diameter_mm: 0 };
+  expect(list({ unit: "m", minimum: "1" }, [invalid]).count).toBe(0);
+  expect(list({ minimum: "1" }, [invalid]).rows[0]?.metres).toBeNull();
+  for (const bad of ["-1", "3,141", "Infinity", "1.2.3", "50000,01"]) {
+    expect(list({ minimum: "1", reserve: bad }).valid).toBe(false);
+  }
+  const live = { spool_id: 14, now_remaining_g: 10.999 };
+  expect(stockList([invalid], [], live, cfg, { ...initialFilter, minimum: "11" }).count).toBe(0);
+  expect(stockList([invalid], [], live, cfg, { ...initialFilter, status: "free" }).count).toBe(0);
 });

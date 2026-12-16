@@ -21,7 +21,8 @@ export function StockFilters({ filter, change, list, materials, locations }: {
   const [series, setSeries] = useState<Spool[] | null>(null);
   const available = list.rows.filter(r => canWeigh(r.sp, slots, active));
   const [open, setOpen] = useState(false);
-  const enabled = filter.status !== "any" || !!filter.minimum || !!filter.material || filter.order !== "normal" || filter.location !== undefined;
+  const enabled = filter.status !== "any" || !!filter.minimum || !!filter.reserve || filter.unit === "m" ||
+    !!filter.material || filter.order !== "normal" || filter.location !== undefined;
   const fmt = (n: number) => n.toLocaleString(lang, { maximumFractionDigits: 2 });
   return <section className="space-y-3 rounded-xl p-3 border border-slate-200 dark:border-cockpit-border bg-white dark:bg-cockpit-panel text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -64,9 +65,22 @@ export function StockFilters({ filter, change, list, materials, locations }: {
           </option>)}
         </select>
       </label>
-      <label className="min-w-0">{t("inv.minimum")}
-        <input className={control} data-testid="inv-min" inputMode="decimal" placeholder="0" aria-invalid={!list.valid}
-          value={filter.minimum} onChange={e => change({ ...filter, minimum: e.target.value })} />
+      <div className="min-w-0">
+        <label htmlFor="roll-minimum">{t("inv.job")}</label>
+        <div className="flex items-center gap-1">
+          <input id="roll-minimum" className={control} data-testid="inv-min" inputMode="decimal" placeholder="0"
+            aria-invalid={!list.validAmount} value={filter.minimum}
+            onChange={e => change({ ...filter, minimum: e.target.value })} />
+          <select aria-label={t("inv.unit")} className={control + " max-w-[3.5rem]"} data-testid="inv-unit"
+            value={filter.unit ?? "g"} onChange={e => change({ ...filter, unit: e.target.value === "m" ? "m" : "g" })}>
+            <option value="g">g</option><option value="m">m</option>
+          </select>
+        </div>
+      </div>
+      <label className="min-w-0">{t("inv.reserve")}
+        <input className={control} data-testid="inv-reserve" inputMode="decimal" placeholder="0"
+          aria-invalid={!list.validReserve} value={filter.reserve ?? ""}
+          onChange={e => change({ ...filter, reserve: e.target.value })} />
       </label>
       <label className="min-w-0">{t("inv.sort")}
         <select className={control} data-testid="inv-order" value={filter.order}
@@ -84,8 +98,9 @@ export function StockFilters({ filter, change, list, materials, locations }: {
         </select>
       </label>}
       <div className="col-span-full leading-relaxed text-slate-600 dark:text-slate-400">{t("inv.hint")}</div>
+      <p className="col-span-full leading-relaxed text-slate-600 dark:text-slate-400">{t("inv.lengthHint")}</p>
     </div>}
-    {!list.valid && <p role="alert" className="text-red-600 dark:text-red-300">{t("inv.invalid")}</p>}
+    {!list.valid && <p role="alert" className="text-red-600 dark:text-red-300">{t("inv.amountError")}</p>}
     {series && <WeighSeries items={series} close={() => setSeries(null)} />}
   </section>;
 }
