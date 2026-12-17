@@ -6,6 +6,8 @@
 
 [Downloads and upgrade notes](docs/releases/v20.0.8.md) · [Manual](docs/DOCUMENTATION_EN.md) · [Verification](docs/TESTING.md)
 
+- On an A1 mini with AMS Lite, the server can use the plate file announced by Bambu Studio. If FTPS fails and the matching job provided a valid signed Bambu link and MD5, the server tries the cloud copy. The dashboard labels it “3MF (Bambu Cloud)”. Start the server before sending the print. LAN Only disables cloud downloads.
+- If the G-code header specifies PETG and the feeder is linked to PLA, the dashboard warns about the mismatch. It keeps the plate mass and withholds the debit for the wrong reel. Tool positions are preserved even when the first tool uses zero grams.
 - After the last layer, with both heaters off and the nozzle cooling down, the dashboard can show “Cooling”. It keeps the last reported percentage and shows the expected stock after printing. Cooling alone never closes a print or deducts material.
 - When the PC goes offline, Android can retrieve print outcomes from Bambu Cloud. A matching printer and task close the open server entry on the phone, preserving its ID and notes and preventing a second charge.
 - If the LAN code is missing or FTPS login fails during a print, the server can check that printer’s code on the linked Bambu account. It saves a replacement only after successful login. LAN Only disables this cloud lookup. “Read plan again” works without restarting. File access denied after login has a separate message.

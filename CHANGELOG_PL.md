@@ -6,6 +6,8 @@
 
 [Pobieranie i aktualizacja](docs/releases/v20.0.8.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)
 
+- A1 mini i AMS Lite mogą korzystać z pliku płyty zapowiedzianego przez Bambu Studio. Jeśli FTPS zawiedzie, a serwer odebrał pasujący komunikat z ważnym podpisanym linkiem Bambu i sumą MD5, spróbuje pobrać plik z chmury. Na pulpicie pojawi się „3MF (Bambu Cloud)”. Uruchom serwer przed wysłaniem wydruku. Tryb LAN Only wyłącza pobieranie z chmury.
+- Jeśli plan w nagłówku G-code wskazuje PETG, a w podajniku przypisano PLA, pulpit ostrzega o konflikcie. Zachowuje masę płyty i wstrzymuje odliczenie z niewłaściwej szpuli. Program zachowuje kolejność filamentów także przy zerowym zużyciu pierwszego narzędzia.
 - Po ostatniej warstwie, gdy grzałki są wyłączone i dysza stygnie, pulpit może pokazać „Chłodzenie”. Widać ostatni procent zgłoszony przez drukarkę i prognozę stanu szpuli po wydruku. Samo chłodzenie nie zamyka zadania ani nie zmienia zapasu.
 - Po wyłączeniu PC Android może pobrać wynik z Bambu Cloud. Gdy identyfikatory zadania i drukarki pasują do otwartego wpisu z serwera, telefon zamyka ten wpis, zachowuje jego numer i notatki oraz chroni przed ponownym odliczeniem.
 - Jeśli podczas druku brakuje kodu LAN lub drukarka odrzuca logowanie FTPS, serwer może sprawdzić kod tej drukarki na połączonym koncie Bambu. Zapisze nowy kod tylko po udanym logowaniu. LAN Only wyłącza sprawdzanie w chmurze. Przycisk „Pobierz plan ponownie” działa bez restartu. Odmowa odczytu po zalogowaniu ma osobny komunikat.

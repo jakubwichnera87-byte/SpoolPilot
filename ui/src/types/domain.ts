@@ -198,6 +198,7 @@ export interface ActivePrintFilament {
   estimated_total_g?: number;
   raw_estimated_total_g?: number;
   ftps_status?: string;
+  material_mismatch?: boolean;
   used_source?: string;
   plate_grams?: number;
   is_approx_estimate?: boolean;

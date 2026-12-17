@@ -28,7 +28,7 @@ from typing import Any
 
 import paho.mqtt.client as mqtt
 
-from .services import print_recovery
+from .services import job_file, print_recovery
 from .backup_sync import run_backup_now
 from .bambu_cloud import (
     EXTERNAL_AMS_ID,
@@ -61,6 +61,7 @@ from .db import (
     get_all_settings,
     get_data_dir,
     get_db,
+    get_setting,
     set_setting,
 )
 from .drivers import (
@@ -101,6 +102,7 @@ async def download_print_3mf(
     dest_dir: Path | None = None,
     model: str = "",
     report: Any = None,
+    digest: str = "",
     **_kwargs: Any,
 ) -> Path | None:
     """Download active print `.3mf` / `.gcode.3mf` over Direct LAN Implicit FTPS (:990)
@@ -121,7 +123,7 @@ async def download_print_3mf(
             subtask_name=subtask_name,
             gcode_file=gcode_file,
             dest_dir=dest_dir,
-            model=model, report=report,
+            model=model, report=report, digest=digest,
         )
     except Exception as exc:
         logger.debug("Direct LAN FTPS 3MF fetch skipped/failed: %s", exc)
@@ -599,6 +601,7 @@ class ActivePrintSession:
     ftps_status: str = "waiting"
     ftps_retry_at: float = 0.0
     ftps_failures: int = 0
+    project_hint: job_file.JobFile | None = field(default=None, repr=False, compare=False)
     ftps_checked_code: bool = False
     ftps_manual_at: float = 0.0
     ftps_hint: dict | None = None
@@ -672,6 +675,7 @@ class PrinterHub:
         self._seq_id: int = 1
         self._initial_state_seen: bool = False
         self._last_gcode_state: str = "OFFLINE"
+        self._pending_project: job_file.JobFile | None = None
         self._active_session: ActivePrintSession | None = None
         self._printer_sessions: dict[int, ActivePrintSession] = {}
         self._sessions: dict[int, ActivePrintSession] = self._printer_sessions
@@ -1147,6 +1151,7 @@ class PrinterHub:
                 self._active_session = None
             self._initial_state_seen = False
             self._last_gcode_state = "OFFLINE"
+            self._pending_project = None
             self._last_rfid_sig.clear()
             self._last_bambu_slot_sig.clear()
             self._raw_trays.clear()
@@ -3906,6 +3911,21 @@ class PrinterHub:
         if pending:
             await asyncio.wait(pending, timeout=timeout)
 
+    def _attach_project(self, sess: ActivePrintSession) -> None:
+        hint = self._pending_project
+        if not hint or not sess or sess.parsed_3mf or not hint.can_attach(self.state,sess):
+            return
+        self._pending_project = None
+        if sess.project_hint and (sess.project_hint.digest != hint.digest
+                                  or sess.project_hint.target == hint.target):
+            return
+        sess.project_hint = hint
+        if hint.mapping and any(v >= 0 for v in hint.mapping):
+            sess.ams_mapping = list(hint.mapping)
+            sess.mapping_from_command = True
+        if not sess.ftps_in_flight and sess.ftps_attempted:
+            sess.ftps_retry_at = time.monotonic()
+
     async def _handle_mqtt_payload_locked(self, data: dict[str, Any]) -> None:
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         self.state["last_message_at"] = now_iso
@@ -3956,6 +3976,14 @@ class PrinterHub:
             return
 
         # Detect HMS_0500_0500_0001_0007 ("MQTT command verification failed") directly from telemetry
+        if pr.get("command") == "project_file" and not verify_failed:
+            self._pending_project = job_file.announcement(self.state,pr)
+            if self._pending_project:
+                if self._active_session:
+                    self._attach_project(self._active_session)
+                return  # A command echo is not a progress report.
+            # Preserve mapping support on firmware which sends no file identity.
+            pr = {k:pr[k] for k in ("command","ams_mapping","use_ams") if k in pr}
         if _hms_has_mqtt_verify_failed(pr.get("hms")):
             await self.mark_mqtt_write_blocked("hms_0500_0500_0001_0007")
 
@@ -6082,6 +6110,7 @@ class PrinterHub:
                 await save_feed(sess)
                 self._spawn_bg_task(self._initial_cloud_plan(sess), name="read-live-mass")
 
+        self._attach_project(sess)
         if self.state.get("driver_type", "bambu") == "bambu" and not sess.ftps_in_flight:
             cur_gstate = str(self.state.get("gcode_state") or "").upper()
             if not sess.ftps_attempted and (sess.subtask_name or sess.gcode_file):
@@ -6716,6 +6745,7 @@ class PrinterHub:
             sess.ams_mapping = list(self.state["ams_mapping"])
             sess.mapping_from_command = bool(self._ams_mapping_from_command)
         self._active_session = sess
+        self._attach_project(sess)
         if printer_id is not None:
             self._printer_sessions[int(printer_id)] = sess
         await save_feed(sess)
@@ -6799,6 +6829,7 @@ class PrinterHub:
         if not during_finalize and sess.finalized and sess.parsed_3mf is not None:
             return
         sess.ftps_in_flight = True
+        hint = None
         sess.ftps_status = "reading"
         sess.ftps_retry_at = 0.0
         try:
@@ -6832,6 +6863,15 @@ class PrinterHub:
             thumbs_dir.mkdir(parents=True, exist_ok=True)
 
             wanted_plate = studio_plan.plate_number({"gcode_file": sess.gcode_file, "plate_idx": sess.plate_idx}) or None
+            hint = sess.project_hint
+            if hint and not hint.matches(self.state, sess):
+                if hint.mapping and sess.ams_mapping == list(hint.mapping):
+                    sess.mapping_from_command = False
+                    sess.ams_mapping = []
+                sess.project_hint = hint = None
+            if hint and hint.plate and not wanted_plate:
+                wanted_plate = hint.plate
+            via_cloud = False
             cached = None
             if sess.resume_file_json:
                 cached = await asyncio.to_thread(print_recovery.recover, data_dir, sess, wanted_plate)
@@ -6841,9 +6881,10 @@ class PrinterHub:
                 async def read_plate(code):
                     return await download_print_3mf(
                         ip_address=prow["ip_address"], access_code=code, subtask_name=sess.subtask_name,
-                        gcode_file=sess.gcode_file, dest_dir=temp_dir,
+                        gcode_file=hint.local if hint and hint.local else sess.gcode_file, dest_dir=temp_dir,
                         report=lambda reason: setattr(sess, "ftps_status", reason),
                         model=prow["model"] or str(self.state.get("model") or ""),
+                        digest=hint.digest if hint else "",
                     )
 
                 def active():
@@ -6870,6 +6911,28 @@ class PrinterHub:
                             dl_path = await read_plate(updated["access_code"])
                 if not dl_path and sess.ftps_status in {"auth","denied"}:
                     sess.ftps_running_retried = True
+                if hint and not dl_path and hint.host and not during_finalize:
+                    async def eligible():
+                        if not active() or not hint.matches(self.state,sess) or sess.project_hint is not hint:
+                            return False
+                        conn = await get_db()
+                        try:
+                            row = await (await conn.execute(
+                                "SELECT 1 FROM printers WHERE id=? AND is_active=1 AND serial_number=? "
+                                "AND COALESCE(lan_only,0)=0",(target_pid,hint.serial))).fetchone()
+                            return bool(row) and str(await get_setting(conn,"cloud_sync_enabled","true")).lower()=="true"
+                        finally:
+                            await conn.close()
+                    if await eligible():
+                        dl_path = await asyncio.to_thread(job_file.retrieve,hint,temp_dir)
+                        if dl_path and not await eligible():
+                            dl_path.unlink(missing_ok=True)
+                            return
+                        via_cloud = bool(dl_path)
+                if dl_path and sess.project_hint and (not hint or sess.project_hint.digest != hint.digest):
+                    dl_path.unlink(missing_ok=True)
+                    sess.ftps_status = "mismatch"
+                    return
             sess.ftps_hint = None
             if not dl_path:
                 if (not during_finalize and not sess.finalized and wanted_plate
@@ -6898,6 +6961,9 @@ class PrinterHub:
                         dl_path.unlink(missing_ok=True)
                 except OSError as exc:
                     logger.debug("Cleanup temp 3MF failed: %s", exc)
+                return
+            if hint and not cached and not hint.matches(self.state,sess):
+                dl_path.unlink(missing_ok=True)
                 return
             if (wanted_plate and parsed.plate_index != wanted_plate) or (
                     parsed.total_layers and sess.total_layers and parsed.total_layers != sess.total_layers):
@@ -6953,7 +7019,8 @@ class PrinterHub:
                 finally:
                     await conn.close()
                 sess.resume_file_json = receipt
-            sess.ftps_status = "cached" if cached else "ready"
+            sess.ftps_status = "cached" if cached else "cloud_3mf" if via_cloud else "ready"
+            sess.project_hint = None
             sess.path_3mf = dl_path
             sess.parsed_3mf = parsed
             try:
@@ -6982,6 +7049,8 @@ class PrinterHub:
                 delay = delays[min(sess.ftps_failures, len(delays)-1)]
                 if sess.ftps_status in {"missing_ip", "missing_code", "auth", "denied"}:
                     delay = 300
+                if sess.project_hint and sess.project_hint is not hint:
+                    delay = 0  # A matching command arrived while the first FTPS request was in flight.
                 sess.ftps_retry_at = time.monotonic() + delay
                 sess.ftps_failures += 1
                 await self.broadcast("refresh")

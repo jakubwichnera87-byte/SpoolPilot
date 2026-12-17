@@ -208,11 +208,14 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     clamped_purge = min(total_purge_g, out.total_grams) if out.total_grams > 0 else total_purge_g
                     out.purge_grams = round(clamped_purge, 2) if math.isfinite(clamped_purge) else 0.0
 
+            project_types = []
             # 2. Extract density, flow_ratio & pressure_advance per slot from project_settings.config
             if "Metadata/project_settings.config" in names:
                 try:
                     raw_proj = _read_zip_member_capped(zf, "Metadata/project_settings.config", 16 * 1024 * 1024)
                     proj = json.loads(raw_proj.decode("utf-8", errors="ignore")) if raw_proj else {}
+                    if isinstance(proj.get("filament_type"),list):
+                        project_types = [v.strip() if isinstance(v,str) else "" for v in proj["filament_type"]]
                     densities = proj.get("filament_density") or []
                     if isinstance(densities, list):
                         for idx, d in enumerate(densities):
@@ -315,10 +318,14 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     m_layers = re.search(r";\s*total\s+layer\s+number[:\s]+(\d+)", header_bytes, re.IGNORECASE)
                     if m_layers:
                         out.total_layers = int(m_layers.group(1))
+                    # The total does not identify tools. Preserve zero positions in per-tool data.
+                    types = re.search(r"^\s*;\s*filament_type\s*[:=]\s*([^\r\n]+)", cfg_blob, re.I | re.M)
+                    if types:
+                        project_types = [v.strip().strip('"').strip() for v in re.split("[;,]",types[1])]
                     if out.total_grams <= 0:
-                        m_wt = re.search(r";\s*total\s+filament\s+weight\s*\[g\]\s*[:=]\s*([^\r\n]+)", header_bytes, re.IGNORECASE)
+                        m_wt = re.search(r";\s*filament\s+used\s*\[g\]\s*[:=]\s*([^\r\n]+)", header_bytes, re.I)
                         if not m_wt:
-                            m_wt = re.search(r";\s*filament\s+used\s*\[g\]\s*[:=]\s*([^\r\n]+)", header_bytes, re.IGNORECASE)
+                            m_wt = re.search(r";\s*total\s+filament\s+weight\s*\[g\]\s*[:=]\s*([^\r\n]+)", header_bytes, re.I)
                         if m_wt:
                             raw_toks = [t.strip() for t in re.split(r"[,;\s]+", m_wt.group(1).strip()) if t.strip()]
                             parsed_slots: list[FilamentSlotEstimate] = []
@@ -363,6 +370,8 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     pass
 
             for sl_obj in out.slots:
+                if not sl_obj.filament_type and 1 <= sl_obj.slot_id <= len(project_types):
+                    sl_obj.filament_type = project_types[sl_obj.slot_id-1][:64]
                 if sl_obj.slot_id in out.slot_flow_ratio:
                     sl_obj.flow_ratio = out.slot_flow_ratio[sl_obj.slot_id]
                 if sl_obj.slot_id in out.slot_pa_k:

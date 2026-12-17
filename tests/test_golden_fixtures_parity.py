@@ -345,3 +345,25 @@ def test_open_print_phone_snapshot_only_exports_unambiguous_feeds():
     assert mobile_feed(json.dumps(dict(raw, swaps=[{"old_spool_id": 10}]))) == {}
     assert mobile_feed("{") == {}
     assert mobile_feed(None) is None
+
+
+def test_header_materials_follow_project_tools(tmp_path):
+    import json
+    from pathlib import Path
+    import zipfile
+    from backend.threemf import parse_3mf_file
+    cases=json.loads((Path(__file__).parent/"fixtures/plate_materials.json").read_text())
+    path=tmp_path/"test.gcode.3mf"
+    for case in cases:
+        header=f"; total filament weight [g] = {case['grams']}\n; filament used [g] = "+", ".join(map(str,case["weights"]))
+        for project in (False,True):
+            with zipfile.ZipFile(path,"w") as z:
+                if project:
+                    z.writestr("Metadata/project_settings.config",json.dumps({"filament_type":case["types"]}))
+                else:
+                    header+="\n; filament_type = "+";".join(case["types"])
+                z.writestr("Metadata/plate_1.gcode",header.split("\n; filament_type")[0] if project else header)
+            plan=parse_3mf_file(path,1)
+            assert plan.total_grams==case["grams"]
+            assert [s.filament_type for s in plan.slots]==case["expected"]
+            assert [s.slot_id for s in plan.slots]==[i+1 for i,g in enumerate(case["weights"]) if g]

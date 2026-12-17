@@ -495,7 +495,12 @@ export const DashboardScreen: React.FC = () => {
                 )}
               </div>
 
-              {activeSpool.has_usage_estimate || Number(activeSpool.estimated_total_g || 0) > 0 ? (
+              {activeSpool.material_mismatch ? (
+                <span role="alert" className="text-sm font-semibold text-amber-500">
+                  {lang === "pl" ? "Niezgodny materiał. Sprawdź szpulę w tym podajniku przed rozliczeniem."
+                    : "Material mismatch. Check the reel in this feeder before booking usage."}
+                </span>
+              ) : activeSpool.has_usage_estimate || Number(activeSpool.estimated_total_g || 0) > 0 ? (
                 <div className="flex items-center gap-1.5 text-xs font-semibold">
                   {(activeSpool.risk_level || activeSpool.runout_risk) === "shortage" ? (
                     <>
@@ -527,7 +532,7 @@ export const DashboardScreen: React.FC = () => {
             {Number(activeSpool.plate_grams) > 0 && (
               <div data-testid="mass-plan" className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
                 <span>{t("dash.plate_mass")} · {Number(activeSpool.plate_grams).toFixed(2)} g
-                  {activeSpool.plan_source === "3mf" ? " · 3MF" : activeSpool.plan_source === "cloud" ? " · Bambu Cloud" :
+                  {activeSpool.plan_source === "3mf" ? (activeSpool.ftps_status==="cloud_3mf" ? " · 3MF (Bambu Cloud)" : " · 3MF") : activeSpool.plan_source === "cloud" ? " · Bambu Cloud" :
                     activeSpool.plan_source === "studio" ? " · Bambu Studio" :
                     activeSpool.plan_source === "manual" ? (lang === "pl" ? " · ręcznie" : " · manual") : ""}</span>
                 {activeSpool.plan_owner && <span>{lang === "pl" ? "Plan zapisany na telefonie" : "Plan saved on phone"}</span>}

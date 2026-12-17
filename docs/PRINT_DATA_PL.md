@@ -17,6 +17,15 @@ Przy braku kodu lub odmowie logowania FTPS serwer może sprawdzić kod przez akt
 Gdy chmura nie zwróci nowego działającego kodu, porównaj w profilu drukarki adres lokalny i kod z ekranu drukarki. Nie podawaj kodu w zgłoszeniach. W trakcie druku możesz użyć „Pobierz plan ponownie”. Jeśli drukarka zalogowała użytkownika, ale odmówiła operacji na pliku, sprawdź dostęp do pamięci i uprawnienia. Przy dostępnej masie z innego źródła aplikacja może korzystać z niej w międzyczasie. Nie wyjmuj karty podczas druku.
 
 
+### A1 mini i AMS Lite
+
+A1 mini i AMS Lite mogą korzystać z pliku płyty zapowiedzianego przez Bambu Studio. Jeśli FTPS zawiedzie, a serwer odebrał pasujący komunikat z ważnym podpisanym linkiem Bambu i sumą MD5, spróbuje pobrać plik z chmury. Na pulpicie pojawi się „3MF (Bambu Cloud)”. Uruchom serwer przed wysłaniem wydruku. Tryb LAN Only wyłącza pobieranie z chmury.
+
+- Otwórz SpoolPilot na PC lub uruchom serwer Pi przed wysłaniem zadania. Potrzebna jest aktywna sesja MQTT z właściwą drukarką. Model i firmware decydują o tym, czy urządzenie przekaże komunikat `project_file`. Samo połączenie z Bambu Cloud nie gwarantuje tego komunikatu.
+- Przy pliku lokalnym nazwa z komunikatu pomaga znaleźć właściwe 3MF w pamięci drukarki. Przy pliku chmurowym obsługujemy podpisane adresy HTTPS z rozpoznanych domen magazynu Bambu. Aplikacja sprawdza czas ważności, źródło, zgodność zadania, sumę MD5 i płytę. Pobranie wymaga włączonej synchronizacji z chmurą. Aplikacja nie zapisuje adresu w eksporcie ani w historii.
+- Gdy plik zostanie zweryfikowany i zapisany, przy wznowieniu tego samego zadania można odczytać lokalną kopię. Jeśli PC wyłączy się wcześniej, proces na PC nie odbierze pominiętego komunikatu. Android bez serwera może skorzystać z danych zadania w Bambu Cloud na zasadach opisanych poniżej.
+- Zapas podczas druku jest szacunkiem. AMS Lite nie waży szpuli. Przy ręcznej zmianie materiału z suszarki sprawdź przypisanie fizycznej szpuli do A2. Wartość w pliku może obejmować kilka filamentów i różnić się od końcowego rozliczenia po kalibracji.
+
 ## Porównanie źródeł
 
 | Źródło | Przydatne dane | Ograniczenia |
@@ -26,6 +35,7 @@ Gdy chmura nie zwróci nowego działającego kodu, porównaj w profilu drukarki 
 | Lokalny 3MF / G-code | Metadane płyty, plan na filament, możliwe dane o zmianach i płukaniu | Zwykły projekt bez cięcia może nie zawierać masy. Numer filamentu projektu trzeba przeliczyć na fizyczny slot. |
 | [Home Assistant, integracja społecznościowa](https://github.com/greghesp/ha-bambulab/blob/main/custom_components/bambu_lab/pybambu/models.py) | Czujniki masy wydruku i udziałów wykorzystują m.in. dane zadania lub metadane pobrane z drukarki | Czujnik w HA może korzystać z tego samego źródła co SpoolPilot. Nie sumuj tych wartości. |
 | [Bambuddy, pamięć drukarki](https://github.com/maziggy/bambuddy/blob/main/backend/app/services/print_storage.py) i [sesja](https://github.com/maziggy/bambuddy/blob/main/backend/app/models/active_print_session.py) | Rozróżnienie pamięci wewnętrznej i karty, zachowanie początkowego podajnika | Dostępność pliku zależy od modelu, firmware i nośnika. Procent RFID jest zgrubny. |
+| [HaspelSync, komunikat o pliku](https://github.com/Rdiger-36/HaspelSync/blob/ab788c9c94a1bf2c3f85a2df5dcaf8e1b5a6d010/src/mqtt.js#L474-L498) i [pobieranie planu](https://github.com/Rdiger-36/HaspelSync/blob/ab788c9c94a1bf2c3f85a2df5dcaf8e1b5a6d010/src/gcode.js#L80-L145) | Powiązanie polecenia Bambu Studio z plikiem lokalnym lub podpisanym linkiem i mapą AMS | Wymaga raportu drukarki. Własna obsługa w SpoolPilot ogranicza źródła pobrania i wymaga sumy kontrolnej. |
 | [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer/blob/b493101022c59e4da5475ebd839f932ca2e2c90f/src/slic3r/GUI/PostProcessor.cpp#L283) i [Moonraker](https://github.com/Arksine/moonraker/blob/73e8d797660c157ba5740820bef4238c5537e731/docs/external_api/file_manager.md#L284-L286) | Metadane po cięciu, długość w mm, masa w g, skrypty po cięciu | Długość wymaga prawidłowej średnicy i gęstości materiału. Pola zależą od slicera. |
 
 Tabela porównuje możliwości. Nie wymaga instalacji Home Assistant ani Bambuddy. SpoolPilot nie uruchamia przez nią dodatkowych usług.

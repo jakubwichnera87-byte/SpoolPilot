@@ -497,6 +497,7 @@ async def ftps_find_and_download_active_3mf(
     model: str = "",
     ftps_port: int = 0,
     report: Any = None,
+    digest: str = "",
 ) -> Path | None:
     """Locate and download the active print's `.3mf` / `.gcode.3mf` from the printer SD card over FTPS."""
     host, _ = parse_host_and_ftps_port(ip_address, default_port=ftps_port or 990)
@@ -549,7 +550,12 @@ async def ftps_find_and_download_active_3mf(
         try:
             await ftps_download_file(ip_address, access_code, safe, dest, model=model, ftps_port=ftps_port)
             if dest.is_file() and dest.stat().st_size > 128:
-                return dest
+                if not digest:
+                    return dest
+                from .job_file import verified
+                if await asyncio.to_thread(verified,dest,digest):
+                    return dest
+                record("mismatch")
             dest.unlink(missing_ok=True)
             return None
         finally:

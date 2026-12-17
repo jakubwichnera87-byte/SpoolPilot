@@ -36,3 +36,10 @@ it("does not substitute a different printer when the system has only the mini in
   expect(studioPrinter("C12",[mini])).toBe("Bambu Lab P1S 0.4 nozzle");
   expect(studioPrinter("A1 Mini",[mini.replace("0.4","0.2"),mini])).toBe(mini);
 });
+
+import materials from "../../../../tests/fixtures/plate_materials.json";
+it.each(materials)("keeps the material of each active tool when the plate also has a total", p => {
+  const header = "; total filament weight [g] = "+p.grams+"\n; filament used [g] = "+p.weights.join(", ")+
+    "\n; filament_type = "+p.types.join(";");
+  expect(plainSummary(header).strands.map(x=>x.material)).toEqual(p.expected);
+});

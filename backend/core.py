@@ -1996,6 +1996,14 @@ def _compute_active_print_filament(
     if est_g <= 0 and live_g > 0 and 0 < float(pr_state.get("progress_pct") or 0) <= 100:
         est_g = round(live_g * 100 / float(pr_state["progress_pct"]), 1)
         source = "telemetry"
+    material_mismatch = False
+    if sp and eff_pair is not None and sess and hasattr(sess,"accepts_material"):
+        polymers = [getattr(slot,"filament_type","") for slot in getattr(parsed_3mf,"slots",[])
+                    if slot.slot_id in mapped_sids]
+        material_mismatch = any(not sess.accepts_material(eff_pair,sp.get("material"),kind)
+                                for kind in polymers or [""])
+        if material_mismatch:
+            est_g = 0.0  # The plate total is still known, the reel debit is not.
     is_estimated = source == "telemetry"
 
     ga_live = getattr(sess, "gcode", None) if sess is not None else None
@@ -2164,7 +2172,7 @@ def _compute_active_print_filament(
     used_so_far_g = 0.0
     used_source = "none"
     cur_layer_live = int(pr_state.get("current_layer") or 0)
-    if is_printing:
+    if is_printing and not material_mismatch:
         if live_g > 0.0:
             used_so_far_g, used_source = live_g, "printer"  # exact telemetry (Moonraker/PrusaLink/OctoPrint)
         elif ga_live is not None and tools_live and raw_original_est_g > 0.0 and cur_layer_live > 0 and str(pr_state.get("gcode_state") or "").upper() != "PREPARE":
@@ -2292,6 +2300,7 @@ def _compute_active_print_filament(
         "raw_estimated_total_g": round(raw_original_est_g, 2),
         "plate_grams": round(plate_g, 2),
         "plan_source": source,
+        "material_mismatch": material_mismatch,
         "has_usage_estimate": est_g > 0,
         "after_print_g": after_g,
         "is_approx_estimate": is_estimated,
