@@ -2,6 +2,14 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md) | [Release archive](docs/releases/README.md)
 
+## [20.0.5 Stable] - 2026-12-17
+
+[Downloads and upgrade notes](docs/releases/v20.0.5.md) · [Manual](docs/DOCUMENTATION_EN.md) · [Verification](docs/TESTING.md)
+
+- After a restart during printing, the Windows app resumes tracking the open job. It looks for the 3MF plan via FTPS or a running Bambu Cloud task with sync enabled. Both printer and task IDs must match the cloud report. Refreshing a forecast leaves stock unchanged.
+- The dashboard separates plate mass, active tray share and adjusted estimates. Without a plan or consumption telemetry the app no longer converts minutes remaining into grams.
+- Use the history review filter to check differences in grams and materials. Previous deductions and weighings stay unchanged.
+
 ## [20.0.4 Stable] - 2026-12-17
 
 [Downloads and upgrade notes](docs/releases/v20.0.4.md) · [Manual](docs/DOCUMENTATION_EN.md) · [Verification](docs/TESTING.md)

@@ -28,6 +28,7 @@ async def trigger_refresh_access_code(request: Request):
 async def trigger_cloud_sync():
     res = await sync_cloud_tasks(
         broadcast_cb=lambda: hub.broadcast("refresh"),
+        running_cb=hub.accept_cloud_tasks,
         full_history=False,
     )
     # Manual Cloud Sync ALWAYS also synchronizes Bambu Handy / Studio Cloud Filament Manager spools
@@ -50,6 +51,7 @@ async def trigger_full_cloud_history_import():
     """Paginate through ALL Bambu Cloud tasks (all pages), importing rich metadata & S3 covers."""
     return await sync_cloud_tasks(
         broadcast_cb=lambda: hub.broadcast("refresh"),
+        running_cb=hub.accept_cloud_tasks,
         full_history=True,
     )
 

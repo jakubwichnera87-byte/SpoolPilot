@@ -2,6 +2,12 @@
 
 [English](TESTING.md) · [Strona główna](../README_PL.md) · [Podręcznik](DOKUMENTACJA_PL.md) · [Porównanie](COMPARISON_PL.md) · [GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
 
+## Wersja stabilna 20.0.5
+
+Uruchom aplikację ponownie podczas wydruku z jednej szpuli bez FTPS. Sprawdź, czy wraca to samo zadanie, plan z Cloud aktualizuje pulpit, a powtórny raport o zakończeniu daje tylko jedno odliczenie. Powtórz bez planu i sprawdź, czy sam czas nie daje prognozy masy.
+
+`tests/test_live_resume.py` · `tests/test_golden_fixtures_parity.py`
+
 ## Wersja stabilna 20.0.4
 
 - Przy rozliczaniu wydruku SpoolPilot sprawdza materiał. Gdy projekt zgłasza PETG, a w slocie jest przypisane PLA, zużycie pozostaje do sprawdzenia. W historii widać ostrzeżenie o sprzecznych materiałach. Wcześniejsze wpisy i ważenia pozostają bez automatycznych korekt.

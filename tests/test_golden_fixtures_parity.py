@@ -270,3 +270,48 @@ def test_same_colour_is_not_a_material_match():
     from backend.bambu_cloud import material_conflict
     for case in _load("cloud_tasks_grams.json")["material_checks"]:
         assert material_conflict(case["report"], case["reel"]) is case["conflict"]
+
+
+def test_live_mass_is_not_inferred_from_time_or_previous_job(monkeypatch):
+    from backend import core
+    from backend.printer_hub import ActivePrintSession
+    from backend.services.live_plan import read_plan
+    from backend.threemf import FilamentSlotEstimate, Parsed3MF
+
+    task = _load("cloud_tasks_grams.json")["single_feed_live"]
+    reel = dict(id=19, material="PLA", remaining_g=task["stock"], brand="Sim", rgba="445566FF", label_weight=1000)
+    slot = dict(ams_id=0, slot_id=1, title="A2", spool=reel)
+    state = dict(gcode_state="RUNNING", total_layers=225, active_slot=dict(ams_id=0, slot_id=1),
+                 printer_id=1, serial_number=task["deviceId"], subtask_id=str(task["id"]))
+    session = ActivePrintSession(printer_id=1, subtask_id=str(task["id"]), ams_mapping=[1])
+    monkeypatch.setattr(core.hub, "_active_session", session)
+
+    def live(**settings):
+        return core._compute_active_print_filament(
+            state, [slot], [reel], [dict(status="printing", id=12, filament_grams=67.8)],
+            settings=dict(waste_multiplier_pct="0", per_print_overhead_g="0") | settings)
+
+    for pct, layer, minutes in task["phases"]:
+        state.update(progress_pct=pct, current_layer=layer, remaining_minutes=minutes)
+        unknown = live(waste_multiplier_pct="2.24", per_print_overhead_g="1.5")
+        assert not unknown["has_usage_estimate"] and unknown["runout_risk"] == "unknown"
+        assert unknown["estimated_total_g"] == unknown["used_so_far_g"] == session.max_used_so_far_g == 0
+    for changes in ({"deviceId": "OTHER"}, {"id": 44}, {"status": 2}, {"weight": 55}):
+        assert read_plan(state, session, [dict(task, **changes)]) is None
+    assert read_plan(state, session, [task, task]) is None
+    session.cloud_plan = read_plan(state, session, [task])
+    for pct, layer, minutes in task["phases"]:
+        state.update(progress_pct=pct, current_layer=layer, remaining_minutes=minutes)
+        info = live()
+        assert info["plan_source"] == "cloud"
+        assert info["raw_estimated_total_g"] == info["plate_grams"] == task["weight"]
+        assert info["spool_after_g"] == round(task["remaining"], 1)
+        if layer == 0:
+            assert info["used_so_far_g"] == 0
+    adjusted = live(waste_multiplier_pct="2", per_print_overhead_g="1.5")
+    assert adjusted["estimated_total_g"] == 201.29
+    assert adjusted["plate_grams"] == task["weight"]
+    session.parsed_3mf = Parsed3MF(total_grams=188, slots=[FilamentSlotEstimate(1, 188)])
+    assert live()["plate_grams"] == 188 and live()["plan_source"] == "3mf"
+    state["subtask_id"] = "90000"
+    assert not live()["has_usage_estimate"]

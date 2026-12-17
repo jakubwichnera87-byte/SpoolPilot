@@ -1236,7 +1236,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const { amsId: activeAmsId, slotId: activeSlotId } = resolveTrayNowToSlot(cur.live.active_tray);
         const activeInfo = activeAmsId === null ? null : computeStandaloneActiveSpoolInfo({
           task: runningTask,
-          progressPct: cur.live.progress_pct,
+          progressPct: cur.live.progress_pct, preparing: cur.live.gcode_state === "PREPARE" || (cur.live.current_layer === 0 && cur.live.total_layers > 0),
           activeAmsId,
           activeSlotId,
           slots: cur.slots,

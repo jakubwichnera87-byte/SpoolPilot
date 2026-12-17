@@ -1,6 +1,6 @@
-# SpoolPilot 20.0.4 · Workshop manual
+# SpoolPilot 20.0.5 · Workshop manual
 
-[Polski](DOKUMENTACJA_PL.md) · [Home](../README.md) · [Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.4) · [Raspberry Pi](RASPBERRY_PI_EN.md)
+[Polski](DOKUMENTACJA_PL.md) · [Home](../README.md) · [Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.5) · [Raspberry Pi](RASPBERRY_PI_EN.md)
 
 [Install and migrate](#install) · [Connect](#connect) · [Android](#phone) · [Dashboard](#live) · [Spools](#stock) · [History](#history) · [G-code](#files) · [Settings and backup](#backup) · [Troubleshooting](#help)
 
@@ -18,8 +18,8 @@ Choose one server for a shared inventory. Two independent servers can each charg
 <a id="install"></a>
 ## Install, verify and migrate
 
-1. Download your file and `SHA256SUMS.txt` from [the same release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.4). Use the named assets. GitHub’s automatic source archives require a separate build.
-2. Check the SHA-256 digest for your exact filename. In PowerShell, run `Get-FileHash .\SpoolPilot_Setup_v20.0.4.exe -Algorithm SHA256` or `Get-FileHash .\SpoolPilot-v20.0.4.apk -Algorithm SHA256`. On Linux, run `sha256sum SpoolPilot-v20.0.4.apk`, substituting the archive name for Pi. Compare all 64 hexadecimal characters. Stop if they differ.
+1. Download your file and `SHA256SUMS.txt` from [the same release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.5). Use the named assets. GitHub’s automatic source archives require a separate build.
+2. Check the SHA-256 digest for your exact filename. In PowerShell, run `Get-FileHash .\SpoolPilot_Setup_v20.0.5.exe -Algorithm SHA256` or `Get-FileHash .\SpoolPilot-v20.0.5.apk -Algorithm SHA256`. On Linux, run `sha256sum SpoolPilot-v20.0.5.apk`, substituting the archive name for Pi. Compare all 64 hexadecimal characters. Stop if they differ.
 3. **Windows 10/11 x64** · Close the previous instance including the tray icon. Run the EXE, choose the installer language and decide whether to start at sign-in. Install the Microsoft Edge WebView2 Runtime if the window cannot start. A portable TEST folder and the installed app can use different databases.
 4. **Android 8+** · Update Android System WebView. Allow APK installation from your chosen file manager only for the installation. Open SpoolPilot and grant notification access if you want alerts. Camera access is optional for QR scanning.
 5. **Raspberry Pi** · Follow the [installation and upgrade procedure](RASPBERRY_PI_EN.md). A Windows update cannot upgrade a Pi.
@@ -69,6 +69,8 @@ The four widgets show printer details, compact progress, a single status line or
 
 <a id="live"></a>
 ## Dashboard
+
+After updating, open the same printer profile. SpoolPilot resumes tracking the open print automatically. Plate mass comes from the 3MF file via FTPS or a running Bambu Cloud task when sync is enabled. Printer download progress does not confirm that the app has read the file. With no plan or consumption telemetry, the app waits for data. The history review filter flags differences between the plan, recorded mass and usage logs. Skipped objects and later weighings may explain a difference.
 
 - **Active job** shows layer, progress, ETA, temperatures and the age of the last report. ETA can change with printer speed and pauses. Expand the colour timeline for upcoming changes when the print plan is available.
 - **Active spool** shows stock before the job, estimated stock now and projected stock after completion. The live estimate is provisional. Final accounting is recorded in history. If a shortage appears, check the assignment, physical stock and backup compatibility.

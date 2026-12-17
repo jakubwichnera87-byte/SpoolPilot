@@ -823,6 +823,7 @@ async def sync_cloud_tasks(
     broadcast_cb: Callable[[], Any] | None = None,
     full_history: bool = False,
     on_spools_deducted_cb: Callable[[], Any] | None = None,
+    running_cb: Callable[[list], Any] | None = None,
 ) -> dict[str, Any]:
     """Synchronize Bambu Cloud tasks.
 
@@ -986,6 +987,9 @@ async def sync_cloud_tasks(
                     return int(raw) if raw is not None and str(raw).strip() != "" else 0
                 except (TypeError, ValueError):
                     return 0
+
+            if running_cb:
+                await running_cb(hits)
 
             if baseline_raw is None:
                 # Only anchor baseline on terminal tasks (2=completed, 3=cancelled/failed) so an actively

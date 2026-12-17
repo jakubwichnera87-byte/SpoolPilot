@@ -45,6 +45,7 @@ from .bambu_cloud import (
     material_conflict,
     sync_cloud_tasks,
 )
+from .services.live_plan import LivePlan, read_plan
 from .bambu_hardware import (
     AMS_HT_BASE_ID,
     EXTERNAL_AMS_ID_2,
@@ -609,6 +610,7 @@ class ActivePrintSession:
     prolonged_pause_notified: bool = False
     seen_hms_keys: set[str] = field(default_factory=set)
 
+    cloud_plan: LivePlan | None = None
     feed_materials: dict[tuple[int, int], str] = field(default_factory=dict)
 
     def observe_material(self, pair: tuple[int, int], trays: dict) -> None:
@@ -921,6 +923,7 @@ class PrinterHub:
             "subtask": _norm_title(sess.subtask_name) or _norm_title(sess.gcode_file),
             "skipped": {str(k): int(v) for k, v in sess.skipped_objects.items()},
             "snapshots": [dict(s) for s in (sess.skipped_snapshots or [])],
+            "mass_basis": "plan-or-telemetry",
             "max_used_so_far_g": round(max(0.0, float(sess.max_used_so_far_g or 0.0)), 2),
             "max_used_by_spool": {
                 str(k): round(max(0.0, float(v)), 2) for k, v in (sess.max_used_by_spool or {}).items()
@@ -985,6 +988,12 @@ class PrinterHub:
                     )
                 except (ValueError, TypeError):
                     continue
+            # Older versions included a time-only estimate in these high-water marks.
+            # Keep skip events, but never debit an unverified estimate after an upgrade.
+            if data.get("mass_basis") != "plan-or-telemetry":
+                for snap in snaps_out:
+                    snap["used_at_skip"] = 0.0
+                return out, snaps_out, 0.0, {}
             max_used = max(0.0, float(data.get("max_used_so_far_g") or 0.0))
             by_sp: dict[str, float] = {}
             for sk_k, sk_v in (data.get("max_used_by_spool") or {}).items():
@@ -6011,8 +6020,11 @@ class PrinterHub:
             sess.subtask_name = self.state["subtask_name"]
         if self.state["gcode_file"] and not sess.gcode_file:
             sess.gcode_file = self.state["gcode_file"]
-        if self.state["subtask_id"] and not sess.subtask_id:
+        if self.state["subtask_id"] and sess.subtask_id in (None, "", "0"):
             sess.subtask_id = self.state["subtask_id"]
+            if sess.subtask_id != "0" and sess.driver_type == "bambu":
+                await save_feed(sess)
+                self._spawn_bg_task(self._initial_cloud_plan(sess), name="read-live-mass")
 
         if self.state.get("driver_type", "bambu") == "bambu" and not sess.ftps_in_flight:
             cur_gstate = str(self.state.get("gcode_state") or "").upper()
@@ -6646,11 +6658,39 @@ class PrinterHub:
                     broadcast_ws_cb=self.broadcast_raw,
                 )
 
+        if drv_type == "bambu" and sess.subtask_id and sess.subtask_id != "0":
+            self._spawn_bg_task(self._initial_cloud_plan(sess), name="read-live-mass")
         if drv_type == "bambu" and (sess.subtask_name or sess.gcode_file):
             sess.ftps_attempted = True
             if str(self.state.get("gcode_state") or "").upper() == "RUNNING":
                 sess.ftps_running_retried = True
             self._spawn_bg_task(self._fetch_and_parse_active_3mf(sess), name="ftps-fetch-3mf")
+
+    async def accept_cloud_tasks(self, tasks: list) -> None:
+        session = self._active_session
+        if session is None or session.finalized:
+            return
+        plan = read_plan(self.state, session, tasks)
+        if session.cloud_plan != plan:
+            session.cloud_plan = plan
+            await self.broadcast("refresh")
+
+    async def _initial_cloud_plan(self, session: ActivePrintSession) -> None:
+        from .bambu_cloud import fetch_cloud_tasks, is_cloud_rate_limited
+        prefs = await self._get_prefs()
+        token = prefs.get("bambu_cloud_token")
+        if not token or (prefs.get("cloud_sync_enabled") or "true").lower() != "true":
+            return
+        await asyncio.sleep(3)
+        if (self._active_session is not session or session.finalized or session.cloud_plan
+                or session.parsed_3mf or is_cloud_rate_limited()[0]):
+            return
+        try:
+            page = await fetch_cloud_tasks(token, prefs.get("bambu_cloud_region") or "global", limit=30)
+            if self._active_session is session and not session.cloud_plan:
+                await self.accept_cloud_tasks(page.get("hits") or [])
+        except Exception:
+            logger.debug("Running task mass unavailable. Waiting for regular sync.")
 
     async def _fetch_and_parse_active_3mf(self, sess: ActivePrintSession, during_finalize: bool = False) -> None:
         if sess.ftps_in_flight:

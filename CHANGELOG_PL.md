@@ -2,6 +2,14 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md) | [Archiwum wydań](docs/releases/README.md)
 
+## [20.0.5 Stable] - 2026-12-17
+
+[Pobieranie i aktualizacja](docs/releases/v20.0.5.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)
+
+- Po ponownym uruchomieniu aplikacji na Windows w trakcie druku SpoolPilot wznawia śledzenie otwartego zadania. Odczytuje plan z pliku 3MF przez FTPS lub z aktywnego zadania Bambu Cloud przy włączonej synchronizacji. Sprawdza identyfikatory drukarki i zadania w chmurze. Samo odświeżenie prognozy nie obciąża szpuli.
+- Pulpit rozdziela gramaturę płyty, udział aktywnego slotu i prognozę po korektach. Gdy brakuje planu i telemetrii zużycia, czas pozostały do końca nie służy już do wyliczania masy.
+- W historii filtr „Do sprawdzenia” pomaga znaleźć rozbieżności w gramach i materiałach. Starsze rozliczenia i ważenia pozostają bez zmian.
+
 ## [20.0.4 Stable] - 2026-12-17
 
 [Pobieranie i aktualizacja](docs/releases/v20.0.4.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)

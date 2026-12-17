@@ -32,7 +32,7 @@ import { AnalyticsPanel } from "../components/AnalyticsPanel";
 import type { MaintenanceItem, PrintJob } from "../types/domain";
 
 type HistorySubTab = "prints" | "analytics" | "service";
-type PrintStatusFilter = "all" | "completed" | "failed" | "unlinked" | "ready";
+type PrintStatusFilter = "all" | "completed" | "failed" | "unlinked" | "ready" | "review";
 
 function formatDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec || 0));
@@ -163,6 +163,22 @@ export const HistoryScreen: React.FC = () => {
     if (transportMode !== "android_standalone") void refreshSpools(true);
   }, [transportMode, refreshSpools]);
   const byId = useMemo(() => new Map([...archived, ...spools].map(sp => [sp.id, sp])), [spools, archived]);
+  const review = useMemo(() => {
+    const warnings = new Map<number, string>();
+    for (const p of prints) {
+      if (!isCompleted(p.status) && !/fail|cancel/i.test(p.status)) continue;
+      const reasons = [];
+      const planned = Number(p.planned_grams || 0);
+      if (isCompleted(p.status) && planned > 0 && Math.round(planned * 100) - Math.round(p.filament_grams * 100) > 2)
+        reasons.push(t("hist.review_plan") + " " + planned.toFixed(2) + " g");
+      if (p.logged_grams != null && Math.abs(Math.round(p.logged_grams * 100) - Math.round(p.filament_grams * 100)) > 10)
+        reasons.push(t("hist.review_logged") + " " + p.logged_grams.toFixed(2) + " g");
+      if (p.slot_breakdown?.some(sb => materialConflict(sb.filament_type, byId.get(historyId(sb) ?? 0)?.material || sb.material)))
+        reasons.push(t("hist.material_conflict"));
+      if (reasons.length) warnings.set(p.id, reasons.join(" · "));
+    }
+    return warnings;
+  }, [prints, byId, t]);
   const equivalents = useMemo(() => statusFilter === "ready" && includeEquivalent ? replacementIndex(byId) : undefined,
     [statusFilter, includeEquivalent, byId]);
   const [range, setRange] = useState(allHistory);
@@ -173,6 +189,7 @@ export const HistoryScreen: React.FC = () => {
       const st = String(p.status || "").toLowerCase();
       const isOk = isCompleted(st);
       const isFail = st.includes("fail") || st.includes("cancel");
+      if (statusFilter === "review" && !review.has(p.id)) return false;
       if (statusFilter === "completed" && !isOk) return false;
       if (statusFilter === "failed" && !isFail) return false;
       if (statusFilter === "unlinked" && !hasUnlinkedUsage(p)) return false;
@@ -196,7 +213,7 @@ export const HistoryScreen: React.FC = () => {
       }
       return true;
     });
-  }, [prints, searchQuery, statusFilter, byId, favoritesOnly, equivalents]);
+  }, [prints, searchQuery, statusFilter, byId, favoritesOnly, equivalents, review]);
   const searchedPrints = useMemo(() => candidates.filter(p => matchesHistory(p, range)), [candidates, range]);
 
   const groups = useMemo(() => statusFilter === "unlinked" ? unlinkedMaterials(searchedPrints) : [],
@@ -496,6 +513,7 @@ export const HistoryScreen: React.FC = () => {
                   { id: "failed", label: t("hist.filter_failed") },
                   { id: "unlinked", label: t("hist.filter_unlinked") },
                   { id: "ready", label: t("plan.ready") },
+                  { id: "review", label: t("hist.review") + " (" + review.size + ")" },
                 ] as const
               ).map((flt) => (
                 <button
@@ -531,6 +549,7 @@ export const HistoryScreen: React.FC = () => {
             partial={totalKnownPrints > prints.length}
             onChange={next => { setRange(next); setOrphanMaterial(""); setVisibleLimit(100); }} />
 
+          {statusFilter === "review" && <p className="text-sm">{t("hist.review_hint")}</p>}
           {statusFilter === "ready" && (
             <div className="text-xs leading-relaxed space-y-1">
               <p className="text-slate-600 dark:text-slate-300">{t("plan.readyHint")}</p>
@@ -611,6 +630,9 @@ export const HistoryScreen: React.FC = () => {
                             ) : null}
                             <span>{printTime(p)}</span>
                           </div>
+                          {review.has(p.id) && <p data-testid="review-reason" className="mt-1 break-words text-xs text-amber-700 dark:text-amber-400">
+                            #{p.id} · {p.filament_grams.toFixed(2)} g · {review.get(p.id)}
+                          </p>}
                         </div>
                       </div>
 

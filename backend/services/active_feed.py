@@ -17,7 +17,7 @@ def _revision(session: ActivePrintSession) -> tuple:
     # Histories are append-only. A temperature or progress frame must not
     # serialize an entire multi-colour job, let alone write it to the SD card.
     return (
-        tuple(session.feed_materials.items()), len(session.tray_log), len(session.assign_log), tuple(session.slot_snapshot.items()),
+        session.subtask_id, tuple(session.feed_materials.items()), len(session.tray_log), len(session.assign_log), tuple(session.slot_snapshot.items()),
         tuple(session.ams_mapping), session.mapping_from_command, session.live_ams_swaps,
         session.saw_flow_cali, session.saw_prepare_stages, len(session.mid_print_swaps),
     )
@@ -55,9 +55,12 @@ async def save_feed(session: ActivePrintSession) -> None:
             conn = await get_db()
             try:
                 await conn.execute(
-                    "UPDATE prints SET active_feed_json = ? WHERE id = ? AND printer_id = ? "
+                    "UPDATE prints SET active_feed_json = ?, "
+                    "subtask_id = CASE WHEN COALESCE(subtask_id,'') IN ('','0') THEN COALESCE(?,subtask_id) "
+                    "ELSE subtask_id END WHERE id = ? AND printer_id = ? "
                     "AND status IN ('printing', 'finalizing') AND grams_deducted = 0",
-                    (payload, session.print_db_id, session.printer_id),
+                    (payload, session.subtask_id if session.subtask_id not in ("0", "") else None,
+                     session.print_db_id, session.printer_id),
                 )
                 await conn.commit()
                 session.feed_revision = revision

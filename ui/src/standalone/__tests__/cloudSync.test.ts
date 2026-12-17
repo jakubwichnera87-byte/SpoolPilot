@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findRunningCloudTask, reconcileFinishedCloudTasksOffline } from "../cloudSync";
+import { computeStandaloneActiveSpoolInfo, findRunningCloudTask, reconcileFinishedCloudTasksOffline } from "../cloudSync";
 import type { PrintJob, SlotView, Spool } from "../../types/domain";
 
 function makeSpool(overrides: Partial<Spool> = {}): Spool {
@@ -157,4 +157,21 @@ it("requires a reel choice for identical dryer spools and rejects stale PLA in a
   }
   expect(feed(0)).toEqual([200, 200, 200]);
   expect(feed(2)).toEqual([200, 200, 245]);
+});
+
+it("shows the slicer mass of A2 without charging heating time or other trays", () => {
+  const task = tasks.single_feed_live;
+  const spool = makeSpool({ remaining_g: task.stock });
+  const params = { slots: [{ ...makeSlot(spool), slot_id: 1 }], spools: [spool],
+    activeAmsId: 0, activeSlotId: 1, progressPct: 4, task };
+  for (const [percent, layer] of task.phases) {
+    const info = computeStandaloneActiveSpoolInfo({ ...params, progressPct: percent!, preparing: !layer });
+    expect(info?.total_job_g).toBe(task.weight);
+    expect(info?.plate_grams).toBe(task.weight);
+    expect(info?.after_print_g).toBeCloseTo(task.remaining, 1);
+    if (!layer) expect(info?.used_so_far_g).toBe(0);
+  }
+  expect(computeStandaloneActiveSpoolInfo({ ...params, task: null })?.risk_level).toBe("unknown");
+  const noMap = { ...task, amsDetailMapping: [] };
+  expect(computeStandaloneActiveSpoolInfo({ ...params, task: noMap })?.has_usage_estimate).toBe(false);
 });

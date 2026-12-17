@@ -80,6 +80,7 @@ export function extractCloudTaskSlotGrams(task: CloudTaskPayload): {
 export function computeStandaloneActiveSpoolInfo(params: {
   task: CloudTaskPayload | null;
   progressPct: number;
+  preparing?: boolean;
   activeAmsId: number | null;
   activeSlotId: number | null;
   slots: SlotView[];
@@ -87,7 +88,7 @@ export function computeStandaloneActiveSpoolInfo(params: {
   driftMarginG?: number;
 }): ActivePrintFilament | null {
   const { task, progressPct, activeAmsId, activeSlotId, slots, spools } = params;
-  const pct = Math.max(0, Math.min(100, Number(progressPct || 0)));
+  const pct = params.preparing ? 0 : Math.max(0, Math.min(100, Number(progressPct || 0)));
 
   const matchedSlot =
     activeAmsId !== null && activeSlotId !== null
@@ -107,7 +108,13 @@ export function computeStandaloneActiveSpoolInfo(params: {
 
   const activeKey =
     activeAmsId !== null && activeSlotId !== null ? `${activeAmsId}:${activeSlotId}` : "";
-  const slotJobG = Object.keys(perSlotGrams).length ? perSlotGrams[activeKey] || 0 : totalJobG;
+  const conflicting = task?.amsDetailMapping?.some(item => cloudSlotKey(item) === activeKey &&
+    Number(item.weight) > 0 && (materialConflict(item.filamentType, spool?.material) ||
+      materialConflict(item.targetFilamentType, spool?.material) || materialConflict(item.targetFilamentType, item.filamentType)));
+  const reported = Number(task?.weight || 0);
+  const mismatch = reported > 0 && Math.abs(reported - totalJobG) > 0.05;
+  const slotJobG = conflicting || mismatch ? 0 : Object.keys(perSlotGrams).length
+    ? perSlotGrams[activeKey] || 0 : activeAmsId === 255 && !slots.some(sl => sl.ams_id !== 255) ? totalJobG : 0;
   const hasEstimate = slotJobG > 0;
 
   const beforeG = spool ? Math.max(0, Math.round(spool.remaining_g * 10) / 10) : 0;
@@ -155,6 +162,9 @@ export function computeStandaloneActiveSpoolInfo(params: {
     used_so_far_g: usedSoFarG,
     now_remaining_g: nowRemainingG,
     total_job_g: slotJobG,
+    raw_estimated_total_g: slotJobG,
+    plate_grams: mismatch ? 0 : totalJobG,
+    plan_source: task ? "cloud" : "unknown",
     remaining_needed_g: remainingNeededG,
     after_print_g: Math.max(0, afterPrintRawG),
     has_usage_estimate: hasEstimate,

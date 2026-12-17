@@ -195,6 +195,10 @@ export interface ActivePrintFilament {
   spool_live_g?: number;
   total_job_g?: number;
   estimated_total_g?: number;
+  raw_estimated_total_g?: number;
+  plate_grams?: number;
+  is_approx_estimate?: boolean;
+  plan_source?: "3mf" | "cloud" | "printer" | "telemetry" | "unknown";
   remaining_needed_g?: number;
   to_use_g?: number;
   after_print_g?: number;
@@ -390,6 +394,7 @@ export interface PrintSlotUsage {
 }
 
 export interface PrintJob {
+  logged_grams?: number;
   id: number;
   source?: string;
   printer_id?: number | null;

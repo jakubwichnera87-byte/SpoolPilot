@@ -2,6 +2,12 @@
 
 [Polski](TESTING_PL.md) · [Home](../README.md) · [Manual](DOCUMENTATION_EN.md) · [Comparison](COMPARISON.md) · [GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
 
+## Stable 20.0.5
+
+Restart with an open job, one feed and no FTPS. Confirm that the same job resumes, a matching Cloud plan updates the dashboard and repeated completion reports produce just one deduction. Repeat with no plan and check that time alone yields no estimate.
+
+`tests/test_live_resume.py` · `tests/test_golden_fixtures_parity.py`
+
 ## Stable 20.0.4
 
 - SpoolPilot checks the material before charging a reel. If a PETG job points to a slot assigned to PLA, usage stays available for review. History flags conflicting materials. This update leaves previous records and weigh-ins intact.

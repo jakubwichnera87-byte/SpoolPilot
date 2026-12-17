@@ -1,4 +1,10 @@
 {
+  "single_feed_live": {
+    "id": 70001, "deviceId": "SIMULATED01", "title": "Calibration plate", "status": 1,
+    "weight": 195.87, "amsDetailMapping": [{"ams": 1, "amsId": 0, "slotId": 0, "weight": 195.87, "filamentType": "PLA"}],
+    "stock": 924, "remaining": 728.13,
+    "phases": [[3, 0, 149], [4, 1, 148]]
+  },
   "material_checks": [
     {"report": "PETG", "reel": "PLA", "conflict": true},
     {"report": "PLA", "reel": "PETG", "conflict": true},

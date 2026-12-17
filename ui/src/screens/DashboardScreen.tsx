@@ -515,6 +515,17 @@ export const DashboardScreen: React.FC = () => {
               )}
             </div>
 
+            {Number(activeSpool.plate_grams) > 0 && (
+              <div data-testid="mass-plan" className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+                <span>{t("dash.plate_mass")} · {Number(activeSpool.plate_grams).toFixed(2)} g
+                  {activeSpool.plan_source === "3mf" ? " · 3MF" : activeSpool.plan_source === "cloud" ? " · Bambu Cloud" : ""}</span>
+                {Number(activeSpool.raw_estimated_total_g) > 0 && <span>
+                  {activeSpool.active_slot_label || activeSpool.slot_label} · {Number(activeSpool.raw_estimated_total_g).toFixed(2)} g
+                </span>}
+                {Number(activeSpool.estimated_total_g) > 0 && activeSpool.estimated_total_g !== activeSpool.raw_estimated_total_g &&
+                  <span>{t("dash.adjusted_mass")} · {Number(activeSpool.estimated_total_g).toFixed(2)} g</span>}
+              </div>
+            )}
             {(activeSpool.has_usage_estimate || Number(activeSpool.estimated_total_g || 0) > 0) && (
               <div className="material-amounts tabular-nums">
                 <div>

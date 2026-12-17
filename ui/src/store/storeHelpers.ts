@@ -257,6 +257,12 @@ export function normalizeActivePrintFilament(
   raw: ActivePrintFilament | null | undefined,
 ): ActivePrintFilament | null {
   if (!raw || typeof raw !== "object") return null;
+  // Older servers estimated grams from time. Show no forecast for those.
+  if (raw.is_approx_estimate && !raw.plan_source) {
+    raw = { ...raw, estimated_total_g: 0, total_job_g: 0, has_usage_estimate: false,
+      risk_level: "unknown", runout_risk: "unknown", backup_covered: false, shortfall_g: 0,
+      used_so_far_g: 0, now_remaining_g: raw.spool_before_g, after_print_g: undefined };
+  }
   const spoolName = String(raw.spool_name || raw.spool_label || "").trim();
   const slotLabel = String(raw.active_slot_label || raw.slot_label || "").trim();
   const colorHex = String(raw.spool_color_hex || raw.hex || "#00AE42").trim();

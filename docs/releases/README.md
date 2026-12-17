@@ -4,6 +4,7 @@
 
 | Polski | English |
 | --- | --- |
+| [20.0.5 Stable · Zmiany i pliki](v20.0.5.md) | [20.0.5 Stable · Changes and downloads](v20.0.5.md) |
 | [20.0.4 Stable · Zmiany i pliki](v20.0.4.md) | [20.0.4 Stable · Changes and downloads](v20.0.4.md) |
 | [20.0.3 Stable · Zmiany i pliki](v20.0.3.md) | [20.0.3 Stable · Changes and downloads](v20.0.3.md) |
 | [Przejście z 9.5.8 lub TEST](../DOKUMENTACJA_PL.md#install) | [Upgrade from 9.5.8 or TEST](../DOCUMENTATION_EN.md#install) |

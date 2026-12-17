@@ -12,7 +12,7 @@ body:
     attributes:
       label: Wersja SpoolPilot i systemu
       description: Przy połączeniu z serwerem podaj wersje obu aplikacji.
-      placeholder: Android 14, aplikacja 20.0.4, serwer 20.0.4
+      placeholder: Android 14, aplikacja 20.0.5, serwer 20.0.5
     validations:
       required: true
   - type: dropdown

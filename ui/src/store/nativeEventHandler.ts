@@ -284,7 +284,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           nextLive.active_print_filament = (nextState === "RUNNING" || nextState === "PAUSE") && amsId !== null
             ? computeStandaloneActiveSpoolInfo({
                 task: freshJob ? null : st.lastCloudTask,
-                progressPct: nextLive.progress_pct,
+                progressPct: nextLive.progress_pct, preparing: nextLive.gcode_state === "PREPARE" || (nextLive.current_layer === 0 && nextLive.total_layers > 0),
                 activeAmsId: amsId, activeSlotId: slotId,
                 slots: curSlots, spools: curSpools,
               })

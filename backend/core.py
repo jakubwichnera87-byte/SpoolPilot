@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.4"
+APP_VERSION = "20.0.5"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -236,6 +236,7 @@ async def _cloud_and_reminders_loop(stop_ev: asyncio.Event) -> None:
             if enabled and has_token:
                 await sync_cloud_tasks(
                     broadcast_cb=lambda: hub.broadcast("refresh"),
+                    running_cb=hub.accept_cloud_tasks,
                 )
 
             now_m = asyncio.get_running_loop().time()
@@ -1742,6 +1743,9 @@ def _compute_active_print_filament(
 
     raw_sess = getattr(hub, "_active_session", None)
     sess = raw_sess if (raw_sess is not None and not getattr(raw_sess, "finalized", False)) else None
+    if sess and (sess.printer_id != pr_state.get("printer_id") or (
+            pr_state.get("subtask_id") and sess.subtask_id and str(pr_state["subtask_id"]) != str(sess.subtask_id))):
+        sess = None
     parsed_3mf = getattr(sess, "parsed_3mf", None) if sess is not None else None
 
     # Resolve effective physical (ams_id, slot_id) for the active print:
@@ -1953,25 +1957,31 @@ def _compute_active_print_filament(
         except (TypeError, ValueError, AttributeError):
             per_slot_g = None
             mapped_sids = []
-    if per_slot_g is not None and per_slot_g > 0.0:
-        est_g = per_slot_g
-    if est_g <= 0.0 and parsed_3mf is not None:
-        est_g = float(getattr(parsed_3mf, "total_grams", 0.0) or 0.0)
-    if est_g <= 0.0 and live_g > 0.0:
-        pct_now = max(1, min(100, int(pr_state.get("progress_pct") or 100)))
-        est_g = round(live_g / (pct_now / 100.0), 1) if pct_now < 100 else round(live_g, 1)
-    if est_g <= 0.0 and recent_prints:
-        active_db_pr = next((p for p in recent_prints if str(p.get("status") or "") == "printing"), None)
-        if active_db_pr and float(active_db_pr.get("filament_grams") or 0.0) > 0:
-            est_g = float(active_db_pr["filament_grams"])
-    is_estimated = False
-    if est_g <= 0.0 and is_printing:
-        pct = max(1, min(99, int(pr_state.get("progress_pct") or 0)))
-        rem_m = max(0, int(pr_state.get("remaining_minutes") or 0))
-        if rem_m > 0:
-            tot_m = rem_m / max(0.05, (100.0 - pct) / 100.0)
-            est_g = round(max(4.0, tot_m * 0.42), 1)
-            is_estimated = True
+    # Time remaining describes motion, heating and pauses too. Never convert
+    # minutes to grams or use an unrelated database row as the live plan.
+    plan = getattr(sess, "cloud_plan", None)
+    if plan and not plan.matches(pr_state, sess):
+        plan = None
+    source = "printer" if est_g > 0 else "unknown"
+    plate_g = float(getattr(parsed_3mf, "total_grams", 0.0) or 0)
+    multi = len(getattr(parsed_3mf, "slots", None) or []) > 1
+    if multi:
+        est_g = per_slot_g or 0.0
+        source = "3mf" if est_g else "unknown"
+    elif plate_g > 0:
+        est_g, source = plate_g, "3mf"
+    if est_g <= 0 and plan:
+        single = (not multi and eff_pair is not None and
+                  (mapped_single_pair == eff_pair or sess.ams_type == "none") and
+                  all(pair == eff_pair for pair in sess.active_trays_seen))
+        est_g = plan.portion(eff_pair, (sp or {}).get("material"), single)
+        source = "cloud" if est_g or not plate_g else "3mf"
+    if not plate_g:
+        plate_g = plan.total if plan else est_g
+    if est_g <= 0 and live_g > 0 and 0 < float(pr_state.get("progress_pct") or 0) <= 100:
+        est_g = round(live_g * 100 / float(pr_state["progress_pct"]), 1)
+        source = "telemetry"
+    is_estimated = source == "telemetry"
 
     ga_live = getattr(sess, "gcode", None) if sess is not None else None
     skipped_map = getattr(sess, "skipped_objects", None) if sess is not None else None
@@ -2121,12 +2131,14 @@ def _compute_active_print_filament(
             since_weigh_g = max(0.0, float(sp.get("weight_used") or 0.0))
     drift_margin_g = compute_drift_margin_g(since_weigh_g)
     risk_info = classify_runout_risk(after_raw_g, drift_margin_g) if (sp and is_printing and est_g > 0.0) else {
-        "level": "safe",
+        "level": "unknown",
         "drift_margin_g": drift_margin_g,
         "shortfall_g": 0.0,
     }
 
     pct_now_f = max(0.0, min(100.0, float(pr_state.get("progress_pct") or 0)))
+    if gstate == "PREPARE" or (cur_layer_live <= 0 and pr_state.get("total_layers") and live_g <= 0):
+        pct_now_f = 0.0
     mono_key = f"spool:{sp.get('id')}" if (sp and sp.get("id") is not None) else "default"
     max_by_sp = getattr(sess, "max_used_by_spool", None) if sess is not None else None
     prev_max_used = float((max_by_sp or {}).get(mono_key, 0.0))
@@ -2154,7 +2166,7 @@ def _compute_active_print_filament(
                     else raw_done_g
                 )
                 used_source = "gcode"
-        if used_source == "none" and (est_g > 0.0 or prev_max_used > 0.0) and (pct_now_f > 0.0 or skip_snapshots or prev_max_used > 0.0):
+        if used_source == "none" and est_g > 0.0 and (pct_now_f > 0.0 or skip_snapshots or prev_max_used > 0.0):
             eff_snaps = skip_snapshots
             if skip_snapshots and per_slot_g is not None and sess is not None and sess.parsed_3mf and float(sess.parsed_3mf.total_grams or 0.0) > 0.0:
                 s_ratio = max(0.0, min(1.0, float(per_slot_g) / float(sess.parsed_3mf.total_grams)))
@@ -2257,8 +2269,11 @@ def _compute_active_print_filament(
         "remaining_now_g": rem_now,
         "live_used_g": round(live_g, 2),
         "live_used_mm": round(float(pr_state.get("filament_used_mm") or 0.0), 1),
-        "estimated_total_g": round(est_g, 1),
-        "raw_estimated_total_g": round(raw_original_est_g, 1),
+        "estimated_total_g": round(est_g, 2),
+        "raw_estimated_total_g": round(raw_original_est_g, 2),
+        "plate_grams": round(plate_g, 2),
+        "plan_source": source,
+        "has_usage_estimate": est_g > 0,
         "after_print_g": after_g,
         "is_approx_estimate": is_estimated,
         # Spool state in three explicit moments (grams are committed to the DB only at print end)

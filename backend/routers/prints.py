@@ -855,6 +855,18 @@ async def list_prints(
             [*params, limit, offset],
         )
         items = [_serialize_print(r, spools_lookup) for r in await cur.fetchall()]
+        # A legacy receipt can reference a different job after a restore.
+        # Report discrepancies without altering either the receipt or the job.
+        by_id = {p["id"]: p for p in items}
+        ids = list(by_id)
+        for start in range(0, len(ids), 500):
+            batch = ids[start:start + 500]
+            marks = ",".join("?" for _ in batch)
+            rows = await conn.execute_fetchall(
+                f"""SELECT print_id, ROUND(SUM(grams_used), 2) AS logged
+                    FROM spool_usage_logs WHERE print_id IN ({marks}) GROUP BY print_id""", batch)
+            for row in rows:
+                by_id[row["print_id"]]["logged_grams"] = row["logged"]
         return {"total": total, "items": items}
     finally:
         await conn.close()

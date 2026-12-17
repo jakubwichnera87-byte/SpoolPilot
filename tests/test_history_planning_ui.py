@@ -20,7 +20,7 @@ def test_standalone_history_assignment_and_planner_survive_reload():
         "spools": [dict(id=6, brand="Bambu Lab", material="PLA", subtype="Basic", color_name="#FEC600",
                         rgba="FEC600FF", remaining_g=110, weight_used=890, label_weight=1000, core_weight=250)],
         "prints": [
-            dict(id=45, title="Two slots", status="completed", filament_grams=50, duration_seconds=90,
+            dict(id=45, title="Two slots", status="completed", filament_grams=50, planned_grams=90, duration_seconds=90,
                  slot_breakdown=[dict(spool_id=6, grams=20, filament_type="PETG"), dict(spool_id=6, grams=30, filament_type="PLA")]),
             dict(id=44, title="History", status="completed", filament_grams=13.7, duration_seconds=60,
                  slot_breakdown=[dict(spool_id=None, ams_id=0, slot_id=0, grams=13.7)]),
@@ -45,6 +45,9 @@ def test_standalone_history_assignment_and_planner_survive_reload():
         assert "bez przypisanej" in tid("slot-warning").last.inner_text()
         assert tid("slot-warning").count() == 2
         tid("mob-nav-history").click()
+        tid("filter-review").click()
+        assert "90.00 g" in tid("review-reason").inner_text()
+        assert tid("history-print-row").count() == 1
         tid("btn-expand-print").first.click()
         assert "PETG / PLA" in tid("material-conflict").inner_text()
         plan = tid("repeat-plan")
