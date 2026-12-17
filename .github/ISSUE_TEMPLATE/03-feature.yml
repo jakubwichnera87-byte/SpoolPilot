@@ -1,0 +1,23 @@
+name: Usprawnienie / Feature request
+description: Zaproponuj zmianę w aplikacji. / Suggest an improvement to the app.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Pisz po polsku lub angielsku. Użyj przykładowych danych, bo zgłoszenie jest publiczne.
+        Write in Polish or English. Use fictional data because this issue is public.
+  - type: textarea
+    id: task
+    attributes:
+      label: Co chcesz zrobić? / What are you trying to do?
+      description: Podaj urządzenie i opisz, co jest dziś trudne. / Mention your device and what makes the task difficult today.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Jaki wynik byłby przydatny? / What would a useful result look like?
+      description: Podaj przykład, na którym można sprawdzić zmianę. / Give an example we can use to test the change.
+    validations:
+      required: true

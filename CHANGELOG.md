@@ -1,6 +1,6 @@
 # Changelog
 
-[Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md)
+[Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md) | [Release archive](docs/releases/README.md)
 
 ## [20.0.3 Stable] - 2026-12-17
 
@@ -34,7 +34,7 @@
 - Keep existing printers when importing a backup from a PC that only has the sample A1 Mini.
 - Build and verify the portable Windows ZIP, separate Android TEST package, Pi server and web client from one Git revision.
 
-See the [migration guide](README.md#moving-to-test-1004) before removing a previous TEST APK.
+See the [migration guide](docs/DOCUMENTATION_EN.md#install) before removing a previous TEST APK.
 
 ## [10.0.1] - 2026-12-15
 

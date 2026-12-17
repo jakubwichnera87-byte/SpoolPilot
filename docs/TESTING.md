@@ -2,7 +2,21 @@
 
 [Polski](TESTING_PL.md) · [Home](../README.md) · [Manual](DOCUMENTATION_EN.md) · [Comparison](COMPARISON.md) · [GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
 
-## What was measured
+## Stable 20.0.3
+
+[Release and full results](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.3) · [App tests](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49926967120) · [Windows and Android emulator](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49926874804) · [Package builds](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49926969748)
+
+In 360 trials with A1, A1 mini and P1S profiles, we measured the time until a fresh temperature appeared on the dashboard. The server from the Raspberry Pi archive, browser and printer simulator ran on the same computer. The table shows the time within which 95% of readings arrived in each scenario.
+
+| After saving a profile | After a dropped connection | After two replies without temperature data |
+| --- | --- | --- |
+| 176 ms | 338 ms | 1,796 ms |
+
+After publication, we verified the SHA-256 checksums of the downloads. We used the public release metadata to test update detection in the Windows updater code and the web interface extracted from the Android APK. Both detected the update from 9.5.8 and reported 20.0.3 as up to date.
+
+Four test groups and one A1 mini simulation failed when the host ran out of threads. After we reduced the number of concurrent browser sessions, each group passed twice and the simulation passed on retry. The cause of each individual failure remains uncertain. We excluded two interrupted simulations. Connection times on physical printers still need separate measurements.
+
+## Earlier tests in the 20.0 series
 
 The following observations come from development builds in the 20.0 series. They describe the test environment. Network speed, firmware, access rights and background restrictions can change results on a real device.
 

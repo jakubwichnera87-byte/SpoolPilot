@@ -1,6 +1,6 @@
-# SpoolPilot 20.0
+# SpoolPilot 20.0.3 · Stable
 
-**[Polski](README_PL.md) · English** &nbsp; / &nbsp; [Download 20.0.3](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.3) · [Manual](docs/DOCUMENTATION_EN.md) · [Raspberry Pi](docs/RASPBERRY_PI_EN.md) · [What changed](docs/releases/v20.0.3.md)
+**[Polski](README_PL.md) · English** &nbsp; / &nbsp; [Download 20.0.3](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.3) · [Documentation](docs/README.md) · [Raspberry Pi](docs/RASPBERRY_PI_EN.md) · [What changed](docs/releases/v20.0.3.md)
 
 **Find a reel, check if it will last and follow the print from your phone.** SpoolPilot brings Bambu Lab printer status, AMS assignments, filament inventory and job costs together on Windows, Android and Raspberry Pi.
 
@@ -47,6 +47,7 @@ The default desktop and Pi data store is local SQLite. The standalone phone stor
 | [User manual](docs/DOCUMENTATION_EN.md) | Five tabs, phone sync, labels, cost calculations, recovery and troubleshooting |
 | [Project comparison](docs/COMPARISON.md) | Fourteen reference projects, ten failure scenarios and a three-reel example |
 | [Testing and hardware checklist](docs/TESTING.md) | Reproducible checks and the boundary between simulation and physical validation |
+| [Troubleshooting](docs/DOCUMENTATION_EN.md#help) · [Report an issue](https://github.com/jakubwichnera87-byte/SpoolPilot/issues/new/choose) | Fix connection, sync, AMS or update problems |
 | [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE) | Data protection, previous releases and licensing |
 
 SpoolPilot is an independent project. Bambu Lab products and names belong to their respective owners.

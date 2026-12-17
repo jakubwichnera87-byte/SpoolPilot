@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Pomoc i instalacja / Help and setup
+    url: https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/docs/README.md
+    about: Wybierz temat po polsku lub angielsku. / Choose a topic in Polish or English.
+  - name: Bezpieczeństwo / Security
+    url: https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/SECURITY.md
+    about: Zgłoś podatność prywatnie. / Report a vulnerability privately.

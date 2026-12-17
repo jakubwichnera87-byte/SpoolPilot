@@ -63,6 +63,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-pi.txt pytest pytest-asyncio playwright
           python -m playwright install --with-deps chromium
+          # Exercise the offline guide on main and PRs as well as release tags.
+          if ! command -v pandoc >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends pandoc
+          fi
 
       - name: Backend syntax, SQLite init, English default & cross-file version parity check
         env:

@@ -1,0 +1,50 @@
+name: Application bug (EN)
+description: Reproduce a problem with your printer, data or the interface.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Omit serial numbers, addresses, LAN codes, QR codes, tokens, backups and complete logs.
+        [Troubleshooting](https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/docs/DOCUMENTATION_EN.md#help) · [Report a vulnerability privately](https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/SECURITY.md#en)
+  - type: input
+    id: version
+    attributes:
+      label: SpoolPilot and operating system versions
+      description: For a paired device, include both app and server versions.
+      placeholder: Android 14, app 20.0.3, server 20.0.3
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Where does the problem occur?
+      multiple: true
+      options:
+        - Windows
+        - Raspberry Pi
+        - Paired Android
+        - Standalone Android
+        - Browser
+        - Installation or update
+    validations:
+      required: true
+  - type: input
+    id: printer
+    attributes:
+      label: Printer and connection
+      description: If relevant, include the model, firmware, AMS type and LAN or Cloud connection. Mention if you used a simulator.
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce this?
+      description: Include steps and frequency. For a connection issue, describe what happened when the network came back.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect and what happened?
+      description: Include any relevant error message after removing private data.
+    validations:
+      required: true

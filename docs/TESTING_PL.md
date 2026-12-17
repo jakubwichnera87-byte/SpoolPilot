@@ -2,7 +2,21 @@
 
 [English](TESTING.md) · [Strona główna](../README_PL.md) · [Podręcznik](DOKUMENTACJA_PL.md) · [Porównanie](COMPARISON_PL.md) · [GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
 
-## Co sprawdziliśmy
+## Wersja stabilna 20.0.3
+
+[Wydanie i pełne wyniki](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.3) · [Testy aplikacji](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49926967120) · [Windows i emulator Androida](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49926874804) · [Budowanie paczek](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49926969748)
+
+W 360 próbach z profilami A1, A1 mini i P1S mierzyliśmy czas do pojawienia się nowej temperatury na pulpicie. Serwer z paczki Raspberry Pi, przeglądarka i symulator drukarki działały na jednym komputerze. Poniżej podajemy czas, w którym zmieściło się 95% pomiarów dla każdego scenariusza.
+
+| Po zapisaniu profilu | Po zerwaniu połączenia | Po dwóch odpowiedziach bez temperatury |
+| --- | --- | --- |
+| 176 ms | 338 ms | 1796 ms |
+
+Po publikacji sprawdziliśmy sumy SHA-256 pobranych paczek. Na podstawie publicznych danych wydania przetestowaliśmy kod aktualizatora Windows oraz interfejs wyodrębniony z pliku APK na Androida. Oba wykryły aktualizację z 9.5.8 i rozpoznały 20.0.3 jako wersję aktualną.
+
+Cztery grupy testów i jedna symulacja A1 mini nie powiodły się, gdy zabrakło wolnych wątków. Po ograniczeniu liczby sesji przeglądarki każda grupa przeszła dwie powtórki, a symulacja zakończyła się poprawnie. Przyczyny poszczególnych błędów pozostają niepewne. Dwie przerwane symulacje wykluczyliśmy. Czasy połączeń z fizyczną drukarką wymagają osobnego pomiaru.
+
+## Wcześniejsze próby serii 20.0
 
 Poniższe wyniki pochodzą z kompilacji rozwojowych z serii 20.0. Dotyczą środowiska testowego. Na rzeczywistym sprzęcie znaczenie mają m.in. sieć, wersja oprogramowania drukarki, uprawnienia i ograniczenia pracy w tle.
 

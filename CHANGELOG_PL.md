@@ -1,6 +1,6 @@
 # Historia zmian
 
-[English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md)
+[English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md) | [Archiwum wydań](docs/releases/README.md)
 
 ## [20.0.3 Stable] - 2026-12-17
 

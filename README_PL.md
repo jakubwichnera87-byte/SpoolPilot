@@ -1,6 +1,6 @@
-# SpoolPilot 20.0
+# SpoolPilot 20.0.3 · Stable
 
-**Polski · [English](README.md)** &nbsp; / &nbsp; [Pobierz 20.0.3](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.3) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Raspberry Pi](docs/RASPBERRY_PI_3B.md) · [Co się zmieniło](docs/releases/v20.0.3.md)
+**Polski · [English](README.md)** &nbsp; / &nbsp; [Pobierz 20.0.3](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.3) · [Dokumentacja](docs/README.md) · [Raspberry Pi](docs/RASPBERRY_PI_3B.md) · [Co się zmieniło](docs/releases/v20.0.3.md)
 
 **Znajdź szpulę, sprawdź, czy wystarczy materiału, i obserwuj wydruk na telefonie.** SpoolPilot łączy podgląd drukarek Bambu Lab, przypisania AMS, magazyn filamentu i koszty wydruków na Windows, Androidzie i Raspberry Pi.
 
@@ -47,6 +47,7 @@ Domyślnie komputer i Pi zapisują dane w lokalnej bazie SQLite. Samodzielna apl
 | [Podręcznik](docs/DOKUMENTACJA_PL.md) | Pięć zakładek, synchronizacja telefonu, etykiety, koszty, odzyskiwanie danych i diagnostyka |
 | [Porównanie projektów](docs/COMPARISON_PL.md) | Czternaście projektów, dziesięć przypadków testowych i rozliczenie trzech szpul |
 | [Testy i kontrola na sprzęcie](docs/TESTING_PL.md) | Powtarzalne próby i różnice między symulacją a testem fizycznej drukarki |
+| [Diagnostyka](docs/DOKUMENTACJA_PL.md#help) · [Zgłoś problem](https://github.com/jakubwichnera87-byte/SpoolPilot/issues/new/choose) | Problemy z połączeniem, synchronizacją, AMS lub aktualizacją |
 | [Bezpieczeństwo](SECURITY.md#pl) · [Historia zmian](CHANGELOG_PL.md) · [Licencja MIT](LICENSE) | Ochrona danych, starsze wydania i licencja |
 
 SpoolPilot jest niezależnym projektem. Nazwy i produkty Bambu Lab należą do ich właścicieli.

@@ -28,8 +28,8 @@ def targets(page: Path):
 def test_public_links_and_local_anchors():
     pages = [
         ROOT / "README.md", ROOT / "README_PL.md", ROOT / "CONTRIBUTING.md", ROOT / "SECURITY.md",
-        DOCS / "index.html", DOCS / "en.html", DOCS / "releases" / f"{TAG}.md",
-        *DOCS.glob("*.md"), *(DOCS / "site").glob("*.css"),
+        ROOT / "CHANGELOG.md", ROOT / "CHANGELOG_PL.md", DOCS / "index.html", DOCS / "en.html",
+        *DOCS.rglob("*.md"), *(DOCS / "site").glob("*.css"),
     ]
     broken = []
     for page in pages:
@@ -41,7 +41,11 @@ def test_public_links_and_local_anchors():
                 continue
             else:
                 path = page.parent / unquote(target.path) if target.path else page
-            if not path.is_file() or not path.resolve().is_relative_to(ROOT):
+            if target.path.endswith("/") and not target.fragment:
+                # GitHub renders an archive folder as a list of release notes.
+                if not path.resolve().is_relative_to(ROOT) or not any(path.glob("*.md")):
+                    broken.append((page.name, href))
+            elif not path.is_file() or not path.resolve().is_relative_to(ROOT):
                 broken.append((page.name, href))
             elif target.fragment and f'id="{target.fragment}"' not in path.read_text(encoding="utf-8"):
                 broken.append((page.name, href))

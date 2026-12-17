@@ -1,0 +1,50 @@
+name: Błąd w aplikacji (PL)
+description: Odtwórz problem z drukarką, danymi lub obsługą programu.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Zgłoszenie jest publiczne. Pomiń numery seryjne, adresy, kody LAN i QR, tokeny, kopie danych i pełne logi.
+        [Diagnostyka](https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/docs/DOKUMENTACJA_PL.md#help) · [Prywatne zgłaszanie podatności](https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/SECURITY.md#pl)
+  - type: input
+    id: version
+    attributes:
+      label: Wersja SpoolPilot i systemu
+      description: Przy połączeniu z serwerem podaj wersje obu aplikacji.
+      placeholder: Android 14, aplikacja 20.0.3, serwer 20.0.3
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Gdzie występuje problem?
+      multiple: true
+      options:
+        - Windows
+        - Raspberry Pi
+        - Android sparowany z serwerem
+        - Android samodzielny
+        - Przeglądarka
+        - Instalacja lub aktualizacja
+    validations:
+      required: true
+  - type: input
+    id: printer
+    attributes:
+      label: Drukarka i sposób połączenia
+      description: Jeśli dotyczy, podaj model, wersję firmware, rodzaj AMS i połączenie LAN lub Cloud. Zaznacz, jeśli używasz symulatora.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Jak odtworzyć problem?
+      description: Podaj kroki oraz częstotliwość. Przy utracie połączenia opisz też, co stało się po powrocie sieci.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Jaki był oczekiwany wynik i co się stało?
+      description: Możesz przytoczyć treść komunikatu po usunięciu danych prywatnych.
+    validations:
+      required: true
