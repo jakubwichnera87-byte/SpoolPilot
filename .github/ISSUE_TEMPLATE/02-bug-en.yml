@@ -12,7 +12,7 @@ body:
     attributes:
       label: SpoolPilot and operating system versions
       description: For a paired device, include both app and server versions.
-      placeholder: Android 14, app 20.0.7, server 20.0.7
+      placeholder: Android 14, app 20.0.8, server 20.0.8
     validations:
       required: true
   - type: dropdown

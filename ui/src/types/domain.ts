@@ -198,6 +198,7 @@ export interface ActivePrintFilament {
   estimated_total_g?: number;
   raw_estimated_total_g?: number;
   ftps_status?: string;
+  used_source?: string;
   plate_grams?: number;
   is_approx_estimate?: boolean;
   tracking_id?: number;
@@ -402,6 +403,9 @@ export interface PrintSlotUsage {
 }
 
 export interface PrintJob {
+  subtask_id?: string | null;
+  reported_task_id?: string | null;
+  running_feed?: Record<string, {id: number; material: string}> | null;
   logged_grams?: number;
   id: number;
   source?: string;

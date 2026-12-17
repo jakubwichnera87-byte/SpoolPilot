@@ -1263,7 +1263,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       const reconciled = reconcileFinishedCloudTasksOffline({
-        tasks, observedSlots,
+        tasks, observedSlots, printer: cur.dashboard?.printer_config,
         existingPrints: cur.prints,
         spools: cur.spools,
         slots: cur.slots,
@@ -1275,8 +1275,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       // Never send the current tray as historical evidence after a print.
       // Only observations made while the same device was printing can do that.
-      const nextPrints =
-        reconciled.newPrints.length > 0 ? [...reconciled.newPrints, ...cur.prints] : cur.prints;
+      const nextPrints = reconciled.mergedPrints;
       const nextSpools = reconciled.deductedCount > 0 ? reconciled.updatedSpools : cur.spools;
       const nextSlots =
         reconciled.deductedCount > 0 ? hydrateSlotSpools(cur.slots, nextSpools) : cur.slots;

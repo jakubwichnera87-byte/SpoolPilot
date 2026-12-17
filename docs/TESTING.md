@@ -2,6 +2,12 @@
 
 [Polski](TESTING_PL.md) · [Home](../README.md) · [Manual](DOCUMENTATION_EN.md) · [Comparison](COMPARISON.md) · [GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
 
+## Stable 20.0.8
+
+Sync a running job, disconnect the PC and simulate a completed cloud task. After two refreshes and a relaunch, check one entry, one stock change and no charge for a conflicting material.
+
+`ui/src/standalone/__tests__/cloudSync.test.ts`
+
 ## Stable 20.0.7
 
 After the server reads a 3MF, stop it, remove the file from the simulator and restart against the same database. Check one debit on FINISH. IDLE without completion evidence requires review. Test resubmission, weighing and history-only adjustments.

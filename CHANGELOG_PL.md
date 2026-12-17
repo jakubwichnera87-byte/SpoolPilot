@@ -2,6 +2,17 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md) | [Archiwum wydań](docs/releases/README.md)
 
+## [20.0.8 Stable] - 2026-12-17
+
+[Pobieranie i aktualizacja](docs/releases/v20.0.8.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)
+
+- Po ostatniej warstwie, gdy grzałki są wyłączone i dysza stygnie, pulpit może pokazać „Chłodzenie”. Widać ostatni procent zgłoszony przez drukarkę i prognozę stanu szpuli po wydruku. Samo chłodzenie nie zamyka zadania ani nie zmienia zapasu.
+- Po wyłączeniu PC Android może pobrać wynik z Bambu Cloud. Gdy identyfikatory zadania i drukarki pasują do otwartego wpisu z serwera, telefon zamyka ten wpis, zachowuje jego numer i notatki oraz chroni przed ponownym odliczeniem.
+- Jeśli podczas druku brakuje kodu LAN lub drukarka odrzuca logowanie FTPS, serwer może sprawdzić kod tej drukarki na połączonym koncie Bambu. Zapisze nowy kod tylko po udanym logowaniu. LAN Only wyłącza sprawdzanie w chmurze. Przycisk „Pobierz plan ponownie” działa bez restartu. Odmowa odczytu po zalogowaniu ma osobny komunikat.
+- Przy aktywnym PC odśwież aplikację na telefonie. Wybierz „Auto (PC → LAN lub chmura)”. Po wyłączeniu komputera otwórz aplikację z dostępem do internetu i w razie potrzeby wybierz „Synchronizuj chmurę”. Potrzebne są aktywna sesja Bambu Cloud i synchronizacja. LAN Only musi być wyłączony na drukarce i w aplikacji.
+- Plan z PC pozostaje prognozą. Przy braku potwierdzonej szpuli albo sprzecznym materiale sprawdź historię. Anulowanie znane tylko z chmury nie powoduje odjęcia pełnego planu. Telefon nie musi pracować w tle, aby po otwarciu sprawdzić ostatnie zadania.
+- [Jak sprawdzić stan szpuli bez PC](https://github.com/jakubwichnera87-byte/SpoolPilot/blob/v20.0.8/docs/LICZENIE_PL.md)
+
 ## [20.0.7 Stable] - 2026-12-17
 
 [Pobieranie i aktualizacja](docs/releases/v20.0.7.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)

@@ -1,4 +1,9 @@
 {
+  "phone_handoff": {
+    "printer": {"id": 5, "serial_number": "MOBILE-SIM"},
+    "open": {"id": 31, "printer_id": 5, "status": "printing", "title": "Repeated model", "subtask_id": "777", "reported_task_id": "888", "notes": "retain", "duration_seconds": 120, "filament_grams": 45, "planned_grams": 45, "running_feed": {"0:1": {"id": 10, "material": "PLA"}}},
+    "task": {"id": 888, "title": "Repeated model", "deviceId": "MOBILE-SIM", "weight": 45, "status": 2, "endTime": "2026-03-06T12:00:00Z", "amsDetailMapping": [{"ams": 1, "weight": 45, "filamentType": "PLA"}]}
+  },
   "single_feed_live": {
     "id": 70001, "deviceId": "SIMULATED01", "title": "Calibration plate", "status": 1,
     "weight": 195.87, "amsDetailMapping": [{"ams": 1, "amsId": 0, "slotId": 0, "weight": 195.87, "filamentType": "PLA"}],

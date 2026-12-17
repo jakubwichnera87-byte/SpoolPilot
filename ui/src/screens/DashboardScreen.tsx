@@ -1,3 +1,4 @@
+import { coolingAfterLayers, displayedStock } from "../standalone/cooling";
 import { PlatePlan } from "../components/PlatePlan";
 import { MountPicker } from "../components/MountPicker";
 import { ReportAge } from "../components/ReportAge";
@@ -221,10 +222,11 @@ export const DashboardScreen: React.FC = () => {
   const risk = activeSpool?.risk_level || activeSpool?.runout_risk || "unknown";
   const loaded = slots.find(sl => sl.spool && (sl.spool.id === activeSpool?.spool_id ||
     (sl.ams_id === activeSpool?.active_ams_id && sl.slot_id === activeSpool?.active_slot_id)));
-  const stock = activeSpool?.now_remaining_g ?? activeSpool?.spool_live_g ?? activeSpool?.remaining_now_g;
+  const cooling = coolingAfterLayers(live);
+  const {grams: stock, forecast} = displayedStock(activeSpool, cooling);
   const hasReel = !!(activeSpool?.spool_name || activeSpool?.spool_label);
   const progress = Math.max(0, Math.min(100, Math.round(live.progress_pct || 0)));
-  const status = live.awaiting_report ? t("link.wait") : !live.online ? t("status.offline") : isPrinting
+  const status = live.awaiting_report ? t("link.wait") : !live.online ? t("status.offline") : cooling ? t("status.cooling") : isPrinting
     ? t("status.printing") : isPaused ? t("status.paused") : t("status.idle");
 
   return (
@@ -264,15 +266,20 @@ export const DashboardScreen: React.FC = () => {
             <h2>{live.subtask_name || dashboard?.printer_config?.name || status}</h2>
           </div>
           {!live.online && isActiveJob && <p role="status" className="stale-reading">{t("catalog.stale")}</p>}
-          <div className="job-progress">
+          {cooling ? (
+            <div data-testid="cooling-phase" role="status" className="rounded-xl p-4 bg-sky-400/10 text-sm">
+              <strong className="text-sky-500">{t("dash.cooling_wait")}</strong>
+              <p className="mt-1">{t("dash.cooling_note")} {progress}%.</p>
+            </div>
+          ) : <div className="job-progress">
             <strong>{progress}%</strong>
             <div role="progressbar" aria-label={t("dash.progress")} aria-valuenow={progress}
               aria-valuemin={0} aria-valuemax={100}>
               <span style={{ width: progress + "%" }} />
             </div>
-          </div>
+          </div>}
             {/* Full Color Change Timeline Bar (v9 1:1 parity: proportional color segments + HH:MM + in X min + layer + schedule) */}
-            {isActiveJob && activeSpool?.next_color_change?.schedule && activeSpool.next_color_change.schedule.length > 0 && (
+            {isActiveJob && !cooling && activeSpool?.next_color_change?.schedule && activeSpool.next_color_change.schedule.length > 0 && (
               <ColorTimelineBar
                 ncc={activeSpool.next_color_change}
                 remainingMinutes={Number(live.remaining_minutes || 0)}
@@ -291,7 +298,7 @@ export const DashboardScreen: React.FC = () => {
             </div>
             <div className="mt-1 font-mono font-bold text-base tabular-nums">
               {Math.round(live.nozzle_temp || 0)}°C
-              <span className="text-xs font-normal text-slate-400"> / {Math.round(live.nozzle_target || 0)}°</span>
+              <span className="text-xs font-normal text-slate-400"> / {cooling ? t("dash.heating_off") : Math.round(live.nozzle_target || 0) + "°"}</span>
             </div>
           </div>
 
@@ -302,7 +309,7 @@ export const DashboardScreen: React.FC = () => {
             </div>
             <div className="mt-1 font-mono font-bold text-base tabular-nums">
               {Math.round(live.bed_temp || 0)}°C
-              <span className="text-xs font-normal text-slate-400"> / {Math.round(live.bed_target || 0)}°</span>
+              <span className="text-xs font-normal text-slate-400"> / {cooling ? t("dash.heating_off") : Math.round(live.bed_target || 0) + "°"}</span>
             </div>
           </div>
 
@@ -320,11 +327,11 @@ export const DashboardScreen: React.FC = () => {
           <div className="rounded-xl p-3 bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
             <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-cockpit-muted">
               <Clock className="w-3.5 h-3.5 text-bambu-400" />
-              {t("dash.eta")}
+              {cooling ? t("dash.heating") : t("dash.eta")}
             </div>
             <div className="mt-1 font-mono font-bold text-base tabular-nums flex items-baseline gap-2 flex-wrap">
-              <strong>{formatEta(live.remaining_minutes)}</strong>
-              {live.online && isPrinting && (live.remaining_minutes || 0) > 0 && (
+              <strong>{cooling ? t("dash.heating_off") : formatEta(live.remaining_minutes)}</strong>
+              {!cooling && live.online && isPrinting && (live.remaining_minutes || 0) > 0 && (
                 <span className="text-[11px] font-normal text-slate-400">
                   ({t("dash.finish_at")}{" "}
                   {new Date(Date.now() + Math.max(0, Number(live.remaining_minutes || 0)) * 60000).toLocaleTimeString(
@@ -339,7 +346,7 @@ export const DashboardScreen: React.FC = () => {
         </div>
 
         {/* Speed level switcher during active prints (PC, Paired Android, and Standalone Android MQTT) */}
-        {isActiveJob && (
+        {isActiveJob && !cooling && (
           <div className="speed-row">
             <span className="text-slate-400 font-semibold">{t("dash.speed")}:</span>
             {[
@@ -367,7 +374,7 @@ export const DashboardScreen: React.FC = () => {
         )}
 
           <div className="job-buttons">
-            {isPrinting && (
+            {isPrinting && !cooling && (
               <button
                 data-control="pause"
                 type="button"
@@ -543,9 +550,9 @@ export const DashboardScreen: React.FC = () => {
                   </div>
                 </div>
                 <div>
-                  <div className="opacity-70">{t("dash.now_rem")}</div>
+                  <div className="opacity-70">{forecast ? t("dash.forecast") : t("dash.now_rem")}</div>
                   <div className="font-bold text-sm">
-                    {Math.round(activeSpool.now_remaining_g ?? activeSpool.spool_live_g ?? activeSpool.remaining_now_g ?? 0)} g
+                    {forecast ? "≈ " : ""}{Math.round(stock ?? 0)} g
                   </div>
                 </div>
                 <div>

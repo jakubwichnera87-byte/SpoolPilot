@@ -50,3 +50,33 @@ async def confirm_plan(plan: ConfirmPlan, request: Request):
             or not await attach(hub,session,plan.model_dump(),plan.spool,plan.source,True)):
         raise HTTPException(409,"Verify the active print, plate, spool and material")
     return {"ok":True}
+
+
+class RetryPlate(BaseModel):
+    printer: int
+    job: int
+
+
+@router.post("/api/studio/read-again")
+async def retry_plate(target: RetryPlate, request: Request):
+    origin = request.headers.get("origin")
+    if (origin and origin != str(request.base_url).rstrip("/") and not request.headers.get("authorization")):
+        raise HTTPException(403, "Origin mismatch")
+    if not await _request_has_pair_auth(request):
+        raise HTTPException(403, "Pairing required")
+    session = hub._active_session
+    if (not session or session.finalized or session.print_db_id != target.job
+            or session.printer_id != target.printer or hub.state.get("printer_id") != target.printer
+            or session.driver_type != "bambu" or session.parsed_3mf):
+        raise HTTPException(409, "Print changed")
+    now = time.monotonic()
+    if session.ftps_in_flight or (session.ftps_manual_at and now-session.ftps_manual_at < 30):
+        raise HTTPException(429, "Reading in progress or too soon")
+    session.ftps_manual_at = now
+    session.ftps_checked_code = False
+    session.ftps_retry_at = 0.0
+    session.ftps_status = "reading"
+    hub._spawn_bg_task(hub._fetch_and_parse_active_3mf(session), name="retry-plate-read")
+    if not session.cloud_plan:
+        hub._spawn_bg_task(hub._initial_cloud_plan(session), name="retry-cloud-plan")
+    return {"ok": True}

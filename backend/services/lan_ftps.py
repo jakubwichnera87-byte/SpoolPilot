@@ -118,6 +118,23 @@ class ImplicitBambuFTPS(ftplib.FTP_TLS):
         return conn, size
 
 
+class FileAccessDenied(ftplib.error_perm):
+    """The login succeeded. Rotating credentials cannot fix a refused data operation."""
+
+
+def check_login(address, code):
+    host, port = parse_host_and_ftps_port(address)
+    ftps = ImplicitBambuFTPS(timeout=4)
+    try:
+        ftps.connect(host=host, port=port, timeout=4)
+        ftps.login(user="bblp", passwd=code)
+        return True
+    except (OSError, ftplib.Error, ValueError):
+        return False
+    finally:
+        ftps.close()
+
+
 def _open_bambu_ftps_sync(
     host: str,
     port: int,
@@ -127,14 +144,24 @@ def _open_bambu_ftps_sync(
     timeout: float = 15.0,
 ) -> ImplicitBambuFTPS:
     ftps = ImplicitBambuFTPS(timeout=timeout)
-    ftps.connect(host=host, port=port, timeout=timeout)
-    ftps.login(user="bblp", passwd=str(access_code or "").strip())
-    if prot_p:
-        ftps.prot_p()
-    else:
-        ftps.prot_c()
-    ftps.set_pasv(True)
-    return ftps
+    try:
+        ftps.connect(host=host, port=port, timeout=timeout)
+        ftps.login(user="bblp", passwd=str(access_code or "").strip())
+        try:
+            if prot_p:
+                ftps.prot_p()
+            else:
+                ftps.voidcmd("PBSZ 0")
+                ftps.prot_c()
+        except ftplib.error_perm as exc:
+            if str(exc).startswith("530"):
+                raise FileAccessDenied("530 Data protection refused") from None
+            raise
+        ftps.set_pasv(True)
+        return ftps
+    except Exception:
+        ftps.close()
+        raise
 
 
 def _run_with_prot_fallback(
@@ -173,6 +200,8 @@ def _run_with_prot_fallback(
                 msg = str(exc)
                 last_exc = exc
                 if msg.startswith("530"):
+                    if ftps is not None:
+                        raise FileAccessDenied("530 File operation refused") from None
                     raise
                 if not any(msg.startswith(code) for code in ("521", "522", "425", "426")):
                     raise
@@ -503,6 +532,9 @@ async def ftps_find_and_download_active_3mf(
             report(reason)
 
     def failed(exc):
+        if isinstance(exc, FileAccessDenied):
+            record("denied")
+            return True
         if isinstance(exc, ftplib.error_perm) and str(exc).startswith("530"):
             record("auth")
             return True

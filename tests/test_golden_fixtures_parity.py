@@ -334,3 +334,14 @@ def test_real_empty_reel_drives_smoothed_correction():
     result = compute_self_calibrated_waste_pct(case["old"], case["label"]-case["used"], 0, case["used"])
     assert result["updated"] and result["drift_g"] == case["drift"]
     assert result["new_waste_pct"] == case["new"]
+
+
+def test_open_print_phone_snapshot_only_exports_unambiguous_feeds():
+    from backend.services.active_feed import mobile_feed
+    expected = _load("cloud_tasks_grams.json")["phone_handoff"]["open"]["running_feed"]
+    raw = dict(version=1, slots=[[0, 1, 10]], materials=[[0, 1, "PLA"]], changes=[], swaps=[])
+    assert mobile_feed(json.dumps(raw)) == expected
+    assert mobile_feed(json.dumps(dict(raw, changes=[[12, 0, 1, 11]]))) == {}
+    assert mobile_feed(json.dumps(dict(raw, swaps=[{"old_spool_id": 10}]))) == {}
+    assert mobile_feed("{") == {}
+    assert mobile_feed(None) is None

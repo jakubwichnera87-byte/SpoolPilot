@@ -599,6 +599,8 @@ class ActivePrintSession:
     ftps_status: str = "waiting"
     ftps_retry_at: float = 0.0
     ftps_failures: int = 0
+    ftps_checked_code: bool = False
+    ftps_manual_at: float = 0.0
     ftps_hint: dict | None = None
     plate_idx: int | None = None
     finalized: bool = False
@@ -6763,6 +6765,11 @@ class PrinterHub:
         if session is None or session.finalized or self.state.get("lan_only"):
             return
         plan = read_plan(self.state, session, tasks)
+        if plan is None and session.cloud_plan and session.cloud_plan.matches(self.state,session):
+            # A partial page without this job does not invalidate its already verified estimate.
+            if not any(isinstance(t,dict) and str(t.get("id"))==session.cloud_plan.task
+                       and str(t.get("deviceId") or "").strip().upper()==session.cloud_plan.device for t in tasks):
+                return
         if session.cloud_plan != plan:
             session.cloud_plan = plan
             await self.broadcast("refresh")
@@ -6810,7 +6817,7 @@ class PrinterHub:
             target_pid = sess.printer_id if sess.printer_id is not None else self.state.get("printer_id")
             conn = await get_db()
             try:
-                cur = await conn.execute("SELECT ip_address, access_code, model FROM printers WHERE id = ?", (target_pid,))
+                cur = await conn.execute("SELECT id, serial_number, ip_address, access_code, model, lan_only FROM printers WHERE id = ?", (target_pid,))
                 prow = await cur.fetchone()
             finally:
                 await conn.close()
@@ -6831,15 +6838,38 @@ class PrinterHub:
             if cached:
                 dl_path, wanted_plate = cached
             else:
-                dl_path = await download_print_3mf(
-                    ip_address=prow["ip_address"] if "ip_address" in prow.keys() else "",
-                    access_code=prow["access_code"] if "access_code" in prow.keys() else "",
-                    subtask_name=sess.subtask_name,
-                    gcode_file=sess.gcode_file,
-                    dest_dir=temp_dir,
-                    report=lambda reason: setattr(sess, "ftps_status", reason),
-                    model=(prow["model"] if "model" in prow.keys() else "") or str(self.state.get("model") or ""),
-                )
+                async def read_plate(code):
+                    return await download_print_3mf(
+                        ip_address=prow["ip_address"], access_code=code, subtask_name=sess.subtask_name,
+                        gcode_file=sess.gcode_file, dest_dir=temp_dir,
+                        report=lambda reason: setattr(sess, "ftps_status", reason),
+                        model=prow["model"] or str(self.state.get("model") or ""),
+                    )
+
+                def active():
+                    return (self._active_session is sess and not sess.finalized
+                            and self.state.get("printer_id")==target_pid and not self.state.get("lan_only")
+                            and str(self.state.get("serial_number") or "").strip().upper()
+                            ==str(prow["serial_number"] or "").strip().upper())
+
+                dl_path = await read_plate(prow["access_code"])
+                if (not dl_path and sess.ftps_status in {"auth","missing_code"} and not during_finalize
+                        and not sess.ftps_checked_code and active()):
+                    from .services import printer_login
+                    sess.ftps_checked_code = True
+                    if await printer_login.refresh(prow,active) and active():
+                        conn = await get_db()
+                        try:
+                            updated = await (await conn.execute(
+                                "SELECT access_code FROM printers WHERE id=? AND serial_number=? AND ip_address=?",
+                                (target_pid,prow["serial_number"],prow["ip_address"]))).fetchone()
+                        finally:
+                            await conn.close()
+                        if updated and active():
+                            sess.ftps_status = "reading"
+                            dl_path = await read_plate(updated["access_code"])
+                if not dl_path and sess.ftps_status in {"auth","denied"}:
+                    sess.ftps_running_retried = True
             sess.ftps_hint = None
             if not dl_path:
                 if (not during_finalize and not sess.finalized and wanted_plate
@@ -6950,7 +6980,7 @@ class PrinterHub:
                 # The next live report drives retries. No timer survives a finished job.
                 delays = (15, 30, 60, 120, 300)
                 delay = delays[min(sess.ftps_failures, len(delays)-1)]
-                if sess.ftps_status in {"missing_ip", "missing_code", "auth"}:
+                if sess.ftps_status in {"missing_ip", "missing_code", "auth", "denied"}:
                     delay = 300
                 sess.ftps_retry_at = time.monotonic() + delay
                 sess.ftps_failures += 1

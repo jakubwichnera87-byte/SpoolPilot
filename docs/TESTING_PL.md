@@ -2,6 +2,12 @@
 
 [English](TESTING.md) · [Strona główna](../README_PL.md) · [Podręcznik](DOKUMENTACJA_PL.md) · [Porównanie](COMPARISON_PL.md) · [GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
 
+## Wersja stabilna 20.0.8
+
+Zsynchronizuj w trakcie pracy, odłącz PC, podaj zakończone zadanie w symulatorze chmury. Po dwóch odświeżeniach i ponownym uruchomieniu sprawdź jeden wpis, jedną zmianę stanu szpuli i brak odpisu przy konflikcie materiałów.
+
+`ui/src/standalone/__tests__/cloudSync.test.ts`
+
 ## Wersja stabilna 20.0.7
 
 Po odczytaniu 3MF wyłącz serwer, usuń plik z symulatora i uruchom serwer z tą samą bazą. Sprawdź pojedyncze odliczenie przy FINISH. Samo IDLE bez dowodu ukończenia wymaga potwierdzenia. Sprawdź ponowne zatwierdzenie, ważenie i zapis bez zmiany zapasu.

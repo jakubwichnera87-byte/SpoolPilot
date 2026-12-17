@@ -197,3 +197,62 @@ it("retains a PC forecast only for this printer, job and physical spool offline"
   }
   expect(sp.remaining_g).toBe(924);
 });
+
+describe("same job on PC and Android after PC shutdown", () => {
+  const {open, task, printer} = tasks.phone_handoff;
+  const saved = makeSpool();
+  const installed = makeSpool({id: 15});
+  const args = {printer, existingPrints:[open] as PrintJob[], spools:[saved,installed],
+    slots:[{...makeSlot(installed),slot_id:1,assigned_at:"2026-03-06T14:00:00Z"}],
+    tasks:[task,task], wasteMultiplierPct:0, perPrintOverheadG:0};
+  it.each(["printing","finalizing","needs_review"])("updates %s once and keeps the prior reel and notes", status=>{
+    const result = reconcileFinishedCloudTasksOffline({...args, existingPrints:[{...open,status}]});
+    expect(result.newPrints).toEqual([]);
+    expect(result.mergedPrints).toHaveLength(1);
+    expect(result.mergedPrints[0]).toMatchObject({id:31,notes:"retain",status:"completed",
+      grams_deducted:true,cloud_task_id:"888",filament_grams:45});
+    expect(result.updatedSpools.map(s=>s.weight_used)).toEqual([245,200]);
+    const retry = reconcileFinishedCloudTasksOffline({...args,existingPrints:result.mergedPrints,spools:result.updatedSpools});
+    expect(retry.deductedCount).toBe(0);
+    expect(retry.mergedPrints).toEqual(result.mergedPrints);
+  });
+  it("accepts a positive device-bound subtask id or an open cloud id",()=>{
+    for(const row of [{...open,subtask_id:"888",reported_task_id:null},{...open,cloud_task_id:"888"}]){
+      expect(reconcileFinishedCloudTasksOffline({...args,existingPrints:[row]}).deductedCount).toBe(1);
+    }
+  });
+  it("refuses title guesses, conflicting identities and already billed jobs",()=>{
+    for(const result of [
+      reconcileFinishedCloudTasksOffline({...args,tasks:[{...task,id:999}]}),
+      reconcileFinishedCloudTasksOffline({...args,tasks:[{...task,deviceId:"ANOTHER"}]}),
+      reconcileFinishedCloudTasksOffline({...args,tasks:[{...task,deviceId:""}]}),
+      reconcileFinishedCloudTasksOffline({...args,printer:{...printer,id:6}}),
+      reconcileFinishedCloudTasksOffline({...args,existingPrints:[{...open,grams_deducted:true}]}),
+      reconcileFinishedCloudTasksOffline({...args,existingPrints:[open,{...open,id:32}]}),
+      reconcileFinishedCloudTasksOffline({...args,tasks:[task,{...task,id:777}]}),
+      reconcileFinishedCloudTasksOffline({...args,deletedCloudTaskIds:["888"]})
+    ]){
+      expect(result.deductedCount).toBe(0);
+      expect(result.newPrints).toEqual([]);
+    }
+  });
+  it("keeps separate jobs with equal names and ignores an already billed LAN receipt",()=>{
+    const old = {...open,id:19,status:"completed",cloud_task_id:"501",grams_deducted:true};
+    const result = reconcileFinishedCloudTasksOffline({...args,existingPrints:[open,old],
+      tasks:[task,{...task,id:501}]});
+    expect(result.mergedPrints.map(p=>p.id)).toEqual([31,19]);
+    const replay = reconcileFinishedCloudTasksOffline({...args,existingPrints:[old,{...open,status:"completed",grams_deducted:true}]});
+    expect(replay.deductedCount).toBe(0);
+  });
+  it("preserves the plan on cancellation and avoids wrong materials and later weighing",()=>{
+    const cancelled = reconcileFinishedCloudTasksOffline({...args,tasks:[{...task,status:3,weight:0,amsDetailMapping:[]}]});
+    expect(cancelled.mergedPrints[0]).toMatchObject({id:31,status:"cancelled",filament_grams:0,planned_grams:45,grams_deducted:false});
+    const clash = reconcileFinishedCloudTasksOffline({...args,tasks:[{...task,amsDetailMapping:[
+      {...task.amsDetailMapping[0]!,filamentType:"PETG"}]}]});
+    expect(clash.deductedCount).toBe(0);
+    const weighed = reconcileFinishedCloudTasksOffline({...args,spools:[{...saved,last_weighed_at:"2026-03-07T00:00:00Z"}]});
+    expect(weighed.deductedCount).toBe(0);
+    const ambiguous = reconcileFinishedCloudTasksOffline({...args,existingPrints:[{...open,running_feed:{}}]});
+    expect(ambiguous.deductedCount).toBe(0);
+  });
+});

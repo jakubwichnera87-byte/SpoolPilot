@@ -1,12 +1,22 @@
-# Zużycie filamentu w SpoolPilot 20.0.7
+# Zużycie filamentu w SpoolPilot 20.0.8
 
 Opis dotyczy serwera Windows i Raspberry Pi oraz Androida połączonego z tym serwerem. Samodzielny Android korzysta z własnej bazy i osobnej implementacji. [Źródła danych i konfiguracja FTPS](PRINT_DATA_PL.md).
+
+## Telefon po wyłączeniu komputera
+
+Wybierz w ustawieniach telefonu „Auto (PC → LAN lub chmura)”. Przy włączonym PC odśwież pulpit i sprawdź przypisanie szpuli. Po wyłączeniu PC możesz wybrać „Bez PC (LAN lub chmura)”, aby pominąć próby łączenia z komputerem. Otwórz aplikację po wydruku. W sekcji „Bambu Cloud i flota drukarek” możesz użyć „Synchronizuj chmurę”. Wymagane są dostęp do internetu, aktywna sesja Bambu na telefonie, synchronizacja oraz wyłączony LAN Only w urządzeniu i profilu. Profil LAN Only nie pobiera tych danych z chmury.
+
+Telefon przechowuje lokalną kopię danych z ostatniego odświeżenia. Prognoza otrzymana z PC nie dowodzi wykonania zadania. Android sprawdza do 15 ostatnich zadań Bambu Cloud. Gdy wynik zgadza się z drukarką i identyfikatorem otwartego zadania, aktualizuje wpis na telefonie. Nie łączy dwóch wydruków na podstawie samej nazwy. Bez otwartego wpisu potrzebna jest wcześniejsza historia chmurowa lub zapis obserwacji tego zadania w czasie pracy.
+
+Przy potwierdzonej masie dla podajnika Android stosuje korektę strat i stały start. Serwer analizujący plik może zamiast tego wyliczyć start z G-code. Po ponownym połączeniu sprawdź wynik z serwera. Nie odejmuj samodzielnie drugi raz. Przerwanie, brak masy, zmiana szpuli i nieznane mapowanie mogą wymagać ręcznej kontroli. Android może zatrzymać synchronizację w tle. Nie ma gwarancji aktualizacji w chwili zakończenia druku.
 
 ## Trzy liczby na pulpicie
 
 - **Przed** to stan przypisanej szpuli przed rozliczeniem wydruku. Aplikacja zna jej masę nominalną i sumę rozliczonego zużycia.
 - **Teraz** to prognoza. Gdy aplikacja zna długość podanego filamentu lub jego masę z telemetrii, może z nich skorzystać. Przy analizie G-code bierze zakończone warstwy i połowę bieżącej. Przy samym planie może przybliżać udział na podstawie postępu, uwzględniając zarejestrowane pominięcia. Przyrost czasu i ilość plastiku rzadko są proporcjonalne.
 - **Po wydruku** uwzględnia plan dla danej szpuli i dostępne korekty. Stan pokazany podczas druku może się zmienić po pobraniu lepszych danych. Ostateczny zapis zużycia powstaje przy rozliczeniu, bez cyklicznego odejmowania każdego odświeżenia.
+
+Po ostatniej warstwie, gdy grzałki są wyłączone i dysza stygnie, pulpit może pokazać „Chłodzenie”. Widać ostatni procent zgłoszony przez drukarkę i prognozę stanu szpuli po wydruku. Samo chłodzenie nie zamyka zadania ani nie zmienia zapasu. Jeśli z drukarki płynie informacja o rzeczywistym zużyciu, aplikacja zachowuje odczyt.
 
 Starsze wersje mogły oszacować całość z czasu przy stałej liczbie gramów na minutę. Od 20.0.5 w razie braku planu użytkownik może zobaczyć informację o braku danych. Zielona ocena zapasu zależy od jakości planu.
 

@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.7"
+APP_VERSION = "20.0.8"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -1501,7 +1501,13 @@ def _serialize_print(row: Any, spools_by_id: dict[int, Any] | None = None) -> di
     fil_cost = round(float(row["cost_pln"] or 0.0), 2)
     en_cost = round(float(row["energy_cost_pln"] or 0.0), 2)
     row_keys = set(row.keys())
+    recovery = {}
+    if row["status"] in ("printing", "finalizing", "needs_review") and "active_feed_json" in row_keys:
+        from .services.active_feed import mobile_feed
+        recovery["running_feed"] = mobile_feed(row["active_feed_json"])
     return {
+        **recovery,
+        "reported_task_id": row["reported_task_id"] if "reported_task_id" in row_keys else None,
         "id": int(row["id"]),
         "printer_id": row["printer_id"] if "printer_id" in row_keys else None,
         "title": row["title"],

@@ -10,6 +10,13 @@
 4. Jeżeli pełnego pliku nie widać i znany jest numer płyty, SpoolPilot sprawdza też plik `slice_info.config` w katalogach metadanych drukarki. W sekcji **Plan z Bambu Studio** może pojawić się propozycja z FTPS. Sprawdź ją przed przypisaniem. Taki plik może pozostać po wcześniejszym zadaniu.
 5. Przy jednej szpuli możesz też wskazać pocięty plik lub wpisać masę płyty w gramach. Potwierdź właściwy slot i materiał. Nie wpisuj sumy wielu filamentów dla jednego slotu. Przy zasilaniu AMS z suszarki przypisz rzeczywistą szpulę ręcznie i po zmianie przywróć poprzednie przypisanie.
 
+### Odmowa logowania lub dostępu
+
+Przy braku kodu lub odmowie logowania FTPS serwer może sprawdzić kod przez aktywną sesję Bambu Cloud. Wymaga włączonej synchronizacji, lokalnego adresu IP i jednego powiązanego urządzenia z pasującym numerem seryjnym. Program sprawdza tylko kod tego urządzenia, bez wpisywania go do raportów. Nową wartość zapisuje po udanym logowaniu, jeśli profil nadal jest ten sam. Przy LAN Only pomija chmurę.
+
+Gdy chmura nie zwróci nowego działającego kodu, porównaj w profilu drukarki adres lokalny i kod z ekranu drukarki. Nie podawaj kodu w zgłoszeniach. W trakcie druku możesz użyć „Pobierz plan ponownie”. Jeśli drukarka zalogowała użytkownika, ale odmówiła operacji na pliku, sprawdź dostęp do pamięci i uprawnienia. Przy dostępnej masie z innego źródła aplikacja może korzystać z niej w międzyczasie. Nie wyjmuj karty podczas druku.
+
+
 ## Porównanie źródeł
 
 | Źródło | Przydatne dane | Ograniczenia |

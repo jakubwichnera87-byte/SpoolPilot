@@ -9,7 +9,8 @@ const transfer: Record<string,[string,string]> = {
   reading: ["Pobieranie pliku z drukarki", "Reading file from printer"],
   missing_ip: ["Uzupełnij adres LAN drukarki", "Set printer LAN address"],
   missing_code: ["Uzupełnij kod dostępu drukarki", "Set printer access code"],
-  auth: ["Drukarka odrzuciła logowanie", "Printer refused login"],
+  auth: ["Drukarka odrzuciła logowanie. Sprawdź adres IP i kod dostępu w profilu drukarki", "Printer refused login. Check the printer IP and LAN access code in its profile"],
+  denied: ["Zalogowano, ale drukarka odmówiła dostępu do pliku. Sprawdź dostęp do karty SD", "Signed in, but the printer denied file access. Check SD card access"],
   network: ["Sprawdź połączenie z drukarką w sieci lokalnej", "Check local connection to printer"],
   transfer: ["Nie udało się odczytać pliku", "Could not read file"],
   missing_file: ["Brak pasującego pliku na drukarce", "No matching file on printer"],
@@ -70,6 +71,19 @@ export function PlatePlan({ info }: { info: ActivePrintFilament }) {
         (e instanceof Error ? e.message : ""));
     } finally { setBusy(false); }
   };
+  const retry = async () => {
+    setBusy(true);
+    showError("");
+    try {
+      await apiClient.request("/api/studio/read-again", {
+        method:"POST", body:{printer, job:info.tracking_id},
+      });
+      await refresh(true);
+    } catch {
+      showError(pl ? "Sprawdź połączenie i aktywny wydruk. Ponów po 30 s." :
+        "Check the connection and current job. Retry after 30 seconds.");
+    } finally { setBusy(false); }
+  };
   const reason = info.ftps_status && transfer[info.ftps_status]?.[pl ? 0 : 1];
   return <>
     {info.ftps_status === "cached" && <p className="text-xs text-emerald-600 dark:text-bambu-400" role="status">
@@ -77,6 +91,12 @@ export function PlatePlan({ info }: { info: ActivePrintFilament }) {
     </p>}
     {reason && !info.plate_grams && <p className="text-xs text-amber-500" role="status">FTPS · {reason}
       {info.ftps_status!=="waiting" && info.ftps_status!=="reading" && (pl ? ". Ponowię automatycznie." : ". Will retry automatically.")}</p>}
+    {!info.plate_grams && reason && !["waiting","reading"].includes(info.ftps_status || "") &&
+      <button type="button" className="text-xs px-3 py-2 rounded-lg border border-current disabled:opacity-50"
+        data-testid="retry-plate" disabled={busy} onClick={()=>void retry()}>
+        {pl ? "Pobierz plan ponownie" : "Read plan again"}
+      </button>}
+    {error && <span role="alert" className="text-xs text-amber-500">{error}</span>}
     <details className="text-xs w-full min-w-0" data-testid="studio-plan">
     <summary className="cursor-pointer font-semibold text-emerald-600 dark:text-bambu-400 py-1">
       {pl ? "Plan z Bambu Studio" : "Bambu Studio plan"} · {slot}
@@ -102,7 +122,6 @@ export function PlatePlan({ info }: { info: ActivePrintFilament }) {
           disabled={busy || !/^\d{1,5}([.,]\d{1,2})?$/.test(value) || grams<=0 || grams>10000}
           onClick={()=>void apply()}>{pl ? "Przypisz" : "Assign"}</button>
       </div>
-      {error && <span role="alert" className="text-amber-500">{error}</span>}
     </div>
   </details></>;
 }

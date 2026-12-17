@@ -227,6 +227,7 @@ export function findRunningCloudTask(
 
 export function reconcileFinishedCloudTasksOffline(params: {
   tasks: CloudTaskPayload[];
+  printer?: {id: number; serial_number: string} | null;
   existingPrints: PrintJob[];
   spools: Spool[];
   slots: SlotView[];
@@ -237,6 +238,7 @@ export function reconcileFinishedCloudTasksOffline(params: {
   perPrintOverheadG?: number;
 }): {
   newPrints: PrintJob[];
+  mergedPrints: PrintJob[];
   updatedSpools: Spool[];
   deductedCount: number;
 } {
@@ -250,12 +252,27 @@ export function reconcileFinishedCloudTasksOffline(params: {
     perPrintOverheadG = 1.5,
   } = params;
 
+  const isOpen = (job: PrintJob) => ["printing","finalizing","needs_review"].includes(job.status)
+    && !job.grams_deducted && job.logged_grams == null && !job.slot_breakdown?.length;
+  const printer = params.printer;
+  const serial = printer?.serial_number?.trim().toUpperCase();
+  const replacements = new Map<number,PrintJob>();
+  const aliases = new Map<string,PrintJob[]>();
   const knownIds = new Set<string>(deletedCloudTaskIds.map((x) => String(x)));
   let maxKnownNumericId = 0;
   for (const p of existingPrints) {
+    if (p.source !== "manual") {
+      const identifiers = p.cloud_task_id ? [p.cloud_task_id] : [p.subtask_id, p.reported_task_id];
+      for (const key of new Set(identifiers.map(v => String(v || "").trim()))) {
+        if (!key || key === "0" || key === "-1") continue;
+        const rows = aliases.get(key) ?? [];
+        rows.push(p);
+        aliases.set(key,rows);
+      }
+    }
     if (p.cloud_task_id) {
       const s = String(p.cloud_task_id);
-      knownIds.add(s);
+      if (!isOpen(p)) knownIds.add(s);
       const n = Number(s);
       if (Number.isFinite(n) && n > maxKnownNumericId) maxKnownNumericId = n;
     }
@@ -269,19 +286,31 @@ export function reconcileFinishedCloudTasksOffline(params: {
 
   for (const task of tasks) {
     const tid = String(task.id ?? "").trim();
-    if (!tid || knownIds.has(tid)) continue;
+    if (!tid || tid === "0" || tid === "-1" || knownIds.has(tid)) continue;
+    const device = task.deviceId?.trim().toUpperCase();
+    if (device && serial && device !== serial) continue;
+    // A PC snapshot may contain the running row even on the first print.
+    // Keep its stable local ID and annotations. A filename never binds a receipt.
+    const matches = aliases.get(tid) ?? [];
+    const open = matches[0];
+    if (open && (matches.length !== 1 || !isOpen(open) || replacements.has(open.id)
+      || !serial || device !== serial || !printer?.id || printer.id !== open.printer_id)) continue;
+    if (open && !open.cloud_task_id) {
+      const other = [open.subtask_id,open.reported_task_id].find(v => v && v !== tid && v !== "0");
+      if (other && tasks.some(t => String(t.id) === other && [2,3].includes(Number(t.status)))) continue;
+    }
     const tidNum = Number(tid);
     const observed = params.observedSlots?.get(tid);
     // Without a history baseline accept only a job witnessed running on this printer.
     // The usual history and deletion checks above still prevent a second debit.
-    if (!observed && (!maxKnownNumericId || !Number.isSafeInteger(tidNum) || tidNum <= maxKnownNumericId)) continue;
+    if (!open && !observed && (!maxKnownNumericId || !Number.isSafeInteger(tidNum) || tidNum <= maxKnownNumericId)) continue;
 
     // status=2 (completed), status=3 (failed/cancelled)
     const stNum = Number(task.status);
     if (stNum !== 2 && stNum !== 3) continue;
 
     const { totalJobG, perSlotGrams } = extractCloudTaskSlotGrams(task);
-    if (totalJobG <= 0) continue;
+    if (totalJobG <= 0 && !(open && stNum === 3)) continue;
 
     // As on PC, status 3 gives only the planned weight. Wait for a measured correction.
     const cancelled = stNum === 3;
@@ -298,14 +327,21 @@ export function reconcileFinishedCloudTasksOffline(params: {
       const slotId = Number(slotStr);
       const sl = slots.find((x) => x.ams_id === amsId && x.slot_id === slotId);
       const assigned = sl?.spool?.id ?? sl?.spool_id ?? null;
-      const candidate = observed ? observed[slotKey] ?? null : assigned;
+      const feed = open?.running_feed;
+      const saved = feed?.[slotKey];
+      const candidate = feed != null ? saved?.id ?? null : observed ? observed[slotKey] ?? null : assigned;
+      const feedConflict = saved && observed && observed[slotKey] !== saved.id;
       const current = spools.find(sp => sp.id === candidate);
       const conflict = sl && current && assigned === candidate && slotIssue({ ...sl, spool: current });
       const materials = (task.amsDetailMapping ?? []).filter(item => cloudSlotKey(item) === slotKey && Number(item.weight) > 0)
         .flatMap(item => [item.targetFilamentType?.trim(), item.filamentType?.trim()]).filter(Boolean);
       const wrongMaterial = materials.some(m => materialConflict(m, current?.material));
       const replaced = !observed && sl?.assigned_at && utcMillis(sl.assigned_at) > end;
-      const spId = conflict || wrongMaterial || replaced || !current || amsId < 0 ? null : candidate;
+      const changedDuringPrint = !observed && feed == null && sl?.assigned_at && open?.started_at
+        && utcMillis(sl.assigned_at) > utcMillis(open.started_at);
+      const spId = conflict || wrongMaterial || (replaced && feed == null) || changedDuringPrint ||
+        feedConflict || materialConflict(saved?.material,current?.material) ||
+        !current || current.archived || amsId < 0 ? null : candidate;
       const spIdx = spId != null ? nextSpools.findIndex((s) => s.id === spId) : -1;
 
       const { total_g, breakdown } = buildFilamentAccountingBreakdown(rawG, {
@@ -348,22 +384,29 @@ export function reconcileFinishedCloudTasksOffline(params: {
     }
 
     while (reservedIds.has(nextTempPrintId)) nextTempPrintId--;
-    newPrints.push({
-      id: nextTempPrintId--,
+    const finishedJob: PrintJob = {
+      ...open,
+      id: open?.id ?? nextTempPrintId--,
+      printer_id: open?.printer_id ?? printer?.id,
+      running_feed: undefined,
       cloud_task_id: tid,
-      title: String(task.title || `Cloud Print #${tid}`),
+      title: String(open?.title || task.title || `Cloud Print #${tid}`),
       status: cancelled ? "cancelled" : "completed",
-      planned_grams: totalJobG,
+      planned_grams: totalJobG || open?.planned_grams || 0,
       grams_deducted: deductedCount > countBefore,
       filament_grams: cancelled ? 0 : round2(totalDeductedForJob || totalJobG),
       duration_seconds: Math.max(0, Math.round(Number(task.costTime || 0))),
       completed_at: finished.replace("T", " ").replace(/(?:\.000)?Z$/, ""),
       cover_url: task.cover || null,
       slot_breakdown: breakdownList,
-    });
+    };
+    if (open) replacements.set(open.id,finishedJob);
+    else newPrints.push(finishedJob);
     knownIds.add(tid);
   }
 
-  return { newPrints, updatedSpools: nextSpools, deductedCount };
+  const mergedPrints = replacements.size || newPrints.length
+    ? [...newPrints, ...existingPrints.map(row => replacements.get(row.id) ?? row)] : existingPrints;
+  return { newPrints, mergedPrints, updatedSpools: nextSpools, deductedCount };
 }
 

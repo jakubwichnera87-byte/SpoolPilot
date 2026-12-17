@@ -2,6 +2,16 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md) | [Release archive](docs/releases/README.md)
 
+## [20.0.8 Stable] - 2026-12-17
+
+[Downloads and upgrade notes](docs/releases/v20.0.8.md) · [Manual](docs/DOCUMENTATION_EN.md) · [Verification](docs/TESTING.md)
+
+- After the last layer, with both heaters off and the nozzle cooling down, the dashboard can show “Cooling”. It keeps the last reported percentage and shows the expected stock after printing. Cooling alone never closes a print or deducts material.
+- When the PC goes offline, Android can retrieve print outcomes from Bambu Cloud. A matching printer and task close the open server entry on the phone, preserving its ID and notes and preventing a second charge.
+- If the LAN code is missing or FTPS login fails during a print, the server can check that printer’s code on the linked Bambu account. It saves a replacement only after successful login. LAN Only disables this cloud lookup. “Read plan again” works without restarting. File access denied after login has a separate message.
+- Refresh the phone while paired. Choose “Auto (PC → LAN or Cloud)”. After shutdown open the app with internet access and use “Sync Cloud Now” if needed. This requires a valid Bambu Cloud session, sync enabled and LAN Only off on the printer and in its profile.
+- A forecast is an estimate. Check history if the reel is uncertain or the material differs. A cloud-only cancellation does not debit the whole plate. You can reopen the app to check recent tasks without keeping it running in the background.
+
 ## [20.0.7 Stable] - 2026-12-17
 
 [Downloads and upgrade notes](docs/releases/v20.0.7.md) · [Manual](docs/DOCUMENTATION_EN.md) · [Verification](docs/TESTING.md)

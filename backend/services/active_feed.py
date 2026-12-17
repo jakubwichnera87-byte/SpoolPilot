@@ -106,3 +106,21 @@ def restore_feed(session: ActivePrintSession, raw: str | None) -> None:
         session.ams_mapping = mapping
         session.mapping_from_command = bool(from_command)
     session.feed_revision = _revision(session)
+
+
+def mobile_feed(raw):
+    """Share only reel numbers and materials, never a path or the raw session log."""
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict) or data.get("version") != 1 or data.get("swaps"):
+            return {}
+        materials = {(int(a), int(b)): str(m)[:80] for a, b, m in data.get("materials", [])}
+        slots = {(int(a), int(b)): int(sid) for a, b, sid in data["slots"]}
+        changed = {(int(a), int(b)) for _, a, b, sid in data["changes"]
+                   if slots.get((int(a), int(b))) != int(sid)}
+        return {f"{a}:{b}": {"id": sid, "material": materials.get((a, b), "")}
+                for (a, b), sid in slots.items() if sid > 0 and (a, b) not in changed}
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        return {}
