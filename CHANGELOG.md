@@ -2,6 +2,16 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md) | [Release archive](docs/releases/README.md)
 
+## [20.0.6 Stable] - 2026-12-17
+
+[Downloads and upgrade notes](docs/releases/v20.0.6.md) · [Manual](docs/DOCUMENTATION_EN.md) · [Verification](docs/TESTING.md)
+
+- Live FTPS retries retrieve a sliced 3MF during printing. Missing plans show the transfer stage. Cloud matching considers both task identifiers. Similar filenames alone no longer qualify.
+- Set LAN Only in the printer profile to match the device. This selects the app connection route. Local file transfer remains available in Cloud mode when the printer allows it.
+- Open **Bambu Studio plan** under the active reel. For a single feed, confirm the detected plan, select a sliced file or enter unadjusted plate grams. Attaching a plan leaves inventory unchanged.
+- Android retains a received forecast for the same print and reel and detects a lost server connection. Use an always-on Raspberry Pi server for continuous tracking while the PC is off.
+- Use **Empty · 0 g** to reconcile stock and train waste correction. Conflicting material history blocks training. Windows includes a Studio helper and local read-only MCP diagnostics.
+
 ## [20.0.5 Stable] - 2026-12-17
 
 [Downloads and upgrade notes](docs/releases/v20.0.5.md) · [Manual](docs/DOCUMENTATION_EN.md) · [Verification](docs/TESTING.md)

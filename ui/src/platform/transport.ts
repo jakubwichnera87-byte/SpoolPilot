@@ -323,6 +323,23 @@ export class ApiClient {
   private pairing: PairingConfig;
   private isAndroid: boolean;
   private pcReachable: boolean;
+  private routeSequence = 0;
+  private lastReply = 0;
+  private readonly routeListeners = new Set<() => void>();
+  public readonly subscribeRoute = (listener: () => void) => {
+    this.routeListeners.add(listener);
+    return () => { this.routeListeners.delete(listener); };
+  };
+  public readonly routeSnapshot = () => this.getActiveAndroidRoute();
+  private reportRoute(seq: number, pairing: PairingConfig, base?: string): void {
+    // A delayed timeout on an old network must not mask a newer successful poll.
+    if (pairing !== this.pairing || seq < this.lastReply) return;
+    if (base) {
+      this.lastReply = seq;
+      this.activeAndroidBase = base;
+    }
+    this.setPcReachable(Boolean(base));
+  }
   private activeAndroidBase: string;
   private desktopRemoteToken: string;
 
@@ -384,6 +401,7 @@ export class ApiClient {
 
   public setPcReachable(ok: boolean): void {
     this.pcReachable = ok;
+    for (const listener of this.routeListeners) listener();
   }
 
   public getMode(): TransportMode {
@@ -582,10 +600,12 @@ export class ApiClient {
       throw new Error("PC_NOT_PAIRED");
     }
 
+    const seq = ++this.routeSequence;
     let lastErr: unknown = new Error("Network error");
     const checkHost = method !== "GET" && needsCurrentHost(path, opts?.body);
     const pairing = this.pairing;
     for (const base of candidates) {
+      if (pairing !== this.pairing) throw new Error("SYNC_CONNECTION_CHANGED");
       const url = this.resolveUrl(path, base);
       try {
         if (checkHost) {
@@ -600,23 +620,23 @@ export class ApiClient {
           }
         }
         const data = await this.executeHttpOnce<T>(url, method, headers, bodyStr, hasBody, timeoutMs);
-        this.activeAndroidBase = base;
-        this.pcReachable = true;
+        this.reportRoute(seq, pairing, base);
         return data;
       } catch (err) {
         lastErr = err;
         // Do NOT retry across bases if server actually responded with an application HTTP error (4xx/5xx)
         const status = (err as { status?: number })?.status;
         if (typeof status === "number" && status >= 400) {
-          this.activeAndroidBase = base;
-          this.pcReachable = true;
+          this.reportRoute(seq, pairing, base);
           throw err;
         }
       }
     }
 
-    this.pcReachable = false;
-    throw lastErr;
+    this.reportRoute(seq, pairing);
+    if (lastErr instanceof Error && lastErr.message === "SYNC_CONNECTION_CHANGED") throw lastErr;
+    const lang = typeof document !== "undefined" && document.documentElement.lang === "pl" ? "pl" : "en";
+    throw new Error(translate(lang, "status.pc_lost") + ". " + translate(lang, "status.pc_retry"));
   }
 
   public flushPendingOpsToPc(): Promise<{ applied: number; remaining: number }> {

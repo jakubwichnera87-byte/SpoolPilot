@@ -339,7 +339,7 @@ export const GcodeWizardScreen: React.FC = () => {
       });
       if (id === previewId.current) setPreview(res);
     } catch (err) {
-      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+      if (id === previewId.current) addToast(err instanceof Error ? err.message : t("common.error"), "error");
     } finally {
       if (id === previewId.current) setLoading(false);
     }

@@ -317,6 +317,8 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                         out.total_layers = int(m_layers.group(1))
                     if out.total_grams <= 0:
                         m_wt = re.search(r";\s*total\s+filament\s+weight\s*\[g\]\s*[:=]\s*([^\r\n]+)", header_bytes, re.IGNORECASE)
+                        if not m_wt:
+                            m_wt = re.search(r";\s*filament\s+used\s*\[g\]\s*[:=]\s*([^\r\n]+)", header_bytes, re.IGNORECASE)
                         if m_wt:
                             raw_toks = [t.strip() for t in re.split(r"[,;\s]+", m_wt.group(1).strip()) if t.strip()]
                             parsed_slots: list[FilamentSlotEstimate] = []

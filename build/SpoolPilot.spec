@@ -139,8 +139,17 @@ exe = EXE(
     entitlements_file=None,
     icon=[os.path.join(ROOT_DIR, 'assets', 'bambuspool.ico')],
 )
+# Separate console entry points with the same frozen dependencies, without
+# starting WebView, registering network listeners or running desktop startup.
+def console_tool(name, module):
+    entry = (module, os.path.join(ROOT_DIR, 'scripts', module + '.py'), 'PYSOURCE')
+    return EXE(pyz, a.scripts[:-1] + [entry], [], exclude_binaries=True, name=name,
+               strip=False, upx=False, console=True)
+
+mcp = console_tool('SpoolPilot-MCP', 'spoolpilot_mcp')
+studio = console_tool('SpoolPilot-Studio', 'spoolpilot_studio')
 coll = COLLECT(
-    exe,
+    exe, mcp, studio,
     a.binaries,
     a.datas,
     strip=False,

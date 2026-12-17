@@ -1,3 +1,4 @@
+import { PlatePlan } from "../components/PlatePlan";
 import { MountPicker } from "../components/MountPicker";
 import { ReportAge } from "../components/ReportAge";
 import { slotIssue, slotReading } from "../standalone/slotCheck";
@@ -515,10 +516,17 @@ export const DashboardScreen: React.FC = () => {
               )}
             </div>
 
+            {isActiveJob && <PlatePlan key={String(activeSpool.tracking_id)+"-"+activeSpool.spool_id} info={activeSpool}/>}
             {Number(activeSpool.plate_grams) > 0 && (
               <div data-testid="mass-plan" className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
                 <span>{t("dash.plate_mass")} · {Number(activeSpool.plate_grams).toFixed(2)} g
-                  {activeSpool.plan_source === "3mf" ? " · 3MF" : activeSpool.plan_source === "cloud" ? " · Bambu Cloud" : ""}</span>
+                  {activeSpool.plan_source === "3mf" ? " · 3MF" : activeSpool.plan_source === "cloud" ? " · Bambu Cloud" :
+                    activeSpool.plan_source === "studio" ? " · Bambu Studio" :
+                    activeSpool.plan_source === "manual" ? (lang === "pl" ? " · ręcznie" : " · manual") : ""}</span>
+                {activeSpool.plan_owner && <span>{lang === "pl" ? "Plan zapisany na telefonie" : "Plan saved on phone"}</span>}
+                {activeSpool.plan_source === "studio" && !activeSpool.plan_confirmed && <span>
+                  {lang === "pl" ? "Prognoza · potwierdź szpulę przed rozliczeniem" : "Forecast · confirm reel before deduction"}
+                </span>}
                 {Number(activeSpool.raw_estimated_total_g) > 0 && <span>
                   {activeSpool.active_slot_label || activeSpool.slot_label} · {Number(activeSpool.raw_estimated_total_g).toFixed(2)} g
                 </span>}

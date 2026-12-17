@@ -81,6 +81,10 @@ export function computeStandaloneActiveSpoolInfo(params: {
   task: CloudTaskPayload | null;
   progressPct: number;
   preparing?: boolean;
+  carry?: ActivePrintFilament | null;
+  serial?: string;
+  taskId?: string;
+  subtaskId?: string;
   activeAmsId: number | null;
   activeSlotId: number | null;
   slots: SlotView[];
@@ -113,8 +117,20 @@ export function computeStandaloneActiveSpoolInfo(params: {
       materialConflict(item.targetFilamentType, spool?.material) || materialConflict(item.targetFilamentType, item.filamentType)));
   const reported = Number(task?.weight || 0);
   const mismatch = reported > 0 && Math.abs(reported - totalJobG) > 0.05;
-  const slotJobG = conflicting || mismatch ? 0 : Object.keys(perSlotGrams).length
+  const cloudG = conflicting || mismatch ? 0 : Object.keys(perSlotGrams).length
     ? perSlotGrams[activeKey] || 0 : activeAmsId === 255 && !slots.some(sl => sl.ams_id !== 255) ? totalJobG : 0;
+  // Carry only the paired PC's forecast, never a receipt or a fabricated Cloud task.
+  const prior = params.carry;
+  const owner = prior?.plan_owner;
+  const known = (id?: string) => Boolean(id && id !== "0");
+  const keepPlan = owner && owner.serial === params.serial && Date.now() >= owner.captured &&
+    Date.now() - owner.captured < 7 * 86400000 && (known(owner.task) || known(owner.subtask)) &&
+    (!known(owner.task) || owner.task === params.taskId) && (!known(owner.subtask) || owner.subtask === params.subtaskId) &&
+    prior?.active_ams_id === activeAmsId && prior.active_slot_id === activeSlotId &&
+    spool && spool.id === prior.spool_id && matchedSlot && !slotIssue(matchedSlot) && !conflicting && !mismatch &&
+    (!task || (cloudG > 0 && Math.abs(cloudG - Number(prior.raw_estimated_total_g)) < 0.06)) &&
+    ["3mf", "manual", "studio", "cloud"].includes(prior.plan_source || "") ? prior : null;
+  const slotJobG = keepPlan?.estimated_total_g || keepPlan?.total_job_g || cloudG;
   const hasEstimate = slotJobG > 0;
 
   const beforeG = spool ? Math.max(0, Math.round(spool.remaining_g * 10) / 10) : 0;
@@ -162,9 +178,11 @@ export function computeStandaloneActiveSpoolInfo(params: {
     used_so_far_g: usedSoFarG,
     now_remaining_g: nowRemainingG,
     total_job_g: slotJobG,
-    raw_estimated_total_g: slotJobG,
-    plate_grams: mismatch ? 0 : totalJobG,
-    plan_source: task ? "cloud" : "unknown",
+    estimated_total_g: slotJobG,
+    raw_estimated_total_g: keepPlan?.raw_estimated_total_g ?? slotJobG,
+    plate_grams: keepPlan?.plate_grams ?? (mismatch ? 0 : totalJobG),
+    plan_source: keepPlan?.plan_source ?? (task ? "cloud" : "unknown"),
+    plan_owner: keepPlan?.plan_owner, plan_confirmed: keepPlan?.plan_confirmed,
     remaining_needed_g: remainingNeededG,
     after_print_g: Math.max(0, afterPrintRawG),
     has_usage_estimate: hasEstimate,
@@ -183,12 +201,15 @@ export function findRunningCloudTask(
   tasks: CloudTaskPayload[],
   subtaskName?: string,
   subtaskId?: string,
+  taskId?: string,
 ): CloudTaskPayload | null {
   if (!Array.isArray(tasks) || tasks.length === 0) return null;
   // A stale task can stay "running" in the cloud after the next job starts.
   // Never apply it to a new, identified job, even if the titles are identical.
-  if (subtaskId && subtaskId !== "0") {
-    return tasks.find(t => String(t.id) === subtaskId && [0, 1].includes(Number(t.status))) ?? null;
+  const ids = [subtaskId, taskId].filter(id => id && id !== "0");
+  if (ids.length) {
+    const matches = tasks.filter(t => ids.includes(String(t.id)) && [0, 1].includes(Number(t.status)));
+    return matches.length === 1 ? matches[0]! : null;
   }
   // Bambu Cloud status=1 is actively running/printing
   const running = tasks.find((t) => Number(t.status) === 1);

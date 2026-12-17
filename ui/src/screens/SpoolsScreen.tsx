@@ -336,16 +336,22 @@ export const SpoolsScreen: React.FC = () => {
     }
   };
 
+  const lastFinish = React.useRef<{id:number; snapshot: Record<string,unknown>} | null>(null);
   const handleFinishSpool = async (sp: Spool) => {
-    if (!window.confirm(`${t("spools.finish")}: ${sp.color_name}?`)) return;
+    const text = lang==="pl" ? "Szpula fizycznie pusta? Zapisz 0 g i przenieś do archiwum." :
+      "Is the reel physically empty? Set it to 0 g and archive it.";
+    if (!window.confirm(text+"\n"+sp.color_name+" · "+sp.remaining_g.toFixed(2)+" g → 0 g")) return;
+    const result = (cal?: { updated: boolean; old_waste_pct?:number; new_waste_pct?:number } | null) =>
+      addToast(cal?.updated ? (lang==="pl" ? "Korekta zużycia " : "Waste correction ")+cal.old_waste_pct+"% → "+cal.new_waste_pct+"%" :
+        (lang==="pl" ? "Zapisano 0 g bez zmiany współczynnika" : "Saved 0 g. Calibration unchanged."), "success");
     try {
       if (transportMode === "android_standalone") {
-        applyLocalSpoolFinish(sp.id);
-        addToast(t("common.saved"), "success");
+        result(applyLocalSpoolFinish(sp.id));
         return;
       }
-      await apiClient.request(`/api/spools/${sp.id}/finish`, { method: "POST", body: {} });
-      addToast(t("common.saved"), "success");
+      const res = await apiClient.request<{undo_snapshot?:Record<string,unknown>; waste_calibration?:Parameters<typeof result>[0]}>(`/api/spools/${sp.id}/finish`, { method: "POST", body: {} });
+      if (res.undo_snapshot) lastFinish.current = { id:sp.id, snapshot:res.undo_snapshot };
+      result(res.waste_calibration);
       await refreshAll(true);
       if (showArchived) await refreshSpools(true);
     } catch (err) {
@@ -360,7 +366,9 @@ export const SpoolsScreen: React.FC = () => {
         addToast(t("common.saved"), "success");
         return;
       }
-      await apiClient.request(`/api/spools/${sp.id}/undo-finish`, { method: "POST", body: {} });
+      const body = lastFinish.current?.id===sp.id ? lastFinish.current.snapshot : {};
+      await apiClient.request(`/api/spools/${sp.id}/undo-finish`, { method: "POST", body });
+      if (lastFinish.current?.id===sp.id) lastFinish.current = null;
       addToast(t("common.saved"), "success");
       await refreshAll(true);
       await refreshSpools(true);
@@ -849,6 +857,7 @@ export const SpoolsScreen: React.FC = () => {
                           title={t("spools.finish")}
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
+                          {lang==="pl" ? "Pusta · 0 g" : "Empty · 0 g"}
                         </button>
                       ) : (
                         <button

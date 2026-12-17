@@ -1008,13 +1008,13 @@ async def sync_cloud_tasks(
                     return {"ok": True, "baseline_initialized": max_existing_id, "imported": 0, "linked": 0}
 
             cur_open = await conn.execute(
-                "SELECT id, subtask_id, cloud_task_id, started_at, created_at FROM prints WHERE status IN ('printing', 'finalizing')"
+                "SELECT id, subtask_id, reported_task_id, cloud_task_id, started_at, created_at FROM prints WHERE status IN ('printing', 'finalizing')"
             )
             open_printing_rows = await cur_open.fetchall()
             open_printing_tids: set[str] = set()
             min_open_ts: float | None = None
             for opr in open_printing_rows:
-                for col_k in ("cloud_task_id", "subtask_id"):
+                for col_k in ("cloud_task_id", "subtask_id", "reported_task_id"):
                     v_id = str(opr[col_k] or "").strip()
                     if v_id and v_id != "0":
                         open_printing_tids.add(v_id)
@@ -1120,8 +1120,11 @@ async def sync_cloud_tasks(
 
                 # 1. Exact match by cloud_task_id (prioritized over subtask_id to avoid UNIQUE conflicts)
                 cur = await conn.execute(
-                    "SELECT * FROM prints WHERE cloud_task_id = ? OR subtask_id = ? ORDER BY CASE WHEN cloud_task_id = ? THEN 0 ELSE 1 END, id DESC LIMIT 1",
-                    (tid_str, tid_str, tid_str),
+                    "SELECT * FROM prints WHERE cloud_task_id = ? OR "
+                    "((subtask_id = ? OR reported_task_id = ?) AND cloud_task_id IS NULL "
+                    "AND (printer_id IS NULL OR printer_id = ?)) "
+                    "ORDER BY CASE WHEN cloud_task_id = ? THEN 0 ELSE 1 END, id DESC LIMIT 1",
+                    (tid_str, tid_str, tid_str, task_printer_id, tid_str),
                 )
                 existing = await cur.fetchone()
 

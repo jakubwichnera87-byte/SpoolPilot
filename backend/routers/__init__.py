@@ -11,11 +11,13 @@ from .maintenance import router as maintenance_router
 from .shopping import router as shopping_router
 from .sync import router as sync_router
 from .settings import router as settings_router
+from .studio import router as studio_router
 from .debug import router as debug_router
 from .lan import router as lan_router
 
 ALL_ROUTERS = [
     dashboard_router,
+    studio_router,
     spools_router,
     slots_router,
     prints_router,

@@ -175,3 +175,25 @@ it("shows the slicer mass of A2 without charging heating time or other trays", (
   const noMap = { ...task, amsDetailMapping: [] };
   expect(computeStandaloneActiveSpoolInfo({ ...params, task: noMap })?.has_usage_estimate).toBe(false);
 });
+
+it("accepts either firmware ID but rejects ambiguous running tasks", () => {
+  const running = { id: 70001, status: 1 };
+  expect(findRunningCloudTask([running], "", "81001", "70001")).toBe(running);
+  expect(findRunningCloudTask([running, { ...running, id: 81001 }], "", "81001", "70001")).toBeNull();
+});
+
+it("retains a PC forecast only for this printer, job and physical spool offline", () => {
+  const sp = makeSpool({ remaining_g: 924 });
+  const carry = { plan_source: "studio" as const, raw_estimated_total_g: 195.87, estimated_total_g: 201.29,
+    plan_owner: { serial:"sim", task:"123", subtask:"124", captured:Date.now() }, spool_id:sp.id,
+    plate_grams:195.87, active_ams_id:0, active_slot_id:1 };
+  const base = { task:null, serial:"sim", taskId:"123", subtaskId:"124", progressPct:23, activeAmsId:0, activeSlotId:1,
+    slots:[{ ...makeSlot(sp),slot_id:1 }], spools:[sp], carry };
+  expect(computeStandaloneActiveSpoolInfo(base)).toMatchObject({
+    plate_grams:195.87, estimated_total_g:201.29, after_print_g:722.7, plan_source:"studio",
+  });
+  for (const change of [{serial:"other"},{taskId:"125"},{subtaskId:"126"},{carry:{...carry,spool_id:20}}]) {
+    expect(computeStandaloneActiveSpoolInfo({...base,...change})?.has_usage_estimate).toBe(false);
+  }
+  expect(sp.remaining_g).toBe(924);
+});

@@ -396,7 +396,7 @@ export function maybeStartAndroidMqtt(
   const token = String(cloud?.token || "").trim();
   const uid = String(cloud?.uid || "").trim();
   const preferLan = Boolean(
-    ipRaw && accessCode && (!token || !uid || printerCfg?.connection_mode === "lan"),
+    ipRaw && accessCode && (printerCfg?.lan_only || !token || !uid || (printerCfg?.lan_only == null && printerCfg?.connection_mode === "lan")),
   );
 
   if (preferLan) {
@@ -410,6 +410,7 @@ export function maybeStartAndroidMqtt(
     }
   }
 
+  if (printerCfg?.lan_only) return;
   const region = String(cloud?.region || "global").trim().toLowerCase();
   if (token && uid) {
     const host = region === "china" || region === "cn" ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com";

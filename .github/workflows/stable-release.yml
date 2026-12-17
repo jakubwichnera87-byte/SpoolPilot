@@ -274,6 +274,20 @@ jobs:
               }
               if ($ready.version -ne "${{ needs.verify-stable.outputs.version }}") { throw "No matching server after $lang setup" }
               if ($lang -eq "polish") {
+                $requests = @(
+                  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}',
+                  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"print_mass","arguments":{}}}'
+                )
+                $answers = @($requests | & (Join-Path $install "SpoolPilot-MCP.exe"))
+                if ($LASTEXITCODE -ne 0 -or $answers.Count -ne 2) { throw "MCP startup failed" }
+                $answer = $answers[-1] | ConvertFrom-Json
+                if ($answer.result.isError -ne $false) { throw "Local MCP unavailable" }
+                $sample = Join-Path $env:RUNNER_TEMP "QA.gcode"
+                @("; total layer number: 22", "; filament used [g] = 18.5", "; filament_type = PLA") | Set-Content $sample -Encoding ascii
+                $original = (Get-FileHash $sample).Hash
+                & (Join-Path $install "SpoolPilot-Studio.exe") --check $sample
+                if ($LASTEXITCODE -ne 0 -or (Get-FileHash $sample).Hash -ne $original) { throw "Studio metadata test failed" }
+                Write-Host "Verified installed MCP and Studio helpers"
                 $body = @{brand="QA"; material="PLA"; color_name="Blue"; rgba="0000FFFF"; notes="Próba 20"} | ConvertTo-Json
                 $row = Invoke-RestMethod "$base/spools" -Method Post -Body $body -ContentType "application/json; charset=utf-8"
               } else {

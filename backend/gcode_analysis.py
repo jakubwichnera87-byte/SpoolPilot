@@ -607,7 +607,7 @@ def update_material_waste_factors(
     factors = dict(material_factors) if isinstance(material_factors, dict) else {}
     mkey = normalize_material_cal_key(material, subtype)
     existing = factors.get(mkey) if isinstance(factors.get(mkey), dict) else None
-    cur_pct = float(existing["waste_pct"]) if (existing and existing.get("waste_pct") is not None) else float(global_waste_pct or 2.0)
+    cur_pct = float(existing["waste_pct"]) if (existing and existing.get("waste_pct") is not None) else float(2.0 if global_waste_pct is None else global_waste_pct)
     cal = compute_self_calibrated_waste_pct(
         cur_pct,
         expected_remaining_g=expected_remaining_g,

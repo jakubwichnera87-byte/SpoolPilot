@@ -1,4 +1,10 @@
 {
+  "routing": [
+    {"lan_only":true,"cloud":true,"local":true,"expected":"lan"},
+    {"lan_only":true,"cloud":true,"local":false,"expected":"none"},
+    {"lan_only":false,"cloud":true,"local":true,"expected":"cloud"},
+    {"lan_only":false,"cloud":false,"local":true,"expected":"lan"}
+  ],
   "consecutive_jobs": [
     {"print":{"gcode_state":"RUNNING","subtask_id":"73","subtask_name":"Gear","mc_percent":96,"layer_num":96,"total_layer_num":100,"mc_remaining_time":3},"expected":[96,96,100,3]},
     {"print":{"gcode_state":"FINISH","mc_percent":100},"expected":[100,96,100,0]},

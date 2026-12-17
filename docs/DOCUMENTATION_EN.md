@@ -1,6 +1,6 @@
-# SpoolPilot 20.0.5 · Workshop manual
+# SpoolPilot 20.0.6 · Workshop manual
 
-[Polski](DOKUMENTACJA_PL.md) · [Home](../README.md) · [Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.5) · [Raspberry Pi](RASPBERRY_PI_EN.md)
+[Polski](DOKUMENTACJA_PL.md) · [Home](../README.md) · [Releases](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.6) · [Raspberry Pi](RASPBERRY_PI_EN.md)
 
 [Install and migrate](#install) · [Connect](#connect) · [Android](#phone) · [Dashboard](#live) · [Spools](#stock) · [History](#history) · [G-code](#files) · [Settings and backup](#backup) · [Troubleshooting](#help)
 
@@ -18,8 +18,8 @@ Choose one server for a shared inventory. Two independent servers can each charg
 <a id="install"></a>
 ## Install, verify and migrate
 
-1. Download your file and `SHA256SUMS.txt` from [the same release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.5). Use the named assets. GitHub’s automatic source archives require a separate build.
-2. Check the SHA-256 digest for your exact filename. In PowerShell, run `Get-FileHash .\SpoolPilot_Setup_v20.0.5.exe -Algorithm SHA256` or `Get-FileHash .\SpoolPilot-v20.0.5.apk -Algorithm SHA256`. On Linux, run `sha256sum SpoolPilot-v20.0.5.apk`, substituting the archive name for Pi. Compare all 64 hexadecimal characters. Stop if they differ.
+1. Download your file and `SHA256SUMS.txt` from [the same release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.6). Use the named assets. GitHub’s automatic source archives require a separate build.
+2. Check the SHA-256 digest for your exact filename. In PowerShell, run `Get-FileHash .\SpoolPilot_Setup_v20.0.6.exe -Algorithm SHA256` or `Get-FileHash .\SpoolPilot-v20.0.6.apk -Algorithm SHA256`. On Linux, run `sha256sum SpoolPilot-v20.0.6.apk`, substituting the archive name for Pi. Compare all 64 hexadecimal characters. Stop if they differ.
 3. **Windows 10/11 x64** · Close the previous instance including the tray icon. Run the EXE, choose the installer language and decide whether to start at sign-in. Install the Microsoft Edge WebView2 Runtime if the window cannot start. A portable TEST folder and the installed app can use different databases.
 4. **Android 8+** · Update Android System WebView. Allow APK installation from your chosen file manager only for the installation. Open SpoolPilot and grant notification access if you want alerts. Camera access is optional for QR scanning.
 5. **Raspberry Pi** · Follow the [installation and upgrade procedure](RASPBERRY_PI_EN.md). A Windows update cannot upgrade a Pi.
@@ -71,6 +71,21 @@ The four widgets show printer details, compact progress, a single status line or
 ## Dashboard
 
 After updating, open the same printer profile. SpoolPilot resumes tracking the open print automatically. Plate mass comes from the 3MF file via FTPS or a running Bambu Cloud task when sync is enabled. Printer download progress does not confirm that the app has read the file. With no plan or consumption telemetry, the app waits for data. The history review filter flags differences between the plan, recorded mass and usage logs. Skipped objects and later weighings may explain a difference.
+
+- Live FTPS retries retrieve a sliced 3MF during printing. Missing plans show the transfer stage. Cloud matching considers both task identifiers. Similar filenames alone no longer qualify.
+- Set LAN Only in the printer profile to match the device. This selects the app connection route. Local file transfer remains available in Cloud mode when the printer allows it.
+- Open **Bambu Studio plan** under the active reel. For a single feed, confirm the detected plan, select a sliced file or enter unadjusted plate grams. Attaching a plan leaves inventory unchanged.
+- Android retains a received forecast for the same print and reel and detects a lost server connection. Use an always-on Raspberry Pi server for continuous tracking while the PC is off.
+- Use **Empty · 0 g** to reconcile stock and train waste correction. Conflicting material history blocks training. Windows includes a Studio helper and local read-only MCP diagnostics.
+
+Configure the full installed path of `SpoolPilot-Studio.exe` as a Bambu Studio post-processing script. Availability depends on the export route. The helper leaves the file intact. Verify plan arrival on the target server before shutting down the PC. Phone-only monitoring requires an earlier handoff and independent printer connectivity. Background settlement on the phone is not guaranteed.
+
+To use the MCP helper with local Codex and a running local Windows server, run the PowerShell command below. Adjust the path for custom installations.
+
+```powershell
+codex mcp add spoolpilot -- "$env:LOCALAPPDATA\Programs\SpoolPilot\SpoolPilot-MCP.exe"
+```
+
 
 - **Active job** shows layer, progress, ETA, temperatures and the age of the last report. ETA can change with printer speed and pauses. Expand the colour timeline for upcoming changes when the print plan is available.
 - **Active spool** shows stock before the job, estimated stock now and projected stock after completion. The live estimate is provisional. Final accounting is recorded in history. If a shortage appears, check the assignment, physical stock and backup compatibility.

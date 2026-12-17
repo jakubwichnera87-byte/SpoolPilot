@@ -524,7 +524,10 @@ async def _weigh_spool(spool_id: int, payload: SpoolWeighRequest, *, measured_at
 
         waste_cal: dict[str, Any] | None = None
         mat_waste_cal: dict[str, Any] | None = None
-        if _bool_set(settings, "auto_calibrate_waste_factor", True):
+        from ..services.calibration import mixed_history
+        if await mixed_history(conn, row):
+            waste_cal = {"updated": False, "reason": "material_conflict"}
+        elif _bool_set(settings, "auto_calibrate_waste_factor", True):
             cur_waste_pct = _float_set(settings, "waste_multiplier_pct", 2.0)
             cal_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             # Pass unclamped theoretical remaining (`label_weight - weight_used`) directly so
@@ -670,6 +673,10 @@ async def undo_finish_spool(spool_id: int, payload: SpoolUndoFinishRequest | Non
             await conn.rollback()
             raise HTTPException(status_code=404, detail="Spool not found")
 
+        if req.usage_log_id and not await (await conn.execute(
+                "SELECT 1 FROM spool_usage_logs WHERE id=? AND spool_id=? AND source='empty_spool'",
+                (req.usage_log_id, spool_id))).fetchone():
+            raise HTTPException(409, "Spool history changed")
         cur_used = float(row["weight_used"] or 0.0)
         del_log_id = req.usage_log_id
         if req.previous_weight_used_g is not None:
@@ -727,7 +734,10 @@ async def undo_finish_spool(spool_id: int, payload: SpoolUndoFinishRequest | Non
                 "DELETE FROM deleted_cloud_spools WHERE cloud_spool_id = ?",
                 (int(row["cloud_spool_id"]),),
             )
-        if req.revert_calibration:
+        current = await get_all_settings(conn)
+        revision = json.dumps([current.get(k) for k in (
+            "waste_calibration_samples", "waste_last_calibrated_at", "waste_multiplier_pct", "material_waste_factors_json")])
+        if req.revert_calibration and req.calibration_revision in (None, revision):
             if req.previous_waste_multiplier_pct is not None:
                 await set_setting(conn, "waste_multiplier_pct", f"{float(req.previous_waste_multiplier_pct):.2f}")
             if req.previous_waste_calibration_samples is not None:

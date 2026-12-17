@@ -567,6 +567,8 @@ async def create_or_upsert_printer(payload: PrinterCreatePayload, request: Reque
             printer_id = int(cur_ins.lastrowid)
             await _seed_default_maintenance_if_empty(conn, printer_id, clean_model, hours_offset)
 
+        if payload.lan_only is not None:
+            await conn.execute("UPDATE printers SET lan_only = ? WHERE id = ?", (payload.lan_only, printer_id))
         if payload.mounted_spool_id is not None:
             mounted_val = await _require_existing_spool_id(conn, int(payload.mounted_spool_id))
             await _sync_external_slot_assignment(conn, printer_id, mounted_val)
@@ -714,6 +716,8 @@ async def patch_printer_in_fleet(printer_id: int, payload: PrinterConfigUpdate, 
             )
         except sqlite3.IntegrityError as exc:
             raise HTTPException(status_code=409, detail="Another printer already uses this serial number.") from exc
+        if payload.lan_only is not None:
+            await conn.execute("UPDATE printers SET lan_only = ? WHERE id = ?", (payload.lan_only, printer_id))
         if "mounted_spool_id" in fset:
             await _sync_external_slot_assignment(conn, printer_id, mounted_val)
         if clean_model:

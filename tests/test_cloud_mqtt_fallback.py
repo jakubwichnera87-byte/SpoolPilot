@@ -59,6 +59,20 @@ async def test_cloud_fallback_standby_wake_and_return_to_lan(tmp_path, monkeypat
             await asyncio.sleep(.2)
             assert not hub.state["cloud_mqtt_connected"] and hub.state["nozzle_temp"] == 197.0
             assert destinations == ["127.0.0.1", host, "127.0.0.1"]
+            cloud_mode = (await api.patch(url, json={"lan_only": False})).raise_for_status().json()
+            assert cloud_mode["printer"]["lan_only"] is False
+            await wait_for(lambda: hub._active_mqtt_mode == "cloud_mqtt")
+            publish({"nozzle_temper": 202.0})
+            await wait_for(lambda: hub.state["nozzle_temp"] == 202.0)
+            lan_mode = (await api.patch(url, json={"lan_only": True})).raise_for_status().json()
+            assert lan_mode["printer"]["lan_only"] is True
+            await wait_for(lambda: hub.state["lan_connected"] and hub.state["nozzle_temp"] == 197.0)
+            assert destinations[-2:] == [host, "127.0.0.1"]
+            # Even a failed LAN handshake cannot silently fall back to Cloud.
+            await api.patch(url, json={"access_code":"invalid"})
+            await wait_for(lambda: len(destinations) >= 6)
+            await asyncio.sleep(.35)
+            assert set(destinations[5:]) == {"127.0.0.1"}
     finally:
         await conn.close()
         await hub.stop()

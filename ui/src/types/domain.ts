@@ -33,6 +33,7 @@ export interface BackupPreview {
 }
 
 export interface Spool {
+  empty_undo?: { op:string; used:number; remaining:number; since?:number; weighed?:string|null; stamp:string; previous:Partial<AppSettings> };
   id: number;
   client_uuid?: string | null;
   storage_location?: string;
@@ -196,9 +197,14 @@ export interface ActivePrintFilament {
   total_job_g?: number;
   estimated_total_g?: number;
   raw_estimated_total_g?: number;
+  ftps_status?: string;
   plate_grams?: number;
   is_approx_estimate?: boolean;
-  plan_source?: "3mf" | "cloud" | "printer" | "telemetry" | "unknown";
+  tracking_id?: number;
+  plan_confirmed?: boolean;
+  studio_offers?: { name: string; grams: number; layers?: number; plate?: number; material?: string }[];
+  plan_owner?: { serial: string; task: string; subtask: string; captured: number };
+  plan_source?: "studio" | "manual" | "3mf" | "cloud" | "printer" | "telemetry" | "unknown";
   remaining_needed_g?: number;
   to_use_g?: number;
   after_print_g?: number;
@@ -292,6 +298,7 @@ export interface LivePrinterState {
   gcode_state: string;
   subtask_name: string;
   subtask_id?: string;
+  task_id?: string;
   progress_pct: number;
   current_layer: number;
   total_layers: number;
@@ -335,6 +342,7 @@ export interface LivePrinterState {
 }
 
 export interface PrinterConfig {
+  lan_only?: boolean | null;
   id: number;
   avg_watts?: number;
   name: string;

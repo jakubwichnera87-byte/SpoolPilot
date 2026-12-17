@@ -315,3 +315,22 @@ def test_live_mass_is_not_inferred_from_time_or_previous_job(monkeypatch):
     assert live()["plate_grams"] == 188 and live()["plan_source"] == "3mf"
     state["subtask_id"] = "90000"
     assert not live()["has_usage_estimate"]
+
+
+def test_mqtt_preference():
+    from backend.printer_hub import mqtt_preference
+    for case in _load("mqtt_ams_telemetry.json")["routing"]:
+        settings = {"bambu_cloud_uid": "fixture", "bambu_cloud_token": "fixture"} if case["cloud"] else {}
+        mode = mqtt_preference(case["lan_only"], settings)
+        selected = ("lan" if case["local"] and mode != "cloud_only" else
+                    "cloud" if case["cloud"] and mode != "lan_only" else "none")
+        assert selected == case["expected"]
+    assert mqtt_preference(None, settings) == "auto"
+
+
+def test_real_empty_reel_drives_smoothed_correction():
+    from backend.gcode_analysis import compute_self_calibrated_waste_pct
+    case = _load("precision_accounting_v2.json")["empty_spool"]
+    result = compute_self_calibrated_waste_pct(case["old"], case["label"]-case["used"], 0, case["used"])
+    assert result["updated"] and result["drift_g"] == case["drift"]
+    assert result["new_waste_pct"] == case["new"]

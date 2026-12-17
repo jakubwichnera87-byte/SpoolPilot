@@ -584,3 +584,23 @@ it.each(tasks.weigh_dates)("respects each spool's weighing when a Cloud result i
   expect(replay.newPrints).toHaveLength(0);
   expect(replay.updatedSpools).toEqual(result.updatedSpools);
 });
+
+it("learns an empty reel once, including offline undo and conflicting polymers", () => {
+  const app = setup();
+  const c = weighFixture.empty_spool;
+  Object.assign(app.spool, { label_weight:c.label, weight_used:c.used, remaining_g:c.drift, grams_used_since_last_weigh:c.used });
+  app.state.settings.waste_multiplier_pct = c.old;
+  app.state.settings.auto_calibrate_waste_factor = true;
+  expect(app.applyLocalSpoolFinish(1)).toMatchObject({updated:true,new_waste_pct:c.new});
+  expect(app.applyLocalSpoolFinish(1)).toBeNull();
+  expect(loadPendingOps()).toHaveLength(1);
+  expect(app.state.settings.waste_multiplier_pct).toBe(c.new);
+  app.applyLocalSpoolRestore(1);
+  expect(app.state.settings.waste_multiplier_pct).toBe(c.old);
+  expect(loadPendingOps()).toHaveLength(0);
+  expect(app.state.spools[0]?.remaining_g).toBe(c.drift);
+  app.state.prints = [{slot_breakdown:[{spool_id: 1,filament_type:"PETG"}]} as PrintJob];
+  expect(app.applyLocalSpoolFinish(1)).toBeNull();
+  expect(app.state.settings.waste_multiplier_pct).toBe(c.old);
+  expect(loadPendingOps()[0]?.payload.skip_calibration).toBe(true);
+});

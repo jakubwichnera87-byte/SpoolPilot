@@ -2,6 +2,16 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md) | [Archiwum wydań](docs/releases/README.md)
 
+## [20.0.6 Stable] - 2026-12-17
+
+[Pobieranie i aktualizacja](docs/releases/v20.0.6.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)
+
+- SpoolPilot ponawia pobieranie pliku 3MF przez FTPS podczas druku. Przy braku planu pulpit podaje etap odczytu. SpoolPilot sprawdza oba identyfikatory zadania Bambu Cloud i pomija pliki o jedynie podobnych nazwach.
+- W profilu drukarki ustaw LAN Only zgodnie z ekranem urządzenia. Przy wyłączonym LAN Only można nadal pobierać pliki w sieci lokalnej, o ile drukarka je udostępnia. Przełącznik zmienia sposób łączenia aplikacji.
+- W sekcji aktywnej szpuli otwórz **Plan z Bambu Studio**. Dla jednej szpuli możesz potwierdzić wykryty plan, wybrać pocięty plik lub wpisać masę płyty przed korektami. Samo przypisanie pozostawia stan szpuli bez zmian.
+- Android zachowuje plan odebrany z serwera dla tego samego wydruku i szpuli. Przy pracy z wyłączonym PC zalecamy stale włączony serwer Raspberry Pi. Pulpit telefonu rozpoznaje utratę połączenia z serwerem.
+- Przycisk **Pusta · 0 g** pozwala skorygować stan i uczyć współczynnik zużycia. Wykryty konflikt materiału w historii blokuje naukę. Windows zawiera lokalne narzędzia Studio i MCP tylko do odczytu diagnostyki.
+
 ## [20.0.5 Stable] - 2026-12-17
 
 [Pobieranie i aktualizacja](docs/releases/v20.0.5.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)

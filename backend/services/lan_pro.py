@@ -369,7 +369,7 @@ def evaluate_lan_mode_status(
         tier = "cloud_only"
         unlocked = []
 
-    is_lan_only = bool(
+    is_lan_only = bool(cfg["lan_only"]) if cfg.get("lan_only") is not None else bool(
         ssdp_lan_only is True
         or (lan_connected and not cloud_authenticated)
         or (lan_connected and hub_state.get("cloud_device_online") is False)

@@ -998,9 +998,11 @@ public class PrintProgressService extends Service {
                     continue;
                 }
 
-                boolean hasCloudCreds = !token.isEmpty() && !uid.isEmpty();
+                boolean lanOnly = pr != null && pr.optBoolean("lan_only", false);
+                boolean hasCloudCreds = !lanOnly && !token.isEmpty() && !uid.isEmpty();
+                boolean preferCloud = hasCloudCreds && pr != null && !pr.isNull("lan_only");
                 PrinterMqtt lan = PrinterMqtt.localEndpoint(ip, code);
-                boolean canLan = lan != null && MqttHelper.canAttemptHost(this, lan.host);
+                boolean canLan = !preferCloud && lan != null && MqttHelper.canAttemptHost(this, lan.host);
                 boolean connectedOk = false;
                 String lanError = "";
                 if (isCurrentWorker() && canLan) {

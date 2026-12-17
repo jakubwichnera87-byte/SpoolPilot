@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.5"
+APP_VERSION = "20.0.6"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -798,6 +798,7 @@ class PrinterHoursOffsetRequest(BaseModel):
         return float(_check_finite_float(v, -100000.0, 500000.0, "print_hours_offset"))
 
 class PrinterConfigUpdate(BaseModel):
+    lan_only: bool | None = None
     clear_lan: bool = False
     expected_serial: str | None = None
     name: str | None = None
@@ -820,6 +821,7 @@ class PrinterConfigUpdate(BaseModel):
     ht_count: int | None = None
 
 class PrinterCreatePayload(BaseModel):
+    lan_only: bool | None = None
     preset_id: str = ""
     name: str = ""
     brand: str = ""
@@ -1028,6 +1030,7 @@ def _serialize_printer_row(printer_row: Any, due_maint_count: int = 0) -> dict[s
         "driver_type": drv_type,
         "support_badge": badge,
         "serial_number": printer_row["serial_number"] or "",
+        "lan_only": bool(printer_row["lan_only"]) if "lan_only" in keys and printer_row["lan_only"] is not None else None,
         "ip_address": printer_row["ip_address"] or "",
         "port": eff_port,
         "api_key_set": bool(api_key_str),
@@ -1960,7 +1963,7 @@ def _compute_active_print_filament(
     # Time remaining describes motion, heating and pauses too. Never convert
     # minutes to grams or use an unrelated database row as the live plan.
     plan = getattr(sess, "cloud_plan", None)
-    if plan and not plan.matches(pr_state, sess):
+    if plan and (pr_state.get("lan_only") or not plan.matches(pr_state, sess)):
         plan = None
     source = "printer" if est_g > 0 else "unknown"
     plate_g = float(getattr(parsed_3mf, "total_grams", 0.0) or 0)
@@ -1978,6 +1981,12 @@ def _compute_active_print_filament(
         source = "cloud" if est_g or not plate_g else "3mf"
     if not plate_g:
         plate_g = plan.total if plan else est_g
+    from .services.studio_plan import matches as studio_matches
+    studio = getattr(sess,"studio_plan",None)
+    if (not parsed_3mf and (est_g <= 0 or (studio and studio.get("confirmed")))
+            and studio_matches(studio, sess, eff_pair, (sp or {}).get("id"), (sp or {}).get("material"))):
+        est_g = plate_g = studio["grams"]
+        source = studio["source"]
     if est_g <= 0 and live_g > 0 and 0 < float(pr_state.get("progress_pct") or 0) <= 100:
         est_g = round(live_g * 100 / float(pr_state["progress_pct"]), 1)
         source = "telemetry"
@@ -2263,6 +2272,10 @@ def _compute_active_print_filament(
     return {
         "is_printing": is_printing,
         "slot_label": slot_lbl,
+        "active_ams_id": act_ams_id,
+        "active_slot_id": act_slot_id,
+        "tracking_id": getattr(sess, "print_db_id", None),
+        "plan_confirmed": bool(studio and studio.get("confirmed") and source in ("studio","manual")),
         "spool_id": sp.get("id") if sp else None,
         "spool_label": spool_lbl,
         "hex": spool_hex,
@@ -3168,6 +3181,7 @@ class SpoolUndoFinishRequest(BaseModel):
     previous_grams_used_since_last_weigh: float | None = None
     previous_last_weighed_at: str | None = None
     usage_log_id: int | None = None
+    calibration_revision: str | None = None
     revert_calibration: bool = False
     previous_waste_multiplier_pct: float | None = None
     previous_waste_calibration_samples: int | None = None
@@ -3289,6 +3303,10 @@ async def _finish_spool_impl(
         # Self-learning waste calibration using exact physical ground truth: measured_remaining_g = 0.0 g!
         waste_cal: dict[str, Any] | None = None
         mat_waste_cal: dict[str, Any] | None = None
+        from .services.calibration import mixed_history
+        if await mixed_history(conn, row):
+            skip_calibration = True
+            waste_cal = {"updated": False, "reason": "material_conflict"}
         if not skip_calibration and _bool_set(settings, "auto_calibrate_waste_factor", True):
             cal_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             # Pass unclamped theoretical remaining (`label_weight - weight_used`) directly so
@@ -3376,6 +3394,8 @@ async def _finish_spool_impl(
                 "previous_grams_used_since_last_weigh": round(raw_since_weigh, 2),
                 "previous_last_weighed_at": prev_last_weighed_at,
                 "usage_log_id": usage_log_id,
+                "calibration_revision": json.dumps([settings.get(k) for k in (
+                    "waste_calibration_samples", "waste_last_calibrated_at", "waste_multiplier_pct", "material_waste_factors_json")]),
                 "revert_calibration": bool((waste_cal and waste_cal.get("updated")) or (mat_waste_cal and mat_waste_cal.get("updated"))),
                 "previous_waste_multiplier_pct": prev_cal_waste_pct,
                 "previous_waste_calibration_samples": prev_cal_samples,
@@ -3961,6 +3981,7 @@ class SlicerExportRequest(BaseModel):
 
 class MobilePendingOp(BaseModel):
     op_id: str | None = None
+    skip_calibration: bool = False
     ts: str | int | float | None = None
     kind: str  # "dry" | "dryer_start" | "dryer_stop" | "delete_drying_log" | "weigh" | "slot" | "maint_done" | "spool_create" | "spool_update" | "spool_refill" | "spool_restore" | "spool_delete" | "dry_snooze" | "queue_del" | "bookmark_add" | "bookmark_del" | "print_quick_deduct" | "print_fav" | "mount_spool" | "clear_plate"
     spool_id: int | None = 0
@@ -4931,7 +4952,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                         finally:
                             await c_chk.close()
                         if ex:
-                            await finish_spool(int(fin_target_id))
+                            await finish_spool(int(fin_target_id), skip_calibration=op.skip_calibration)
                             applied += 1
                         else:
                             if op_id:
@@ -5251,6 +5272,9 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                                 (p_name, sn_in, p_ip, p_code, p_model, p_ams, p_ams_cnt, 0 if has_act else 1),
                             )
+                        if type(pd_in.get("lan_only")) is bool:
+                            await c_pr.execute("UPDATE printers SET lan_only = ? WHERE serial_number = ?",
+                                               (pd_in["lan_only"], sn_in))
                         await c_pr.commit()
                     finally:
                         await c_pr.close()
@@ -6142,6 +6166,8 @@ async def _apply_active_printer_update(conn, pr, payload, fset, eff_drv, clean_m
                 pr_id,
             ),
         )
+        if payload.lan_only is not None:
+            await conn.execute("UPDATE printers SET lan_only = ? WHERE id = ?", (payload.lan_only, pr_id))
         if "mounted_spool_id" in fset:
             await _sync_external_slot_assignment(conn, pr_id, mounted_val)
         if clean_model:
@@ -6206,6 +6232,8 @@ async def _apply_active_printer_update(conn, pr, payload, fset, eff_drv, clean_m
             ),
         )
         new_pr_id = int(cur_ins.lastrowid)
+        if payload.lan_only is not None:
+            await conn.execute("UPDATE printers SET lan_only = ? WHERE id = ?", (payload.lan_only, new_pr_id))
         if mounted_val is not None:
             await _sync_external_slot_assignment(conn, new_pr_id, mounted_val)
         await _seed_default_maintenance_if_empty(conn, new_pr_id, ins_model, 0.0)

@@ -1173,6 +1173,8 @@ def _import_json_bundle_sync(raw_bytes: bytes, live_db_path: Path, *, preview: b
                         _opt_int(p.get("runtime_seconds"), 0),
                     ),
                 )
+                if p.get("lan_only") in (0,1):
+                    conn.execute("UPDATE printers SET lan_only = ? WHERE rowid = last_insert_rowid()", (int(p["lan_only"]),))
                 imported_printers += 1
 
         # Offline Android creates temporary negative IDs. Preserve the relationships

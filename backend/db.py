@@ -408,6 +408,7 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("updated_at", "TEXT DEFAULT ''"),
     ],
     "printers": [
+        ("lan_only", "INTEGER DEFAULT NULL"),
         ("brand", "TEXT DEFAULT 'Bambu Lab'"),
         ("driver_type", "TEXT DEFAULT 'bambu'"),
         ("port", "INTEGER DEFAULT 0"),
@@ -509,6 +510,8 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("grams_deducted", "INTEGER DEFAULT 0"),
         ("slot_breakdown_json", "TEXT"),
         ("active_feed_json", "TEXT"),
+        ("reported_task_id", "TEXT"),
+        ("studio_plan_json", "TEXT"),
         ("started_at", "TEXT"),
         ("completed_at", "TEXT"),
         ("settings_json", "TEXT"),

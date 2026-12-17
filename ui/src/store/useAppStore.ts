@@ -839,6 +839,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         dash.active_print_filament ?? dash.printer?.active_print_filament ?? null,
       );
       const nextLive = normalizeLiveState(DEFAULT_LIVE, dash.printer, normalizedFil);
+      if (normalizedFil && nextPrCfg?.serial_number && apiClient.isAndroidEnv() &&
+          (nextLive.subtask_id || nextLive.task_id) && normalizedFil.has_usage_estimate) {
+        normalizedFil.plan_owner = { serial: nextPrCfg.serial_number, task: nextLive.task_id || "",
+          subtask: nextLive.subtask_id || "", captured: Date.now() };
+        if (normalizedFil.active_ams_id != null && normalizedFil.active_slot_id != null) {
+          nextLive.active_tray = normalizedFil.active_ams_id === 255 ? 254 :
+            normalizedFil.active_ams_id * 4 + normalizedFil.active_slot_id;
+        }
+        nextLive.active_print_filament = normalizedFil;
+      }
       const labeledSpools = (dash.spools || []).map(catalogSpool);
       const nextDash: DashboardPayload = {
         ...dash,
@@ -1177,7 +1187,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   syncBambuCloudStandalone: async () => {
     const st = get();
     const token = String(st.cloudSession?.token || "").trim();
-    if (!token || st.transportMode !== "android_standalone" || st.settings.cloud_sync_enabled === false) return false;
+    if (!token || st.dashboard?.printer_config?.lan_only || st.transportMode !== "android_standalone" || st.settings.cloud_sync_enabled === false) return false;
     lastCloudPoll = Date.now();
     const region = String(st.cloudSession?.region || st.settings.bambu_cloud_region || "global").toLowerCase();
     const host = region === "china" || region === "cn" ? "https://api.bambulab.cn" : "https://api.bambulab.com";
@@ -1194,7 +1204,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const tasks = allTasks.filter(task => !serial || !task.deviceId || String(task.deviceId).trim().toUpperCase() === serial);
       if (tasks.length === 0) return false;
       const runningTask = ["RUNNING", "PAUSE", "PREPARE"].includes(cur.live.gcode_state)
-        ? findRunningCloudTask(tasks, cur.live.subtask_name, cur.live.subtask_id) : null;
+        ? findRunningCloudTask(tasks, cur.live.subtask_name, cur.live.subtask_id, cur.live.task_id) : null;
       const nextLive: LivePrinterState = { ...cur.live };
       const buildCurrentSlotSpoolMap = (slotList: SlotView[]): Record<string, number> => {
         const m: Record<string, number> = {};
@@ -1236,6 +1246,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         const { amsId: activeAmsId, slotId: activeSlotId } = resolveTrayNowToSlot(cur.live.active_tray);
         const activeInfo = activeAmsId === null ? null : computeStandaloneActiveSpoolInfo({
           task: runningTask,
+          carry: cur.live.active_print_filament, serial: cur.dashboard?.printer_config?.serial_number,
+          subtaskId: cur.live.subtask_id, taskId: cur.live.task_id,
           progressPct: cur.live.progress_pct, preparing: cur.live.gcode_state === "PREPARE" || (cur.live.current_layer === 0 && cur.live.total_layers > 0),
           activeAmsId,
           activeSlotId,

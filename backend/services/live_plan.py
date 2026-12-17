@@ -14,8 +14,7 @@ class LivePlan:
 
     def matches(self, state, session):
         return (self.device == str(state.get("serial_number") or "").strip().upper()
-                and self.task == str(session.subtask_id or "").strip()
-                and self.task == str(state.get("subtask_id") or "").strip()
+                and self.task in task_ids(state, session)
                 and session.printer_id == state.get("printer_id") and not session.finalized)
 
     def portion(self, pair, polymer, single):
@@ -27,14 +26,26 @@ class LivePlan:
         return row["raw_grams"]
 
 
+def task_ids(state, session):
+    ids = set()
+    for name in ("subtask_id", "task_id"):
+        actual = str(state.get(name) or "").strip()
+        tracked = str(getattr(session, name, "") or "").strip()
+        if actual and tracked and actual != "0" and tracked != "0" and actual != tracked:
+            return set()
+        if actual == tracked and actual.isdigit() and actual.strip("0"):
+            ids.add(actual)
+    return ids
+
+
 def read_plan(state, session, tasks):
     if not session or session.finalized:
         return None
     device = str(state.get("serial_number") or "").strip().upper()
-    tid = str(session.subtask_id or "").strip()
-    if not device or not tid.isdigit() or not tid.strip("0"):
+    ids = task_ids(state, session)
+    if not device or not ids:
         return None
-    found = [t for t in tasks if isinstance(t, dict) and str(t.get("id")) == tid
+    found = [t for t in tasks if isinstance(t, dict) and str(t.get("id")) in ids
              and str(t.get("deviceId") or "").strip().upper() == device]
     if len(found) != 1 or str(found[0].get("status")) != "1":
         return None
@@ -52,5 +63,5 @@ def read_plan(state, session, tasks):
         return None
     if not math.isfinite(total) or total <= 0 or (mapped and abs(mapped-total) > 0.05):
         return None
-    plan = LivePlan(device, tid, total, trays)
+    plan = LivePlan(device, str(job["id"]), total, trays)
     return plan if plan.matches(state, session) else None

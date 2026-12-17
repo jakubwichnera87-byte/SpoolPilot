@@ -194,6 +194,18 @@ async def get_dashboard(request: Request, lang: str = ""):
                 if isinstance(pr_item, dict):
                     pr_item["access_code"] = ""
         active_print_filament = _compute_active_print_filament(hub.state, slots, spools, taste_prints, lang=ui_lang, settings=settings)
+        import time
+        session=hub._active_session
+        if session and not session.finalized and session.printer_id==printer_id and active_print_filament:
+            active_print_filament["ftps_status"] = session.ftps_status
+            session.dashboard_mass=active_print_filament
+            if _is_local_request(request) or (request.headers.get("authorization") and await _request_has_pair_auth(request)):
+                active_print_filament["studio_offers"]=[
+                    {k:o.get(k) for k in ("name","grams","material","layers","plate")}
+                    for o in getattr(hub,"studio_offers",[]) if 0<=time.time()-o["received"]<=6*3600
+                ][-5:]
+                if session.ftps_hint and not active_print_filament.get("plate_grams"):
+                    active_print_filament["studio_offers"].insert(0, session.ftps_hint)
         from ..services.lan_pro import evaluate_lan_mode_status
 
         mqtt_caps = hub.get_mqtt_capabilities()

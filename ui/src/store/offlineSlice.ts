@@ -1,3 +1,4 @@
+import { materialConflict } from "../standalone/slotCheck";
 import { newSpoolIdentity } from "../standalone/spoolLabels";
 import { editService, type ServiceDraft } from "../standalone/serviceHistory";
 import { appendNote } from "../standalone/sync";
@@ -66,12 +67,52 @@ export interface OfflineSliceState {
   persistSnapshot: (synchronous?: boolean) => void;
 }
 
+function measuredSettings(st: OfflineSliceState, target: Spool, measuredRem: number, prevTheoretical: number, sampleGrams: number) {
+  const mixed = st.prints.some(job => (!target.last_weighed_at || !job.completed_at ||
+    job.completed_at >= target.last_weighed_at) && job.slot_breakdown?.some(row =>
+      (row.spool_id ?? row.history_spool_id) === target.id && materialConflict(row.filament_type,target.material)));
+  let calRes: EmaCalibrationResult | null = null;
+  let nextSettings = st.settings;
+  if (!mixed && st.settings.auto_calibrate_waste_factor !== false) {
+    calRes = computeSelfCalibratedWastePct(
+      st.settings.waste_multiplier_pct,
+      prevTheoretical,
+      measuredRem,
+      sampleGrams,
+    );
+    if (calRes.updated) {
+      nextSettings = {
+        ...st.settings,
+        waste_multiplier_pct: calRes.new_waste_pct,
+        waste_calibration_samples: Number(st.settings.waste_calibration_samples || 0) + 1,
+        waste_last_drift_g: calRes.drift_g,
+        waste_last_calibrated_at: new Date().toISOString(),
+      };
+      if (st.settings.per_material_calibration) {
+        const key = materialKey(target.material, target.subtype);
+        const factors = st.settings.material_waste_factors;
+        const prev = factors?.[key];
+        const local = computeSelfCalibratedWastePct(
+          prev?.waste_pct ?? (st.settings.waste_multiplier_pct ?? 2),
+          prevTheoretical, measuredRem, sampleGrams,
+        );
+        nextSettings.material_waste_factors = {
+          ...factors,
+          [key]: { waste_pct: local.new_waste_pct, samples: Number(prev?.samples || 0) + 1 },
+        };
+      }
+    }
+  }
+
+  return { nextSettings, calRes, mixed };
+}
+
 export interface OfflineActions {
   applyLocalSpoolCreate: (draft: Omit<Spool, "id" | "remaining_g" | "weight_used" | "is_rfid" | "archived">) => Spool;
   applyLocalSpoolUpdate: (spoolId: number, patch: Partial<Spool>) => void;
   applyLocalSpoolWeigh: (spoolId: number, grossWeightG: number, receipt?: string, coreWeight?: number) => EmaCalibrationResult | null;
   calibrateFullSpool: (spoolId: number, grossWeightG: number, receipt: string) => void;
-  applyLocalSpoolFinish: (spoolId: number) => void;
+  applyLocalSpoolFinish: (spoolId: number) => EmaCalibrationResult | null;
   applyLocalSpoolRestore: (spoolId: number) => void;
   applyLocalSpoolDelete: (spoolId: number) => void;
   applyLocalSlotAssign: (amsId: number, slotId: number, spoolId: number | null, manualLock?: boolean) => void;
@@ -205,39 +246,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       const prevTheoretical = labelW - Number(target.weight_used || 0);
       const sampleGrams = gramsSinceWeigh(target);
 
-      let calRes: EmaCalibrationResult | null = null;
-      let nextSettings = st.settings;
-      if (st.settings.auto_calibrate_waste_factor !== false) {
-        calRes = computeSelfCalibratedWastePct(
-          st.settings.waste_multiplier_pct,
-          prevTheoretical,
-          measuredRem,
-          sampleGrams,
-        );
-        if (calRes.updated) {
-          nextSettings = {
-            ...st.settings,
-            waste_multiplier_pct: calRes.new_waste_pct,
-            waste_calibration_samples: Number(st.settings.waste_calibration_samples || 0) + 1,
-            waste_last_drift_g: calRes.drift_g,
-            waste_last_calibrated_at: new Date().toISOString().slice(0, 19),
-          };
-          if (st.settings.per_material_calibration) {
-            const key = materialKey(target.material, target.subtype);
-            const factors = st.settings.material_waste_factors;
-            const prev = factors?.[key];
-            const local = computeSelfCalibratedWastePct(
-              prev?.waste_pct ?? (st.settings.waste_multiplier_pct || 2),
-              prevTheoretical, measuredRem, sampleGrams,
-            );
-            nextSettings.material_waste_factors = {
-              ...factors,
-              [key]: { waste_pct: local.new_waste_pct, samples: Number(prev?.samples || 0) + 1 },
-            };
-          }
-        }
-      }
-
+      const { nextSettings, calRes } = measuredSettings(st,target,measuredRem,prevTheoretical,sampleGrams);
       const newLabel = measuredRem > labelW ? round2(measuredRem) : labelW;
       const newUsed = round2(Math.max(0, newLabel - measuredRem));
       const displayed = roundDecimal(newLabel - newUsed, 1);
@@ -273,7 +282,14 @@ export function createOfflineSlice<T extends OfflineSliceState>(
     },
 
     applyLocalSpoolFinish: (spoolId) => {
-      enqueuePendingOp("spool_finish", { spool_id: spoolId });
+      const st = get();
+      const original = st.spools.find(sp => sp.id === spoolId);
+      if (!original || original.archived) return null;
+      if (["PREPARE","RUNNING","PAUSE"].includes(st.live.gcode_state) &&
+          st.live.active_print_filament?.spool_id === spoolId) throw Error("Active print");
+      const { nextSettings, calRes, mixed } = measuredSettings(st, original, 0,
+        original.label_weight-original.weight_used, gramsSinceWeigh(original));
+      const op = enqueuePendingOp("spool_finish", { spool_id: spoolId, skip_calibration: mixed });
       set((s) => {
         const target = s.spools.find((sp) => sp.id === spoolId);
         if (!target) return { pendingOpsCount: loadPendingOps().length } as Partial<T>;
@@ -281,30 +297,47 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           ...target,
           archived: true,
           remaining_g: 0,
-          weight_used: target.label_weight,
+          weight_used: Math.max(target.label_weight, target.weight_used),
+          grams_used_since_last_weigh: 0, last_weighed_at: op.ts, theoretical_remaining_g: 0,
+          empty_undo: { op: op.id, used: original.weight_used, remaining: original.remaining_g,
+            since:original.grams_used_since_last_weigh, weighed:original.last_weighed_at,
+            stamp:nextSettings.waste_last_calibrated_at, previous: {
+              waste_multiplier_pct:st.settings.waste_multiplier_pct, waste_calibration_samples:st.settings.waste_calibration_samples,
+              waste_last_drift_g:st.settings.waste_last_drift_g, waste_last_calibrated_at:st.settings.waste_last_calibrated_at,
+              material_waste_factors:st.settings.material_waste_factors,
+            } },
         };
         const nextSpools = s.spools.filter((sp) => sp.id !== spoolId);
         return {
           spools: nextSpools,
+          settings: nextSettings,
           archivedSpools: [archivedItem, ...s.archivedSpools],
           ...detachSpool(s, spoolId),
           pendingOpsCount: loadPendingOps().length,
         } as Partial<T>;
       });
       get().persistSnapshot();
+      return calRes;
     },
 
     applyLocalSpoolRestore: (spoolId) => {
-      enqueuePendingOp("spool_restore", { spool_id: spoolId });
+      const undo = get().archivedSpools.find(sp => sp.id === spoolId)?.empty_undo;
+      const queue = requirePendingOps();
+      const pending = undo && queue.some(o => o.id === undo.op && o.kind === "spool_finish") ? undo : null;
+      if (pending) savePendingOps(queue.filter(o => o.id !== pending.op));
+      else enqueuePendingOp("spool_restore", { spool_id: spoolId });
       set((s) => {
         const target = s.archivedSpools.find((sp) => sp.id === spoolId);
         if (!target) return { pendingOpsCount: loadPendingOps().length } as Partial<T>;
-        const restored: Spool = { ...target, archived: false };
+        const restored: Spool = { ...target, archived: false, empty_undo:undefined,
+          ...(pending ? { weight_used:pending.used, remaining_g:pending.remaining, theoretical_remaining_g:target.label_weight-pending.used,
+            grams_used_since_last_weigh:pending.since, last_weighed_at:pending.weighed } : {}) };
         const nextSpools = [restored, ...s.spools];
         const nextArchived = s.archivedSpools.filter((sp) => sp.id !== spoolId);
         return {
           spools: nextSpools,
           archivedSpools: nextArchived,
+          settings: pending && pending.stamp===s.settings.waste_last_calibrated_at ? { ...s.settings,...pending.previous } : s.settings,
           slots: hydrateSlotSpools(s.slots, nextSpools),
           pendingOpsCount: loadPendingOps().length,
         } as Partial<T>;
@@ -864,6 +897,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         name: String(printer.name || `Bambu Lab ${printer.model || "A1 Mini"}`).trim(),
         model: String(printer.model || "A1 Mini").trim(),
         serial_number: cleanSn,
+        lan_only: printer.lan_only ?? previous?.lan_only,
         ip_address: printer.clear_lan ? "" : String(printer.ip_address || "").trim() || previous?.ip_address || "",
         access_code: printer.clear_lan ? "" : String(printer.access_code || "").trim() || previous?.access_code || "",
         ams_type: String(printer.ams_type || "ams_lite"),
@@ -918,7 +952,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       } as Partial<T>);
       // The service reads the saved profile as soon as startMqtt is called.
       get().persistSnapshot(true);
-      if (changed || printer.clear_lan) getNativeBridge()?.stopMqtt?.();
+      if (changed || printer.clear_lan || previous?.lan_only !== saved.lan_only) getNativeBridge()?.stopMqtt?.();
       maybeStartAndroidMqtt(saved, s.cloudSession);
     },
   };

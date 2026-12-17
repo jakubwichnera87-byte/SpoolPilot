@@ -261,13 +261,15 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
         const previousId = st.live.subtask_id;
         const id = parsed.livePatch.subtask_id;
         const changedId = id && id !== "0" && previousId && previousId !== "0" && previousId !== id;
-        const freshJob = (changedId || ["FINISH", "FAILED", "IDLE"].includes(prevState))
+        const taskId = parsed.livePatch.task_id;
+        const changedTask = taskId && taskId !== "0" && st.live.task_id && st.live.task_id !== "0" && st.live.task_id !== taskId;
+        const freshJob = (changedTask || changedId || ["FINISH", "FAILED", "IDLE"].includes(prevState))
           && ["PREPARE", "RUNNING", "PAUSE"].includes(parsed.livePatch.gcode_state ?? "");
         const nextLive: LivePrinterState = {
           ...st.live,
           ...(freshJob ? {
             progress_pct: 0, current_layer: 0, total_layers: 0, remaining_minutes: 0,
-            plate_needs_clearing: false, subtask_name: "", subtask_id: "", cover_url: "",
+            plate_needs_clearing: false, subtask_name: "", subtask_id: "", task_id: "", cover_url: "",
           } : {}),
           ...parsed.livePatch,
         };
@@ -283,7 +285,9 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           const { amsId, slotId } = resolveTrayNowToSlot(nextLive.active_tray);
           nextLive.active_print_filament = (nextState === "RUNNING" || nextState === "PAUSE") && amsId !== null
             ? computeStandaloneActiveSpoolInfo({
-                task: freshJob ? null : st.lastCloudTask,
+                task: freshJob || changedId || changedTask ? null : st.lastCloudTask,
+                carry: freshJob ? null : st.live.active_print_filament, serial: st.dashboard?.printer_config?.serial_number,
+                subtaskId: nextLive.subtask_id, taskId: nextLive.task_id,
                 progressPct: nextLive.progress_pct, preparing: nextLive.gcode_state === "PREPARE" || (nextLive.current_layer === 0 && nextLive.total_layers > 0),
                 activeAmsId: amsId, activeSlotId: slotId,
                 slots: curSlots, spools: curSpools,

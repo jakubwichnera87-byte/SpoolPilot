@@ -120,7 +120,7 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
   const desktopRemoteInfo = useAppStore((s) => s.desktopRemoteInfo);
   const pairing = useAppStore((s) => s.pairing);
-  const androidRoute = apiClient.getActiveAndroidRoute();
+  const androidRoute = React.useSyncExternalStore(apiClient.subscribeRoute, apiClient.routeSnapshot);
 
   const modeBadge =
     transportMode === "pc_local"
@@ -134,6 +134,8 @@ export const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => 
             cls: "bg-violet-500/15 text-violet-400 border-violet-500/30",
           }
         : { label: t("status.pc_local"), icon: Monitor, cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30" }
+      : transportMode === "android_paired" && androidRoute === "offline"
+        ? { label: t("status.pc_lost"), icon: AlertTriangle, cls: "bg-amber-500/15 text-amber-400 border-amber-500/30" }
       : transportMode === "android_paired"
         ? {
             label:

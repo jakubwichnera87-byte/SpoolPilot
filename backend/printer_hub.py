@@ -46,6 +46,7 @@ from .bambu_cloud import (
     sync_cloud_tasks,
 )
 from .services.live_plan import LivePlan, read_plan
+from .services import studio_plan
 from .bambu_hardware import (
     AMS_HT_BASE_ID,
     EXTERNAL_AMS_ID_2,
@@ -98,6 +99,7 @@ async def download_print_3mf(
     gcode_file: str = "",
     dest_dir: Path | None = None,
     model: str = "",
+    report: Any = None,
     **_kwargs: Any,
 ) -> Path | None:
     """Download active print `.3mf` / `.gcode.3mf` over Direct LAN Implicit FTPS (:990)
@@ -106,6 +108,8 @@ async def download_print_3mf(
     ip_clean = str(ip_address or "").strip()
     code_clean = str(access_code or "").strip()
     if not ip_clean or not code_clean or dest_dir is None:
+        if report:
+            report("missing_ip" if not ip_clean else "missing_code" if not code_clean else "transfer")
         return None
     from .services.lan_ftps import ftps_find_and_download_active_3mf
 
@@ -116,7 +120,7 @@ async def download_print_3mf(
             subtask_name=subtask_name,
             gcode_file=gcode_file,
             dest_dir=dest_dir,
-            model=model,
+            model=model, report=report,
         )
     except Exception as exc:
         logger.debug("Direct LAN FTPS 3MF fetch skipped/failed: %s", exc)
@@ -590,6 +594,11 @@ class ActivePrintSession:
     ftps_attempted: bool = False
     ftps_running_retried: bool = False
     ftps_in_flight: bool = False
+    ftps_status: str = "waiting"
+    ftps_retry_at: float = 0.0
+    ftps_failures: int = 0
+    ftps_hint: dict | None = None
+    plate_idx: int | None = None
     finalized: bool = False
     notified_layer1: bool = False
     notified_milestones: set[int] = field(default_factory=set)
@@ -611,6 +620,10 @@ class ActivePrintSession:
     seen_hms_keys: set[str] = field(default_factory=set)
 
     cloud_plan: LivePlan | None = None
+    task_id: str = ""
+    studio_plan: dict | None = None
+    dashboard_mass: dict | None = None
+    studio_checked: bool = False
     feed_materials: dict[tuple[int, int], str] = field(default_factory=dict)
 
     def observe_material(self, pair: tuple[int, int], trays: dict) -> None:
@@ -629,6 +642,17 @@ class ActivePrintSession:
     def __post_init__(self) -> None:
         if self.started_at_mono is not None and self.started_monotonic == 0.0:
             self.started_monotonic = float(self.started_at_mono)
+
+
+def mqtt_preference(lan_only, settings, default="auto"):
+    # Profiles from before the switch retain their original routing until edited.
+    if lan_only is None:
+        return default
+    if lan_only:
+        return "lan_only"
+    if settings.get("bambu_cloud_token") and settings.get("bambu_cloud_uid"):
+        return "cloud_only"
+    return "auto"
 
 
 class PrinterHub:
@@ -782,6 +806,7 @@ class PrinterHub:
             "subtask_name": "",
             "gcode_file": "",
             "subtask_id": "",
+            "task_id": "",
             "chamber_light": False,
             "speed_level": 2,
             "speed_label_pl": SPEED_LEVEL_EN[2],
@@ -1186,6 +1211,7 @@ class PrinterHub:
                     "subtask_name": "",
                     "gcode_file": "",
                     "subtask_id": "",
+                    "task_id": "",
                     "chamber_light": False,
                     "speed_level": 2,
                     "speed_label_pl": self._speed_label(2),
@@ -1303,6 +1329,7 @@ class PrinterHub:
         self.state["bed_y"] = by
         self.state["bed_z"] = bz
         self.state["avg_watts"] = watts
+        self.state["lan_only"] = bool(printer["lan_only"]) if "lan_only" in printer.keys() and printer["lan_only"] is not None else None
         self.state["serial_number"] = str(printer["serial_number"] or "").strip()
         self.state["ip_address"] = ip
         self.state["model"] = model_name
@@ -3050,6 +3077,8 @@ class PrinterHub:
 
             lan_host, lan_port = parse_host_and_mqtt_port(raw_ip_sup, explicit_port=raw_port_sup, default_port=8883)
             conn_pref = str(settings.get("bambu_connection_preference") or "auto").strip().lower()
+            conn_pref = mqtt_preference(printer["lan_only"] if "lan_only" in p_keys_sup else None,
+                                        settings, conn_pref)
             lan_attempted_auth_fail = False
             attempted = False
             cycle_start = time.monotonic()
@@ -4007,7 +4036,13 @@ class PrinterHub:
         # can start without the previous FINISH ever reaching our MQTT client.
         next_sid = str(pr.get("subtask_id") or "").strip()
         old_sid = str(self.state.get("subtask_id") or "").strip()
+        next_task = str(pr.get("task_id") or "").strip()
+        old_task = str(self.state.get("task_id") or "").strip()
         changed_id = next_sid not in ("", "0") and old_sid not in ("", "0") and next_sid != old_sid
+        if next_task not in ("", "0") and old_task not in ("", "0") and next_task != old_task:
+            changed_id = True
+        if changed_id:
+            self.state["task_id"] = ""
         if (
             incoming_gstate in ("PREPARE", "RUNNING", "PAUSE")
             and self._initial_state_seen
@@ -4016,6 +4051,8 @@ class PrinterHub:
             self.state["subtask_name"] = ""
             self.state["gcode_file"] = ""
             self.state["subtask_id"] = ""
+            self.state["task_id"] = ""
+            self.state["plate_idx"] = None
             self.state["progress_pct"] = 0
             self.state["current_layer"] = 0
             self.state["total_layers"] = 0
@@ -4048,6 +4085,11 @@ class PrinterHub:
             self.state["gcode_file"] = str(pr.get("gcode_file") or "").strip()
         if "subtask_id" in pr and pr.get("subtask_id") is not None:
             self.state["subtask_id"] = str(pr.get("subtask_id") or "").strip()
+
+        if "plate_idx" in pr:
+            self.state["plate_idx"] = _int_or_none(pr["plate_idx"])
+        if next_task and next_task != "0":
+            self.state["task_id"] = next_task
 
         # Chamber LED light, Speed mode, and Fans
         if isinstance(pr.get("lights_report"), list):
@@ -6005,6 +6047,9 @@ class PrinterHub:
             sess.notified_milestones = set()
 
         self._update_pace(sess)
+        if not sess.studio_checked and cur_layer>0 and tot_layers and self.state.get("active_slot") and sess.subtask_name:
+            sess.studio_checked=True
+            self._spawn_bg_task(studio_plan.discover(self,sess),name="studio-first-layer")
 
         if cur_layer > sess.max_layer:
             sess.max_layer = cur_layer
@@ -6018,8 +6063,15 @@ class PrinterHub:
             sess.max_filament_g = cur_g
         if self.state["subtask_name"] and not sess.subtask_name:
             sess.subtask_name = self.state["subtask_name"]
+        if not sess.plate_idx and self.state.get("plate_idx"):
+            sess.plate_idx = self.state["plate_idx"]
         if self.state["gcode_file"] and not sess.gcode_file:
             sess.gcode_file = self.state["gcode_file"]
+        new_task = str(self.state.get("task_id") or "")
+        if new_task not in ("", "0") and sess.task_id in ("", "0"):
+            sess.task_id = new_task
+            await save_feed(sess)
+            self._spawn_bg_task(self._initial_cloud_plan(sess), name="read-live-mass-task")
         if self.state["subtask_id"] and sess.subtask_id in (None, "", "0"):
             sess.subtask_id = self.state["subtask_id"]
             if sess.subtask_id != "0" and sess.driver_type == "bambu":
@@ -6042,6 +6094,12 @@ class PrinterHub:
             ):
                 sess.ftps_running_retried = True
                 self._spawn_bg_task(self._fetch_and_parse_active_3mf(sess), name="ftps-fetch-3mf-retry")
+
+            elif (sess.ftps_retry_at and time.monotonic() >= sess.ftps_retry_at
+                  and cur_gstate in ("RUNNING", "PAUSE") and not sess.finalized
+                  and not sess.parsed_3mf and (sess.subtask_name or sess.gcode_file)):
+                sess.ftps_retry_at = 0.0
+                self._spawn_bg_task(self._fetch_and_parse_active_3mf(sess), name="ftps-live-retry")
 
         prefs = await self._get_prefs()
         is_pl = self._is_pl()
@@ -6251,7 +6309,10 @@ class PrinterHub:
                     and cur_norm != sess_norm
                     and (new_state == "PREPARE" or cur_pct + 20 < self._active_session.max_progress)
                 )
-                if sid_changed or name_changed:
+                task_now = self.state.get("task_id")
+                old_task = self._active_session.task_id
+                task_changed = task_now not in (None, "", "0") and old_task not in ("", "0") and task_now != old_task
+                if sid_changed or name_changed or task_changed:
                     prev_outcome = "completed" if self._active_session.max_progress >= 99 else "failed"
                     logger.info(
                         "Detected new print job ('%s') while previous session ('%s') was still open — finalizing previous as %s.",
@@ -6498,15 +6559,17 @@ class PrinterHub:
 
             src_tag = drv_type if drv_type != "bambu" else ("lan" if self.state["lan_connected"] else "cloud")
             feed_json = None
+            studio_json = None
             if existing_id is not None:
                 # Use the exact open row, never a title or a previous printer's mapping.
                 feed = await conn.execute(
-                    "SELECT active_feed_json FROM prints WHERE id = ? AND printer_id = ? "
+                    "SELECT active_feed_json,studio_plan_json FROM prints WHERE id = ? AND printer_id = ? "
                     "AND status IN ('printing', 'finalizing') AND grams_deducted = 0",
                     (existing_id, printer_id),
                 )
                 saved = await feed.fetchone()
                 feed_json = saved["active_feed_json"] if saved else None
+                studio_json = saved["studio_plan_json"] if saved else None
             else:
                 cur3 = await conn.execute(
                     """
@@ -6586,7 +6649,9 @@ class PrinterHub:
             avg_watts=float(self.state.get("avg_watts") or 0.0),
             subtask_name=self.state["subtask_name"],
             gcode_file=self.state["gcode_file"],
+            plate_idx=self.state.get("plate_idx"),
             subtask_id=self.state["subtask_id"],
+            task_id=str(self.state.get("task_id") or ""),
             started_at_iso=sess_started_iso,
             started_monotonic=time.monotonic(),
             max_layer=cur_layer,
@@ -6607,6 +6672,13 @@ class PrinterHub:
             wet_spool_checked=attaching_mid_print,
         )
         restore_feed(sess, feed_json)
+        if studio_json and attaching_mid_print:
+            try:
+                saved_plan = json.loads(studio_json)
+                if isinstance(saved_plan, dict) and saved_plan.get("job") == existing_id:
+                    sess.studio_plan = saved_plan
+            except (TypeError, ValueError):
+                pass
         # During PREPARE / layer 0, Bambu often still reports the PREVIOUS print's loaded tray in tray_now.
         # Only record the initial tray in active_trays_seen once extrusion has actually started (RUNNING or layer >= 1).
         if self.state["active_slot"]:
@@ -6658,7 +6730,10 @@ class PrinterHub:
                     broadcast_ws_cb=self.broadcast_raw,
                 )
 
-        if drv_type == "bambu" and sess.subtask_id and sess.subtask_id != "0":
+        if drv_type == "bambu" and cur_layer>0 and tot_layers and sess.active_trays_seen:
+            sess.studio_checked=True
+            self._spawn_bg_task(studio_plan.discover(self,sess),name="studio-resume")
+        if drv_type == "bambu" and any(v not in (None, "", "0") for v in (sess.subtask_id, sess.task_id)):
             self._spawn_bg_task(self._initial_cloud_plan(sess), name="read-live-mass")
         if drv_type == "bambu" and (sess.subtask_name or sess.gcode_file):
             sess.ftps_attempted = True
@@ -6668,7 +6743,7 @@ class PrinterHub:
 
     async def accept_cloud_tasks(self, tasks: list) -> None:
         session = self._active_session
-        if session is None or session.finalized:
+        if session is None or session.finalized or self.state.get("lan_only"):
             return
         plan = read_plan(self.state, session, tasks)
         if session.cloud_plan != plan:
@@ -6677,12 +6752,14 @@ class PrinterHub:
 
     async def _initial_cloud_plan(self, session: ActivePrintSession) -> None:
         from .bambu_cloud import fetch_cloud_tasks, is_cloud_rate_limited
+        if self.state.get("lan_only"):
+            return
         prefs = await self._get_prefs()
         token = prefs.get("bambu_cloud_token")
         if not token or (prefs.get("cloud_sync_enabled") or "true").lower() != "true":
             return
         await asyncio.sleep(3)
-        if (self._active_session is not session or session.finalized or session.cloud_plan
+        if (self.state.get("lan_only") or self._active_session is not session or session.finalized or session.cloud_plan
                 or session.parsed_3mf or is_cloud_rate_limited()[0]):
             return
         try:
@@ -6698,6 +6775,8 @@ class PrinterHub:
         if not during_finalize and sess.finalized and sess.parsed_3mf is not None:
             return
         sess.ftps_in_flight = True
+        sess.ftps_status = "reading"
+        sess.ftps_retry_at = 0.0
         try:
             if not during_finalize:
                 import os as _os_ftps
@@ -6734,16 +6813,22 @@ class PrinterHub:
                 subtask_name=sess.subtask_name,
                 gcode_file=sess.gcode_file,
                 dest_dir=temp_dir,
+                report=lambda reason: setattr(sess, "ftps_status", reason),
                 model=(prow["model"] if "model" in prow.keys() else "") or str(self.state.get("model") or ""),
             )
+            wanted_plate = studio_plan.plate_number({"gcode_file": sess.gcode_file, "plate_idx": sess.plate_idx}) or None
+            sess.ftps_hint = None
             if not dl_path:
+                if (not during_finalize and not sess.finalized and wanted_plate
+                        and sess.ftps_status == "missing_file" and not sess.cloud_plan and not sess.studio_plan):
+                    from .services.lan_ftps import ftps_slice_hint
+                    sess.ftps_hint = await ftps_slice_hint(
+                        prow["ip_address"], prow["access_code"], prow["model"], wanted_plate)
                 return
-
-            m_plate = re.search(r"plate_(\d+)\.gcode", sess.gcode_file or "", re.IGNORECASE)
-            wanted_plate = int(m_plate.group(1)) if m_plate else None
             try:
                 parsed = await asyncio.get_running_loop().run_in_executor(None, parse_3mf_file, dl_path, wanted_plate)
             except Exception as exc:
+                sess.ftps_status = "invalid"
                 logger.warning("Failed to parse downloaded .3mf '%s': %s", dl_path.name, exc)
                 try:
                     dl_path.unlink(missing_ok=True)
@@ -6759,6 +6844,16 @@ class PrinterHub:
                 except OSError as exc:
                     logger.debug("Cleanup temp 3MF failed: %s", exc)
                 return
+            if (wanted_plate and parsed.plate_index != wanted_plate) or (
+                    parsed.total_layers and sess.total_layers and parsed.total_layers != sess.total_layers):
+                sess.ftps_status = "mismatch"
+                dl_path.unlink(missing_ok=True)
+                return
+            if not parsed.total_grams or not parsed.slots:
+                sess.ftps_status = "invalid"
+                dl_path.unlink(missing_ok=True)
+                return
+            sess.ftps_status = "ready"
             sess.path_3mf = dl_path
             sess.parsed_3mf = parsed
             try:
@@ -6813,6 +6908,17 @@ class PrinterHub:
                 await self.broadcast("refresh")
         finally:
             sess.ftps_in_flight = False
+            if sess.ftps_status == "reading":
+                sess.ftps_status = "transfer"
+            if not sess.parsed_3mf and not sess.finalized and not during_finalize:
+                # The next live report drives retries. No timer survives a finished job.
+                delays = (15, 30, 60, 120, 300)
+                delay = delays[min(sess.ftps_failures, len(delays)-1)]
+                if sess.ftps_status in {"missing_ip", "missing_code", "auth"}:
+                    delay = 300
+                sess.ftps_retry_at = time.monotonic() + delay
+                sess.ftps_failures += 1
+                await self.broadcast("refresh")
 
     async def _detach_session_for_finalize(self) -> ActivePrintSession | None:
         sess = self._active_session
@@ -7531,6 +7637,10 @@ class PrinterHub:
                     raw_single_g = round((used_mm * math.pi * ((diam_mm / 2.0) ** 2) / 1000.0) * eff_dens_s, 2)
                 else:
                     raw_single_g = round(fallback_g, 2)
+                    if (outcome=="completed" and not raw_single_g and spool and sess.studio_plan
+                            and sess.studio_plan.get("confirmed") and studio_plan.matches(
+                                sess.studio_plan,sess,pair_single,spool["id"],mat_type)):
+                        raw_single_g = sess.studio_plan["grams"]
                 eff_waste_single, waste_src_single = resolve_effective_waste_pct(
                     waste_mult_pct, mat_waste_factors, mat_type, sp_sub_s, use_per_material=use_per_mat_cal
                 )

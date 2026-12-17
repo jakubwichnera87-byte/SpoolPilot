@@ -21,6 +21,7 @@ it("uses numeric plate order without opening G-code members", () => {
 it("accepts multi-colour Orca and Bambu headers without summing a duplicated total", () => {
   for (const p of cases) {
     const base = "; total layer number: " + p.layers + "\n; filament used [g] = " + p.weights.join(", ");
+    expect(plainSummary(base).strands).toHaveLength(p.weights.filter(x=>x>0).length);
     expect(plainSummary(base)).toMatchObject({ grams: p.grams, layers: p.layers });
     expect(plainSummary(base+"\n; total filament weight [g] : "+p.grams).grams).toBe(p.grams);
   }

@@ -39,14 +39,18 @@ export function plainSummary(text: string): StudioPlate {
   if (!/^\s*(?:N\d+\s+)?(?:[GMT]\d+|;\s*(?:total layer number|total filament weight|filament used))/im.test(text)) {
     throw new Error("INVALID");
   }
+  const feeds = text.match(/;\s*filament used \[g\]\s*[:=]\s*([^\r\n]+)/i);
+  const materials = (text.match(/;\s*filament_type\s*[:=]\s*([^\r\n]+)/i)?.[1] || "").split(/[,;]/);
   const weights = text.match(/;\s*total filament weight \[g\]\s*[:=]\s*([^\r\n]+)/i)
-    ?? text.match(/;\s*filament used \[g\]\s*[:=]\s*([^\r\n]+)/i);
+    ?? feeds;
   const sum = (weights?.[1] || "").split(/[,;\s]+/).reduce((a, x) => a + positive(x), 0);
   return {
     grams: sum > 0 ? round2(sum) : null,
     layers: positive(text.match(/total layer number:\s*(\d+)/i)?.[1]) || undefined,
     time: text.match(/total estimated time:\s*([^;\r\n]+)/i)?.[1]?.trim(),
-    strands: [],
+    strands: (feeds?.[1] || weights?.[1] || "").trim().split(/[,;\s]+/).map((g,i) => ({
+      material: materials[i]?.replace(/"/g,"").trim() || "", color:"", grams:positive(g),
+    })).filter(f=>f.grams>0),
   };
 }
 

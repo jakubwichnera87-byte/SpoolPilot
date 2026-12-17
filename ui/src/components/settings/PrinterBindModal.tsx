@@ -32,6 +32,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
   const addToast = useAppStore((s) => s.addToast);
 
   const [form, setForm] = useState({
+    lan_only: false,
     name: "",
     model: "A1 Mini",
     serial_number: "",
@@ -98,6 +99,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
     setLanScannedOnce(false);
     if (editingPrinter) {
       setForm({
+        lan_only: editingPrinter.lan_only === true,
         name: editingPrinter.name || "",
         model: editingPrinter.model || "A1 Mini",
         serial_number: editingPrinter.serial_number || "",
@@ -108,6 +110,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
       });
     } else {
       setForm({
+        lan_only: false,
         name: "",
         model: "A1 Mini",
         serial_number: "",
@@ -158,6 +161,10 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const sn = form.serial_number.trim();
+    if (form.lan_only && (clearLan || !form.ip_address.trim())) {
+      addToast(t("set.lan_required"), "error");
+      return;
+    }
     if (!sn) {
       addToast(t("set.printer_serial"), "error");
       return;
@@ -170,6 +177,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
           name: form.name.trim() || `Bambu Lab ${form.model}`,
           model: form.model,
           serial_number: sn,
+          lan_only: form.lan_only,
           ip_address: form.ip_address.trim(),
           access_code: form.access_code.trim(),
           ams_type: form.ams_type,
@@ -187,6 +195,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
             name: form.name.trim() || `Bambu Lab ${form.model}`,
             model: form.model,
             serial_number: sn,
+            lan_only: form.lan_only,
             ip_address: form.ip_address.trim(),
             clear_lan: clearLan,
             expected_serial: editingPrinter.serial_number,
@@ -203,6 +212,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
             name: form.name.trim() || `Bambu Lab ${form.model}`,
             model: form.model,
             serial_number: sn,
+            lan_only: form.lan_only,
             ip_address: form.ip_address.trim(),
             access_code: form.access_code.trim(),
             ams_type: form.ams_type,
@@ -265,6 +275,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
                     onClick={() =>
                       setForm((prev) => ({
                         ...prev,
+                        lan_only: dev.lan_only === true,
                         name: dev.name || prev.name || `Bambu Lab ${dev.model}`,
                         model: a1Model(dev.model) || (BAMBU_MODELS.includes(dev.model) ? dev.model : prev.model),
                         serial_number: dev.serial_number || prev.serial_number,
@@ -297,6 +308,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
                           name: dev.name || prev.name || `Bambu Lab ${modelName}`,
                           model: a1Model(dev.dev_model_name) || a1Model(modelName) || modelName,
                           serial_number: dev.dev_id || prev.serial_number,
+                          lan_only: false,
                           access_code: dev.dev_access_code || (dev.dev_id === prev.serial_number ? prev.access_code : ""),
                           ip_address: dev.dev_id === prev.serial_number ? prev.ip_address : "",
                         }));
@@ -356,6 +368,21 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
           />
         </label>
 
+        <label className="flex items-start gap-3 rounded-xl border border-slate-300 dark:border-cockpit-border p-3 cursor-pointer">
+          <input type="checkbox" role="switch" className="mt-1 h-5 w-5 shrink-0 accent-emerald-500"
+            data-testid="printer-lan-only" checked={form.lan_only}
+            onChange={(e) => {
+              if (e.target.checked) setClearLan(false);
+              setForm((v) => ({ ...v, lan_only: e.target.checked }));
+            }} />
+          <span>
+            <span className="block font-semibold">{t("set.lan_only")}</span>
+            <span className="block text-xs mt-1 text-slate-600 dark:text-slate-300">
+              {t(form.lan_only ? "set.lan_on" : "set.lan_off")}
+            </span>
+          </span>
+        </label>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="space-y-1">
             <span className="text-slate-400">{t("set.printer_ip")}</span>
@@ -390,7 +417,7 @@ export const PrinterBindModal: React.FC<PrinterBindModalProps> = ({ open, editin
               type="checkbox"
               data-testid="clear-printer-lan"
               checked={clearLan}
-              onChange={(e) => setClearLan(e.target.checked)}
+              onChange={(e) => { setClearLan(e.target.checked); if (e.target.checked) setForm(p => ({ ...p, lan_only: false })); }}
             />
             {t("set.clear_lan")}
           </label>

@@ -2,6 +2,12 @@
 
 [Polski](TESTING_PL.md) · [Home](../README.md) · [Manual](DOCUMENTATION_EN.md) · [Comparison](COMPARISON.md) · [GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
 
+## Stable 20.0.6
+
+Simulate rejected login, network failure, a missing file and a layer mismatch. Provide a valid 3MF while printing and check plan recovery with no premature deduction. Verify material conflicts, dual task identifiers and local MCP restrictions.
+
+`tests/test_desktop_helpers.py` · `tests/test_live_resume.py`
+
 ## Stable 20.0.5
 
 Restart with an open job, one feed and no FTPS. Confirm that the same job resumes, a matching Cloud plan updates the dashboard and repeated completion reports produce just one deduction. Repeat with no plan and check that time alone yields no estimate.

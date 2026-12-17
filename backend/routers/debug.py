@@ -109,3 +109,49 @@ async def api_debug_support_package(request: Request):
 
 
 
+
+
+@router.get("/api/system/local-diagnostics", include_in_schema=False)
+async def local_diagnostics(request: Request):
+    """Fixed numeric and enum fields. No raw job names, identity, paths, codes or logs."""
+    import time
+    import aiosqlite
+    from ..db import get_db_path
+    from ..core import _is_local_request
+    if not _is_local_request(request) or request.headers.get("origin") or request.headers.get("x-spoolpilot-local") != "1":
+        raise HTTPException(403,"Local diagnostic client only")
+    state = hub.state
+    session = hub._active_session
+    mass = (session.dashboard_mass or {}) if session and not session.finalized else {}
+    active = state.get("active_slot") or {}
+    if (mass.get("active_ams_id"), mass.get("active_slot_id")) != (active.get("ams_id"), active.get("slot_id")):
+        mass = {}
+    last = (state.get("last_report_ms") or 0) / 1000
+    async with aiosqlite.connect(get_db_path().resolve().as_uri()+"?mode=ro", uri=True) as db:
+        await db.execute("PRAGMA query_only=ON")
+        rows = await db.execute_fetchall("""
+            WITH recent AS (SELECT id,status,planned_grams,filament_grams FROM prints
+              WHERE status IN ('completed','cancelled','failed') ORDER BY id DESC LIMIT 100),
+            logged AS (SELECT print_id,SUM(grams_used) g FROM spool_usage_logs
+              WHERE print_id IN (SELECT id FROM recent) GROUP BY print_id)
+            SELECT COUNT(*),COUNT(CASE WHEN planned_grams>0 THEN 1 END),
+              COUNT(CASE WHEN status='completed' AND planned_grams-filament_grams>0.02001 THEN 1 END),
+              COUNT(CASE WHEN ABS(g-filament_grams)>0.10001 THEN 1 END)
+            FROM recent LEFT JOIN logged ON recent.id=logged.print_id""")
+        settings = dict(await db.execute_fetchall(
+            "SELECT key,value FROM settings WHERE key IN ('waste_multiplier_pct','waste_calibration_samples')"))
+    jobs, planned, below, mismatch = rows[0]
+    route = state.get("connection_mode")
+    status = state.get("gcode_state")
+    return dict(
+        printer_status=dict(state=status if status in ("RUNNING","PREPARE","FINISH","PAUSE","FAILED","IDLE","OFFLINE") else "UNKNOWN",
+                            route=route if route in ("lan","cloud_mqtt","cloud_standby","lan_standby") else "disconnected",
+                            lan_only=state.get("lan_only"), layer=state.get("current_layer"), layers=state.get("total_layers"),
+                            percent=state.get("progress_pct"), report_age_s=round(max(0,time.time()-last),1) if isinstance(last,(float,int)) and last>0 else None),
+        print_mass=dict(ftps=session.ftps_status if session and not session.finalized else None,
+                        source=mass.get("plan_source","unknown"),plate_g=mass.get("plate_grams") or None,
+                        tray_g=mass.get("raw_estimated_total_g") or None, adjusted_g=mass.get("estimated_total_g") or None,
+                        before_g=mass.get("spool_before_g"),forecast_after_g=mass.get("spool_after_g") if mass.get("has_usage_estimate") else None,
+                        has_task=state.get("task_id") not in ("0","",None),has_subtask=state.get("subtask_id") not in ("0","",None)),
+        usage_summary=dict(jobs=jobs,with_plan=planned,below_plan=below,receipt_mismatch=mismatch,
+                           waste_percent=float(settings.get("waste_multiplier_pct") or 2),samples=int(settings.get("waste_calibration_samples") or 0)))

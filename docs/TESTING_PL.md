@@ -2,6 +2,12 @@
 
 [English](TESTING.md) · [Strona główna](../README_PL.md) · [Podręcznik](DOKUMENTACJA_PL.md) · [Porównanie](COMPARISON_PL.md) · [GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
 
+## Wersja stabilna 20.0.6
+
+Zasymuluj odmowę logowania, utratę sieci, brak pliku i inną liczbę warstw. Po nadejściu właściwego 3MF sprawdź plan i brak odliczenia przed zakończeniem. Sprawdź też odrzucenie niezgodnego materiału, obsługę dwóch identyfikatorów oraz ograniczenia lokalnego MCP.
+
+`tests/test_desktop_helpers.py` · `tests/test_live_resume.py`
+
 ## Wersja stabilna 20.0.5
 
 Uruchom aplikację ponownie podczas wydruku z jednej szpuli bez FTPS. Sprawdź, czy wraca to samo zadanie, plan z Cloud aktualizuje pulpit, a powtórny raport o zakończeniu daje tylko jedno odliczenie. Powtórz bez planu i sprawdź, czy sam czas nie daje prognozy masy.

@@ -455,7 +455,7 @@ def _norm_stem(s: str) -> str:
         if txt.endswith(suf):
             txt = txt[: -len(suf)]
             break
-    return re.sub(r"[^a-z0-9]+", "", txt)
+    return txt.casefold().strip()
 
 
 async def ftps_find_and_download_active_3mf(
@@ -467,6 +467,7 @@ async def ftps_find_and_download_active_3mf(
     dest_dir: Path,
     model: str = "",
     ftps_port: int = 0,
+    report: Any = None,
 ) -> Path | None:
     """Locate and download the active print's `.3mf` / `.gcode.3mf` from the printer SD card over FTPS."""
     host, _ = parse_host_and_ftps_port(ip_address, default_port=ftps_port or 990)
@@ -474,9 +475,11 @@ async def ftps_find_and_download_active_3mf(
         return None
 
     wanted_stems: list[str] = []
-    for raw in (gcode_file, subtask_name):
+    is_archive = str(gcode_file or "").strip().lower().endswith(".3mf")
+    valid_title = not any(c in subtask_name for c in ("/", chr(92), "\r", "\n"))
+    for raw in (gcode_file, subtask_name if valid_title and not is_archive else ""):
         st = _norm_stem(raw)
-        if st and st not in wanted_stems:
+        if st and not re.fullmatch(r"plate_\d+", st) and st not in wanted_stems:
             wanted_stems.append(st)
 
     # Direct exact candidate paths first if gcode_file itself points to a .3mf
@@ -486,7 +489,7 @@ async def ftps_find_and_download_active_3mf(
         direct_candidates.append(gf_clean if gf_clean.startswith("/") else f"/cache/{gf_clean}")
         if not gf_clean.startswith("/"):
             direct_candidates.append(f"/{gf_clean}")
-    if subtask_name.strip():
+    if valid_title and not is_archive and subtask_name.strip():
         sn = posixpath.basename(subtask_name.strip())
         for cand in (f"/cache/{sn}.gcode.3mf", f"/cache/{sn}.3mf", f"/{sn}.gcode.3mf", f"/{sn}.3mf"):
             if cand not in direct_candidates:
@@ -495,46 +498,115 @@ async def ftps_find_and_download_active_3mf(
     dest_dir.mkdir(parents=True, exist_ok=True)
     stamp = int(time.time() * 1000)
 
-    for cand_remote in direct_candidates:
-        try:
-            safe_rem = sanitize_remote_sd_path(cand_remote)
-            out_file = dest_dir / f"lan_active_{stamp}_{posixpath.basename(safe_rem)}"
-            await ftps_download_file(ip_address, access_code, safe_rem, out_file, model=model, ftps_port=ftps_port)
-            if out_file.is_file() and out_file.stat().st_size > 128:
-                return out_file
-        except Exception:
-            continue
+    def record(reason):
+        if report:
+            report(reason)
 
-    # Otherwise list `/cache`, `/`, and `/model` and fuzzy-match `.3mf` by normalized stem
+    def failed(exc):
+        if isinstance(exc, ftplib.error_perm) and str(exc).startswith("530"):
+            record("auth")
+            return True
+        if isinstance(exc, (ConnectionError, socket.gaierror, TimeoutError, ssl.SSLError)):
+            record("network")
+            return True
+        return False
+
+    async def download(remote):
+        safe = sanitize_remote_sd_path(remote)
+        dest = dest_dir / f"lan_active_{stamp}_{time.monotonic_ns()}.gcode.3mf"
+        try:
+            await ftps_download_file(ip_address, access_code, safe, dest, model=model, ftps_port=ftps_port)
+            if dest.is_file() and dest.stat().st_size > 128:
+                return dest
+            dest.unlink(missing_ok=True)
+            return None
+        finally:
+            dest.with_suffix(dest.suffix + ".part").unlink(missing_ok=True)
+
+    for candidate in direct_candidates:
+        try:
+            found = await download(candidate)
+            if found:
+                return found
+        except Exception as exc:
+            if failed(exc):
+                return None
+
+    # A substring or a generic plate_1.gcode can belong to a different job.
+    matches = set()
+    listed = False
     for folder in ("/cache", "/", "/model"):
         try:
-            entries = await ftps_list_files(
-                ip_address, access_code, directory=folder, model=model, ftps_port=ftps_port
-            )
-        except Exception:
+            entries = await ftps_list_files(ip_address, access_code, directory=folder, model=model, ftps_port=ftps_port)
+            listed = True
+        except Exception as exc:
+            if failed(exc):
+                return None
             continue
-        three_mfs = [e for e in entries if str(e.get("name") or "").lower().endswith(".3mf")]
-        if not three_mfs:
-            continue
-        best: dict[str, Any] | None = None
-        for entry in three_mfs:
-            estem = _norm_stem(entry["name"])
-            if not estem:
-                continue
-            if any(estem == ws for ws in wanted_stems):
-                best = entry
-                break
-            if best is None and any((ws in estem or estem in ws) for ws in wanted_stems if len(ws) >= 3):
-                best = entry
-        if best is not None:
-            try:
-                out_file = dest_dir / f"lan_active_{stamp}_{posixpath.basename(best['name'])}"
-                await ftps_download_file(
-                    ip_address, access_code, best["path"], out_file, model=model, ftps_port=ftps_port
-                )
-                if out_file.is_file() and out_file.stat().st_size > 128:
-                    return out_file
-            except Exception as exc:
-                logger.debug("FTPS matched 3MF download failed (%s): %s", best.get("path"), exc)
-
+        for item in entries:
+            name = str(item.get("name") or "")
+            if name.lower().endswith(".3mf") and _norm_stem(name) in wanted_stems and item.get("path"):
+                matches.add(item["path"])
+    if len(matches) == 1:
+        try:
+            found = await download(matches.pop())
+            if found:
+                return found
+        except Exception as exc:
+            if failed(exc):
+                return None
+        record("transfer")
+    else:
+        record("ambiguous" if matches else "missing_file" if listed else "transfer")
     return None
+
+
+def slice_hint(raw: bytes, plate_index: int) -> dict | None:
+    """An unbound metadata file may be stale. Only propose a single feed for review."""
+    import math
+    from xml.etree import ElementTree
+    from ..threemf import _read_plate_idx
+    if not plate_index or len(raw) > 1024*1024 or b"<!DOCTYPE" in raw:
+        return None
+    try:
+        root = ElementTree.fromstring(raw)
+        plates = [p for p in root.iter("plate") if _read_plate_idx(p) == plate_index]
+        if len(plates) != 1:
+            return None
+        filaments = [(f, float(f.get("used_g", ""))) for f in plates[0].findall("filament")]
+        if any(not math.isfinite(g) or g < 0 for _, g in filaments):
+            return None
+        active = [(f, g) for f, g in filaments if g > 0]
+        if len(active) != 1:
+            return None
+        f, grams = active[0]
+        if not 0 < round(grams, 2) <= 10000:
+            return None
+        return dict(name="FTPS · slice_info.config", plate=plate_index, grams=round(grams, 2),
+                    material=(f.get("type") or "").strip()[:80])
+    except (ElementTree.ParseError, ValueError, LookupError):
+        return None
+
+
+async def ftps_slice_hint(ip_address, access_code, model, plate_index):
+    def read(ftp):
+        for folder in ("/data/Metadata", "/Metadata"):
+            raw = bytearray()
+
+            def append(chunk):
+                if len(raw) + len(chunk) > 1024*1024:
+                    raise ValueError("Oversized metadata")
+                raw.extend(chunk)
+            try:
+                ftp.retrbinary(f"RETR {folder}/slice_info.config", append)
+                return slice_hint(bytes(raw), plate_index)
+            except ftplib.error_perm as exc:
+                if not str(exc).startswith("550"):
+                    raise
+        return None
+
+    try:
+        return await asyncio.to_thread(_run_with_prot_fallback, ip_address, access_code, read,
+                                       model=model, timeout=5, retries=1)
+    except (OSError, ftplib.Error, ValueError):
+        return None
