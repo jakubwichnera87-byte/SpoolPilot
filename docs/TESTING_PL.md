@@ -2,6 +2,14 @@
 
 [English](TESTING.md) · [Strona główna](../README_PL.md) · [Podręcznik](DOKUMENTACJA_PL.md) · [Porównanie](COMPARISON_PL.md) · [GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
 
+## Wersja stabilna 20.0.4
+
+- Przy rozliczaniu wydruku SpoolPilot sprawdza materiał. Gdy projekt zgłasza PETG, a w slocie jest przypisane PLA, zużycie pozostaje do sprawdzenia. W historii widać ostrzeżenie o sprzecznych materiałach. Wcześniejsze wpisy i ważenia pozostają bez automatycznych korekt.
+- Przy późnej synchronizacji z Bambu Cloud program sprawdza czas przypisania szpuli. Po zamianie dwóch szpul oblicza zmianę zużycia osobno dla każdej z nich i uwzględnia późniejsze ważenia.
+- Android Stable wykrywa zainstalowaną obok aplikację TEST i pokazuje w ustawieniach instrukcję przejścia oraz wybór kopii w trybie samodzielnym.
+
+[GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
+
 ## Wersja stabilna 20.0.3
 
 [Wydanie i pełne wyniki](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.3) · [Testy aplikacji](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49926967120) · [Windows i emulator Androida](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49926874804) · [Budowanie paczek](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49926969748)

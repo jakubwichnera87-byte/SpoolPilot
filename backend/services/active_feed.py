@@ -17,7 +17,7 @@ def _revision(session: ActivePrintSession) -> tuple:
     # Histories are append-only. A temperature or progress frame must not
     # serialize an entire multi-colour job, let alone write it to the SD card.
     return (
-        len(session.tray_log), len(session.assign_log), tuple(session.slot_snapshot.items()),
+        tuple(session.feed_materials.items()), len(session.tray_log), len(session.assign_log), tuple(session.slot_snapshot.items()),
         tuple(session.ams_mapping), session.mapping_from_command, session.live_ams_swaps,
         session.saw_flow_cali, session.saw_prepare_stages, len(session.mid_print_swaps),
     )
@@ -26,6 +26,7 @@ def _revision(session: ActivePrintSession) -> tuple:
 def _encode(session: ActivePrintSession) -> str:
     return json.dumps({
         "version": 1,
+        "materials": [[*key, value] for key, value in session.feed_materials.items()],
         "slots": [[*key, sid] for key, sid in session.slot_snapshot.items()],
         "feed": [[layer, *key] for layer, key in session.tray_log],
         "changes": [[layer, *key, sid] for layer, key, sid in session.assign_log],
@@ -74,6 +75,7 @@ def restore_feed(session: ActivePrintSession, raw: str | None) -> None:
         data = json.loads(raw)
         if data["version"] != 1:
             return
+        materials = {(int(a), int(b)): str(value) for a, b, value in data.get("materials", [])}
         slots = {(int(a), int(b)): int(sid) for a, b, sid in data["slots"]}
         feed = [(int(layer), (int(a), int(b))) for layer, a, b in data["feed"]]
         changes = [(int(layer), (int(a), int(b)), int(sid)) for layer, a, b, sid in data["changes"]]
@@ -86,6 +88,7 @@ def restore_feed(session: ActivePrintSession, raw: str | None) -> None:
         logger.warning("Ignoring invalid reel history for print %s", session.print_db_id)
         return
 
+    session.feed_materials = materials
     session.slot_snapshot = slots
     session.tray_log = feed
     session.active_trays_seen = list(dict.fromkeys(key for _, key in feed))

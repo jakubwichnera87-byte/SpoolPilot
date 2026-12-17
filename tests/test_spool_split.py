@@ -75,3 +75,55 @@ def test_conservation_of_signed_corrections_and_small_debits():
             assert sum(round(row[key] * 100) for _, row in parts) == round(detail[key] * 100), key
         assert all(g == row["total_deducted_g"] for g, row in parts)
         assert all(row["startup_overhead_g"] == 0 for _, row in parts[1:])
+
+
+@pytest.mark.asyncio
+async def test_dryer_petg_through_ams_does_not_debit_black_pla(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
+    await db.init_db()
+    conn = await db.get_db()
+    try:
+        await conn.execute("INSERT INTO spools(id, material, rgba) VALUES (1,'PETG','000000FF'),(2,'PLA','000000FF')")
+        await conn.commit()
+        session = ActivePrintSession(
+            slot_snapshot={(0, 0): 1, (0, 1): 2},
+            tray_log=[(1, (0, 0)), (3, (0, 1))],
+            gcode=GcodeAnalysis(total_layers=4, mm_layer_tool={i: {0: 10} for i in range(1, 5)}),
+        )
+        parsed = Parsed3MF(slots=[FilamentSlotEstimate(1, 40)])
+        entry = dict(ams_id=0, slot_id=0, spool_id=1, grams=40, filament_type="PETG")
+        rows = await PrinterHub()._split_breakdown_by_layers(conn, [entry], session, parsed)
+        assert [row["spool_id"] for row in rows] == [1, None]
+        assert sum(row["grams"] for row in rows) == pytest.approx(40)
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_manual_dryer_input_survives_restart_and_duplicate_choices(tmp_path, monkeypatch):
+    from backend.services.active_feed import _encode, restore_feed
+    monkeypatch.setenv("SPOOLPILOT_DATA_DIR", str(tmp_path))
+    await db.init_db()
+    conn = await db.get_db()
+    try:
+        await conn.execute("INSERT INTO printers(id, name, model, serial_number) VALUES (1,'P','A1','TEST-AMS')")
+        await conn.execute("INSERT INTO spools(id,material,rgba) VALUES (1,'PLA','000000FF'),(2,'PETG','000000FF'),(3,'PETG','000000FF')")
+        await conn.commit()
+        hub = PrinterHub()
+        hub.state["printer_id"] = 1
+        tray = {"tray_type": "PETG", "present": True, "rgba": "000000FF"}
+        await hub._sync_bambu_slot(0, 0, tray)
+        assert not await conn.execute_fetchall("SELECT * FROM slot_assignments")
+        await conn.execute("INSERT INTO slot_assignments(printer_id,ams_id,slot_id,spool_id,manual_lock) VALUES (1,0,0,3,1)")
+        await conn.commit()
+        await hub._sync_bambu_slot(0, 0, dict(tray, rgba="010101FF"))
+        assert (await conn.execute_fetchall("SELECT spool_id FROM slot_assignments"))[0][0] == 3
+        session = ActivePrintSession()
+        session.observe_material((0, 0), {"0:0": tray})
+        resumed = ActivePrintSession()
+        restore_feed(resumed, _encode(session))
+        assert not resumed.accepts_material((0, 0), "PLA")
+        assert resumed.accepts_material((0, 0), "PETG")
+        assert not resumed.accepts_material((0, 0), "PETG", "PLA")
+    finally:
+        await conn.close()

@@ -2,6 +2,14 @@
 
 [Polski](TESTING_PL.md) · [Home](../README.md) · [Manual](DOCUMENTATION_EN.md) · [Comparison](COMPARISON.md) · [GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
 
+## Stable 20.0.4
+
+- SpoolPilot checks the material before charging a reel. If a PETG job points to a slot assigned to PLA, usage stays available for review. History flags conflicting materials. This update leaves previous records and weigh-ins intact.
+- Late Bambu Cloud reports check when the reel was assigned. Corrections after swapping two reels calculate each reel’s net usage separately and respect later weigh-ins.
+- Android Stable detects an installed TEST app and shows transfer instructions in Settings, including a backup picker in standalone mode.
+
+[GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
+
 ## Stable 20.0.3
 
 [Release and full results](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.3) · [App tests](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49926967120) · [Windows and Android emulator](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49926874804) · [Package builds](https://github.com/jakubwichnera87-byte/SpoolPilot/actions/runs/49926969748)

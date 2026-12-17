@@ -2,6 +2,13 @@ import type { SlotView, Spool } from "../types/domain";
 
 type Tray = NonNullable<SlotView["live_tray"]>;
 const material = (raw?: string) => String(raw || "").trim().toUpperCase().split(/[\s-]+/)[0];
+// Keep family names consistent with the server, including PET-G and PLA+.
+export function materialConflict(a?: string, b?: string): boolean {
+  const family = (raw?: string) => String(raw || "").trim().toUpperCase().replace(/PET-G/g, "PETG")
+    .split(/\s+/)[0]?.replace(/\++$/, "").replace(/-(HF|BASIC|MATTE|SILK|PRO)$/, "");
+  const left = family(a), right = family(b);
+  return !!left && !!right && left !== right;
+}
 const tag = (raw?: string) => {
   const value = String(raw || "").trim().toUpperCase();
   return value.length >= 8 && !/^0+$/.test(value) ? value : "";
@@ -19,7 +26,7 @@ export function slotIssue(slot: SlotView): "dash.no_link" | "dash.wrong_material
   if (!reading) return;
   const spool = slot.spool;
   if (!spool) return reported ? "dash.no_link" : undefined;
-  if (reported && material(spool.material) && reported !== material(spool.material)) return "dash.wrong_material";
+  if (materialConflict(reading.tray_type, spool.material)) return "dash.wrong_material";
   const a = tag(reading.tag_uid), b = tag(spool.tag_uid);
   const c = tag(reading.tray_uuid), d = tag(spool.tray_uuid);
   if ((c && d && c !== d) || (a && b && a !== b && b !== c && !(c && c === d))) return "dash.wrong_tag";

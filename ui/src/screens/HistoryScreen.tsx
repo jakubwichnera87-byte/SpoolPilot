@@ -1,3 +1,4 @@
+import { materialConflict } from "../standalone/slotCheck";
 import { ManualPrintModal } from "../components/ManualPrintModal";
 import { CsvDownload } from "../components/CsvDownload";
 import { ServiceLog } from "../components/ServiceLog";
@@ -705,6 +706,7 @@ export const HistoryScreen: React.FC = () => {
                           <div className="space-y-2">
                             {p.slot_breakdown.map((sb, idx) => {
                               const details = sb.breakdown ?? sb.accounting;
+                              const assignedMaterial = byId.get(historyId(sb) ?? 0)?.material || sb.material;
                               const estimate = ["failed", "cancelled"].includes(p.status) ? interruptedLayerRange(details) : null;
                               return (
                               <div
@@ -726,6 +728,11 @@ export const HistoryScreen: React.FC = () => {
                                   <strong>{t("hist.stopped_layer")} {estimate.layer} · {estimate.grams}</strong>
                                   <p>{t("hist.stopped_hint")}</p>
                                 </div>}
+                                {materialConflict(sb.filament_type, assignedMaterial) && (
+                                  <p data-testid="material-conflict" className="text-amber-700 dark:text-amber-400">
+                                    {t("hist.material_conflict")} · {sb.filament_type} / {assignedMaterial}
+                                  </p>
+                                )}
                                 {uncertainArchiveColor(sb) && (
                                   <p className="text-amber-700 dark:text-amber-400">{t("hist.placeholder_black")}</p>
                                 )}

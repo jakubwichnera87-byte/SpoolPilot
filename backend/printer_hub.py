@@ -42,6 +42,7 @@ from .bambu_cloud import (
     normalize_rgba,
     parse_iso,
     resolve_spool_for_slot,
+    material_conflict,
     sync_cloud_tasks,
 )
 from .bambu_hardware import (
@@ -607,6 +608,21 @@ class ActivePrintSession:
     saw_pause: bool = False
     prolonged_pause_notified: bool = False
     seen_hms_keys: set[str] = field(default_factory=set)
+
+    feed_materials: dict[tuple[int, int], str] = field(default_factory=dict)
+
+    def observe_material(self, pair: tuple[int, int], trays: dict) -> None:
+        tray = trays.get(f"{pair[0]}:{pair[1]}") or {}
+        value = str(tray.get("tray_type") or "").strip()
+        if not value or tray.get("present") is False:
+            return
+        previous = self.feed_materials.get(pair)
+        # One tray reporting incompatible polymers cannot identify a single reel.
+        self.feed_materials[pair] = "?" if material_conflict(previous, value) else value
+
+    def accepts_material(self, pair: tuple[int, int], material: str, project: str = "") -> bool:
+        live = self.feed_materials.get(pair)
+        return live != "?" and not material_conflict(live, material) and not material_conflict(project, material)
 
     def __post_init__(self) -> None:
         if self.started_at_mono is not None and self.started_monotonic == 0.0:
@@ -4147,6 +4163,8 @@ class PrinterHub:
             and cur_slot_tr.get("slot_id") is not None
         ):
             pair_tr = (int(cur_slot_tr["ams_id"]), int(cur_slot_tr["slot_id"]))
+            if not self.is_slot_bypassed(sess_tr.printer_id, *pair_tr):
+                sess_tr.observe_material(pair_tr, self.state.get("ams_trays") or {})
             if pair_tr not in sess_tr.active_trays_seen:
                 sess_tr.active_trays_seen.append(pair_tr)
             if not sess_tr.tray_log or sess_tr.tray_log[-1][1] != pair_tr:
@@ -5131,7 +5149,8 @@ class PrinterHub:
 
             # Match against active user inventory spools (never auto-creating fake generic spools!)
             cur_cands = await conn.execute("SELECT * FROM spools WHERE archived = 0 ORDER BY id ASC")
-            best_match: tuple[tuple[int, int, int, float, int], int] | None = None
+            best_match = None
+            ambiguous = False
             for cand in await cur_cands.fetchall():
                 cid = int(cand["id"])
                 if cid in occupied_elsewhere:
@@ -5170,11 +5189,14 @@ class PrinterHub:
                     # but still match the user's PETG spool rather than failing and keeping a stale PLA spool!
                     sub_rank = 2
                 rfid_rank = 0 if (is_ext_slot or not (_is_real_rfid(cand["tray_uuid"]) or _is_real_rfid(cand["tag_uid"]))) else 1
-                rank = (brand_rank, sub_rank, rfid_rank, round(cdist if not cname_match else min(cdist, 5.0), 2), cid)
+                rank = (brand_rank, sub_rank, rfid_rank, round(cdist if not cname_match else min(cdist, 5.0), 2))
                 if best_match is None or rank < best_match[0]:
                     best_match = (rank, cid)
+                    ambiguous = False
+                elif rank == best_match[0]:
+                    ambiguous = True
 
-            if best_match is not None:
+            if best_match is not None and not ambiguous:
                 matched_id = best_match[1]
                 await conn.execute(
                     """
@@ -5695,6 +5717,8 @@ class PrinterHub:
                 return sp
 
             def make_entry(base: dict[str, Any], pair: tuple[int, int], sp: Any, grams: float) -> dict[str, Any]:
+                if sp is not None and not sess.accepts_material(pair, sp["material"], base.get("filament_type")):
+                    sp = None
                 cost_kg = float(sp["cost_per_kg"]) if (sp is not None and sp["cost_per_kg"] is not None) else default_cost_kg
                 e = dict(base)
                 e.update(
@@ -6576,6 +6600,8 @@ class PrinterHub:
         if self.state["active_slot"]:
             init_tray = (self.state["active_slot"]["ams_id"], self.state["active_slot"]["slot_id"])
             if cur_layer >= 1 or str(self.state.get("gcode_state") or "").upper() == "RUNNING":
+                if not self.is_slot_bypassed(sess.printer_id, *init_tray):
+                    sess.observe_material(init_tray, self.state.get("ams_trays") or {})
                 if init_tray not in sess.active_trays_seen:
                     sess.active_trays_seen.append(init_tray)
                 if not sess.tray_log or sess.tray_log[-1][1] != init_tray:
@@ -7128,11 +7154,14 @@ class PrinterHub:
                             )
                             spool = await cur_ext_sa.fetchone()
 
-                    # 4. Final material + color fallback
+                    # An unassigned tray cannot borrow a similar reel from another tray.
                     if spool is None:
                         spool = await resolve_spool_for_slot(
                             conn, printer_id, hw_ams, hw_slot, s_est.filament_type, s_est.color_hex
                         )
+
+                    if spool is not None and not sess.accepts_material((hw_ams, hw_slot), spool["material"], s_est.filament_type):
+                        spool = None
 
                     # Precision Filament Accounting v2: real slicer density (never blind 1.24) + per-material waste % + dynamic G-code overhead + non-duplicating AMS swap waste
                     sp_keys = set(spool.keys()) if spool is not None else set()
@@ -7427,49 +7456,32 @@ class PrinterHub:
                 spool = None
                 resolved_ams = EXTERNAL_AMS_ID
                 resolved_slot = EXTERNAL_SLOT_ID
-                if printer_id and sess.active_trays_seen:
-                    tr_ams, tr_slot = sess.active_trays_seen[-1]
-                    tr_sp = await resolve_spool_for_slot(conn, printer_id, tr_ams, tr_slot)
-                    if tr_sp is not None:
-                        spool = tr_sp
-                        resolved_ams, resolved_slot = tr_ams, tr_slot
-
-                same_pr_for_mount = self.state.get("printer_id") == printer_id
-                if spool is None:
-                    msid = (
-                        sess.mounted_spool_id
-                        or sess.slot_snapshot.get((EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID))
-                        or (self.state.get("mounted_spool_id") if same_pr_for_mount else None)
-                    )
-                    if printer_id and not msid:
-                        cur_ms = await conn.execute("SELECT mounted_spool_id FROM printers WHERE id = ?", (printer_id,))
-                        r_ms = await cur_ms.fetchone()
-                        if r_ms and r_ms["mounted_spool_id"] is not None:
-                            msid = int(r_ms["mounted_spool_id"])
-                    if msid:
-                        if int(msid) in sess.finished_swap_spools:
-                            cur_sp_m = await conn.execute("SELECT * FROM spools WHERE id = ?", (int(msid),))
-                        else:
-                            cur_sp_m = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(msid),))
-                        spool = await cur_sp_m.fetchone()
-                    if spool is None and sess.mid_print_swaps:
-                        last_sw_id = next(
-                            (sw.get("new_spool_id") for sw in reversed(sess.mid_print_swaps) if sw.get("new_spool_id") is not None),
-                            None,
-                        )
-                        if last_sw_id is not None:
-                            cur_sw_n = await conn.execute("SELECT * FROM spools WHERE id = ?", (int(last_sw_id),))
-                            spool = await cur_sw_n.fetchone()
-                    if spool is None and printer_id:
-                        cur_ms2 = await conn.execute("SELECT mounted_spool_id FROM printers WHERE id = ?", (printer_id,))
-                        r_ms2 = await cur_ms2.fetchone()
-                        if r_ms2 and r_ms2["mounted_spool_id"] is not None:
-                            cur_sp_m2 = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(r_ms2["mounted_spool_id"]),))
-                            spool = await cur_sp_m2.fetchone()
-                if spool is None and printer_id:
-                    spool = await resolve_spool_for_slot(conn, printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
-
-                mat_type = str(spool["material"] or "PLA") if spool else "PLA"
+                if sess.active_trays_seen:
+                    # An unsliced total cannot be charged in full to the last
+                    # tray of a multicolour print, nor to a later replacement.
+                    resolved_ams, resolved_slot = sess.active_trays_seen[-1]
+                    feeds = set(sess.active_trays_seen)
+                    ids = {sess.slot_snapshot.get(pair) for pair in feeds}
+                    ids.update(sid for _, pair, sid in sess.assign_log if pair in feeds)
+                    if len(ids) == 1 and None not in ids:
+                        sid = ids.pop()
+                        spool = await (await conn.execute(
+                            "SELECT * FROM spools WHERE id=? AND (archived=0 OR ?)",
+                            (sid, sid in sess.finished_swap_spools))).fetchone()
+                    elif len(feeds) == 1 and ids == {None}:
+                        # Old sessions lack a saved feed. Accept only the observed
+                        # tray and an assignment already present at job start.
+                        spool = await resolve_spool_for_slot(
+                            conn, printer_id, resolved_ams, resolved_slot, finished=dt_start or now_dt)
+                elif sess.mounted_spool_id or sess.slot_snapshot.get((EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)):
+                    sid = sess.mounted_spool_id or sess.slot_snapshot[(EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)]
+                    spool = await (await conn.execute(
+                        "SELECT * FROM spools WHERE id=? AND (archived=0 OR ?)",
+                        (sid, sid in sess.finished_swap_spools))).fetchone()
+                pair_single = (resolved_ams, resolved_slot)
+                if spool is not None and not sess.accepts_material(pair_single, spool["material"]):
+                    spool = None
+                mat_type = str(spool["material"] or "PLA") if spool else sess.feed_materials.get(pair_single, "")
                 sp_sub_s = str(spool["subtype"] or "") if (spool is not None and "subtype" in spool.keys()) else ""
                 col_hex = hex6(spool["rgba"]) if spool else "#00AE42"
                 diam_mm = float(spool["diameter_mm"] or 1.75) if (spool is not None and "diameter_mm" in spool.keys() and spool["diameter_mm"]) else 1.75

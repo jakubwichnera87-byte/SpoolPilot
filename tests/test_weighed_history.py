@@ -57,7 +57,7 @@ def test_delayed_cloud_correction_and_refund(tmp_path, monkeypatch, sample, rest
                 "VALUES ('PLA', 120, ?, ?)", (measured, since[slot])
             ).lastrowid
             ids.append(sid)
-            conn.execute("INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id) VALUES (?, 0, ?, ?)",
+            conn.execute("INSERT INTO slot_assignments (printer_id, ams_id, slot_id, spool_id, updated_at) VALUES (?, 0, ?, ?, '2025-12-31')",
                          (pid, slot, sid))
     asyncio.run(sync())
     assert weights() == expected(sample["debit"])

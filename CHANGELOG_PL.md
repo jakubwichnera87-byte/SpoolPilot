@@ -2,6 +2,14 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md) | [Archiwum wydań](docs/releases/README.md)
 
+## [20.0.4 Stable] - 2026-12-17
+
+[Pobieranie i aktualizacja](docs/releases/v20.0.4.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)
+
+- Przy rozliczaniu wydruku SpoolPilot sprawdza materiał. Gdy projekt zgłasza PETG, a w slocie jest przypisane PLA, zużycie pozostaje do sprawdzenia. W historii widać ostrzeżenie o sprzecznych materiałach. Wcześniejsze wpisy i ważenia pozostają bez automatycznych korekt.
+- Przy późnej synchronizacji z Bambu Cloud program sprawdza czas przypisania szpuli. Po zamianie dwóch szpul oblicza zmianę zużycia osobno dla każdej z nich i uwzględnia późniejsze ważenia.
+- Android Stable wykrywa zainstalowaną obok aplikację TEST i pokazuje w ustawieniach instrukcję przejścia oraz wybór kopii w trybie samodzielnym.
+
 ## [20.0.3 Stable] - 2026-12-17
 
 [Pobieranie i aktualizacja](docs/releases/v20.0.3.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)

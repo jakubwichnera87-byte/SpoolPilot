@@ -1261,18 +1261,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         perPrintOverheadG: cur.settings.per_print_overhead_g,
       });
 
-      for (const np of reconciled.newPrints) {
-        if (np.cloud_task_id && Array.isArray(np.slot_breakdown) && np.slot_breakdown.length > 0) {
-          const tMap: Record<string, number> = {};
-          for (const sb of np.slot_breakdown) {
-            if (sb.ams_id != null && sb.slot_id != null && typeof sb.spool_id === "number" && sb.spool_id !== 0) {
-              tMap[`${sb.ams_id}:${sb.slot_id}`] = sb.spool_id;
-            }
-          }
-          maybeQueueCloudTaskHint(np.cloud_task_id, tMap);
-        }
-      }
-
+      // Never send the current tray as historical evidence after a print.
+      // Only observations made while the same device was printing can do that.
       const nextPrints =
         reconciled.newPrints.length > 0 ? [...reconciled.newPrints, ...cur.prints] : cur.prints;
       const nextSpools = reconciled.deductedCount > 0 ? reconciled.updatedSpools : cur.spools;

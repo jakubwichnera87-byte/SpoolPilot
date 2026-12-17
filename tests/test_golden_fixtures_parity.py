@@ -264,3 +264,9 @@ def test_stopped_layer_grams_include_only_unskipped_extrusion():
         for offset,key in [(0,"full_g"),(-1,"before_g")]:
             grams = slot_grams_from_analysis(ga,{1:12,2:6},sample["layer"]+offset,{101:1} if sample["skipped"] else {})
             assert grams[sample["slot"]] == sample[key]
+
+
+def test_same_colour_is_not_a_material_match():
+    from backend.bambu_cloud import material_conflict
+    for case in _load("cloud_tasks_grams.json")["material_checks"]:
+        assert material_conflict(case["report"], case["reel"]) is case["conflict"]

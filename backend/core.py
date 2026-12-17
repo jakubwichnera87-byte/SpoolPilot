@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.3"
+APP_VERSION = "20.0.4"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -1614,7 +1614,7 @@ async def _build_slots_view(
     if printer_id is not None:
         cur = await conn.execute(
             """
-            SELECT sa.ams_id, sa.slot_id, sa.spool_id, sa.manual_lock, s.*
+            SELECT sa.ams_id, sa.slot_id, sa.spool_id, sa.manual_lock, sa.updated_at AS assigned_at, s.*
             FROM slot_assignments sa
             JOIN spools s ON s.id = sa.spool_id
             WHERE sa.printer_id = ? AND s.archived = 0
@@ -1713,6 +1713,8 @@ async def _build_slots_view(
                 "is_external": bool(sdef.get("is_external", ams_id in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2))),
                 "is_active_extruder": is_active,
                 "manual_lock": has_manual_lock,
+                "assigned_at": (assigned_row["assigned_at"] if assigned_row is not None
+                                and "assigned_at" in assigned_row.keys() else None),
                 "spool_id": spool_dict["id"] if spool_dict is not None else None,
                 "spool": spool_dict,
                 "hardware": hw,
@@ -3996,6 +3998,7 @@ class MobilePendingOp(BaseModel):
     platform: str | None = None
     external_id: str | None = None
     slot_spool_map: dict[str, int] | None = None
+    observed_running: bool | None = None
     target_waste_pct: float | None = None
     reset_ema: bool | None = None
     settings_data: dict[str, Any] | None = None
@@ -4234,9 +4237,15 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
     async def _save_and_reconcile_cloud_task_spool_hint(
         tid_raw: str,
         raw_map: dict[str, Any],
+        op: MobilePendingOp,
         reconcile_existing: bool = True,
     ) -> int:
         tid_s = str(tid_raw or "").strip()
+        # Legacy clients omitted observed_running. Modern clients distinguish
+        # an in-print reading from a guess made only after completion.
+        if op.observed_running is False:
+            return 0
+        serial = str(op.printer_serial or "").strip().upper()
         if not tid_s or not isinstance(raw_map, dict):
             return 0
         clean_map: dict[str, int] = {}
@@ -4255,6 +4264,13 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
         reattributed = 0
         c_h = await get_db()
         try:
+            await c_h.execute("BEGIN IMMEDIATE")
+            if serial:
+                owner = await (await c_h.execute(
+                    "SELECT p.serial_number FROM prints j LEFT JOIN printers p ON j.printer_id=p.id WHERE j.cloud_task_id=?",
+                    (tid_s,))).fetchone()
+                if owner and str(owner[0] or "").strip().upper() != serial:
+                    return 0
             raw_existing = await get_setting(c_h, "cloud_task_spool_hints_json", "{}")
             try:
                 hints_obj = json.loads(raw_existing or "{}")
@@ -4262,91 +4278,18 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     hints_obj = {}
             except Exception:
                 hints_obj = {}
-            merged_entry = dict(hints_obj.get(tid_s) or {}) if isinstance(hints_obj.get(tid_s), dict) else {}
+            key = f"{serial}/{tid_s}" if serial else tid_s
+            merged_entry = dict(hints_obj.get(key) or {}) if isinstance(hints_obj.get(key), dict) else {}
             merged_entry.update(clean_map)
-            hints_obj[tid_s] = merged_entry
+            hints_obj[key] = merged_entry
             if len(hints_obj) > 200:
                 for old_k in list(hints_obj.keys())[:-200]:
                     hints_obj.pop(old_k, None)
             await set_setting(c_h, "cloud_task_spool_hints_json", json.dumps(hints_obj, separators=(",", ":")))
 
             if reconcile_existing:
-                cur_pr = await c_h.execute(
-                    "SELECT id, grams_deducted, slot_breakdown_json FROM prints WHERE cloud_task_id = ? LIMIT 1",
-                    (tid_s,),
-                )
-                pr_row = await cur_pr.fetchone()
-                if pr_row and int(pr_row["grams_deducted"] or 0) == 1 and pr_row["slot_breakdown_json"]:
-                    try:
-                        bds = json.loads(pr_row["slot_breakdown_json"])
-                    except Exception:
-                        bds = []
-                    if isinstance(bds, list) and bds:
-                        changed_bd = False
-                        for bd in bds:
-                            if not isinstance(bd, dict):
-                                continue
-                            g_val = float(bd.get("grams") or 0.0)
-                            if g_val <= 0.0:
-                                continue
-                            a_id = int(bd.get("ams_id") if bd.get("ams_id") is not None else -1)
-                            s_id = int(bd.get("slot_id") if bd.get("slot_id") is not None else 0)
-                            want_sid = clean_map.get(f"{a_id}:{s_id}")
-                            if not want_sid and a_id in (254, 255):
-                                want_sid = clean_map.get("255:0") or clean_map.get("254:0")
-                            cur_sid = int(bd.get("spool_id") or 0)
-                            if not want_sid or want_sid == cur_sid:
-                                continue
-                            cur_new_sp = await c_h.execute("SELECT * FROM spools WHERE id = ?", (want_sid,))
-                            new_sp = await cur_new_sp.fetchone()
-                            if not new_sp:
-                                continue
-                            if cur_sid > 0:
-                                await c_h.execute(
-                                    """
-                                    UPDATE spools
-                                    SET weight_used = ROUND(MAX(0.0, COALESCE(weight_used, 0.0) - ?), 2),
-                                        grams_used_since_last_weigh = ROUND(MAX(0.0, COALESCE(grams_used_since_last_weigh, 0.0) - ?), 2),
-                                        updated_at = datetime('now')
-                                    WHERE id = ?
-                                    """,
-                                    (g_val, g_val, cur_sid),
-                                )
-                            await c_h.execute(
-                                """
-                                UPDATE spools
-                                SET weight_used = ROUND(COALESCE(weight_used, 0.0) + ?, 2),
-                                    grams_used_since_last_weigh = ROUND(COALESCE(grams_used_since_last_weigh, 0.0) + ?, 2),
-                                    updated_at = datetime('now')
-                                WHERE id = ?
-                                """,
-                                (g_val, g_val, want_sid),
-                            )
-                            if cur_sid > 0:
-                                await c_h.execute(
-                                    "UPDATE spool_usage_logs SET spool_id = ? WHERE print_id = ? AND spool_id = ?",
-                                    (want_sid, int(pr_row["id"]), cur_sid),
-                                )
-                            bd["spool_id"] = int(new_sp["id"])
-                            bd["spool_name"] = " ".join(
-                                x for x in [new_sp["brand"], new_sp["material"], new_sp["subtype"], new_sp["color_name"]] if x
-                            ).strip()
-                            changed_bd = True
-                            reattributed += 1
-                            logger.info(
-                                "[SyncOps] Re-attributed Cloud task %s slot %s:%s (%.2fg): spool #%s -> #%s",
-                                tid_s,
-                                a_id,
-                                s_id,
-                                g_val,
-                                cur_sid,
-                                want_sid,
-                            )
-                        if changed_bd:
-                            await c_h.execute(
-                                "UPDATE prints SET slot_breakdown_json = ? WHERE id = ?",
-                                (json.dumps(bds), int(pr_row["id"])),
-                            )
+                from .services.cloud_receipts import apply_observation
+                reattributed = await apply_observation(c_h, tid_s, clean_map, serial)
             await c_h.commit()
         finally:
             await c_h.close()
@@ -4360,7 +4303,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
             try:
                 await _save_and_reconcile_cloud_task_spool_hint(
                     _pre_op.cloud_task_id,
-                    _pre_op.slot_spool_map,
+                    _pre_op.slot_spool_map, _pre_op,
                     reconcile_existing=False,
                 )
             except Exception as exc:
@@ -5311,7 +5254,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     continue
                 await _save_and_reconcile_cloud_task_spool_hint(
                     op.cloud_task_id,
-                    op.slot_spool_map,
+                    op.slot_spool_map, op,
                     reconcile_existing=True,
                 )
                 applied += 1
@@ -5814,6 +5757,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
                     "unit_telemetry": s["unit_telemetry"],
                     "spool_id": s["spool"]["id"] if s["spool"] else None,
                     "manual_lock": bool(s.get("manual_lock")),
+                    "assigned_at": s.get("assigned_at"),
                     "dryer_feed": s.get("dryer_feed"),
                     "backup_group_peers": s.get("backup_group_peers") or [],
                 }

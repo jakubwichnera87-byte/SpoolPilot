@@ -115,3 +115,46 @@ describe("standalone cloudSync offline helpers", () => {
     expect(res.updatedSpools[0]!.remaining_g).toBe(800);
   });
 });
+
+import tasks from "../../../../tests/fixtures/cloud_tasks_grams.json";
+import { materialConflict } from "../slotCheck";
+
+it.each(tasks.material_checks)("checks polymer identity separately from colour", sample => {
+  expect(materialConflict(sample.report, sample.reel)).toBe(sample.conflict);
+});
+
+it("uses the historical reel per slot and does not debit a replacement", () => {
+  const task = tasks.historical_swap;
+  const spools = [1, 2].map(id => makeSpool({ id, rgba: "000000FF" }));
+  const slots = spools.map((spool, slot_id) => ({ ...makeSlot(spool), slot_id, assigned_at: "2026-01-03T10:00:00Z" }));
+  const args = { tasks: [task], slots, existingPrints: [{ cloud_task_id: "800" } as PrintJob],
+    spools, wasteMultiplierPct: 0, perPrintOverheadG: 0 };
+  const unmatched = reconcileFinishedCloudTasksOffline(args);
+  expect(unmatched.deductedCount).toBe(0);
+  const observedSlots = new Map([[String(task.id), task.during]]);
+  const result = reconcileFinishedCloudTasksOffline({ ...args, observedSlots });
+  expect(result.updatedSpools.map(sp => sp.weight_used - 200)).toEqual(task.debit);
+  expect(result.newPrints[0]?.slot_breakdown?.map(r => r.spool_id)).toEqual([2, 1]);
+  const different = { ...task, amsDetailMapping: task.amsDetailMapping.map(item =>
+    ({ ...item, targetColor: "000000FF", targetFilamentType: "PETG" })) };
+  const conflict = reconcileFinishedCloudTasksOffline({ ...args, observedSlots, tasks: [different] });
+  expect(conflict.updatedSpools.map(sp => sp.weight_used)).toEqual([200, 200]);
+  expect(conflict.newPrints[0]?.slot_breakdown?.map(r => r.spool_id)).toEqual([null, null]);
+});
+
+import { findBestNonRfidSpoolMatch } from "../../store/storeHelpers";
+
+it("requires a reel choice for identical dryer spools and rejects stale PLA in a locked AMS slot", () => {
+  const reels = ["PLA", "PETG", "PETG"].map((material, i) =>
+    makeSpool({ id: i + 1, rgba: "000000FF", is_rfid: false, material }));
+  expect(findBestNonRfidSpoolMatch(reels, new Set(), "PETG", "000000FF")).toBeNull();
+  const task = { ...tasks.historical_swap, amsDetailMapping: [{ ams: 0, weight: 45 }] };
+  const args = { tasks: [task], existingPrints: [{ cloud_task_id: "800" } as PrintJob],
+    spools: reels, wasteMultiplierPct: 0, perPrintOverheadG: 0 };
+  function feed(index: number) {
+    const slots = [{ ...makeSlot(reels[index]!), live_tray: { tray_type: "PETG", present: true }, manual_lock: true }];
+    return reconcileFinishedCloudTasksOffline({ ...args, slots }).updatedSpools.map(sp => sp.weight_used);
+  }
+  expect(feed(0)).toEqual([200, 200, 200]);
+  expect(feed(2)).toEqual([200, 200, 245]);
+});

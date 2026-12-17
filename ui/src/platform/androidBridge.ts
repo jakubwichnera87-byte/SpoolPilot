@@ -12,6 +12,7 @@ import type { TabId } from "../types/domain";
 export interface NativeBridgeApi {
   // Exact MainActivity.java @JavascriptInterface signatures
   getAppVersion?: () => string;
+  hasTestInstallation?: () => boolean;
   loadState?: () => string;
   loadPendingOps?: () => string;
   savePendingOps?: (json: string) => boolean;

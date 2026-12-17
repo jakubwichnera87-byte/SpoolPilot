@@ -5,7 +5,7 @@
 import type { ActivePrintFilament, AppSettings, PrintJob, SlotView, Spool } from "../types/domain";
 import { buildFilamentAccountingBreakdown, classifyRunoutRisk, driftMarginG, gramsSinceWeigh, round2, wasteForMaterial } from "./accountingLocal";
 import { beforeLastWeigh, utcMillis } from "./manualPrint";
-import { slotIssue } from "./slotCheck";
+import { materialConflict, slotIssue } from "./slotCheck";
 import { evaluateAmsBackupCoverage } from "./amsBackup";
 
 export interface CloudAmsMappingItem {
@@ -16,6 +16,7 @@ export interface CloudAmsMappingItem {
   targetColor?: string;
   filamentId?: string;
   filamentType?: string;
+  targetFilamentType?: string;
   weight?: number | string;
 }
 
@@ -269,12 +270,16 @@ export function reconcileFinishedCloudTasksOffline(params: {
       const candidate = observed ? observed[slotKey] ?? null : assigned;
       const current = spools.find(sp => sp.id === candidate);
       const conflict = sl && current && assigned === candidate && slotIssue({ ...sl, spool: current });
-      const spId = conflict || !current || amsId < 0 ? null : candidate;
+      const materials = (task.amsDetailMapping ?? []).filter(item => cloudSlotKey(item) === slotKey && Number(item.weight) > 0)
+        .flatMap(item => [item.targetFilamentType?.trim(), item.filamentType?.trim()]).filter(Boolean);
+      const wrongMaterial = materials.some(m => materialConflict(m, current?.material));
+      const replaced = !observed && sl?.assigned_at && utcMillis(sl.assigned_at) > end;
+      const spId = conflict || wrongMaterial || replaced || !current || amsId < 0 ? null : candidate;
       const spIdx = spId != null ? nextSpools.findIndex((s) => s.id === spId) : -1;
 
       const { total_g, breakdown } = buildFilamentAccountingBreakdown(rawG, {
         ...wasteForMaterial(wasteMultiplierPct, params.materialFactors,
-          nextSpools[spIdx]?.material || "PLA", nextSpools[spIdx]?.subtype),
+          nextSpools[spIdx]?.material || materials[0] || "PLA", nextSpools[spIdx]?.subtype),
         startup_overhead_g: perPrintOverheadG,
         add_overhead: breakdownList.length === 0,
         density_ratio: 1.0, // Cloud mode: never blindly assume 1.24
@@ -303,6 +308,7 @@ export function reconcileFinishedCloudTasksOffline(params: {
         slot_id: slotId,
         slot_label: sl?.title || (amsId < 0 ? "—" : slotKey),
         spool_id: spId,
+        filament_type: materials[0],
         spool_name: spIdx >= 0 ? nextSpools[spIdx]!.color_name : undefined,
         grams: total_g,
         raw_grams: rawG,

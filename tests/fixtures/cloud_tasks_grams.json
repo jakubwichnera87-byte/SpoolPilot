@@ -1,4 +1,17 @@
 {
+  "material_checks": [
+    {"report": "PETG", "reel": "PLA", "conflict": true},
+    {"report": "PLA", "reel": "PETG", "conflict": true},
+    {"report": "PLA Matte", "reel": "PLA+", "conflict": false},
+    {"report": "PET-G", "reel": "PETG-HF", "conflict": false},
+    {"report": "", "reel": "PLA", "conflict": false}
+  ],
+  "historical_swap": {
+    "id": 810, "deviceId": "0309BA123456789", "status": 2, "title": "Two PLA reels",
+    "startTime": "2026-01-02T09:00:00Z", "endTime": "2026-01-02T10:00:00Z",
+    "weight": 45, "amsDetailMapping": [{"ams": 0, "weight": 31}, {"ams": 1, "weight": 14}],
+    "during": {"0:0": 2, "0:1": 1}, "after": {"0:0": 1, "0:1": 2}, "debit": [14, 31]
+  },
   "slot_keys": [
     {"ams": 1, "amsId": 0, "slotId": 0, "key": "0:1"},
     {"ams": 3, "amsId": 0, "slotId": 0, "key": "0:3"},

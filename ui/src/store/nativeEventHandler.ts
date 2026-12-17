@@ -163,6 +163,8 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
               ...curSlots[targetIdx]!,
               spool: spoolObj,
               spool_id: spoolObj.id,
+              assigned_at: curSlots[targetIdx]!.spool_id === spoolObj.id
+                ? curSlots[targetIdx]!.assigned_at : new Date().toISOString(),
               manual_lock: false,
             };
             spoolsChanged = true;

@@ -342,7 +342,8 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         const chosen = current?.other_mount ? { ...current, other_mount: undefined } : current ?? null;
         const nextSlots = s.slots.map((sl) => {
           if (sl.ams_id === amsId && sl.slot_id === slotId) {
-            return { ...sl, spool_id: chosen ? chosen.id : null, spool: chosen, manual_lock: !!chosen && manualLock };
+            return { ...sl, spool_id: chosen ? chosen.id : null, spool: chosen, manual_lock: !!chosen && manualLock,
+              assigned_at: chosen && chosen.id !== (sl.spool_id ?? sl.spool?.id) ? new Date().toISOString() : sl.assigned_at };
           }
           if (chosen && (sl.spool_id === chosen.id || sl.spool?.id === chosen.id)) {
             return { ...sl, spool_id: null, spool: null, manual_lock: false };

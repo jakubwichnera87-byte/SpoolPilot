@@ -100,6 +100,7 @@ export interface Spool {
 }
 
 export interface SlotView {
+  assigned_at?: string;
   ams_id: number;
   slot_id: number;
   title: string;

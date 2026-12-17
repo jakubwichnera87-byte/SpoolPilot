@@ -1563,12 +1563,22 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
     public class NativeBridge {
 
         @JavascriptInterface
+        public boolean hasTestInstallation() {
+            try {
+                getPackageManager().getPackageInfo("app.bambuspool.test", 0);
+                return true;
+            } catch (android.content.pm.PackageManager.NameNotFoundException | SecurityException absent) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
         public String getAppVersion() {
             try {
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "20.0.3";
+            return "20.0.4";
         }
 
         @JavascriptInterface

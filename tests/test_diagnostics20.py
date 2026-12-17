@@ -68,7 +68,7 @@ async def test_probes_use_saved_port_and_distinguish_mqtt_from_reports(tmp_path,
     monkeypatch.setattr(diagnostics, "_probe_tcp", probe)
     status = {"awaiting_report": True, "broker_connected": True, "cloud_mqtt_connected": True,
               "lan_connected": True, "online": True, "printer_online": False}
-    report = await diagnostics.run_connection_diagnostic(status, "20.0.3", language)
+    report = await diagnostics.run_connection_diagnostic(status, "20.0.4", language)
     assert ("127.0.0.1", 18883) in calls
     assert ("127.0.0.1", 990) in calls
     assert not any(term in json.dumps(report) for term in
@@ -79,7 +79,7 @@ async def test_probes_use_saved_port_and_distinguish_mqtt_from_reports(tmp_path,
     assert ("Czekam" if language == "pl" else "Waiting") in steps["hub_live"]["detail"]
     assert not report["ok"]
     calls.clear()
-    report = await diagnostics.run_connection_diagnostic({"printer_online": True}, "20.0.3", language)
+    report = await diagnostics.run_connection_diagnostic({"printer_online": True}, "20.0.4", language)
     assert next(s for s in report["steps"] if s["id"] == "hub_live")["status"] == "ok"
 
 

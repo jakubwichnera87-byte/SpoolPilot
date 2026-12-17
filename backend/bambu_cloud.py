@@ -696,6 +696,45 @@ def material_family(raw: str | None) -> str:
     return head
 
 
+def material_conflict(reported: str | None, mounted: str | None) -> bool:
+    """An exact colour or a tray number never overrides a different polymer."""
+    a, b = material_family(reported), material_family(mounted)
+    return bool(a and b and a != b)
+
+
+def _aggregate_cloud_trays(ams_details: list[dict[str, Any]]) -> dict[tuple[int, int], dict[str, Any]]:
+    """Use the same material checks in automatic import and manual history review."""
+    aggregated: dict[tuple[int, int], dict[str, Any]] = {}
+    for item in ams_details:
+        try:
+            raw_w = float(item.get("weight") or 0.0)
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if not math.isfinite(raw_w) or raw_w <= 0:
+            continue
+        ams_id, slot_id = map_cloud_ams_detail(item)
+        ftype = str(item.get("targetFilamentType") or item.get("filamentType") or "").strip()
+        fcol = normalize_rgba(item.get("targetColor") or item.get("sourceColor"))
+        key = (ams_id, slot_id)
+        if key not in aggregated:
+            aggregated[key] = {
+                "ams_id": ams_id,
+                "slot_id": slot_id,
+                "raw_grams": 0.0,
+                "filament_type": ftype,
+                "rgba": fcol,
+            }
+        record = aggregated[key]
+        source = item.get("filamentType")
+        if material_conflict(source, ftype) or material_conflict(record["filament_type"], ftype):
+            record["conflict"] = True
+        if not record["filament_type"]:
+            record["filament_type"] = ftype
+        record["raw_grams"] += raw_w
+
+    return aggregated
+
+
 async def resolve_spool_for_slot(
     conn: aiosqlite.Connection,
     printer_id: int | None,
@@ -703,54 +742,26 @@ async def resolve_spool_for_slot(
     slot_id: int,
     filament_type: str | None = None,
     color_rgba: str | None = None,
+    *,
+    finished: datetime | None = None,
 ) -> aiosqlite.Row | None:
-    if printer_id is not None:
-        cur = await conn.execute(
-            """
-            SELECT s.*
-            FROM slot_assignments sa
-            JOIN spools s ON s.id = sa.spool_id
-            WHERE sa.printer_id = ? AND sa.ams_id = ? AND sa.slot_id = ? AND s.archived = 0
-            """,
-            (printer_id, ams_id, slot_id),
-        )
-        assigned = await cur.fetchone()
-        if assigned is not None:
-            return assigned
-
-    if (filament_type or color_rgba) and printer_id is not None:
-        # Fallback ONLY among spools that are physically on THIS printer (assigned to one of its slots or
-        # mounted on it). Matching against the whole inventory used to deduct grams from a spool sitting on a
-        # shelf or loaded on another printer, just because its colour looked similar.
-        cur = await conn.execute(
-            """
-            SELECT DISTINCT s.*
-            FROM spools s
-            WHERE s.archived = 0
-              AND (
-                s.id IN (SELECT spool_id FROM slot_assignments WHERE printer_id = ?)
-                OR s.id = (SELECT mounted_spool_id FROM printers WHERE id = ?)
-              )
-            ORDER BY s.last_used_at DESC, s.id ASC
-            """,
-            (printer_id, printer_id),
-        )
-        candidates = await cur.fetchall()
-        wanted_mat = material_family(filament_type)
-        best_row = None
-        best_dist = 999.0
-        for row in candidates:
-            row_mat = material_family(row["material"])
-            if wanted_mat and row_mat and wanted_mat != row_mat:
-                continue
-            dist = color_distance(row["rgba"], color_rgba) if color_rgba else 0.0
-            if dist < best_dist:
-                best_dist = dist
-                best_row = row
-        if best_row is not None and best_dist <= 75.0:
-            return best_row
-
-    return None
+    # Similar colours in another tray are not evidence of use. Keep the
+    # row unlinked until the operator supplies a historical assignment.
+    if printer_id is None or ams_id < 0:
+        return None
+    cur = await conn.execute(
+        """SELECT s.*, sa.updated_at AS assignment_time
+           FROM slot_assignments sa JOIN spools s ON s.id=sa.spool_id
+           WHERE sa.printer_id=? AND sa.ams_id=? AND sa.slot_id=? AND s.archived=0""",
+        (printer_id, ams_id, slot_id),
+    )
+    row = await cur.fetchone()
+    if row is None or material_conflict(filament_type, row["material"]):
+        return None
+    mounted = _parse_iso(row["assignment_time"])
+    if finished and mounted and mounted > finished:
+        return None
+    return row
 
 
 def compute_cloud_failed_scale(
@@ -1358,28 +1369,7 @@ async def sync_cloud_tasks(
                 planned_total_g = round(max(0.0, est_total), 2)
 
                 if ams_details and detail_sum > 0:
-                    aggregated: dict[tuple[int, int], dict[str, Any]] = {}
-                    for item in ams_details:
-                        try:
-                            raw_w = float(item.get("weight") or 0.0)
-                        except (ValueError, TypeError, OverflowError):
-                            continue
-                        if not math.isfinite(raw_w) or raw_w <= 0:
-                            continue
-                        ams_id, slot_id = map_cloud_ams_detail(item)
-                        ftype = (item.get("targetFilamentType") or item.get("filamentType") or "").strip()
-                        fcol = normalize_rgba(item.get("targetColor") or item.get("sourceColor"))
-                        key = (ams_id, slot_id)
-                        if key not in aggregated:
-                            aggregated[key] = {
-                                "ams_id": ams_id,
-                                "slot_id": slot_id,
-                                "raw_grams": 0.0,
-                                "filament_type": ftype,
-                                "rgba": fcol,
-                            }
-                        aggregated[key]["raw_grams"] += raw_w
-
+                    aggregated = _aggregate_cloud_trays(ams_details)
                     overhead_added = False
                     for (ams_id, slot_id), info in aggregated.items():
                         planned_slot_g = round(info["raw_grams"], 2)
@@ -1392,42 +1382,22 @@ async def sync_cloud_tasks(
                             primary_color = hex6(fcol)
 
                         spool = None
-                        if ams_id >= 0 and (effective_deduct or is_cancelled_cloud):
-                            _task_h = cloud_task_spool_hints.get(tid_str) or {}
+                        if ams_id >= 0 and not info.get("conflict") and (effective_deduct or is_cancelled_cloud):
+                            _task_h = cloud_task_spool_hints.get(f"{dev_id}/{tid_str}") or cloud_task_spool_hints.get(tid_str) or {}
                             _hint_sid = _task_h.get(f"{ams_id}:{slot_id}")
-                            if not _hint_sid and ams_id in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2):
-                                _hint_sid = _task_h.get(f"{EXTERNAL_AMS_ID}:0") or _task_h.get(f"{EXTERNAL_AMS_ID_2}:0")
                             if _hint_sid:
-                                _cur_hs = await conn.execute("SELECT * FROM spools WHERE id = ?", (int(_hint_sid),))
-                                spool = await _cur_hs.fetchone()
-                                if spool is not None:
-                                    logger.info(
-                                        "[CloudSync] Task %s slot %s:%s resolved via mobile historical hint -> spool #%s",
-                                        tid_str,
-                                        ams_id,
-                                        slot_id,
-                                        spool["id"],
-                                    )
-                            if spool is None:
-                                spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, None, None)
-                            if spool is None and ams_id == EXTERNAL_AMS_ID_2:
+                                spool = await (await conn.execute("SELECT * FROM spools WHERE id = ?", (int(_hint_sid),))).fetchone()
+                            elif not _task_h:
                                 spool = await resolve_spool_for_slot(
-                                    conn, task_printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, None, None
+                                    conn, task_printer_id, ams_id, slot_id, ftype, finished=dt_e_task
                                 )
-                            if (
-                                spool is None
-                                and ams_id in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2)
-                                and task_printer is not None
-                                and "mounted_spool_id" in task_printer.keys()
-                                and task_printer["mounted_spool_id"]
-                            ):
-                                cur_ms = await conn.execute(
-                                    "SELECT * FROM spools WHERE id = ? AND archived = 0",
-                                    (int(task_printer["mounted_spool_id"]),),
-                                )
-                                spool = await cur_ms.fetchone()
-                            if spool is None:
-                                spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, ftype, fcol)
+                                if (spool is None and ams_id == EXTERNAL_AMS_ID and task_printer is not None
+                                        and task_ams_type == "none" and task_printer["mounted_spool_id"]):
+                                    spool = await (await conn.execute(
+                                        "SELECT * FROM spools WHERE id=? AND archived=0",
+                                        (task_printer["mounted_spool_id"],))).fetchone()
+                            if spool and material_conflict(ftype, spool["material"]):
+                                spool = None
 
                         sp_mat_c = (spool["material"] if spool else ftype) or "PLA"
                         sp_sub_c = (spool["subtype"] if (spool and "subtype" in spool.keys()) else "") or ""
@@ -1506,38 +1476,23 @@ async def sync_cloud_tasks(
                                 "filament_label": format_spool_filament_label(spool) if spool else "",
                                 "cost_pln": slot_cost,
                                 "accounting": acct_c,
+                                **({"awaiting_assignment": True} if not spool and effective_deduct and not info.get("conflict") else {}),
                             }
                         )
                 elif est_total > 0:
-                    # External / Non-AMS fallback: check historical mobile hint FIRST, then printer.mounted_spool_id, External Slot 255/0, Slot 0/0!
+                    # A total without a tray does not establish that A1 fed the job.
                     raw_ext_g = round(est_total * scale, 2)
                     spool = None
-                    if effective_deduct or is_cancelled_cloud:
-                        _task_h_ext = cloud_task_spool_hints.get(tid_str) or {}
-                        _hint_ext_sid = (
-                            _task_h_ext.get(f"{EXTERNAL_AMS_ID}:0")
-                            or _task_h_ext.get(f"{EXTERNAL_AMS_ID_2}:0")
-                            or (next(iter(_task_h_ext.values())) if len(_task_h_ext) == 1 else None)
-                        )
-                        if _hint_ext_sid:
-                            _cur_hse = await conn.execute("SELECT * FROM spools WHERE id = ?", (int(_hint_ext_sid),))
-                            spool = await _cur_hse.fetchone()
-                            if spool is not None:
-                                logger.info(
-                                    "[CloudSync] Task %s (external) resolved via mobile historical hint -> spool #%s",
-                                    tid_str,
-                                    spool["id"],
-                                )
-                        msid = None
-                        if spool is None and task_printer is not None and "mounted_spool_id" in task_printer.keys() and task_printer["mounted_spool_id"]:
-                            msid = int(task_printer["mounted_spool_id"])
-                        if spool is None and msid:
-                            cur_ms = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (msid,))
-                            spool = await cur_ms.fetchone()
-                        if spool is None:
-                            spool = await resolve_spool_for_slot(conn, task_printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, None, None)
-                        if spool is None:
-                            spool = await resolve_spool_for_slot(conn, task_printer_id, 0, 0, None, None)
+                    if (effective_deduct or is_cancelled_cloud) and task_ams_type == "none":
+                        hints = cloud_task_spool_hints.get(f"{dev_id}/{tid_str}") or cloud_task_spool_hints.get(tid_str) or {}
+                        msid = hints.get(f"{EXTERNAL_AMS_ID}:0") if hints else (
+                            task_printer["mounted_spool_id"] if task_printer else None)
+                        if msid:
+                            spool = await (await conn.execute(
+                                "SELECT * FROM spools WHERE id=? AND archived=0", (int(msid),))).fetchone()
+                        elif not hints:
+                            spool = await resolve_spool_for_slot(conn, task_printer_id, EXTERNAL_AMS_ID,
+                                                                EXTERNAL_SLOT_ID, finished=dt_e_task)
 
                     sp_mat_e = (spool["material"] if spool else "PLA") or "PLA"
                     sp_sub_e = (spool["subtype"] if (spool and "subtype" in spool.keys()) else "") or ""
@@ -3035,28 +2990,7 @@ async def fetch_cloud_breakdown_for_print(
     if not ams_details or detail_sum <= 0:
         return {"ok": False, "error": "Bambu Cloud task has no per-slot amsDetailMapping weights."}
 
-    aggregated: dict[tuple[int, int], dict[str, Any]] = {}
-    for item in ams_details:
-        try:
-            raw_w = float(item.get("weight") or 0.0)
-        except (ValueError, TypeError, OverflowError):
-            continue
-        if not math.isfinite(raw_w) or raw_w <= 0:
-            continue
-        ams_id, slot_id = map_cloud_ams_detail(item)
-        ftype = str(item.get("targetFilamentType") or item.get("filamentType") or "").strip()
-        fcol = normalize_rgba(item.get("targetColor") or item.get("sourceColor"))
-        key = (ams_id, slot_id)
-        if key not in aggregated:
-            aggregated[key] = {
-                "ams_id": ams_id,
-                "slot_id": slot_id,
-                "raw_grams": 0.0,
-                "filament_type": ftype,
-                "rgba": fcol,
-            }
-        aggregated[key]["raw_grams"] += raw_w
-
+    aggregated = _aggregate_cloud_trays(ams_details)
     p_status = str(print_row["status"] or "").strip().lower()
     try:
         cloud_status_code = int(matched_task.get("status") or 0)
@@ -3075,23 +3009,11 @@ async def fetch_cloud_breakdown_for_print(
         grams = round(info["raw_grams"] * scale_ratio, 2)
         ftype = info["filament_type"]
         fcol = info["rgba"]
-        spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, None, None) if ams_id >= 0 else None
-        if spool is None and ams_id == EXTERNAL_AMS_ID_2:
-            spool = await resolve_spool_for_slot(conn, task_printer_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID, None, None)
-        if (
-            spool is None
-            and ams_id in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2)
-            and task_printer is not None
-            and "mounted_spool_id" in task_printer.keys()
-            and task_printer["mounted_spool_id"]
-        ):
-            cur_ms = await conn.execute(
-                "SELECT * FROM spools WHERE id = ? AND archived = 0",
-                (int(task_printer["mounted_spool_id"]),),
+        spool = None
+        if not info.get("conflict"):
+            spool = await resolve_spool_for_slot(
+                conn, task_printer_id, ams_id, slot_id, ftype, finished=_parse_iso(matched_task.get("endTime"))
             )
-            spool = await cur_ms.fetchone()
-        if spool is None and ams_id >= 0:
-            spool = await resolve_spool_for_slot(conn, task_printer_id, ams_id, slot_id, ftype, fcol)
         cost_kg = float(spool["cost_per_kg"]) if (spool is not None and spool["cost_per_kg"] is not None) else default_cost_kg
         slot_cost = round((grams / 1000.0) * cost_kg, 2)
         total_g = round(total_g + grams, 2)

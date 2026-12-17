@@ -62,6 +62,7 @@ interface PairInfoResponse {
 
 export const SettingsScreen: React.FC = () => {
   const t = useAppStore((s) => s.t);
+  const [hasTest] = useState(() => getNativeBridge()?.hasTestInstallation?.() === true);
   const settings = useAppStore((s) => s.settings);
   const dashboard = useAppStore((s) => s.dashboard);
   const pi = dashboard?.pi_server;
@@ -687,7 +688,7 @@ export const SettingsScreen: React.FC = () => {
 
       const apkUrl = String(res.apk_download_url || res.assets?.android_apk?.url || "");
       const relSha = String(res.build_sha || "").trim();
-      const curVer = String(res.current_version || clientBuild.version || "20.0.3");
+      const curVer = String(res.current_version || clientBuild.version || "20.0.4");
 
       // On Android Paired, compare the PHONE's installed APK SHA/version against the GitHub release (not the PC's!)
       let isUpdateAvail = Boolean(res.update_available);
@@ -745,6 +746,16 @@ export const SettingsScreen: React.FC = () => {
 
   return (
     <div className="space-y-5 max-w-4xl" data-testid="screen-settings">
+      {hasTest && (
+        <section data-testid="test-transfer" className="rounded-2xl p-4 bg-sky-500/10 space-y-3">
+          <h2 className="font-bold text-sm">{t("set.test_move")}</h2>
+          <p className="text-sm">{t("set.test_move_help")}</p>
+          {transportMode === "android_standalone" ? (
+            <button type="button" data-testid="test-backup-picker" onClick={handleImportBackupClick}
+              className="rounded-xl bg-sky-700 px-4 py-2 text-sm font-bold text-white">{t("set.test_pick")}</button>
+          ) : <p className="text-sm">{t("set.test_paired")}</p>}
+        </section>
+      )}
       {/* Appearance & Language */}
       <section className="rounded-2xl p-5 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
         <h2 className="font-bold text-sm uppercase tracking-wider text-slate-400">{t("set.appearance")}</h2>

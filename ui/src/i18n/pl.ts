@@ -2,6 +2,11 @@ import type { I18nKey } from "./en";
 
 export const pl: Record<I18nKey, string> = {
   // Nawigacja (5 czystych zakładek, zero ukrytego menu Więcej)
+  "hist.material_conflict": "Sprawdź przypisanie. Materiał w raporcie różni się od materiału szpuli",
+  "set.test_move": "Przenieś dane z TEST do Stable",
+  "set.test_move_help": "W TEST zsynchronizuj zmiany i zapisz kopię JSON. Zatrzymaj TEST. Jeśli dane są na serwerze, sparuj telefon ponownie. Dla bazy lokalnej wybierz kopię i porównaj podgląd przed zastąpieniem danych. Zachowaj TEST do sprawdzenia szpul i historii.",
+  "set.test_pick": "Wybierz kopię TEST do podglądu",
+  "set.test_paired": "Telefon korzysta z serwera. Sprawdź szpule po synchronizacji. Aby wczytać kopię do telefonu, przejdź w tryb samodzielny.",
   "work.dashboard": "Przegląd drukarki",
   "work.spools": "Magazyn filamentu",
   "work.history": "Historia i serwis",
@@ -460,6 +465,7 @@ export const pl: Record<I18nKey, string> = {
   "dash.sync_ams": "Auto-przypisz z AMS",
   "dash.ams_auto_badge": "AUTO",
   "dash.ams_locked_badge": "Zablokowany",
+  "dash.dryer_hint": "Podajesz filament z suszarki przez AMS? Wybierz na drukarce właściwy materiał, włącz blokadę i wskaż tutaj szpulę z suszarki. Po odłączeniu rurki zmień przypisanie.",
   "dash.ams_manual_lock_label": "Zablokuj slot przed auto-przypisywaniem AMS",
   "dash.ams_synced_toast": "Automatycznie przypisano sloty AMS",
   "dash.empty_slot": "Pusty slot",

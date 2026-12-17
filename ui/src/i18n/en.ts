@@ -1,5 +1,10 @@
 export const en = {
   // Navigation (5 clean top-level tabs, zero More drawer)
+  "hist.material_conflict": "Check the assignment. Reported material differs from the reel",
+  "set.test_move": "Move from TEST to Stable",
+  "set.test_move_help": "Sync pending changes in TEST, export a JSON backup and stop TEST. Pair again if your data is on a server. For local storage, select the backup and review it before replacing data. Keep TEST until you verify inventory and history.",
+  "set.test_pick": "Preview a TEST backup",
+  "set.test_paired": "This phone uses a server. Check your inventory after sync. To restore a local phone backup, switch to standalone mode.",
   "work.dashboard": "Printer overview",
   "work.spools": "Filament inventory",
   "work.history": "History & maintenance",
@@ -458,6 +463,7 @@ export const en = {
   "dash.sync_ams": "Auto-Assign from AMS",
   "dash.ams_auto_badge": "AUTO",
   "dash.ams_locked_badge": "Locked",
+  "dash.dryer_hint": "Feeding through AMS from a dryer? Set the material on the printer, lock this slot and select the dryer reel here. Change the assignment when you disconnect the tube.",
   "dash.ams_manual_lock_label": "Lock slot against AMS auto-assign",
   "dash.ams_synced_toast": "AMS slots auto-assigned",
   "dash.empty_slot": "Empty slot",

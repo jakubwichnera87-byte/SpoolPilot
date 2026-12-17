@@ -19,6 +19,7 @@ def test_phone_review_cancel_pending_changes_and_persistence():
         browser = pw.chromium.launch()
         page = browser.new_page(viewport={"width": 320, "height": 640}, offline=True)
         page.add_init_script("""window.NativeBridge = {
+          hasTestInstallation: () => true, openBackupViaSafPicker: () => { window.picked = true },
           saveStateAsync: data => { window.name = data }, loadState: () => window.name,
           loadPendingOps: () => window.pending || "[]",
           savePendingOps: data => { window.pending = data; return true } };
@@ -27,6 +28,12 @@ def test_phone_review_cancel_pending_changes_and_persistence():
         tid = page.get_by_test_id
         page.goto(MOBILE.as_uri())
         tid("screen-dashboard").wait_for()
+
+        tid("mob-nav-settings").click()
+        tid("test-transfer").wait_for()
+        tid("test-backup-picker").click()
+        assert page.evaluate("window.picked === true")
+        assert not page.evaluate("JSON.parse(window.name || '{}').spools?.length")
 
         def choose(raw=FILE.read_text()):
             page.evaluate("d => window.onNativeBackupRestored(d)", raw)

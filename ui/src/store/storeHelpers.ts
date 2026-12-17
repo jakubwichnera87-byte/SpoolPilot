@@ -474,6 +474,9 @@ export function findBestNonRfidSpoolMatch(
     if (dist < bestDist) {
       bestDist = dist;
       best = sp;
+    } else if (dist === bestDist) {
+      // The AMS cannot distinguish identical untagged reels.
+      best = null;
     }
   }
   return best;

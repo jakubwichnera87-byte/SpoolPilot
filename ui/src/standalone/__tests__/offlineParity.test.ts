@@ -190,7 +190,9 @@ it("uses the calibrated material and charges startup once across two AMS slots",
   const { spool } = setup();
   const other = { ...spool, id: 2, material: "PETG", subtype: "Basic" };
   const res = reconcileFinishedCloudTasksOffline({
-    tasks: [{ ...tasks.multicolor_slot_split_task, status: 2 }],
+    tasks: [{ ...tasks.multicolor_slot_split_task, status: 2,
+      amsDetailMapping: tasks.multicolor_slot_split_task.amsDetailMapping.map((m, i) =>
+        i === 1 ? { ...m, filamentType: other.material } : m) }],
     existingPrints: [{ cloud_task_id: "9001000" } as PrintJob],
     slots: [spool, other].map((s, slot_id) => ({ ams_id: 0, slot_id, title: String(slot_id), spool: s })),
     spools: [spool, other],

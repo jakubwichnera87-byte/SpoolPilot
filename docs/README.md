@@ -21,6 +21,6 @@
 
 ## Offline
 
-**PL** · Pobierz [poradnik ZIP](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.3/SpoolPilot-Guide-v20.0.3.zip), rozpakuj cały folder i otwórz `index.html`. Zostaw pliki i podfoldery razem, aby zachować ilustracje i nawigację.
+**PL** · Pobierz [poradnik ZIP](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.4/SpoolPilot-Guide-v20.0.4.zip), rozpakuj cały folder i otwórz `index.html`. Zostaw pliki i podfoldery razem, aby zachować ilustracje i nawigację.
 
-**EN** · Download the [guide ZIP](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.3/SpoolPilot-Guide-v20.0.3.zip), extract the whole folder and open `en.html`. Keep the files and subfolders together so images and navigation work offline.
+**EN** · Download the [guide ZIP](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.4/SpoolPilot-Guide-v20.0.4.zip), extract the whole folder and open `en.html`. Keep the files and subfolders together so images and navigation work offline.

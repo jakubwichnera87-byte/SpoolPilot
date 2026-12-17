@@ -811,6 +811,7 @@ export const DashboardScreen: React.FC = () => {
             />
             <span>{t("dash.ams_manual_lock_label")}</span>
           </label>
+          {assignModalSlot && !assignModalSlot.is_external && <p className="text-xs text-slate-600 dark:text-slate-300">{t("dash.dryer_hint")}</p>}
 
           {assignModalSlot && <MountPicker slot={assignModalSlot} busy={savingSlot}
             assign={spool => void handleAssignSpool(assignModalSlot, spool)} />}
