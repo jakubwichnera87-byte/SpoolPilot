@@ -1091,6 +1091,8 @@ async def quick_deduct_cancelled_print(print_id: int, payload: QuickDeductPrintR
             spools_lookup = await _load_spools_lookup(conn)
             return {"ok": True, "already_deducted": True, "print": _serialize_print(row, spools_lookup)}
 
+        if row["status"]=="needs_review":
+            raise HTTPException(409,"Confirm the print outcome and reel in History.")
         planned_g = float(row["planned_grams"] or 0.0) if "planned_grams" in row.keys() else 0.0
         breakdown: list[dict[str, Any]] = []
         if row["slot_breakdown_json"]:
@@ -1332,6 +1334,20 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
             await conn.rollback()
             raise HTTPException(status_code=409, detail="The print is still running or finalizing.")
 
+        current_status = str(row["status"] or "")
+        result_status = current_status
+        if payload.offline_outcome is not None or current_status == "needs_review":
+            eligible = (current_status == "needs_review" or (
+                current_status == "completed" and row["source"] in ("lan","cloud","hybrid")
+                and (row["slot_breakdown_json"] or "").strip() in ("", "[]") and float(row["planned_grams"] or 0)>0))
+            if (not eligible or current_status != payload.expected_status or row["grams_deducted"]
+                    or payload.offline_outcome not in ("completed","failed","cancelled")
+                    or payload.expected_grams is None or await (await conn.execute(
+                        "SELECT 1 FROM spool_usage_logs WHERE print_id=? LIMIT 1",(print_id,))).fetchone()):
+                raise HTTPException(409,"Refresh history and confirm the unresolved print.")
+            if (payload.offline_outcome == "cancelled") != (not any(round(e.grams, 2) > 0 for e in payload.entries)):
+                raise HTTPException(422,"Select the reel and enter the actual consumption.")
+            result_status=payload.offline_outcome
         if payload.expected_grams is not None and round(payload.expected_grams, 2) != round(float(row["filament_grams"] or 0), 2):
             await conn.rollback()
             raise HTTPException(status_code=409, detail="Print usage has changed. Refresh the history and retry.")
@@ -1383,7 +1399,8 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
                 raise HTTPException(status_code=404, detail=f"Spool #{sid} not found.")
             if sr is not None:
                 spools[sid] = sr
-                if weighed_after_print(sr["last_weighed_at"], row["completed_at"]):
+                if (weighed_after_print(sr["last_weighed_at"], row["completed_at"]) or
+                        (payload.offline_outcome and weighed_after_print(sr["last_weighed_at"], row["started_at"]))):
                     included_in_weighing.add(sid)
 
         # Look up current slot assignments for neutral/accurate slot labels when adding a spool not in old_bd
@@ -1460,12 +1477,12 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
                     spool_id, print_id, printer_id, print_title, grams_used, cost_pln, status, source, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (b["spool_id"], print_id, row["printer_id"], row["title"], b["grams"], b["cost_pln"], row["status"],
+                (b["spool_id"], print_id, row["printer_id"], row["title"], b["grams"], b["cost_pln"], result_status,
                  "cloud_pre_weigh" if b["spool_id"] in included_in_weighing else "correction", log_ts),
             )
         new_fil_type = new_bd[0]["filament_type"] if new_bd else row["filament_type"]
         new_fil_col = new_bd[0]["color"] if new_bd else row["filament_color"]
-        new_deducted = 1 if (total_g > 0 or str(row["status"] or "").lower() == "completed") else 0
+        new_deducted = int(bool(payload.offline_outcome or total_g > 0 or result_status=="completed"))
         await conn.execute(
             """
             UPDATE prints
@@ -1474,10 +1491,10 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
                 filament_type = ?,
                 filament_color = ?,
                 slot_breakdown_json = ?,
-                grams_deducted = ?
+                grams_deducted = ?, status = ?
             WHERE id = ?
             """,
-            (total_g, total_cost, new_fil_type, new_fil_col, json.dumps(new_bd, ensure_ascii=False), new_deducted, print_id),
+            (total_g, total_cost, new_fil_type, new_fil_col, json.dumps(new_bd, ensure_ascii=False), new_deducted, result_status, print_id),
         )
         await conn.commit()
         cur_f = await conn.execute("SELECT * FROM prints WHERE id = ?", (print_id,))

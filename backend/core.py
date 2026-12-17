@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.6"
+APP_VERSION = "20.0.7"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -3940,6 +3940,8 @@ class UsageCorrectionEntry(BaseModel):
         return _check_finite_float(v, 0.0, 20000.0, "grams")
 
 class UsageCorrectionRequest(BaseModel):
+    offline_outcome: str | None = None
+    expected_status: str | None = None
     expected_grams: float | None = None
     entries: list[UsageCorrectionEntry]
     # False: the spools were already corrected by hand (weighing / editing) -> only fix the print record & ledger

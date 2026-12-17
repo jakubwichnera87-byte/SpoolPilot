@@ -1,6 +1,6 @@
-# Serwer Raspberry Pi · SpoolPilot 20.0.6
+# Serwer Raspberry Pi · SpoolPilot 20.0.7
 
-[English](RASPBERRY_PI_EN.md) · [Podręcznik](https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/docs/DOKUMENTACJA_PL.md) · [Pobierz](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.6)
+[English](RASPBERRY_PI_EN.md) · [Podręcznik](https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/docs/DOKUMENTACJA_PL.md) · [Pobierz](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/tag/v20.0.7)
 
 Pi przechowuje bazę, historię wydruków, przypisania AMS i minutniki suszenia. Możesz wyłączyć komputer z Windows. Zostaw Pi włączone i podłączone do sieci drukarki. Ten sam wydruk powinien rozliczać jeden serwer.
 
@@ -16,10 +16,10 @@ Przed zmianą wersji zakończ druk, zsynchronizuj oczekujące operacje z telefon
 
 ## 2. Instalacja
 
-Pobierz `SpoolPilot-Raspberry-Pi-v20.0.6.tar.gz` i `SHA256SUMS.txt` z tego samego wydania. W katalogu z oboma plikami sprawdź archiwum.
+Pobierz `SpoolPilot-Raspberry-Pi-v20.0.7.tar.gz` i `SHA256SUMS.txt` z tego samego wydania. W katalogu z oboma plikami sprawdź archiwum.
 
 ```bash
-grep ' SpoolPilot-Raspberry-Pi-v20.0.6.tar.gz$' SHA256SUMS.txt | sha256sum --check
+grep ' SpoolPilot-Raspberry-Pi-v20.0.7.tar.gz$' SHA256SUMS.txt | sha256sum --check
 ```
 
 Kontynuuj wyłącznie po pomyślnej weryfikacji. Poniższe polecenia przygotują nowy katalog z aplikacją. Wykonuj je po kolei w jednym terminalu. W razie błędu zatrzymaj się na tym kroku. Przed ostatnim poleceniem sprawdź wyświetlone ustawienia usługi.
@@ -28,7 +28,7 @@ Kontynuuj wyłącznie po pomyślnej weryfikacji. Poniższe polecenia przygotują
 sudo apt-get update
 sudo apt-get install -y python3 python3-venv python3-pip
 target="$(mktemp -d "$HOME/spoolpilot-20.XXXXXX")"
-tar -xzf SpoolPilot-Raspberry-Pi-v20.0.6.tar.gz -C "$target"
+tar -xzf SpoolPilot-Raspberry-Pi-v20.0.7.tar.gz -C "$target"
 cd "$target/SpoolPilot-Raspberry-Pi"
 export SPOOLPILOT_LANG=pl
 bash scripts/install_pi.sh --check

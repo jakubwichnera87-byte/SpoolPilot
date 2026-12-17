@@ -2,6 +2,16 @@ import type { I18nKey } from "./en";
 
 export const pl: Record<I18nKey, string> = {
   // Nawigacja (5 czystych zakładek, zero ukrytego menu Więcej)
+  "hist.outcome": "Potwierdź wynik i zużycie",
+  "hist.offline_plan": "Zapisany plan przed korektami",
+  "hist.offline_help": "Brak potwierdzonego odliczenia. Sprawdź historię i rzeczywiste szpule. Jeśli zapas został już poprawiony, wyłącz odliczenie. Ważenie po rozpoczęciu wydruku chroni stan szpuli.",
+  "hist.offline_ok": "Ukończony",
+  "hist.offline_partial": "Przerwany ze zużyciem",
+  "hist.offline_none": "Anulowany bez zużycia",
+  "hist.offline_grams": "Zużycie ze stratami (g)",
+  "hist.offline_add": "Dodaj szpulę",
+  "hist.offline_remove": "Usuń wiersz",
+  "hist.offline_adjust": "Odejmij od zapasu",
   "hist.material_conflict": "Sprawdź przypisanie. Materiał w raporcie różni się od materiału szpuli",
   "set.test_move": "Przenieś dane z TEST do Stable",
   "set.test_move_help": "W TEST zsynchronizuj zmiany i zapisz kopię JSON. Zatrzymaj TEST. Jeśli dane są na serwerze, sparuj telefon ponownie. Dla bazy lokalnej wybierz kopię i porównaj podgląd przed zastąpieniem danych. Zachowaj TEST do sprawdzenia szpul i historii.",

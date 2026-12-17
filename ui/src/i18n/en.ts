@@ -1,5 +1,15 @@
 export const en = {
   // Navigation (5 clean top-level tabs, zero More drawer)
+  "hist.outcome": "Confirm outcome and consumption",
+  "hist.offline_plan": "Saved plan before corrections",
+  "hist.offline_help": "No confirmed deduction. Check the log and actual reels. Turn off deduction if stock is already correct. A weighing after print start protects the measured stock.",
+  "hist.offline_ok": "Completed",
+  "hist.offline_partial": "Stopped after using filament",
+  "hist.offline_none": "Cancelled without using filament",
+  "hist.offline_grams": "Usage including waste (g)",
+  "hist.offline_add": "Add reel",
+  "hist.offline_remove": "Remove row",
+  "hist.offline_adjust": "Deduct from stock",
   "hist.material_conflict": "Check the assignment. Reported material differs from the reel",
   "set.test_move": "Move from TEST to Stable",
   "set.test_move_help": "Sync pending changes in TEST, export a JSON backup and stop TEST. Pair again if your data is on a server. For local storage, select the backup and review it before replacing data. Keep TEST until you verify inventory and history.",

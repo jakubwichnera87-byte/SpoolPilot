@@ -6,7 +6,7 @@ import { HistoryRange } from "../components/HistoryRange";
 import { PrintNote } from "../components/PrintNote";
 import { allHistory, matchesHistory, previousPeriod, printTime } from "../standalone/historyRange";
 import { forPrinter, serviceProgress } from "../standalone/serviceHistory";
-import { CorrectUsage, HistoryAssignment } from "../components/HistoryAssignment";
+import { ConfirmOutcome, CorrectUsage, HistoryAssignment, needsOutcome } from "../components/HistoryAssignment";
 import { RepeatPlan } from "../components/PrintPlanning";
 import { canRepeat, isCompleted, replacementIndex } from "../standalone/printPlanning";
 import { interruptedLayerRange, unlinkedMaterials, uncertainArchiveColor, historyId, hasUnlinkedUsage, unlinkedGrams, usageLabel } from "../standalone/spoolHistory";
@@ -166,6 +166,10 @@ export const HistoryScreen: React.FC = () => {
   const review = useMemo(() => {
     const warnings = new Map<number, string>();
     for (const p of prints) {
+      if (needsOutcome(p)) {
+        warnings.set(p.id,t("hist.outcome"));
+        continue;
+      }
       if (!isCompleted(p.status) && !/fail|cancel/i.test(p.status)) continue;
       const reasons = [];
       const planned = Number(p.planned_grams || 0);
@@ -668,6 +672,7 @@ export const HistoryScreen: React.FC = () => {
                     {expanded && (
                       <div className="px-4 pb-4 pt-2 border-t border-slate-200 dark:border-cockpit-border bg-slate-50/70 dark:bg-cockpit-card/50 space-y-2.5">
                         <PrintNote job={p} />
+                        {needsOutcome(p) && transportMode !== "android_standalone" && <ConfirmOutcome job={p} />}
                         {recordedOnly && <p className="text-xs text-slate-600 dark:text-slate-300">{t("manual.savedOnly")}</p>}
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">

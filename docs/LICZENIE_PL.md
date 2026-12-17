@@ -1,0 +1,79 @@
+# Zużycie filamentu w SpoolPilot 20.0.7
+
+Opis dotyczy serwera Windows i Raspberry Pi oraz Androida połączonego z tym serwerem. Samodzielny Android korzysta z własnej bazy i osobnej implementacji. [Źródła danych i konfiguracja FTPS](PRINT_DATA_PL.md).
+
+## Trzy liczby na pulpicie
+
+- **Przed** to stan przypisanej szpuli przed rozliczeniem wydruku. Aplikacja zna jej masę nominalną i sumę rozliczonego zużycia.
+- **Teraz** to prognoza. Gdy aplikacja zna długość podanego filamentu lub jego masę z telemetrii, może z nich skorzystać. Przy analizie G-code bierze zakończone warstwy i połowę bieżącej. Przy samym planie może przybliżać udział na podstawie postępu, uwzględniając zarejestrowane pominięcia. Przyrost czasu i ilość plastiku rzadko są proporcjonalne.
+- **Po wydruku** uwzględnia plan dla danej szpuli i dostępne korekty. Stan pokazany podczas druku może się zmienić po pobraniu lepszych danych. Ostateczny zapis zużycia powstaje przy rozliczeniu, bez cyklicznego odejmowania każdego odświeżenia.
+
+Starsze wersje mogły oszacować całość z czasu przy stałej liczbie gramów na minutę. Od 20.0.5 w razie braku planu użytkownik może zobaczyć informację o braku danych. Zielona ocena zapasu zależy od jakości planu.
+
+## Skąd biorą się gramy i numer szpuli
+
+1. Drukarka raportuje m.in. zadanie, podajnik, etap, postęp i warstwę. Dostępność masy lub długości zależy od urządzenia i protokołu. Działający MQTT nie gwarantuje dostępu do pliku.
+2. Dla Bambu aplikacja próbuje pobrać pocięty 3MF przez FTPS i odczytać właściwą płytę. Sprawdza numer płyty i liczbę warstw, jeśli je zna. Przy przejściowym błędzie ponawia próbę na kolejnych raportach po około 15, 30, 60, 120 i następnie 300 s. Brak adresu, kodu lub odmowa logowania powodują dłuższą przerwę. Przy zakończeniu może ponowić odczyt.
+3. Dopasowane zadanie Bambu Cloud lub plan z pociętego 3MF albo G-code w Bambu Studio może uzupełnić prognozę. Przy braku pliku i telemetrii potwierdzony plan jednej szpuli może rozliczyć ukończony wydruk, jeśli nadal zgadzają się zadanie, podajnik, materiał i szpula. Sam projekt 3MF bez danych cięcia może nie zawierać masy. Plan z samej liczby gramów nie zawiera ścieżek poszczególnych warstw.
+4. Numer filamentu w projekcie, fizyczny podajnik i identyfikator szpuli to trzy różne informacje. Program zestawia mapowanie narzędzi z obserwowanymi podajnikami i zapamiętanymi przypisaniami. Szpula z niezgodnym rodzajem tworzywa nie powinna zostać obciążona na podstawie samego koloru. Przy zasilaniu z suszarki ręcznie przypisz właściwą szpulę w używanym podajniku i sprawdź rodzaj materiału w drukarce. Samo RFID nie potwierdzi drogi rurki.
+5. Przy zmianie szpuli w trakcie zadania liczy się moment zmiany. Dostępne dane warstw pomagają podzielić zużycie. Bez pliku rozdział między zarejestrowanymi zmianami może bazować na procencie postępu. Nie można pewnie odtworzyć niezarejestrowanej podmiany.
+
+## Co liczy parser G-code
+
+Dla każdego narzędzia parser zbiera dodatni przesuw filamentu E w milimetrach. Obsługuje względny i bezwzględny tryb ekstrudera oraz reset pozycji. Przy zwykłej retrakcji zapamiętuje cofnięcie do 15 mm i odejmuje je od kolejnego podania. Przykładowo cofnięcie 2 mm i podanie 5 mm dają 3 mm nowego filamentu. Sekcje wymiany i płukania mają osobne reguły obsługi cofnięć.
+
+Dane są grupowane według warstwy, narzędzia i, gdy znaczniki to umożliwiają, obiektu. Ścieżki modelu, podpory, obrys, brim, raft i inne ruchy z ekstruzją wpływają na długość. Przejazd bez podawania tworzywa nic nie dodaje. Czas grzania, pauzy i poziomowania sam w sobie zużywa 0 g.
+
+## Ukończenie, anulowanie i pominięcie obiektu
+
+Przy pełnej analizie aplikacja liczy każdy filament osobno.
+
+```text
+udział = min(1, uwzględnione mm narzędzia / wszystkie mm narzędzia)
+masa bazowa = masa narzędzia z płyty × udział
+```
+
+- Ukończenie bez pominięć daje cały plan. Jeśli brakuje długości dla narzędzia, pełny plan można przyjąć tylko dla ukończenia bez pominięć.
+- Przy zatrzymaniu program uwzględnia **całą ostatnią zgłoszoną warstwę**. Wylicza też bazę przed tą warstwą. Gdy przed nią zużycie wynosiło 32 g, a po niej 36 g, program przyjmie 36 g przed korektami. Przy zatrzymaniu w połowie ścieżki część tych 4 g mogła pozostać na szpuli. To zakres wynikający z kodu, bez gwarancji fizycznej dokładności.
+- Pominięcie obiektu na warstwie 20 usuwa jego rozpoznane ścieżki od warstwy 21. Zostają wcześniej wydrukowane części, inne obiekty i wspólne ruchy. Brak znacznika obiektu albo brak raportu o pominięciu ogranicza dokładność.
+- Przy anulowaniu przed pierwszą warstwą bez dowodu ekstruzji wynik może wynieść 0 g, nawet po fizycznym przepłukaniu dyszy.
+- Gdy jest 3MF bez pełnej analizy, przy przerwaniu program próbuje zsumować ekstruzję do warstwy zatrzymania. W razie braku danych używa procentu postępu, a przy braku dodatniego procentu może użyć proporcji warstw.
+- Bez 3MF serwer może przeliczyć raportowane milimetry na gramy lub skorzystać z raportowanych gramów. Przy przerwaniu może wykorzystać największą zapamiętaną prognozę zużycia, a przy potwierdzeniu rozpoczęcia i braku lepszych danych sam narzut startowy.
+- Przy anulowaniu znanym wyłącznie z chmury, bez wiarygodnego miejsca zatrzymania, w historii może widnieć 0 g bez odliczenia. Dostępne są przybliżenia 25/50/75% i własna masa. Zero oznacza tu brak rozliczenia.
+
+## Linia startowa, purge, zmiany AMS i wieża
+
+| Sytuacja | Sposób liczenia |
+| --- | --- |
+| Prime line i inne podania przed pierwszą warstwą | Przy włączonej analizie dynamicznej suma powyżej 0,5 mm jest przeliczana na masę. Rozstrzygają komendy i pozycja względem znaczników warstw. |
+| Kalibracja przepływu | Jeśli wykryto etap kalibracji lub przy braku raportów przygotowania rozpoznano M983, do dynamicznego startu dochodzi domyślnie 0,95 g. To współczynnik, nie odczyt z wagi. |
+| Koszt startu | Wynik dynamiczny jest ograniczony do 0,15–8 g. Przy braku wystarczających ruchów lub wyłączonej analizie stosowany jest stały narzut, domyślnie 1,5 g bez dodatkowych 0,95 g. Start trafia raz do pierwszej rozliczanej pozycji z dodatnią masą. |
+| Płukanie przy zmianie koloru, wieża czyszcząca | Rozpoznane ruchy z ekstruzją są częścią długości i mają dodatkowe oznaczenie odpadu. Samo oznaczenie nie tworzy kolejnego odpisu. |
+| Dodatkowy koszt AMS | Domyślnie 0,10 g za zmianę. Gdy metadane zawierają ponad 0,05 g purge lub parser rozpoznał ponad 0,5 mm odpadu narzędzia do chwili zatrzymania, dodatek jest wyłączany. Dane chmury są traktowane jako uwzględniające flush. |
+| Ręczne ładowanie poza wydrukiem | Włączona funkcja obserwuje wejście i wyjście z etapu 24 podczas bezczynności. Po cyklu przypisuje domyślnie 1 g do rozpoznanej szpuli. Kolejne odliczenia dzieli co najmniej 12 s. |
+
+Przelicznik długości to `mm × π × (średnica w mm / 2)² × gęstość w g/cm³ / 1000`. Dynamiczny start używa średnicy 1,75 mm i gęstości pierwszego materiału. Odczyt długości bez pliku może używać średnicy i gęstości przypisanej szpuli.
+
+**Granice dokładności.** Ruchy przed warstwą pierwszą uczestniczą także w proporcji długości. Dodatkowy start zakłada, że masa podana przez slicer wymaga uzupełnienia. Jeśli własny profil już wlicza ten sam start lub umieszcza linię w innym miejscu, wynik może być zawyżony. Warunkowe makra i faktyczna długość odpadów również mogą odbiegać od analizy pliku. Przy wymianie materiału wykonanej poza obserwacją serwera sprawdź historię.
+
+## Końcowy zapis i autokalibracja
+
+```text
+odpis = baza × współczynnik gęstości × (1 + straty % / 100)
+        + start + dodatkowe zmiany AMS
+```
+
+Współczynnik gęstości to stosunek gęstości szpuli do gęstości slicera, ograniczony do 0,80–1,25. Gdy brak wiarygodnej gęstości slicera lub różnica jest pomijalna, wynosi 1. Domyślne straty to 2%. Ustawienie materiału i odmiany może zastąpić globalne. Dla 120 g, współczynnika 1, strat 2%, stałego startu 1,5 g i braku zmian wychodzi 123,90 g. Kwoty masy są zaokrąglane do setnych grama. Taka precyzja zapisu nie określa dokładności fizycznej.
+
+Po ważeniu podaj masę samego filamentu, odejmując tarę szpuli. Przy fizycznym końcu użyj funkcji oznaczenia pustej szpuli. Przy włączonym uczeniu mechanizm porównuje stan teoretyczny przed ograniczeniem do zera z pomiarem. Domyślnie wymaga co najmniej 150 g próbki, odrzuca odchylenie ponad 15% próbki i uwzględnia 30% obserwowanej różnicy procentowej. Dla 970 g naliczonego zużycia i 30 g brakujących do faktycznego zera współczynnik 2% wzrośnie do około 2,93%, o ile próbka kwalifikuje się do uczenia. Przy sprzeczności przypisań najpierw popraw szpulę. Kalibracja wpływa na przyszłe wydruki.
+
+## Restart i potwierdzanie wyniku
+
+Od 20.0.7 serwer zachowuje prawidłowo odczytany 3MF w trakcie druku. Przy ponownym uruchomieniu sprawdza wpis, drukarkę, dostępne identyfikatory zadania, płytę, liczbę warstw i sumę SHA-256. Sama nazwa pliku nie wystarcza do wczytania kopii. Starsze zadanie wymaga udanego odczytu pliku w nowej wersji.
+
+- Przy kontynuacji tego samego zadania aplikacja może wznowić obserwację. Dopasowany FINISH pozwala rozliczyć wydruk. Przy ciągłej obserwacji przejście do IDLE z postępem co najmniej 99% może oznaczać ukończenie. Przy pierwszym raporcie po przerwie samo IDLE nawet z ostatnią warstwą wymaga weryfikacji.
+- Przy samym IDLE bez wystarczających przesłanek po restarcie plan zostaje do weryfikacji. Rozwiń wpis w Historii, wybierz wynik, użyte szpule i końcową masę dla każdej. Przy anulowaniu bez zużycia wybierz odpowiednią opcję. Podajesz ostateczne gramy bez dodatkowych automatycznych procentów. Jeśli zapas został ręcznie skorygowany, wyłącz jego zmianę.
+- Przy potwierdzaniu wyniku po przerwie serwer sprawdza poprzedni stan i zapisane odpisy, a także chroni późniejsze ważenie. Jeżeli ważenie było w środku druku, sprawdź stan po jego zakończeniu.
+- Gdy komputer jest wyłączony, sparowany telefon traci połączenie z tym serwerem. Dla ciągłej obserwacji można używać stale działającego Raspberry Pi jako głównego serwera. Wykonaj kopię przed przejściem i unikaj równoległego księgowania tego samego wydruku w dwóch niezależnych bazach.
+
+Kod źródłowy opisanych reguł znajduje się w [analizie G-code](../backend/gcode_analysis.py), [odczycie 3MF](../backend/threemf.py), [obsłudze drukarki](../backend/printer_hub.py), [pulpicie](../backend/core.py), [chmurze](../backend/bambu_cloud.py) oraz [obsłudze historii](../backend/routers/prints.py).

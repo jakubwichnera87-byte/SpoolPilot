@@ -2,6 +2,15 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md) | [Archiwum wydań](docs/releases/README.md)
 
+## [20.0.7 Stable] - 2026-12-17
+
+[Pobieranie i aktualizacja](docs/releases/v20.0.7.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)
+
+- Windows i Raspberry Pi zapisują pobrany plik 3MF podczas druku. Po restarcie program sprawdza zgodność zadania, drukarki, płyty, liczby warstw i sumy SHA-256 lokalnej kopii. Może użyć tej kopii nawet po usunięciu pliku z drukarki.
+- Jeśli po przerwie brakuje potwierdzenia zakończenia, otwórz wpis w Historii na serwerze lub sparowanym telefonie. Potwierdź wynik, szpule i rzeczywiste gramy. Po ręcznym rozliczeniu wybierz zapis samej historii. Ponowne wysłanie tej samej decyzji nie odejmuje filamentu drugi raz.
+- Przed wyłączeniem komputera zaczekaj, aż ta wersja pobierze i odczyta plik. Sam plan nie dowodzi ukończenia druku. Zmiany szpul, pominięcia i przerwania podczas wyłączenia mogą wymagać weryfikacji. Do stałego monitorowania pozostaw włączony serwer.
+- [Jak liczymy zużycie, przerwania i odpady](https://github.com/jakubwichnera87-byte/SpoolPilot/blob/v20.0.7/docs/LICZENIE_PL.md)
+
 ## [20.0.6 Stable] - 2026-12-17
 
 [Pobieranie i aktualizacja](docs/releases/v20.0.6.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)

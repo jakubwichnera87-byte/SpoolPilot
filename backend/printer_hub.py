@@ -28,6 +28,7 @@ from typing import Any
 
 import paho.mqtt.client as mqtt
 
+from .services import print_recovery
 from .backup_sync import run_backup_now
 from .bambu_cloud import (
     EXTERNAL_AMS_ID,
@@ -590,6 +591,7 @@ class ActivePrintSession:
     parsed_3mf: Parsed3MF | None = None
     late_finalize: bool = False  # finished while SpoolPilot was offline: real end time unknown
     path_3mf: Path | None = None
+    resume_file_json: str | None = None
     thumbnail_file: str | None = None
     ftps_attempted: bool = False
     ftps_running_retried: bool = False
@@ -6191,29 +6193,21 @@ class PrinterHub:
             )
 
     async def _has_orphan_print_for_current_job(self) -> bool:
-        """True when an open 'printing' record matches the job the printer reports right now (by subtask_id or title)."""
+        """After downtime a repeated filename cannot establish which job ended."""
         printer_id = self.state.get("printer_id")
-        cur_norm = _norm_title(self.state.get("subtask_name")) or _norm_title(self.state.get("gcode_file"))
-        sub_id = str(self.state.get("subtask_id") or "").strip()
         conn = await get_db()
         try:
             cur = await conn.execute(
-                "SELECT title, filename, subtask_id FROM prints WHERE status IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)",
+                "SELECT subtask_id, reported_task_id FROM prints WHERE status IN ('printing', 'finalizing') "
+                "AND printer_id = ? AND COALESCE(grams_deducted, 0) = 0",
                 (printer_id,),
             )
             rows = await cur.fetchall()
         finally:
             await conn.close()
-        for r in rows:
-            saved_id = str(r["subtask_id"] or "").strip()
-            if sub_id and sub_id != "0" and saved_id and saved_id != "0":
-                if saved_id == sub_id:
-                    return True
-                continue
-            r_norm = _norm_title(r["title"]) or _norm_title(r["filename"])
-            if cur_norm and r_norm and r_norm == cur_norm:
-                return True
-        return False
+        return any(print_recovery.same_job(
+            row["reported_task_id"], row["subtask_id"], self.state.get("task_id"), self.state.get("subtask_id")
+        ) is True for row in rows)
 
     async def _reconcile_orphaned_printing_rows(self, initial_state: str, min_age_sec: int = 0) -> None:
         """Close orphaned `status IN ('printing', 'finalizing')` SQLite records found when connecting to an already IDLE/FINISH/FAILED printer."""
@@ -6221,7 +6215,6 @@ class PrinterHub:
         printer_id = self.state.get("printer_id")
         now_dt = datetime.now(timezone.utc)
         now_iso = now_dt.strftime("%Y-%m-%d %H:%M:%S")
-        cur_pct = int(self.state.get("progress_pct") or 0)
         live_sess = self._active_session
         live_db_id = (
             int(live_sess.print_db_id)
@@ -6249,7 +6242,9 @@ class PrinterHub:
             if not orphans:
                 return
 
-            resolved_status = "completed" if (initial_state == "FINISH" or (initial_state == "IDLE" and cur_pct >= 99)) else "failed"
+            # A terminal state for an unrelated job says nothing about these open records.
+            # Preserve the plan for an explicit decision or a later Cloud receipt.
+            resolved_status = "needs_review"
             for r in orphans:
                 rid = int(r["id"])
                 if (live_db_id is not None and rid == live_db_id) or rid in finalizing_ids:
@@ -6359,27 +6354,31 @@ class PrinterHub:
                     self._active_session.late_finalize = True
                     if new_state == "FINISH":
                         self._active_session.max_progress = max(self._active_session.max_progress, 100)
+                if not self._initial_state_seen and (new_state == "IDLE" or print_recovery.same_job(
+                    self._active_session.task_id, self._active_session.subtask_id,
+                    self.state.get("task_id"), self.state.get("subtask_id")
+                ) is not True):
+                    # The session survived an MQTT outage. Do not bill the last observed layer as an abort.
+                    pending = self._active_session
+                    self._active_session = None
+                    if self._printer_sessions.get(pending.printer_id) is pending:
+                        self._printer_sessions.pop(pending.printer_id, None)
+                    await self._reconcile_orphaned_printing_rows(new_state)
+                    return
                 outcome = "completed" if (new_state == "FINISH" or (new_state == "IDLE" and self._active_session.max_progress >= 99)) else "failed"
                 await self._queue_finalize_print_session(outcome)
                 if not self._initial_state_seen:
                     await self._reconcile_orphaned_printing_rows(new_state)
             elif not self._initial_state_seen:
-                if new_state in ("FINISH", "FAILED", "IDLE") and await self._has_orphan_print_for_current_job():
-                    # The print ended while SpoolPilot was not watching (PC restart, app closed, other printer
-                    # active, or post-outage reconnect after FINISH->IDLE). Attach to its open record and run
-                    # normal finalization so grams ARE deducted, instead of zeroing out filament_grams = 0.0.
+                if new_state in ("FINISH", "FAILED") and await self._has_orphan_print_for_current_job():
+                    # A fresh IDLE can still expose the last layer or percentage of a cancelled job.
                     await self._start_print_session(attaching_mid_print=True)
                     sess_late = self._active_session
                     if sess_late is not None and not sess_late.finalized:
                         sess_late.late_finalize = True
                         if new_state == "FINISH":
                             sess_late.max_progress = max(sess_late.max_progress, 100)
-                        at_final_layer = sess_late.total_layers > 0 and sess_late.max_layer >= sess_late.total_layers
-                        late_outcome = (
-                            "completed"
-                            if (new_state == "FINISH" or (new_state == "IDLE" and (sess_late.max_progress >= 99 or at_final_layer)))
-                            else "failed"
-                        )
+                        late_outcome = "completed" if new_state == "FINISH" else "failed"
                         logger.info("Late-finalizing print '%s' that ended while offline (%s).", sess_late.subtask_name, late_outcome)
                         await self._queue_finalize_print_session(late_outcome)
                 await self._reconcile_orphaned_printing_rows(new_state)
@@ -6471,17 +6470,31 @@ class PrinterHub:
             if subtask_id and subtask_id != "0":
                 if printer_id is not None:
                     cur2 = await conn.execute(
-                        "SELECT id, thumbnail_file, started_at, title, status, grams_deducted FROM prints "
+                        "SELECT id, thumbnail_file, started_at, title, status, grams_deducted, reported_task_id FROM prints "
                         "WHERE subtask_id = ? AND (printer_id = ? OR printer_id IS NULL) ORDER BY id DESC LIMIT 1",
                         (subtask_id, printer_id),
                     )
                 else:
                     cur2 = await conn.execute(
-                        "SELECT id, thumbnail_file, started_at, title, status, grams_deducted FROM prints "
+                        "SELECT id, thumbnail_file, started_at, title, status, grams_deducted, reported_task_id FROM prints "
                         "WHERE subtask_id = ? ORDER BY id DESC LIMIT 1",
                         (subtask_id,),
                     )
                 r2 = await cur2.fetchone()
+                if r2 and print_recovery.same_job(
+                    r2["reported_task_id"], subtask_id, self.state.get("task_id"), subtask_id
+                ) is False:
+                    r2 = None
+                # Some devices send a bare IDLE before their first full RUNNING frame.
+                # Only reclaim this same printer/task after a short reconnect, before any user decision.
+                if r2 and r2["status"]=="needs_review" and self.state.get("gcode_state") in ("RUNNING","PAUSE"):
+                    restored=await conn.execute(
+                        "UPDATE prints SET status='printing',completed_at=NULL WHERE id=? AND printer_id=? "
+                        "AND subtask_id=? AND status='needs_review' AND grams_deducted=0 "
+                        "AND completed_at>=datetime('now','-2 minutes')",
+                        (r2["id"],printer_id,subtask_id))
+                    if restored.rowcount:
+                        r2=dict(r2,status="printing")
                 # Only re-attach to an open printing row (or a stuck finalizing row when attaching mid-print).
                 # Never hijack a terminal failed/cancelled/completed row on a fresh reprint of the same subtask_id,
                 # which would otherwise keep status='failed' and inflate duration/energy by days.
@@ -6507,7 +6520,7 @@ class PrinterHub:
             # Inspect open 'printing'/'finalizing' rows: attach ONLY if same subtask_name, close any mismatched orphaned rows!
             cur_act = await conn.execute(
                 """
-                SELECT id, thumbnail_file, started_at, title, filename, filament_grams, grams_deducted, subtask_id
+                SELECT id, thumbnail_file, started_at, title, filename, filament_grams, grams_deducted, subtask_id, reported_task_id
                 FROM prints
                 WHERE status IN ('printing', 'finalizing') AND (printer_id = ? OR printer_id IS NULL)
                 ORDER BY id DESC
@@ -6528,15 +6541,17 @@ class PrinterHub:
                         and (not cur_norm or r_act["title"] in ("Aktywny wydruk", "Active Print"))
                     )
                 )
-                prior_task = str(r_act["subtask_id"] or "").strip()
-                if prior_task and prior_task != "0" and subtask_id and subtask_id != "0" and prior_task != subtask_id:
-                    same_job = False
+                identity = print_recovery.same_job(
+                    r_act["reported_task_id"], r_act["subtask_id"], self.state.get("task_id"), subtask_id
+                )
+                if identity is not None:
+                    same_job = identity
                 if existing_id is None and same_job:
                     existing_id = rid
                     existing_thumb = r_act["thumbnail_file"]
                     existing_started_at = r_act["started_at"]
                 else:
-                    orphan_status = "cancelled"
+                    orphan_status = "needs_review"
                     if not int(r_act["grams_deducted"] or 0):
                         orphan_titles.append(str(r_act["title"] or r_act["filename"] or ""))
                     await conn.execute(
@@ -6560,16 +6575,19 @@ class PrinterHub:
             src_tag = drv_type if drv_type != "bambu" else ("lan" if self.state["lan_connected"] else "cloud")
             feed_json = None
             studio_json = None
+            resume_file_json = None
             if existing_id is not None:
                 # Use the exact open row, never a title or a previous printer's mapping.
                 feed = await conn.execute(
-                    "SELECT active_feed_json,studio_plan_json FROM prints WHERE id = ? AND printer_id = ? "
+                    "SELECT active_feed_json,studio_plan_json,resume_file_json FROM prints WHERE id = ? AND printer_id = ? "
                     "AND status IN ('printing', 'finalizing') AND grams_deducted = 0",
                     (existing_id, printer_id),
                 )
                 saved = await feed.fetchone()
                 feed_json = saved["active_feed_json"] if saved else None
                 studio_json = saved["studio_plan_json"] if saved else None
+                if saved and attaching_mid_print:
+                    resume_file_json = saved["resume_file_json"]
             else:
                 cur3 = await conn.execute(
                     """
@@ -6608,11 +6626,9 @@ class PrinterHub:
                     severity="warning",
                     title=("❓ Potwierdź zużycie filamentu" if is_pl_o else "❓ Confirm filament usage"),
                     body=(
-                        f"{names} skończył się, gdy SpoolPilot był wyłączony, więc nie wiem, ile zużył. W Historii kliknij "
-                        "25/50/75% albo „Własne g” (pełny wydruk = gramy z planu). (Po zalogowaniu do chmury Bambu takie wydruki uzupełniają się same.)"
+                        f"{names} — brakuje wyniku. W Historii potwierdź wynik, szpule i zużycie."
                         if is_pl_o
-                        else f"{names} ended while SpoolPilot was off, so its usage is unknown. Use 25/50/75% or "
-                        "custom grams in History (whole print = planned grams). (With Bambu Cloud sign-in such prints are filled in automatically.)"
+                        else f"{names} — outcome unknown. Confirm the result, reels and usage in History."
                     ),
                     broadcast_ws_cb=self.broadcast_raw,
                 )
@@ -6672,6 +6688,7 @@ class PrinterHub:
             wet_spool_checked=attaching_mid_print,
         )
         restore_feed(sess, feed_json)
+        sess.resume_file_json = resume_file_json
         if studio_json and attaching_mid_print:
             try:
                 saved_plan = json.loads(studio_json)
@@ -6735,7 +6752,7 @@ class PrinterHub:
             self._spawn_bg_task(studio_plan.discover(self,sess),name="studio-resume")
         if drv_type == "bambu" and any(v not in (None, "", "0") for v in (sess.subtask_id, sess.task_id)):
             self._spawn_bg_task(self._initial_cloud_plan(sess), name="read-live-mass")
-        if drv_type == "bambu" and (sess.subtask_name or sess.gcode_file):
+        if drv_type == "bambu" and (sess.subtask_name or sess.gcode_file or sess.resume_file_json):
             sess.ftps_attempted = True
             if str(self.state.get("gcode_state") or "").upper() == "RUNNING":
                 sess.ftps_running_retried = True
@@ -6778,7 +6795,7 @@ class PrinterHub:
         sess.ftps_status = "reading"
         sess.ftps_retry_at = 0.0
         try:
-            if not during_finalize:
+            if not during_finalize and not sess.resume_file_json:
                 import os as _os_ftps
 
                 delay_s = 0.2 if _os_ftps.environ.get("SPOOLPILOT_FAST_FTPS_FETCH") == "1" else 4.0
@@ -6807,16 +6824,22 @@ class PrinterHub:
             temp_dir.mkdir(parents=True, exist_ok=True)
             thumbs_dir.mkdir(parents=True, exist_ok=True)
 
-            dl_path = await download_print_3mf(
-                ip_address=prow["ip_address"] if "ip_address" in prow.keys() else "",
-                access_code=prow["access_code"] if "access_code" in prow.keys() else "",
-                subtask_name=sess.subtask_name,
-                gcode_file=sess.gcode_file,
-                dest_dir=temp_dir,
-                report=lambda reason: setattr(sess, "ftps_status", reason),
-                model=(prow["model"] if "model" in prow.keys() else "") or str(self.state.get("model") or ""),
-            )
             wanted_plate = studio_plan.plate_number({"gcode_file": sess.gcode_file, "plate_idx": sess.plate_idx}) or None
+            cached = None
+            if sess.resume_file_json:
+                cached = await asyncio.to_thread(print_recovery.recover, data_dir, sess, wanted_plate)
+            if cached:
+                dl_path, wanted_plate = cached
+            else:
+                dl_path = await download_print_3mf(
+                    ip_address=prow["ip_address"] if "ip_address" in prow.keys() else "",
+                    access_code=prow["access_code"] if "access_code" in prow.keys() else "",
+                    subtask_name=sess.subtask_name,
+                    gcode_file=sess.gcode_file,
+                    dest_dir=temp_dir,
+                    report=lambda reason: setattr(sess, "ftps_status", reason),
+                    model=(prow["model"] if "model" in prow.keys() else "") or str(self.state.get("model") or ""),
+                )
             sess.ftps_hint = None
             if not dl_path:
                 if (not during_finalize and not sess.finalized and wanted_plate
@@ -6831,7 +6854,8 @@ class PrinterHub:
                 sess.ftps_status = "invalid"
                 logger.warning("Failed to parse downloaded .3mf '%s': %s", dl_path.name, exc)
                 try:
-                    dl_path.unlink(missing_ok=True)
+                    if not cached:
+                        dl_path.unlink(missing_ok=True)
                 except OSError:
                     pass
                 return
@@ -6840,20 +6864,66 @@ class PrinterHub:
             )
             if not is_tracked_dl and not sess.finalized:
                 try:
-                    dl_path.unlink(missing_ok=True)
+                    if not cached:
+                        dl_path.unlink(missing_ok=True)
                 except OSError as exc:
                     logger.debug("Cleanup temp 3MF failed: %s", exc)
                 return
             if (wanted_plate and parsed.plate_index != wanted_plate) or (
                     parsed.total_layers and sess.total_layers and parsed.total_layers != sess.total_layers):
                 sess.ftps_status = "mismatch"
-                dl_path.unlink(missing_ok=True)
+                if not cached:
+                    dl_path.unlink(missing_ok=True)
                 return
             if not parsed.total_grams or not parsed.slots:
                 sess.ftps_status = "invalid"
-                dl_path.unlink(missing_ok=True)
+                if not cached:
+                    dl_path.unlink(missing_ok=True)
                 return
-            sess.ftps_status = "ready"
+            receipt = sess.resume_file_json if cached else None
+            if not cached and not during_finalize and not sess.finalized:
+                dl_path, receipt = await asyncio.to_thread(print_recovery.preserve, data_dir, sess, dl_path, parsed)
+            if parsed.thumbnail_bytes and sess.print_db_id and not sess.thumbnail_file:
+                thumb_name = f"lan_{sess.print_db_id}.png"
+                (thumbs_dir / thumb_name).write_bytes(parsed.thumbnail_bytes)
+                sess.thumbnail_file = thumb_name
+
+            if sess.print_db_id and not sess.finalized:
+                conn = await get_db()
+                try:
+                    clean_title = parsed.title or sess.subtask_name or "Wydruk"
+                    await conn.execute(
+                        """
+                        UPDATE prints
+                        SET title = ?,
+                            plate_index = COALESCE(?, plate_index),
+                            resume_file_json = ?,
+                            archive_3mf_path = COALESCE(?, archive_3mf_path),
+                            total_layers = COALESCE(?, total_layers),
+                            planned_grams = CASE WHEN ? > 0 THEN ? ELSE planned_grams END,
+                            filament_grams = CASE WHEN grams_deducted = 0 AND ? > 0 THEN ? ELSE filament_grams END,
+                            thumbnail_file = COALESCE(?, thumbnail_file)
+                        WHERE id = ? AND status = 'printing'
+                        """,
+                        (
+                            clean_title,
+                            parsed.plate_index,
+                            receipt,
+                            str(dl_path) if receipt else None,
+                            parsed.total_layers,
+                            parsed.total_grams,
+                            parsed.total_grams,
+                            parsed.total_grams,
+                            parsed.total_grams,
+                            sess.thumbnail_file,
+                            sess.print_db_id,
+                        ),
+                    )
+                    await conn.commit()
+                finally:
+                    await conn.close()
+                sess.resume_file_json = receipt
+            sess.ftps_status = "cached" if cached else "ready"
             sess.path_3mf = dl_path
             sess.parsed_3mf = parsed
             try:
@@ -6870,41 +6940,7 @@ class PrinterHub:
             if sess.gcode is not None and sess.skipped_objects:
                 self._backfill_skipped_snapshots(sess)
                 await self._save_skipped_objects(sess)
-            if parsed.thumbnail_bytes and sess.print_db_id and not sess.thumbnail_file:
-                thumb_name = f"lan_{sess.print_db_id}.png"
-                (thumbs_dir / thumb_name).write_bytes(parsed.thumbnail_bytes)
-                sess.thumbnail_file = thumb_name
-
             if sess.print_db_id and not sess.finalized:
-                conn = await get_db()
-                try:
-                    clean_title = parsed.title or sess.subtask_name or "Wydruk"
-                    await conn.execute(
-                        """
-                        UPDATE prints
-                        SET title = ?,
-                            plate_index = COALESCE(?, plate_index),
-                            total_layers = COALESCE(?, total_layers),
-                            planned_grams = CASE WHEN ? > 0 THEN ? ELSE planned_grams END,
-                            filament_grams = CASE WHEN grams_deducted = 0 AND ? > 0 THEN ? ELSE filament_grams END,
-                            thumbnail_file = COALESCE(?, thumbnail_file)
-                        WHERE id = ? AND status = 'printing'
-                        """,
-                        (
-                            clean_title,
-                            parsed.plate_index,
-                            parsed.total_layers,
-                            parsed.total_grams,
-                            parsed.total_grams,
-                            parsed.total_grams,
-                            parsed.total_grams,
-                            sess.thumbnail_file,
-                            sess.print_db_id,
-                        ),
-                    )
-                    await conn.commit()
-                finally:
-                    await conn.close()
                 await self.broadcast("refresh")
         finally:
             sess.ftps_in_flight = False
@@ -7013,7 +7049,7 @@ class PrinterHub:
         data_dir = get_data_dir()
 
         drv_type = str(sess.driver_type or self.state.get("driver_type") or "bambu").lower()
-        if drv_type == "bambu" and (sess.subtask_name or sess.gcode_file):
+        if drv_type == "bambu" and (sess.subtask_name or sess.gcode_file or sess.resume_file_json):
             # Wait unconditionally for any in-flight FTPS download + G-code analysis so finalization
             # never moves the .3mf out from under the worker thread or misses G-code purge/skip accounting.
             waited = 0.0
@@ -7041,7 +7077,8 @@ class PrinterHub:
                 arch_dir = data_dir / "archives"
                 arch_dir.mkdir(parents=True, exist_ok=True)
                 arch_dest = arch_dir / f"print_{sess.print_db_id}.gcode.3mf"
-                shutil.move(str(sess.path_3mf), str(arch_dest))
+                if sess.path_3mf != arch_dest:
+                    shutil.move(str(sess.path_3mf), str(arch_dest))
                 saved_3mf_path = str(arch_dest)
                 sess.path_3mf = None
             except Exception as exc:
@@ -7890,6 +7927,7 @@ class PrinterHub:
                         """
                         UPDATE prints
                         SET status = ?, duration_seconds = ?, energy_kwh = ?, energy_cost_pln = ?,
+                            filament_grams = 0,
                             thumbnail_file = COALESCE(?, thumbnail_file),
                             photo_file = COALESCE(?, photo_file),
                             archive_3mf_path = COALESCE(?, archive_3mf_path),
@@ -7974,7 +8012,7 @@ class PrinterHub:
                     logger.warning("Could not recover finalizing print #%s: %s", sess.print_db_id, rec_exc)
         finally:
             await conn.close()
-            if sess.path_3mf and sess.path_3mf.is_file():
+            if sess.path_3mf and sess.path_3mf.parent.name == "temp" and sess.path_3mf.is_file():
                 sess.path_3mf.unlink(missing_ok=True)
 
         live_same_printer_idle = (

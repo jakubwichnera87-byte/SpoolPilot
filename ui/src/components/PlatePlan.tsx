@@ -72,6 +72,9 @@ export function PlatePlan({ info }: { info: ActivePrintFilament }) {
   };
   const reason = info.ftps_status && transfer[info.ftps_status]?.[pl ? 0 : 1];
   return <>
+    {info.ftps_status === "cached" && <p className="text-xs text-emerald-600 dark:text-bambu-400" role="status">
+      {pl ? "Odtworzono zweryfikowany plik 3MF tego wydruku" : "Restored this print’s verified 3MF"}
+    </p>}
     {reason && !info.plate_grams && <p className="text-xs text-amber-500" role="status">FTPS · {reason}
       {info.ftps_status!=="waiting" && info.ftps_status!=="reading" && (pl ? ". Ponowię automatycznie." : ". Will retry automatically.")}</p>}
     <details className="text-xs w-full min-w-0" data-testid="studio-plan">

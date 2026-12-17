@@ -2,6 +2,12 @@
 
 [Polski](TESTING_PL.md) · [Home](../README.md) · [Manual](DOCUMENTATION_EN.md) · [Comparison](COMPARISON.md) · [GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
 
+## Stable 20.0.7
+
+After the server reads a 3MF, stop it, remove the file from the simulator and restart against the same database. Check one debit on FINISH. IDLE without completion evidence requires review. Test resubmission, weighing and history-only adjustments.
+
+`tests/test_offline_print_recovery.py`
+
 ## Stable 20.0.6
 
 Simulate rejected login, network failure, a missing file and a layer mismatch. Provide a valid 3MF while printing and check plan recovery with no premature deduction. Verify material conflicts, dual task identifiers and local MCP restrictions.

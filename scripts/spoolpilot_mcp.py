@@ -12,7 +12,7 @@ TOOLS = {
         "lan_only": bool, "layer": int, "layers": int, "percent": int, "report_age_s": float,
     }),
     "print_mass": ("Read forecast and its source without names or identifiers", {
-        "ftps": ("waiting","reading","missing_ip","missing_code","auth","network","transfer","missing_file","ambiguous","invalid","mismatch","ready"),
+        "ftps": ("waiting","reading","missing_ip","missing_code","auth","network","transfer","missing_file","ambiguous","invalid","mismatch","ready","cached"),
         "source": ("3mf","cloud","telemetry","studio","manual","unknown","printer"),
         "plate_g": float, "tray_g": float, "adjusted_g": float, "before_g": float,
         "forecast_after_g": float, "has_task": bool, "has_subtask": bool,

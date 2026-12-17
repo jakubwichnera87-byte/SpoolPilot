@@ -148,6 +148,21 @@
   ],
   "breakdown_cases": [
     {
+      "name": "recovered_plan_no_extra_waste",
+      "raw_g": 120.0,
+      "waste_multiplier_pct": 0.0,
+      "startup_overhead_g": 0.0,
+      "add_overhead": true,
+      "overhead_source": "static_fallback",
+      "flow_cali_active": false,
+      "density_ratio": 1.0,
+      "ams_changes_count": 0,
+      "ams_change_waste_g": 0.1,
+      "expected_total_g": 120.0,
+      "expected_waste_factor_g": 0.0,
+      "expected_ams_waste_g": 0.0
+    },
+    {
       "name": "cloud_static_fallback_no_density",
       "raw_g": 100.0,
       "waste_multiplier_pct": 2.0,

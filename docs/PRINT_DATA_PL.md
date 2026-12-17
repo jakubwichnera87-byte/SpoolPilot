@@ -34,3 +34,5 @@ Do ciągłego śledzenia używaj jednej bazy na stale włączonym [Raspberry Pi]
 Narzędzie MCP uruchamia lokalny Codex przez standardowe wejście i wyjście. Wymaga aktywnego serwera na tym samym komputerze. [Instrukcja Windows](DOKUMENTACJA_PL.md). Narzędzia `printer_status`, `print_mass` i `usage_summary` zwracają ograniczony zestaw danych bez nazw, adresów, numerów seryjnych i poświadczeń. Otwórz pulpit, aby odświeżyć prognozę. Statystyka dotyczy do 100 ostatnich zamkniętych wpisów. Rozbieżność jest wskazówką do sprawdzenia, nie dowodem obciążenia niewłaściwej szpuli.
 
 Gdy szpula faktycznie się skończy, użyj **Pusta · 0 g** po odłączeniu jej od trwającego wydruku. Ostatnią różnicę zapisujemy przy tej szpuli. Włączona kalibracja uczy się stopniowo, z ograniczeniem skrajnych próbek, po odpowiednim zużyciu od ważenia. Jeżeli wykryje konflikt materiałów, pomija tę próbkę. Nie zmieniaj automatycznie starych odliczeń po późniejszym ważeniu.
+
+[Jak liczymy zużycie, anulowane wydruki i odpady](LICZENIE_PL.md)

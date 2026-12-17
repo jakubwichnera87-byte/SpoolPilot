@@ -2,6 +2,14 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md) | [Release archive](docs/releases/README.md)
 
+## [20.0.7 Stable] - 2026-12-17
+
+[Downloads and upgrade notes](docs/releases/v20.0.7.md) · [Manual](docs/DOCUMENTATION_EN.md) · [Verification](docs/TESTING.md)
+
+- Windows and Raspberry Pi save the downloaded 3MF during the job. After restart, the server checks the job, printer, plate, layer count and SHA-256 before reusing the local copy, even if the printer has removed the file.
+- If the outcome remains unknown, expand the History entry on the server or a paired phone. Confirm the outcome, physical reels and actual grams. Choose history only if you adjusted stock by hand. Submitting the same decision twice cannot deduct twice.
+- Wait for this version to read the file before shutting down. A plan alone cannot confirm completion. Check swaps, skipped objects and interruptions during downtime. Keep the server running for continuous monitoring.
+
 ## [20.0.6 Stable] - 2026-12-17
 
 [Downloads and upgrade notes](docs/releases/v20.0.6.md) · [Manual](docs/DOCUMENTATION_EN.md) · [Verification](docs/TESTING.md)

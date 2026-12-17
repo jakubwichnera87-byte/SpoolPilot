@@ -2,6 +2,12 @@
 
 [English](TESTING.md) · [Strona główna](../README_PL.md) · [Podręcznik](DOKUMENTACJA_PL.md) · [Porównanie](COMPARISON_PL.md) · [GitHub Actions](https://github.com/jakubwichnera87-byte/SpoolPilot/actions)
 
+## Wersja stabilna 20.0.7
+
+Po odczytaniu 3MF wyłącz serwer, usuń plik z symulatora i uruchom serwer z tą samą bazą. Sprawdź pojedyncze odliczenie przy FINISH. Samo IDLE bez dowodu ukończenia wymaga potwierdzenia. Sprawdź ponowne zatwierdzenie, ważenie i zapis bez zmiany zapasu.
+
+`tests/test_offline_print_recovery.py`
+
 ## Wersja stabilna 20.0.6
 
 Zasymuluj odmowę logowania, utratę sieci, brak pliku i inną liczbę warstw. Po nadejściu właściwego 3MF sprawdź plan i brak odliczenia przed zakończeniem. Sprawdź też odrzucenie niezgodnego materiału, obsługę dwóch identyfikatorów oraz ograniczenia lokalnego MCP.

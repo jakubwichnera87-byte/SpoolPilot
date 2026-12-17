@@ -4,6 +4,7 @@
 
 | Polski | English |
 | --- | --- |
+| [20.0.7 Stable · Zmiany i pliki](v20.0.7.md) | [20.0.7 Stable · Changes and downloads](v20.0.7.md) |
 | [20.0.6 Stable · Zmiany i pliki](v20.0.6.md) | [20.0.6 Stable · Changes and downloads](v20.0.6.md) |
 | [20.0.5 Stable · Zmiany i pliki](v20.0.5.md) | [20.0.5 Stable · Changes and downloads](v20.0.5.md) |
 | [20.0.4 Stable · Zmiany i pliki](v20.0.4.md) | [20.0.4 Stable · Changes and downloads](v20.0.4.md) |

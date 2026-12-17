@@ -512,6 +512,7 @@ TABLE_MIGRATIONS: dict[str, list[tuple[str, str]]] = {
         ("active_feed_json", "TEXT"),
         ("reported_task_id", "TEXT"),
         ("studio_plan_json", "TEXT"),
+        ("resume_file_json", "TEXT"),
         ("started_at", "TEXT"),
         ("completed_at", "TEXT"),
         ("settings_json", "TEXT"),
@@ -721,9 +722,14 @@ async def init_db() -> None:
 
         # Keep recovery data until the accounting transaction commits, including
         # when a print finishes while the server is away or is reconciled later.
+        existing_trigger = await (await conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='clear_terminal_feed'"
+        )).fetchone()
+        if existing_trigger and "needs_review" not in existing_trigger[0]:
+            await conn.execute("DROP TRIGGER IF EXISTS clear_terminal_feed")
         await conn.execute("""
             CREATE TRIGGER IF NOT EXISTS clear_terminal_feed AFTER UPDATE OF status ON prints
-            WHEN NEW.active_feed_json IS NOT NULL AND NEW.status NOT IN ('printing', 'finalizing')
+            WHEN NEW.active_feed_json IS NOT NULL AND NEW.status NOT IN ('printing', 'finalizing', 'needs_review')
             BEGIN
                 UPDATE prints SET active_feed_json = NULL WHERE id = NEW.id;
             END
