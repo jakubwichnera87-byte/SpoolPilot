@@ -1,4 +1,4 @@
-# Raspberry Pi server · SpoolPilot 20
+# Raspberry Pi server · SpoolPilot 20.0.10 Stable
 
 [Polski](RASPBERRY_PI_3B.md) · [Manual](https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/docs/DOCUMENTATION_EN.md) · [Download](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest)
 
@@ -11,15 +11,15 @@ Use a Pi 3B, 4 or 5 with 64-bit Raspberry Pi OS, systemd, Python 3.11 or later, 
 Before switching versions, finish the active job, sync pending phone changes, export JSON and keep a private copy off the SD card. A JSON export or SQLite file may contain passwords, tokens and printer codes.
 
 - An existing stable service uses `spoolpilot-stable` and `~/.local/share/spoolpilot-stable` by default. Keep the same account, port and data directory on updates.
-- TEST uses `spoolpilot-test` and `~/.local/share/spoolpilot-test`. Commands below use TEST. For Stable, substitute the downloaded archive name, use the `SpoolPilot-Raspberry-Pi` directory and the `spoolpilot-stable` service. Stop the previous service before switching channels to free the port.
+- TEST has a separate data directory and service. If migrating from TEST to Stable, back up your TEST data and run `sudo systemctl disable --now spoolpilot-test` before reusing port 8090. Use the JSON import preview in Settings to transfer your data.
 - For a custom location or port, export `SPOOLPILOT_DATA_DIR` or `SPOOLPILOT_PORT` before installing. Choose an absolute private directory and a free port in 1024–65535. Keep those variables set or pass `--port` to the CLI in other shells.
 
 ## 2. Install
 
-Download `SpoolPilot-Raspberry-Pi-test.tar.gz` and `SHA256SUMS.txt` from the same release. In the directory containing both files, verify the archive.
+Download `SpoolPilot-Raspberry-Pi-v20.0.10.tar.gz` and `SHA256SUMS.txt` from the same release. In the directory containing both files, verify the archive.
 
 ```bash
-grep ' SpoolPilot-Raspberry-Pi-test.tar.gz$' SHA256SUMS.txt | sha256sum --check
+grep ' SpoolPilot-Raspberry-Pi-v20.0.10.tar.gz$' SHA256SUMS.txt | sha256sum --check
 ```
 
 Continue only if the archive passes. The following commands create a fresh installation folder. Run them in one shell, one line at a time. Stop if a command fails. Check the service settings printed before the final command.
@@ -28,8 +28,8 @@ Continue only if the archive passes. The following commands create a fresh insta
 sudo apt-get update
 sudo apt-get install -y python3 python3-venv python3-pip
 target="$(mktemp -d "$HOME/spoolpilot-20.XXXXXX")"
-tar -xzf SpoolPilot-Raspberry-Pi-test.tar.gz -C "$target"
-cd "$target/SpoolPilot-Raspberry-Pi-test"
+tar -xzf SpoolPilot-Raspberry-Pi-v20.0.10.tar.gz -C "$target"
+cd "$target/SpoolPilot-Raspberry-Pi"
 export SPOOLPILOT_LANG=en
 bash scripts/install_pi.sh --check
 bash scripts/install_pi.sh --print-unit
@@ -69,9 +69,9 @@ For a new stable release, download the matching package and checksum, update the
 Use the first two commands for diagnosis. Restart only after the active job ends.
 
 ```bash
-systemctl status spoolpilot-test --no-pager
-journalctl -u spoolpilot-test -n 50 --no-pager
-sudo systemctl restart spoolpilot-test
+systemctl status spoolpilot-stable --no-pager
+journalctl -u spoolpilot-stable -n 50 --no-pager
+sudo systemctl restart spoolpilot-stable
 ```
 
 | Symptom | Check |
@@ -81,4 +81,4 @@ sudo systemctl restart spoolpilot-test
 | Missing print information | Confirm a fresh MQTT report. Sliced file analysis requires an accessible file. An H2 or P2 series job may only exist in internal printer storage. |
 | Low storage | Settings reports free space and database size. Below 512 MiB, move backed-up archives off the SD card and check free space again. |
 
-To stop autostart without deleting data, run `sudo systemctl disable --now spoolpilot-test`. To resume, run `sudo systemctl enable --now spoolpilot-test`.
+To stop autostart without deleting data, run `sudo systemctl disable --now spoolpilot-stable`. To resume, run `sudo systemctl enable --now spoolpilot-stable`.

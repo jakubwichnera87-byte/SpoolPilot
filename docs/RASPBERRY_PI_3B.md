@@ -1,4 +1,4 @@
-# Serwer Raspberry Pi · SpoolPilot 20
+# Serwer Raspberry Pi · SpoolPilot 20.0.10 Stable
 
 [English](RASPBERRY_PI_EN.md) · [Podręcznik](https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/docs/DOKUMENTACJA_PL.md) · [Pobierz](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest)
 
@@ -11,15 +11,15 @@ Przygotuj Raspberry Pi 3B, 4 lub 5 z 64-bitowym Raspberry Pi OS, systemd, Python
 Przed zmianą wersji zakończ druk, zsynchronizuj oczekujące operacje z telefonu i wyeksportuj JSON. Przechowuj prywatną kopię poza kartą SD. Plik JSON lub SQLite może zawierać hasła, tokeny i kody drukarki.
 
 - Wersja stabilna domyślnie używa usługi `spoolpilot-stable` i katalogu `~/.local/share/spoolpilot-stable`. Przy aktualizacji zachowaj to samo konto, port i katalog danych.
-- TEST używa usługi `spoolpilot-test` i katalogu `~/.local/share/spoolpilot-test`. Polecenia niżej dotyczą TEST. Dla Stable zamień nazwę archiwum na pobraną, przejdź do katalogu `SpoolPilot-Raspberry-Pi` i użyj usługi `spoolpilot-stable`. Przed zmianą kanału zatrzymaj poprzednią usługę, aby zwolnić port.
+- TEST ma osobny katalog danych i usługę `spoolpilot-test`. Jeśli przechodzisz z TEST na Stable, zachowaj kopię danych TEST i przed ponownym użyciem portu 8090 zatrzymaj poprzednią usługę poleceniem `sudo systemctl disable --now spoolpilot-test`. Przenieś dane przez podgląd importu JSON w Ustawieniach.
 - Własny katalog lub port ustaw przed instalacją przez `SPOOLPILOT_DATA_DIR` lub `SPOOLPILOT_PORT`. Podaj pełną ścieżkę do prywatnego katalogu i wolny port z zakresu 1024–65535. W kolejnych sesjach ustaw te same zmienne lub dodaj `--port` do polecenia narzędzia.
 
 ## 2. Instalacja
 
-Pobierz `SpoolPilot-Raspberry-Pi-test.tar.gz` i `SHA256SUMS.txt` z tego samego wydania. W katalogu z oboma plikami sprawdź archiwum.
+Pobierz `SpoolPilot-Raspberry-Pi-v20.0.10.tar.gz` i `SHA256SUMS.txt` z tego samego wydania. W katalogu z oboma plikami sprawdź archiwum.
 
 ```bash
-grep ' SpoolPilot-Raspberry-Pi-test.tar.gz$' SHA256SUMS.txt | sha256sum --check
+grep ' SpoolPilot-Raspberry-Pi-v20.0.10.tar.gz$' SHA256SUMS.txt | sha256sum --check
 ```
 
 Kontynuuj wyłącznie po pomyślnej weryfikacji. Poniższe polecenia przygotują nowy katalog z aplikacją. Wykonuj je po kolei w jednym terminalu. W razie błędu zatrzymaj się na tym kroku. Przed ostatnim poleceniem sprawdź wyświetlone ustawienia usługi.
@@ -28,8 +28,8 @@ Kontynuuj wyłącznie po pomyślnej weryfikacji. Poniższe polecenia przygotują
 sudo apt-get update
 sudo apt-get install -y python3 python3-venv python3-pip
 target="$(mktemp -d "$HOME/spoolpilot-20.XXXXXX")"
-tar -xzf SpoolPilot-Raspberry-Pi-test.tar.gz -C "$target"
-cd "$target/SpoolPilot-Raspberry-Pi-test"
+tar -xzf SpoolPilot-Raspberry-Pi-v20.0.10.tar.gz -C "$target"
+cd "$target/SpoolPilot-Raspberry-Pi"
 export SPOOLPILOT_LANG=pl
 bash scripts/install_pi.sh --check
 bash scripts/install_pi.sh --print-unit
@@ -69,9 +69,9 @@ Przy następnym wydaniu stabilnym pobierz odpowiednią paczkę i sumy kontrolne,
 Pierwsze dwa polecenia służą do diagnostyki. Z restartem poczekaj do zakończenia wydruku.
 
 ```bash
-systemctl status spoolpilot-test --no-pager
-journalctl -u spoolpilot-test -n 50 --no-pager
-sudo systemctl restart spoolpilot-test
+systemctl status spoolpilot-stable --no-pager
+journalctl -u spoolpilot-stable -n 50 --no-pager
+sudo systemctl restart spoolpilot-stable
 ```
 
 | Objaw | Co sprawdzić |
@@ -81,4 +81,4 @@ sudo systemctl restart spoolpilot-test
 | Niepełne informacje o wydruku | Sprawdź świeżość raportu MQTT i dostępność pliku po cięciu. W modelach z serii H2 i P2 plik może znajdować się tylko w wewnętrznej pamięci drukarki. |
 | Mało wolnego miejsca | Ustawienia pokazują wolne miejsce i rozmiar bazy. Poniżej 512 MiB przenieś zabezpieczone archiwa poza kartę SD i sprawdź ponownie. |
 
-Aby wyłączyć usługę i autostart z zachowaniem danych, użyj `sudo systemctl disable --now spoolpilot-test`. Polecenie `sudo systemctl enable --now spoolpilot-test` uruchomi ją ponownie.
+Aby wyłączyć usługę i autostart z zachowaniem danych, użyj `sudo systemctl disable --now spoolpilot-stable`. Polecenie `sudo systemctl enable --now spoolpilot-stable` uruchomi ją ponownie.

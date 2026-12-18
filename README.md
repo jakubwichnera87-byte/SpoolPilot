@@ -1,4 +1,4 @@
-# SpoolPilot 20.0.10 · TEST
+# SpoolPilot 20.0.10 · Stable
 
 [Latest stable release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest)
 
@@ -10,7 +10,7 @@
 
 *SpoolPilot 20 with a simulated P1S. The active reel has an estimated 726 g left now and 712 g after the job. The next colour change is due on layer 4.*
 
-## 20.0.10 downloads after publication
+## 20.0.10 Stable downloads
 
 | Where you want to work | Download | Start here |
 | --- | --- | --- |

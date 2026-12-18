@@ -1,4 +1,4 @@
-# SpoolPilot 20.0.10 · TEST
+# SpoolPilot 20.0.10 · Stable
 
 [Najnowsza wersja stabilna](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest)
 
@@ -10,7 +10,7 @@
 
 *SpoolPilot 20 z emulowaną drukarką P1S. Na aktywnej szpuli pozostało około 726 g. Po wydruku powinno zostać 712 g. Następna zmiana koloru wypada na czwartej warstwie.*
 
-## Pliki 20.0.10 po publikacji
+## Pliki 20.0.10 Stable
 
 | Urządzenie | Pobierz | Pierwszy krok |
 | --- | --- | --- |
