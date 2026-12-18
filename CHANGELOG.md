@@ -6,6 +6,8 @@
 
 [Release notes](docs/releases/v20.0.9.md)
 
+- Precision Filament Accounting V2 attributes startup to the starting G-code tool and handles density, skipped objects and AMS swaps per project filament. Switching tools on a shared feed adds no physical swap charge. Android retains the PC's 3MF forecast for the same job and reel.
+- If Bambu Cloud omits per-slot weights, PC and Android can check the matching plate's G-code header in the cloud profile. This forecast needs an accessible file and a known mapping. The header alone never changes inventory.
 - An A1 mini with AMS Lite shows starting stock, planned usage and expected balance for each of A1–A4. Android warns once per shortage, including feeds scheduled for later. Enable notifications and low-spool alerts.
 - If FTPS fails, SpoolPilot checks job data, available Bambu Studio slices and previous prints on this printer. The archive estimate checks the title, layer count, plate and known nozzle diameter. Sliced grams already account for a 0.8 mm nozzle. Conflicting plans prevent reuse. Use “Enter grams from Bambu Studio” to enter the demand including waste for one reel. Manual forecasts and archive matches leave inventory unchanged.
 - At completion without a plan or measured extrusion, the server can use a drop between two valid positive AMS percentages for the same reel. AMS Lite often omits these readings.

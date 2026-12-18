@@ -541,10 +541,11 @@ export const DashboardScreen: React.FC = () => {
             </div>
 
             {activeBay && <div className="text-xs flex flex-wrap gap-2">
+              {activeBay.source === "profile" && <span>Bambu Cloud · G-code</span>}
               {activeBay.source === "archive" && <span>{t("bay.archive")}</span>}
               {activeBay.source === "cache" && <span>{t("bay.cache")}</span>}
               {activeBay.source === "input" && <span>{t("bay.manual")}</span>}
-              {!!sliced && <span>3MF · Ø {sliced} mm</span>}
+              {!!sliced && <span>{activeBay.source === "profile" ? "G-code" : "3MF"} · Ø {sliced} mm</span>}
               {!!fitted && <span className={sliced && fitted !== sliced ? "text-amber-500 font-bold" : ""}>
                 {lang === "pl" ? "Dysza" : "Nozzle"} · Ø {fitted} mm
               </span>}

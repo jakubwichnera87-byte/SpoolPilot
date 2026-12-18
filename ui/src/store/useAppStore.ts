@@ -1,3 +1,4 @@
+import { fetchPlateHeader, headerForecast } from "../standalone/cloudPlate";
 import { alignActive, phoneForecasts, shortageAlerts } from "../standalone/slotForecast";
 import { localizeMessage } from "../i18n/messages";
 import { watchDashboard } from "../platform/dashboardSocket";
@@ -1313,6 +1314,35 @@ export const useAppStore = create<AppState>((set, get) => ({
         pendingOpsCount: loadPendingOps().length,
       });
       get().persistSnapshot();
+      if (!finished && runningTask && serial && nextLive.slot_forecasts && Number(runningTask.status) === 1 &&
+          String(runningTask.deviceId || "").toUpperCase() === serial) {
+        const tray = nextLive.active_tray;
+        const initial = nextLive.slot_forecasts.rows.find(r => r.slot_id === tray);
+        const valid = () => {
+          const s = get(), p = s.dashboard?.printer_config, live = s.live;
+          return !!initial?.spool_id && s.transportMode === "android_standalone" && !p?.lan_only &&
+            p?.serial_number.toUpperCase() === serial && s.cloudSession?.token === token &&
+            s.settings.cloud_sync_enabled !== false && live.gcode_state === "RUNNING" &&
+            [live.task_id,live.subtask_id].some(id => id && id !== "0" && id === String(runningTask.id)) &&
+            live.active_tray === tray && live.total_layers > 0 && !!live.slot_forecasts &&
+            !live.slot_forecasts.rows.some(r => r.source === "profile") &&
+            live.slot_forecasts.rows.some(r => r.slot_id === tray && r.spool_id === initial.spool_id &&
+              r.source === "unknown" && !r.replacement);
+        };
+        void fetchPlateHeader(host,token,runningTask,serial,valid).then(text => {
+          if (!text || !valid()) return;
+          const s = get(), plan = s.live.slot_forecasts;
+          const slot = s.slots.find(sl => sl.ams_id === 0 && sl.slot_id === tray);
+          if (!plan || !slot || slot.spool?.id !== initial?.spool_id) return;
+          const estimate = headerForecast(text,runningTask,s.live,slot,s.settings);
+          if (!estimate) return;
+          const live = {...s.live,slot_forecasts:{...plan,nozzle_mm:estimate.nozzle,
+            rows:plan.rows.map(r => r.slot_id === tray ? estimate.row : r)}};
+          alignActive(live);
+          set({live});
+          get().persistSnapshot(true);
+        }).catch(()=>{ /* The per-slot manual forecast remains available. */ });
+      }
       return true;
     } catch {
       return false;

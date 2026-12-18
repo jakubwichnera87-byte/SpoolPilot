@@ -1687,8 +1687,50 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
             return MqttHelper.getNetworkTransportName(MainActivity.this);
         }
 
+        // A signed model URL must never inherit the account token, a redirect or a full-file download.
+        private String plateHeader(String address) {
+            HttpURLConnection conn = null;
+            final String unavailable = "{\"status\":0,\"error\":\"Plate header unavailable\"}";
+            try {
+                URL url = new URL(address);
+                String host = url.getHost();
+                String s3 = "s3(?:\\.dualstack)?\\.[a-z0-9-]+\\.amazonaws\\.com";
+                if (!"https".equals(url.getProtocol()) || !url.getAuthority().equals(host)
+                        || address.length() > 8192 || url.getRef() != null
+                        || !(host.equals("model-file.bambulab.com") || host.equals("model-file.bambulab.cn")
+                            || host.matches("or-cloud-model-prod\\." + s3)
+                            || (host.matches(s3) && url.getPath().startsWith("/or-cloud-model-prod/")))) return unavailable;
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
+                conn.setUseCaches(false);
+                conn.setReadTimeout(8000);
+                conn.setConnectTimeout(6000);
+                conn.setRequestProperty("Accept-Encoding", "identity");
+                conn.setRequestProperty("Range", "bytes=0-262143");
+                int code = conn.getResponseCode();
+                if (code != 200 && code != 206) return unavailable;
+                byte[] header = new byte[262144];
+                int offset = 0;
+                try (InputStream stream = conn.getInputStream()) {
+                    while (offset < header.length) {
+                        int n = stream.read(header, offset, header.length - offset);
+                        if (n <= 0) break;
+                        offset += n;
+                    }
+                }
+                if (offset == header.length) while (offset > 0 && header[offset-1] != '\n') offset--;
+                return "{\"ok\":true,\"status\":200,\"body\":" +
+                    jsQuote(new String(header, 0, offset, StandardCharsets.UTF_8)) + "}";
+            } catch (Exception ignored) {
+                return unavailable;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+
         @JavascriptInterface
         public String httpRequest(String method, String urlStr, String bodyJson, String bearerToken) {
+            if ("PLATE_HEADER".equals(method)) return plateHeader(urlStr);
             HttpURLConnection conn = null;
             URL parsedUrl = null;
             boolean isLocalOrVpn = false;

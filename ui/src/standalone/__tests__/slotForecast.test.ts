@@ -56,3 +56,24 @@ it("drops the old archive on a confirmed nozzle change without clearing forecast
   expect(phoneForecasts({...live,...swap.livePatch},printer,slots,settings)?.rows[1]?.planned_g).toBe(C.planned[1]);
   expect(phoneForecasts({...live,...frame(0).livePatch},printer,slots,settings)?.rows[1]?.planned_g).toBeNull();
 });
+
+it("recovers A2 from the matching cloud profile and rejects ambiguous or mismatched slices",async()=>{
+  const {plateUrl,headerForecast} = await import("../cloudPlate");
+  expect(plateUrl(C.profileTask,C.profile)).toBe("https://model-file.bambulab.com/right");
+  expect(plateUrl(C.profileTask,{...C.profile,profile_id:0})).toBeUndefined();
+  expect(plateUrl(C.profileTask,{...C.profile,context:{plates:[
+    {index:2,gcode:{url:"https://model-file.bambulab.com.example.org/file"}}]}})).toBeUndefined();
+  const live = {active_tray:1, total_layers:60,plate_idx:2,printer_info:{stable_nozzle_diameter:"0.8"}} as LivePrinterState;
+  expect(headerForecast(C.header,C.profileTask,live,slots[1]!,settings)?.row.after_g).toBe(51.25);
+  expect(headerForecast(C.header.replace("0, 72.25","10, 62.25"),C.profileTask,live,slots[1]!,settings)).toBeUndefined();
+  expect(headerForecast(C.header.replace("0.8","0.4"),C.profileTask,live,slots[1]!,settings)).toBeUndefined();
+});
+
+it("keeps the PC's per-tool 3MF corrections and skipped objects after switching to cloud", () => {
+  const live = { gcode_state:"RUNNING", task_id:String(C.task), active_tray:C.active, progress_pct:40 } as LivePrinterState;
+  const plan = phoneForecasts(live, printer, slots, settings, task)!;
+  live.slot_forecasts = {...plan, rows:plan.rows.map(r => r.slot_id === 1 ?
+    {...r, source:"3mf", raw_g: 45, planned_g: 46.5} : r)};
+  const resumed = phoneForecasts(live, printer, slots, settings, task)!;
+  expect(resumed.rows[1]).toMatchObject({source:"3mf", planned_g:46.5, after_g:78.5});
+});

@@ -51,6 +51,8 @@ export function BayEstimate({slot,plan,row}: {slot: SlotView; plan: SlotForecast
         </div>
         {row.risk === "shortage" && <strong role="alert">{t("bay.short")} {row.shortfall_g} g</strong>}
         {row.risk === "risk" && <strong>{t("bay.low")}</strong>}
+        {row.source === "cloud" && <p>Bambu Cloud · AMS</p>}
+        {row.source === "profile" && <p>Bambu Cloud · G-code</p>}
         {row.source === "archive" && <p>{t("bay.archive")}</p>}
         {row.source === "cache" && <p>{t("bay.cache")}</p>}
         {row.source === "input" && <p>{t("bay.manual")}</p>}

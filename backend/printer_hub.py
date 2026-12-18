@@ -633,6 +633,9 @@ class ActivePrintSession:
     dashboard_mass: dict | None = None
     studio_checked: bool = False
     repeat_plate: Any = None
+    profile_key: tuple | None = None
+    profile_plate: Parsed3MF | None = None
+    profile_retry_at: float = 0
     start_remaining: dict[tuple[int, int], int] = field(default_factory=dict)
     ignore_tags: bool = False
     feed_tags: dict[tuple[int, int], dict] = field(default_factory=dict)
@@ -6870,9 +6873,17 @@ class PrinterHub:
             if not any(isinstance(t,dict) and str(t.get("id"))==session.cloud_plan.task
                        and str(t.get("deviceId") or "").strip().upper()==session.cloud_plan.device for t in tasks):
                 return
+        from .services import cloud_plate
+        key = cloud_plate.identify(self.state, session, tasks)
+        if key != session.profile_key:
+            session.profile_key = key
+            session.profile_plate = None
+            session.profile_retry_at = 0
         if session.cloud_plan != plan:
             session.cloud_plan = plan
             await self.broadcast("refresh")
+        if key and session.ftps_failures:
+            self._spawn_bg_task(cloud_plate.recover(self,session), name="cloud-plate-header")
 
     async def _initial_cloud_plan(self, session: ActivePrintSession) -> None:
         from .bambu_cloud import fetch_cloud_tasks, is_cloud_rate_limited
@@ -6887,7 +6898,8 @@ class PrinterHub:
                 or session.parsed_3mf or is_cloud_rate_limited()[0]):
             return
         try:
-            page = await fetch_cloud_tasks(token, prefs.get("bambu_cloud_region") or "global", limit=30)
+            page = await fetch_cloud_tasks(token, prefs.get("bambu_cloud_region") or "global", limit=30,
+                                           device_id=self.state.get("serial_number") or None)
             if self._active_session is session and not session.cloud_plan:
                 await self.accept_cloud_tasks(page.get("hits") or [])
         except Exception:
@@ -7123,6 +7135,9 @@ class PrinterHub:
                     delay = 0  # A matching command arrived while the first FTPS request was in flight.
                 sess.ftps_retry_at = time.monotonic() + delay
                 sess.ftps_failures += 1
+                if sess.profile_key:
+                    from .services import cloud_plate
+                    self._spawn_bg_task(cloud_plate.recover(self,sess), name="cloud-plate-header")
                 await self.broadcast("refresh")
 
     async def _detach_session_for_finalize(self) -> ActivePrintSession | None:
@@ -7365,22 +7380,19 @@ class PrinterHub:
                     )
 
                 # Dynamic startup overhead from G-code (strictly mutually exclusive with static per_print_overhead_g: ZERO double-counting!)
+                from .services.plate_accounting import PlateAccounting
+                factors = PlateAccounting(parsed, ga, session=sess, stop_layer=stop_layer)
                 eff_overhead_g = per_print_overhead_g
                 overhead_meta: dict[str, Any] = {"source": "static_fallback", "overhead_g": round(per_print_overhead_g, 2)}
                 if ga is not None and use_dynamic_overhead:
-                    first_mat = str(parsed.slots[0].filament_type or "PLA") if parsed.slots else "PLA"
-                    first_slicer_dens = ga.slicer_density_for_tool(0, first_mat)
                     saw_fc_arg: bool | None = bool(sess.saw_flow_cali) if sess.saw_prepare_stages else None
                     eff_overhead_g, overhead_meta = ga.compute_dynamic_startup_overhead_g(
                         fallback_overhead_g=per_print_overhead_g,
                         m983_extra_g=m983_extra_g,
-                        density_g_cm3=first_slicer_dens,
+                        density_g_cm3=factors.startup_density(),
                         saw_flow_cali=saw_fc_arg,
                     )
 
-                tool_swap_counts: dict[int, int] = ga.color_changes_count_by_tool(stop_layer) if ga is not None else {}
-                single_t0_acct = bool(ga is not None and len(parsed.slots) == 1 and ga.tools() == [0])
-                fallback_live_swaps = int(sess.live_ams_swaps or 0) if (ga is None and len(parsed.slots) >= 2) else 0
                 overhead_added = False
 
                 breakdown: list[dict[str, Any]] = []
@@ -7533,15 +7545,7 @@ class PrinterHub:
                     sp_mat = str(spool["material"] or s_est.filament_type or "PLA") if spool is not None else str(s_est.filament_type or "PLA")
                     sp_sub = str(spool["subtype"] or "") if (spool is not None and "subtype" in sp_keys) else ""
                     sp_dens = float(spool["density_g_cm3"]) if (spool is not None and "density_g_cm3" in sp_keys and spool["density_g_cm3"] is not None) else None
-                    tool_idx_acct = 0 if single_t0_acct else max(0, int(s_est.slot_id) - 1)
-                    proj_slot_dens = parsed.slot_density.get(int(s_est.slot_id)) if isinstance(getattr(parsed, "slot_density", None), dict) else None
-                    if ga is not None:
-                        slicer_dens, slicer_dens_src = ga.resolve_slicer_density(tool_idx_acct, fallback_slot_density=proj_slot_dens)
-                    elif proj_slot_dens is not None and 0.6 <= float(proj_slot_dens) <= 3.0:
-                        slicer_dens, slicer_dens_src = float(proj_slot_dens), "3mf_project_settings"
-                    else:
-                        slicer_dens, slicer_dens_src = None, "unavailable"
-
+                    slicer_dens, slicer_dens_src = factors.density(s_est.slot_id)
                     if use_density_corr and spool is not None:
                         dens_ratio, dens_meta = compute_density_ratio_with_meta(
                             sp_dens,
@@ -7563,28 +7567,14 @@ class PrinterHub:
                     eff_waste_pct, waste_src = resolve_effective_waste_pct(
                         waste_mult_pct, mat_waste_factors, sp_mat, sp_sub, use_per_material=use_per_mat_cal
                     )
-                    if ga is not None:
-                        slot_swaps = int(tool_swap_counts.get(tool_idx_acct, 0))
-                    elif fallback_live_swaps > 0:
-                        slot_swaps = max(0, int(round(fallback_live_swaps / max(1, len(parsed.slots)))))
-                    else:
-                        slot_swaps = 0
-
-                    # Guard against double-counting flush/purge: Bambu Studio / OrcaSlicer `used_g` already
-                    # includes color-change flush (`FLUSH_START..END`) and prime tower (`WIPE_TOWER`).
-                    slicer_includes_flush = bool(
-                        float(getattr(parsed, "purge_grams", 0.0) or 0.0) > 0.05
-                        or (ga is not None and ga.waste_mm(tool_idx_acct, stop_layer) > 0.5)
-                    )
+                    slot_swaps = factors.changes.get(factors.tool(s_est.slot_id), 0)
+                    slicer_includes_flush = factors.includes_flush(s_est.slot_id)
                     eff_ams_swap_g = 0.0 if slicer_includes_flush else ams_change_waste_g
                     ams_skip_reason = "slicer_already_includes_flush" if (slicer_includes_flush and slot_swaps > 0 and ams_change_waste_g > 0.0) else ""
 
-                    slot_over_g = 0.0
                     if started_extruding and raw_sg > 0.0:
-                        add_ov = (not overhead_added) and (eff_overhead_g > 0.0)
-                        if add_ov:
-                            slot_over_g = eff_overhead_g
-                            overhead_added = True
+                        add_ov = s_est.slot_id == factors.start_sid and eff_overhead_g > 0.0 and not overhead_added
+                        overhead_added |= add_ov
                         g, acct_breakdown = build_filament_accounting_breakdown(
                             raw_sg,
                             waste_multiplier_pct=eff_waste_pct,
@@ -7666,7 +7656,7 @@ class PrinterHub:
 
                 # Cancelled early after extrusion started (e.g. prime line / layer 1): charge startup overhead ONCE
                 if started_extruding and not overhead_added and eff_overhead_g > 0.0 and breakdown:
-                    b0 = breakdown[0]
+                    b0 = next((b for b in breakdown if b.get("_filament") == factors.start_sid), breakdown[0])
                     b0["grams"] = round(eff_overhead_g, 2)
                     b0_cost_kg = default_cost_kg
                     if b0.get("spool_id"):

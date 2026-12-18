@@ -31,7 +31,7 @@ export function phoneForecasts(live: LivePrinterState, printer: PrinterConfig | 
   const nozzle = Number(live.printer_info?.stable_nozzle_diameter);
   const mismatch = previous?.nozzle_mm && nozzle && nozzle !== previous.nozzle_mm;
   const prior = previous && samePrint(previous, live, serial) ? previous : null;
-  const task = !printer.lan_only && cloud && cloud.status === 1 && String(cloud.deviceId).toUpperCase() === serial.toUpperCase() &&
+  const task = !printer.lan_only && cloud && Number(cloud.status) === 1 && String(cloud.deviceId).toUpperCase() === serial.toUpperCase() &&
     [live.task_id,live.subtask_id].some(id => known(id) && id === String(cloud.id)) ? cloud : null;
   const mapped = task && extractCloudTaskSlotGrams(task);
   const keys = Object.keys(mapped?.perSlotGrams || {});
@@ -41,7 +41,7 @@ export function phoneForecasts(live: LivePrinterState, printer: PrinterConfig | 
   const rows = slots.filter(s => s.ams_id === 0 && s.slot_id >= 0 && s.slot_id < 4).map(slot => {
     const sp = slot.spool, key = "0:" + slot.slot_id;
     const prev = prior?.rows.find(r => r.slot_id === slot.slot_id &&
-      !(mismatch && (r.source === "archive" || r.source === "cache")));
+      !(mismatch && (r.source === "archive" || r.source === "cache" || r.source === "profile")));
     const empty = bayResult(slot,"unknown",null,null);
     if (!sp || sp.archived) return empty;
     const issue = slotIssue(slot);
@@ -51,7 +51,7 @@ export function phoneForecasts(live: LivePrinterState, printer: PrinterConfig | 
       (materialConflict(sp.material, item.filamentType) || materialConflict(sp.material,item.targetFilamentType)));
     if (error || materialConflict(prev?.material ?? "",sp.material)) return bayResult(slot,"conflict",null,null);
     const raw = !badPlan && mapped && keys.length ? mapped.perSlotGrams[key] ?? 0 : null;
-    if (prev?.spool_id === sp.id && prev.planned_g != null && (raw == null ||
+    if (prev?.spool_id === sp.id && prev.planned_g != null && (raw == null || prev.source === "3mf" ||
         (prev.source !== "input" && prev.raw_g != null && Math.abs(prev.raw_g - raw) <= .05) || prev.replacement)) {
       return { ...prev, ...bayResult(slot,prev.source,prev.raw_g,prev.planned_g) };
     }

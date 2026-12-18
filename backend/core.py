@@ -2025,6 +2025,9 @@ def _compute_active_print_filament(
     waste_mult_pct, _ = resolve_effective_waste_pct(
         global_waste_pct, mat_factors_live, sp_mat_live, sp_sub_live, use_per_material=use_pmat_live
     )
+    from .services.plate_accounting import PlateAccounting
+    factors = (PlateAccounting(parsed_3mf, ga_live, session=sess)
+               if source == "3mf" and mapped_sids else None)
     overhead_g = static_overhead_g
     if ga_live is not None and use_dyn_ov:
         saw_fc_live: bool | None = (
@@ -2035,114 +2038,68 @@ def _compute_active_print_filament(
         overhead_g, _ = ga_live.compute_dynamic_startup_overhead_g(
             fallback_overhead_g=static_overhead_g,
             m983_extra_g=m983_ov_g,
-            density_g_cm3=ga_live.slicer_density_for_tool(0, sp_mat_live),
+            density_g_cm3=factors.startup_density() if factors else ga_live.slicer_density_for_tool(0, sp_mat_live),
             saw_flow_cali=saw_fc_live,
         )
-    dens_ratio_live = 1.0
-    if use_dens_live and sp is not None:
-        sp_d_live = sp.get("density_g_cm3")
-        proj_d_live = (
-            parsed_3mf.slot_density.get(int(live_sid))
-            if (parsed_3mf is not None and live_sid is not None and isinstance(getattr(parsed_3mf, "slot_density", None), dict))
-            else None
-        )
-        if ga_live is not None:
-            sl_d_live, sl_d_src_live = ga_live.resolve_slicer_density(0, fallback_slot_density=proj_d_live)
-        elif proj_d_live is not None and 0.6 <= float(proj_d_live) <= 3.0:
-            sl_d_live, sl_d_src_live = float(proj_d_live), "3mf_project_settings"
-        else:
-            sl_d_live, sl_d_src_live = None, "unavailable"
-        dens_ratio_live, _ = compute_density_ratio_with_meta(
-            sp_d_live,
-            sp_mat_live,
-            sp_sub_live,
-            slicer_density=sl_d_live,
-            slicer_material=sp_mat_live,
-            slicer_density_source=sl_d_src_live,
-        )
-    swaps_live_cnt = len(ga_live.color_changes) if (ga_live is not None and getattr(ga_live, "color_changes", None)) else 0
-    slicer_includes_flush_live = bool(
-        (parsed_3mf is not None and float(getattr(parsed_3mf, "purge_grams", 0.0) or 0.0) > 0.05)
-        or (ga_live is not None and ga_live.waste_mm(0) > 0.5)
-    )
-    eff_ams_swap_live = 0.0 if slicer_includes_flush_live else ams_swap_g_live
-    apply_loss = bool(
-        settings is not None
-        and live_g <= 0.0
-        and (waste_mult_pct > 0.0 or overhead_g > 0.0 or abs(dens_ratio_live - 1.0) >= 0.004 or (swaps_live_cnt > 0 and eff_ams_swap_live > 0.0))
-    )
+    if ((factors and factors.start_sid not in mapped_sids)
+            or (source == "cloud" and plan and plan.trays and eff_pair != next(iter(plan.trays)))
+            or (sp and (getattr(sess, "slot_snapshot", None) or {}).get(eff_pair, sp.get("id")) != sp.get("id"))):
+        overhead_g = 0.0
 
     raw_original_est_g = est_g
-    original_est_g = (
-        apply_filament_loss_factor(
-            raw_original_est_g,
-            waste_mult_pct,
-            overhead_g,
-            add_overhead=True,
-            density_ratio=dens_ratio_live,
-            ams_changes_count=swaps_live_cnt,
-            ams_change_waste_g=eff_ams_swap_live,
-        )
-        if (apply_loss and raw_original_est_g > 0.0)
-        else raw_original_est_g
-    )
-    est_g = original_est_g
-    skipped_saved_g = 0.0
-    single_t0_live = bool(
-        ga_live is not None
-        and parsed_3mf is not None
-        and len(getattr(parsed_3mf, "slots", None) or []) == 1
-        and ga_live.tools() == [0]
-    )
-    active_tools_live = (
-        [0] if single_t0_live else ([sid - 1 for sid in mapped_sids] if mapped_sids else ([live_sid - 1] if live_sid is not None else []))
-    )
-    tools_live = active_tools_live if active_tools_live else (ga_live.tools() if ga_live is not None else [])
-    if is_printing and ga_live is not None and skipped_map and raw_original_est_g > 0.0 and tools_live:
-        tot_adj = sum(ga_live.tool_total_mm(t_adj) for t_adj in tools_live)
-        if tot_adj > 0:
-            adj_mm = sum(ga_live.counted_mm(t_adj, None, skipped_map) for t_adj in tools_live)
-            raw_adj_g = raw_original_est_g * min(1.0, adj_mm / tot_adj)
-            est_g = round(
-                apply_filament_loss_factor(
-                    raw_adj_g,
-                    waste_mult_pct,
-                    overhead_g,
-                    add_overhead=True,
-                    density_ratio=dens_ratio_live,
-                    ams_changes_count=swaps_live_cnt,
-                    ams_change_waste_g=ams_swap_g_live,
-                )
-                if apply_loss
-                else raw_adj_g,
-                1,
-            )
-            skipped_saved_g = round(max(0.0, original_est_g - est_g), 1)
-    elif is_printing and ga_live is None and skip_snapshots and raw_original_est_g > 0.0:
-        slot_ratio = 1.0
-        if per_slot_g is not None and sess is not None and sess.parsed_3mf and float(sess.parsed_3mf.total_grams or 0.0) > 0.0:
-            slot_ratio = max(0.0, min(1.0, float(per_slot_g) / float(sess.parsed_3mf.total_grams)))
-        snap_saved = sum(max(0.0, float(s.get("saved_grams") or 0.0)) for s in skip_snapshots if isinstance(s, dict)) * slot_ratio
-        if snap_saved > 0.0:
-            raw_adj_g = max(0.0, raw_original_est_g - snap_saved)
-            est_g = round(
-                apply_filament_loss_factor(
-                    raw_adj_g,
-                    waste_mult_pct,
-                    overhead_g,
-                    add_overhead=True,
-                    density_ratio=dens_ratio_live,
-                    ams_changes_count=swaps_live_cnt,
-                    ams_change_waste_g=ams_swap_g_live,
-                )
-                if apply_loss
-                else raw_adj_g,
-                1,
-            )
-            skipped_saved_g = round(max(0.0, original_est_g - est_g), 1)
+    # Compute each project filament independently even if several feed from one physical reel.
+    components = {sid: factors.slots[sid].used_g for sid in mapped_sids if factors and sid in factors.slots}
+    if not components or not raw_original_est_g:
+        components = {None: raw_original_est_g}
+    ratios = {}
+    if factors and use_dens_live and sp:
+        for sid in components:
+            if sid is not None:
+                density, origin = factors.density(sid)
+                ratios[sid], _ = compute_density_ratio_with_meta(
+                    sp.get("density_g_cm3"), sp_mat_live, sp_sub_live, slicer_density=density,
+                    slicer_material=factors.slots[sid].filament_type or sp_mat_live, slicer_density_source=origin)
 
-    # NOTE: grams are written to the spool only when the print ends, so during a print the DB
-    # value (`remaining_g`) is the "before print" state. We derive the live value ourselves.
+    def estimate(*, skipped=None, layer=None, scale=1.0):
+        total = 0.0
+        changes = factors.swaps_until(layer) if factors and ga_live and layer else None
+        for sid, grams in components.items():
+            raw = grams * scale
+            starts, count, flushed = True, 0, False
+            if factors and sid is not None:
+                tool = factors.tool(sid)
+                starts = sid == factors.start_sid
+                count = (changes if changes is not None else factors.changes).get(tool, 0)
+                flushed = factors.includes_flush(sid)
+                if ga_live and (skipped or layer):
+                    length = ga_live.tool_total_mm(tool)
+                    if length > 0:
+                        done = ga_live.counted_mm(tool, layer - 1 if layer else None, skipped)
+                        if layer:
+                            done += .5 * ga_live.counted_mm_in_layer(tool, layer, skipped)
+                        raw *= min(1.0, done / length)
+                    elif layer:
+                        continue
+            if raw <= 0:
+                continue
+            if settings is None or live_g > 0:
+                total += raw
+            else:
+                total += apply_filament_loss_factor(
+                    round(raw, 2), waste_mult_pct, overhead_g, add_overhead=starts,
+                    density_ratio=ratios.get(sid, 1.0), ams_changes_count=count,
+                    ams_change_waste_g=0 if flushed else ams_swap_g_live)
+        return round(total, 2)
+
+    original_est_g = est_g = estimate()
+    if is_printing and raw_original_est_g > 0.0:
+        if ga_live and skipped_map:
+            est_g = estimate(skipped=skipped_map)
+        elif ga_live is None and skip_snapshots:
+            slot_ratio = min(1.0, per_slot_g / plate_g) if per_slot_g and plate_g else 1.0
+            saved = sum(max(0.0, float(s.get("saved_grams") or 0.0)) for s in skip_snapshots if isinstance(s, dict))
+            est_g = estimate(scale=max(0.0, 1 - saved * slot_ratio / raw_original_est_g))
+    skipped_saved_g = round(max(0.0, original_est_g - est_g), 1)
     rem_now = round(float(sp.get("remaining_g") or 0.0), 1) if sp else 0.0
     after_raw_g = (rem_now - est_g) if sp else 0.0
     after_g = round(max(0.0, after_raw_g), 1) if sp else 0.0
@@ -2177,20 +2134,10 @@ def _compute_active_print_filament(
     if is_printing and not material_mismatch:
         if live_g > 0.0:
             used_so_far_g, used_source = live_g, "printer"  # exact telemetry (Moonraker/PrusaLink/OctoPrint)
-        elif ga_live is not None and tools_live and raw_original_est_g > 0.0 and cur_layer_live > 0 and str(pr_state.get("gcode_state") or "").upper() != "PREPARE":
-            # Exact from the G-code: finished layers (including skipped objects up to their skip_layer)
-            # plus half of the current active layer (excluding objects already skipped before this layer).
-            tot_l = sum(ga_live.tool_total_mm(t_l) for t_l in tools_live)
-            if tot_l > 0:
-                done_mm = sum(ga_live.counted_mm(t_l, cur_layer_live - 1, skipped_map) for t_l in tools_live)
-                done_mm += 0.5 * sum(ga_live.counted_mm_in_layer(t_l, cur_layer_live, skipped_map) for t_l in tools_live)
-                raw_done_g = raw_original_est_g * min(1.0, done_mm / tot_l)
-                used_so_far_g = (
-                    apply_filament_loss_factor(raw_done_g, waste_mult_pct, overhead_g, add_overhead=True)
-                    if apply_loss
-                    else raw_done_g
-                )
-                used_source = "gcode"
+        elif (ga_live and factors and raw_original_est_g > 0 and cur_layer_live > 0 and gstate != "PREPARE"
+              and any(sid is not None and ga_live.tool_total_mm(factors.tool(sid)) > 0 for sid in components)):
+            used_so_far_g = estimate(skipped=skipped_map, layer=cur_layer_live)
+            used_source = "gcode"
         if used_source == "none" and est_g > 0.0 and (pct_now_f > 0.0 or skip_snapshots or prev_max_used > 0.0):
             eff_snaps = skip_snapshots
             if skip_snapshots and per_slot_g is not None and sess is not None and sess.parsed_3mf and float(sess.parsed_3mf.total_grams or 0.0) > 0.0:

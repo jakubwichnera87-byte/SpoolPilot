@@ -161,7 +161,8 @@ def test_offline_phone_a2_print_a4_manual_alert():
 
 
 @pytest.mark.asyncio
-async def test_remaining_percent_booking_once_for_used_bays(tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_gcode", [False, True])
+async def test_booking_once_for_used_bays(tmp_path, monkeypatch, with_gcode):
     from backend.printer_hub import PrinterHub
     from datetime import datetime, timezone
     import time
@@ -170,11 +171,12 @@ async def test_remaining_percent_booking_once_for_used_bays(tmp_path, monkeypatc
     hub = PrinterHub()
     hub._fetch_and_parse_active_3mf = AsyncMock()
     hub._delayed_cloud_sync = AsyncMock()
-    session, state, _ = setup()
+    session, state, slots = precision_job() if with_gcode else setup()
     session.started_at_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     session.started_monotonic = time.monotonic() - 300
     session.max_layer = 60
-    session.active_trays_seen.append((0,3))
+    if not with_gcode:
+        session.active_trays_seen.append((0,3))
     session.start_remaining = {(0,0):91, (0,1):85, (0,3):50}
     session.forecast_grams = {(0,1):(2,152.34)}
     hub.state.update(**state, ams_trays={"0:0":{"remain":70},"0:1":{"remain":80},"0:3":{"remain":47}})
@@ -189,11 +191,20 @@ async def test_remaining_percent_booking_once_for_used_bays(tmp_path, monkeypatc
             conn.execute("INSERT INTO spools(id,material,rgba,label_weight,weight_used) "
                          "VALUES(?,'PLA','008844FF',1000,0)",(i+1,))
             conn.execute("INSERT INTO slot_assignments(printer_id,ams_id,slot_id,spool_id) VALUES (1,0,?,?)",(i,i+1))
+        if with_gcode:
+            conn.execute("INSERT OR REPLACE INTO settings(key,value) VALUES ('waste_multiplier_pct','0')")
+            conn.execute("UPDATE spools SET density_g_cm3=1.21 WHERE id=2")
+    if with_gcode:
+        rows = slot_forecast.forecasts(session, state, slots, {"waste_multiplier_pct":"0"})["rows"]
+        expected = [(i+1, row["planned_g"]) for i, row in enumerate(rows)]
+        assert expected == [(1,0),(2,56.6),(3,0),(4,30)]
+    else:
+        expected = [(1,0),(2,50),(3,0),(4,30)]
     await hub._finalize_print_session("completed")
     await hub._finalize_print_session("completed")
     with sqlite3.connect(db.get_db_path()) as conn:
-        assert conn.execute("SELECT id,weight_used FROM spools ORDER BY id").fetchall() == [(1,0),(2,50),(3,0),(4,30)]
-        assert conn.execute("SELECT filament_grams,grams_deducted FROM prints").fetchall() == [(80,1)]
+        assert conn.execute("SELECT id,weight_used FROM spools ORDER BY id").fetchall() == expected
+        assert conn.execute("SELECT filament_grams,grams_deducted FROM prints").fetchall() == [(sum(g for _, g in expected),1)]
         assert conn.execute("SELECT count(*) FROM spool_usage_logs").fetchone()[0] == 2
 
 
@@ -233,3 +244,207 @@ def test_paired_plan_survives_pc_shutdown_but_not_next_task():
         bay.nth(3).get_by_text("Brak danych",exact=False).wait_for()
         assert "63.5 g" not in bay.nth(1).inner_text()
         browser.close()
+
+
+@pytest.mark.asyncio
+async def test_cloud_profile_when_ftps_refuses_and_task_lacks_slot_grams(monkeypatch):
+    from backend.services import cloud_plate
+    from backend.printer_hub import PrinterHub
+    session, state, slots = setup()
+    session.ams_mapping = []
+    session.ftps_failures = 1
+    hub = PrinterHub()
+    hub.state.update(state)
+    hub._active_session = session
+    hub._get_prefs = AsyncMock(return_value={"bambu_cloud_token":"test"})
+    task = C["profileTask"]
+    session.cloud_plan = read_plan(state,session,[task])
+    key = session.profile_key = cloud_plate.identify(state,session,[task])
+    assert key and slot_forecast.forecasts(session,state,slots,{})["rows"][1]["planned_g"] is None
+    assert cloud_plate.identify(state,session,[dict(task,deviceId="other")]) is None
+    assert cloud_plate.identify(state,session,[dict(task,amsDetailMapping=[{"ams":1,"weight":20}])]) is None
+    assert cloud_plate.header_url(dict(C["profile"],profile_id=9),key) is None
+    bad = {"index":2,"gcode":{"url":"https://model-file.bambulab.com.example.org/file"}}
+    assert cloud_plate.header_url(dict(C["profile"],context={"plates":[bad]}),key) is None
+    assert not cloud_plate.parse_header(C["header"],2,60,.4,72.25)
+    assert not cloud_plate.parse_header(C["header"],2,61,.8,72.25)
+    assert not cloud_plate.parse_header(C["header"],2,60,.8,100)
+    calls = []
+    def header(url):
+        assert url.path == "/right"
+        calls.append(url.path)
+        return C["header"]
+    monkeypatch.setattr(cloud_plate,"read_header",header)
+    monkeypatch.setattr(cloud_plate.bambu_cloud,"is_cloud_rate_limited",lambda:(False,0))
+    resp = SimpleNamespace(status_code=200,json=lambda: C["profile"])
+    request = AsyncMock(return_value=resp)
+    monkeypatch.setattr(cloud_plate.httpx.AsyncClient,"get",request)
+    hub.state["lan_only"] = True
+    await cloud_plate.recover(hub, session)
+    request.assert_not_awaited()
+    hub.state["lan_only"] = False
+    await cloud_plate.recover(hub, session)
+    request.assert_awaited_once()
+    assert calls == ["/right"]
+    row = slot_forecast.forecasts(session,state,slots,{"waste_multiplier_pct":"0"})["rows"][1]
+    assert row["source"] == "profile" and row["after_g"] == 51.25
+    assert not session.parsed_3mf and not session.studio_plan
+
+
+@pytest.mark.parametrize("detail", [True, False])
+def test_android_direct_cloud_without_pc(detail):
+    pw = pytest.importorskip("playwright.sync_api")
+    _, _, slots = setup()
+    for sl in slots:
+        sl.update(ams_type="ams_lite", spool_id=sl["spool"]["id"], title="A"+str(sl["slot_id"]+1))
+        sl["spool"].update(brand="Lab",color_name="Blue Gray",rgba="8899AAFF",label_weight=1000)
+    task = dict(C["profileTask"])
+    if detail:
+        task.update(weight=110, amsDetailMapping=[dict(ams=a,weight=g) for a,g in zip(C["mapping"],C["grams"])])
+    bundle = dict(settings=dict(language="pl",notify_low_spool=True,waste_multiplier_pct=0,per_print_overhead_g=1.5),
+        cloud=dict(token="simulation",uid="test",authenticated=True,region="global"),
+        slots=slots,spools=[s["spool"] for s in slots],
+        printer_config=dict(id=1,name="Test",serial_number=C["serial"],model="A1 mini",is_active=True,ams_type="ams_lite"))
+    with pw.sync_playwright() as runtime:
+        browser = runtime.chromium.launch()
+        page = browser.new_page(viewport={"width":360,"height":700}, offline=True)
+        page.add_init_script('''window.requests=[]; window.alerts=[];
+          const task='''+json.dumps(task)+''', profile='''+json.dumps(C["profile"])+''', header='''+json.dumps(C["header"])+''';
+          window.NativeBridge = {
+            loadState: () => JSON.stringify('''+json.dumps(bundle)+'''),
+            saveStateAsync: s => {window.name=s}, notifyUser: (title,body)=>window.alerts.push(body), startMqtt: () => {},
+            httpRequestAsync: (id,method,url,body,auth)=>{
+              window.requests.push({method,url,auth});
+              const value = url.includes("/my/tasks") ? JSON.stringify({hits:[task]}) :
+                url.includes("/profile/") ? JSON.stringify(profile) : method==="PLATE_HEADER" ? header : "{}";
+              setTimeout(()=>window.__onNativeHttpAsync(id,200,value,""),0);
+            }
+          };''')
+        page.goto((Path(__file__).parents[1] / "android/assets/www/index.html").as_uri())
+        page.set_default_timeout(6000)
+        tid = page.get_by_test_id
+        tid("choose-slot").first.wait_for()
+        page.evaluate("""() => window.onNativeMqttMessage(JSON.stringify({print:{
+            gcode_state:'RUNNING',task_id:'754',mc_percent:23,layer_num:15,total_layer_num:60,
+            nozzle_diameter:"0.8",plate_idx:2,ams:{tray_now:'1'}}}))""")
+        tid("mob-nav-settings").click()
+        page.get_by_role("button",name="Synchronizuj chmurę",exact=True).click()
+        tid("mob-nav-dashboard").click()
+        bay = tid("bay-forecast")
+        bay.nth(1).get_by_text("Bambu Cloud",exact=False).wait_for()
+        assert ("63.5 g" if detail else "51.25 g") in bay.nth(1).inner_text()
+        if detail:
+            assert "20 g" in bay.nth(3).inner_text()
+            assert not page.evaluate('window.requests.some(r=>r.method==="PLATE_HEADER")')
+        else:
+            assert page.evaluate('window.requests.filter(r=>r.method==="PLATE_HEADER")') == [
+                dict(url="https://model-file.bambulab.com/right",method="PLATE_HEADER",auth="")]
+        browser.close()
+
+
+def precision_job():
+    from backend.gcode_analysis import GcodeAnalysis
+
+    session, state, slots = setup()
+    session.ams_mapping = [3, 1]
+    session.active_trays_seen.append((0, 3))
+    session.parsed_3mf = Parsed3MF(nozzle_mm=.8, total_grams=90, total_layers=60, slots=[
+        FilamentSlotEstimate(1, 40, filament_type="PLA"), FilamentSlotEstimate(2, 50, filament_type="PLA")])
+    session.gcode = GcodeAnalysis(
+        start_tool=1, total_layers=60, slicer_densities=[1.24, 1.10],
+        mm_layer_tool={1: {1: 50}, 2: {0: 100}, 3: {1: 50}},
+        obj_layer_tool={5: {2: {0: 25}}}, waste_layer_tool={2: {0: 10}},
+        color_changes=[{"tool": 0, "layer": 2}, {"tool": 1, "layer": 3}])
+    session.skipped_objects = {5: 1}
+    slots[1]["spool"]["density_g_cm3"] = 1.21
+    state.update(current_layer=3, progress_pct=45)
+    return session, state, slots
+
+
+def test_v2_tool_density_start_skip_flush_and_current_layer(monkeypatch):
+    session, state, slots = precision_job()
+    monkeypatch.setattr(core.hub, "_active_session", session)
+    settings = {"waste_multiplier_pct":"0"}
+    rows = slot_forecast.forecasts(session, state, slots, settings)["rows"]
+    # T1 starts in A2, 50 x 1.10 + 1.50 startup + one 0.10 change.
+    # T0 in A4 has 25% skipped and its one change already includes flush.
+    assert [r["planned_g"] for r in rows] == [0, 56.6, 0, 30]
+    for slot, used in [(1, 42.9), (3, 30)]:
+        state["active_slot"]["slot_id"] = slot
+        card = core._compute_active_print_filament(state, slots, [], settings=settings)
+        assert card["estimated_total_g"] == rows[slot]["planned_g"]
+        assert card["used_so_far_g"] == used
+
+
+def test_v2_nonzero_project_slot_keeps_its_density_when_gcode_uses_t0():
+    from backend.gcode_analysis import GcodeAnalysis
+
+    session, state, slots = setup()
+    session.ams_mapping = [-1, 1]
+    session.parsed_3mf = Parsed3MF(nozzle_mm=.8, slots=[FilamentSlotEstimate(2, 50)], slot_density={2: 1.10})
+    session.gcode = GcodeAnalysis(mm_layer_tool={1: {0: 100}})
+    slots[1]["spool"]["density_g_cm3"] = 1.21
+    rows = slot_forecast.forecasts(session, state, slots, {"waste_multiplier_pct":"0"})["rows"]
+    assert rows[1]["planned_g"] == 56.5
+
+
+def test_v2_same_tray_does_not_create_physical_ams_change(monkeypatch):
+    session, state, slots = precision_job()
+    session.ams_mapping = [1, 1]
+    session.active_trays_seen = [(0, 1)]
+    session.gcode.slicer_densities = [1.21, 1.10]
+    session.gcode.waste_layer_tool.clear()
+    monkeypatch.setattr(core.hub, "_active_session", session)
+    settings = {"waste_multiplier_pct":"0"}
+    rows = slot_forecast.forecasts(session, state, slots, settings)["rows"]
+    assert rows[1]["planned_g"] == 86.5  # 30 + 55 + 1.5, no physical reel changes
+    card = core._compute_active_print_filament(state, slots, [], settings=settings)
+    assert card["estimated_total_g"] == 86.5
+
+
+@pytest.mark.parametrize("nozzle", [.4, .8])
+def test_v2_sliced_header_density_indices_and_starting_tool(tmp_path, nozzle):
+    from backend.gcode_analysis import analyze_gcode_in_3mf
+    from backend.services.plate_accounting import PlateAccounting
+
+    path = tmp_path / "test.gcode.3mf"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("Metadata/plate_1.gcode", f"""; HEADER_BLOCK_START
+M83
+T1
+G1 E200 F300
+M983 F1.0 A0.3
+; CHANGE_LAYER
+G1 X10 Y10 E50 F1200
+T0
+G1 X12 Y12 E40 F1200
+; CONFIG_BLOCK_START
+; nozzle_diameter = {nozzle}
+; filament_density = ;1.1
+; CONFIG_BLOCK_END
+""")
+    ga = analyze_gcode_in_3mf(path)
+    assert ga and ga.start_tool == 1
+    assert ga.resolve_slicer_density(0, fallback_slot_density=1.24) == (1.24, "3mf_project_settings")
+    assert ga.resolve_slicer_density(1) == (1.1, "gcode_filament_density")
+    session, state, slots = precision_job()
+    session.gcode = ga
+    session.parsed_3mf.nozzle_mm = nozzle
+    session.parsed_3mf.slot_density = {1: 1.24}
+    session.skipped_objects.clear()
+    assert PlateAccounting(session.parsed_3mf, ga).startup_density() == 1.10
+    rows = slot_forecast.forecasts(session, state, slots, {"waste_multiplier_pct":"0"})["rows"]
+    # 200 mm of 1.75 mm filament at 1.10 g/cm³ = 0.529 g. Add M983 once.
+    assert rows[1]["planned_g"] == 56.48
+    assert rows[3]["planned_g"] == 40.1
+
+
+def test_v2_without_gcode_counts_one_observed_swap_on_its_destination():
+    session, state, slots = precision_job()
+    session.gcode = None
+    session.live_ams_swaps = 1
+    session.tray_log = [(1, (0, 3)), (3, (0, 1))]
+    session.skipped_objects.clear()
+    rows = slot_forecast.forecasts(session, state, slots, {"waste_multiplier_pct":"0"})["rows"]
+    assert rows[1]["planned_g"] == 50.1
+    assert rows[3]["planned_g"] == 41.5

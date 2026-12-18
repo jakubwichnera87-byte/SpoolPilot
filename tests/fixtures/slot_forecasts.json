@@ -8,5 +8,11 @@
   "after": [390, 63.5, 660, 0],
   "shortfall": [0, 0, 0, 20],
   "active": 1,
-  "nozzle": 0.8
+  "nozzle": 0.8,
+  "header": "; total layer number: 60\n; nozzle_diameter = 0.8\n; filament_type = PETG;PLA\n; filament used [g] = 0, 72.25\n",
+  "profileTask": {"deviceId":"A1MINITEST","id":754,"status":1,"profileId":123,"modelId":"model-456","plateIndex":2,"weight":72.25},
+  "profile": {"profile_id":123,"model_id":"model-456","context":{"plates":[
+    {"index":1,"gcode":{"url":"https://model-file.bambulab.com/other"}},
+    {"index":2,"gcode":{"url":"https://model-file.bambulab.com/right"}}
+  ]}}
 }

@@ -10,7 +10,7 @@ Opis dotyczy serwera Windows i Raspberry Pi oraz Androida połączonego z tym se
 4. Jeśli w slocie brakuje planu, użyj „Wpisz gramy z Bambu Studio”. Podaj łączne zapotrzebowanie z tej szpuli wraz ze stratami. Gdy kilka kolorów projektu trafia na tę samą szpulę, zsumuj ich gramy. Wpisz 0 tylko dla nieużywanego slotu. Ręczna prognoza jest przypisana do konkretnego wydruku i szpuli. Potwierdzenie pliku całej płyty w sekcji „Plan z Bambu Studio” jest osobną czynnością, która może zmienić magazyn.
 5. Przy braku pliku i potwierdzonych danych o zużyciu serwer może po ukończeniu policzyć różnicę wiarygodnych wskazań AMS. Spadek z 85% do 80% na szpuli o nominalnej masie 1000 g daje 50 g. Zmiana szpuli, brak odczytów lub wartości 0 i −1 wykluczają takie rozliczenie. AMS Lite często nie przekazuje procentów.
 
-Wersje 9.0.0–9.5.8 mogły wyświetlać prognozę na podstawie 0,42 g/min z minimum 4 g. Nie był to pomiar z dyszy. Od wersji 20.0.5 brak planu i telemetrii pozostawia prognozę nieznaną.
+Wersje 7.0.0 GitHub Edition oraz sprawdzone wydania linii 8 i 9 do 9.5.8 mogły wyświetlać prognozę na podstawie 0,42 g/min z minimum 4 g. Nie był to pomiar z dyszy. Od wersji 20.0.5 brak planu i telemetrii pozostawia prognozę nieznaną.
 
 ## Telefon po wyłączeniu komputera
 
@@ -38,6 +38,12 @@ Starsze wersje mogły oszacować całość z czasu przy stałej liczbie gramów 
 3. Dopasowane zadanie Bambu Cloud lub plan z pociętego 3MF albo G-code w Bambu Studio może uzupełnić prognozę. Przy braku pliku i telemetrii potwierdzony plan jednej szpuli może rozliczyć ukończony wydruk, jeśli nadal zgadzają się zadanie, podajnik, materiał i szpula. Sam projekt 3MF bez danych cięcia może nie zawierać masy. Plan z samej liczby gramów nie zawiera ścieżek poszczególnych warstw.
 4. Numer filamentu w projekcie, fizyczny podajnik i identyfikator szpuli to trzy różne informacje. Program zestawia mapowanie narzędzi z obserwowanymi podajnikami i zapamiętanymi przypisaniami. Szpula z niezgodnym rodzajem tworzywa nie powinna zostać obciążona na podstawie samego koloru. Przy zasilaniu z suszarki ręcznie przypisz właściwą szpulę w używanym podajniku i sprawdź rodzaj materiału w drukarce. Samo RFID nie potwierdzi drogi rurki.
 5. Przy zmianie szpuli w trakcie zadania liczy się moment zmiany. Dostępne dane warstw pomagają podzielić zużycie. Bez pliku rozdział między zarejestrowanymi zmianami może bazować na procencie postępu. Nie można pewnie odtworzyć niezarejestrowanej podmiany.
+
+### Podział masy z Bambu Cloud
+
+Pole `amsDetailMapping` zadania może zawierać masę każdego filamentu projektu. Program sumuje pozycje według fizycznego podajnika i porównuje wynik z masą zadania. To jeden odczyt danych zadania dla drukarki. Jeśli chmura zwraca jedynie sumę, przy kilku podajnikach nie wiadomo, ile przypada na A2.
+
+W trybie chmurowym aplikacja może wtedy sprawdzić profil zadania i pierwsze 256 KiB pliku G-code właściwej płyty. Sprawdza identyfikatory, warstwy oraz znaną dyszę i masę. Taki nagłówek służy wyłącznie do prognozy. Samodzielny Android korzysta z nagłówka przy jednym używanym filamencie. Dla kilku podajników potrzebuje rozbicia z zadania, planu z PC lub wpisów ręcznych. Brak pliku, niejednoznaczne przypisanie lub niezgodność danych może pozostawić wynik nieznany. Po wyłączeniu PC Android zachowuje pobraną prognozę 3MF danego wydruku i szpuli, nawet jeśli chmura podaje pierwotną masę sprzed pominięcia obiektu.
 
 ## Co liczy parser G-code
 
@@ -68,7 +74,7 @@ masa bazowa = masa narzędzia z płyty × udział
 | --- | --- |
 | Prime line i inne podania przed pierwszą warstwą | Przy włączonej analizie dynamicznej suma powyżej 0,5 mm jest przeliczana na masę. Rozstrzygają komendy i pozycja względem znaczników warstw. |
 | Kalibracja przepływu | Jeśli wykryto etap kalibracji lub przy braku raportów przygotowania rozpoznano M983, do dynamicznego startu dochodzi domyślnie 0,95 g. To współczynnik, nie odczyt z wagi. |
-| Koszt startu | Wynik dynamiczny jest ograniczony do 0,15–8 g. Przy braku wystarczających ruchów lub wyłączonej analizie stosowany jest stały narzut, domyślnie 1,5 g bez dodatkowych 0,95 g. Start trafia raz do pierwszej rozliczanej pozycji z dodatnią masą. |
+| Koszt startu | Wynik dynamiczny jest ograniczony do 0,15–8 g. Przy braku wystarczających ruchów lub wyłączonej analizie stosowany jest stały narzut, domyślnie 1,5 g bez dodatkowych 0,95 g. Start obciąża raz szpulę narzędzia rozpoczynającego druk. Bez tej informacji przyjmujemy pierwszą dodatnią pozycję planu. |
 | Płukanie przy zmianie koloru, wieża czyszcząca | Rozpoznane ruchy z ekstruzją są częścią długości i mają dodatkowe oznaczenie odpadu. Samo oznaczenie nie tworzy kolejnego odpisu. |
 | Dodatkowy koszt AMS | Domyślnie 0,10 g za zmianę. Gdy metadane zawierają ponad 0,05 g purge lub parser rozpoznał ponad 0,5 mm odpadu narzędzia do chwili zatrzymania, dodatek jest wyłączany. Dane chmury są traktowane jako uwzględniające flush. |
 | Ręczne ładowanie poza wydrukiem | Włączona funkcja obserwuje wejście i wyjście z etapu 24 podczas bezczynności. Po cyklu przypisuje domyślnie 1 g do rozpoznanej szpuli. Kolejne odliczenia dzieli co najmniej 12 s. |
@@ -87,6 +93,10 @@ odpis = baza × współczynnik gęstości × (1 + straty % / 100)
 Współczynnik gęstości to stosunek gęstości szpuli do gęstości slicera, ograniczony do 0,80–1,25. Gdy brak wiarygodnej gęstości slicera lub różnica jest pomijalna, wynosi 1. Domyślne straty to 2%. Ustawienie materiału i odmiany może zastąpić globalne. Dla 120 g, współczynnika 1, strat 2%, stałego startu 1,5 g i braku zmian wychodzi 123,90 g. Kwoty masy są zaokrąglane do setnych grama. Taka precyzja zapisu nie określa dokładności fizycznej.
 
 Po ważeniu podaj masę samego filamentu, odejmując tarę szpuli. Przy fizycznym końcu użyj funkcji oznaczenia pustej szpuli. Przy włączonym uczeniu mechanizm porównuje stan teoretyczny przed ograniczeniem do zera z pomiarem. Domyślnie wymaga co najmniej 150 g próbki, odrzuca odchylenie ponad 15% próbki i uwzględnia 30% obserwowanej różnicy procentowej. Dla 970 g naliczonego zużycia i 30 g brakujących do faktycznego zera współczynnik 2% wzrośnie do około 2,93%, o ile próbka kwalifikuje się do uczenia. Przy sprzeczności przypisań najpierw popraw szpulę. Kalibracja wpływa na przyszłe wydruki.
+
+### Przykład kontroli V2 dla A1 mini 0,8 mm
+
+W teście bez dodatkowych strat procentowych drugi filament projektu zaczyna druk na A2. Slicer podaje 50 g przy gęstości 1,10 g/cm³, a szpula ma 1,21 g/cm³. Wynik to 50 × 1,10 + 1,50 za start + 0,10 za powrót na A2, czyli **56,60 g**. Na A4 z pierwotnych 40 g odpada 25% po pominięciu obiektu. Płukanie jest już w masie slicera. Wychodzi **30,00 g**. Historia po ukończeniu zawiera łącznie 86,60 g. To kontrolowany przykład z testu, a nie odczyt z wagi.
 
 ## Restart i potwierdzanie wyniku
 

@@ -573,7 +573,7 @@ async def ftps_find_and_download_active_3mf(
     # A substring or a generic plate_1.gcode can belong to a different job.
     matches = set()
     listed = False
-    for folder in ("/cache", "/", "/model"):
+    for folder in ("/cache", "/", "/model", "/data"):
         try:
             entries = await ftps_list_files(ip_address, access_code, directory=folder, model=model, ftps_port=ftps_port)
             listed = True

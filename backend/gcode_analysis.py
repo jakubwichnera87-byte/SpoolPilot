@@ -161,7 +161,7 @@ class GcodeAnalysis:
             d = float(self.slicer_densities[t])
             if 0.6 <= d <= 3.0:
                 return d, "gcode_filament_density"
-        if len(self.slicer_densities) == 1:
+        if len(self.slicer_densities) == 1 and len(self.tools()) <= 1:
             d0 = float(self.slicer_densities[0])
             if 0.6 <= d0 <= 3.0:
                 return d0, "gcode_filament_density"
@@ -1140,14 +1140,12 @@ def analyze_gcode_in_3mf(file_path: Path, plate_index: int | None = None) -> Gco
                 parsed_dens: list[float] = []
                 for part in re.split(r"[,;]", raw_dens):
                     ps = part.strip().strip('"')
-                    if not ps:
-                        continue
+                    # Preserve the tool index when a project has empty/invalid density fields.
                     try:
                         dv = float(ps)
-                        if 0.6 <= dv <= 3.0:
-                            parsed_dens.append(dv)
                     except ValueError:
-                        pass
+                        dv = 0.0
+                    parsed_dens.append(dv if 0.6 <= dv <= 3.0 else 0.0)
                 out.slicer_densities = parsed_dens
     except Exception as exc:
         logger.debug("G-code analysis failed for %s: %s", file_path, exc)

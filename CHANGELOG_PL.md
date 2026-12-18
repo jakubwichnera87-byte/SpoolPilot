@@ -6,6 +6,8 @@
 
 [Opis wydania](docs/releases/v20.0.9.md)
 
+- Precision Filament Accounting V2 rozlicza start według pierwszego narzędzia z G-code, a gęstość, pominięte obiekty i zmiany AMS według filamentu projektu. Przy wspólnym podajniku zmiana narzędzia nie dodaje kosztu wymiany szpuli. Android zachowuje plan 3MF z PC dla tego samego zadania i szpuli.
+- Jeśli zadanie Bambu Cloud nie zawiera gramów dla slotów, PC i Android mogą sprawdzić nagłówek G-code właściwej płyty z profilu chmurowego. Ta prognoza wymaga dostępu do pliku i potwierdzonego mapowania. Sama nie zmienia magazynu.
 - Podczas druku A1 mini z AMS Lite pokazuje osobno dla A1–A4 zapas przed drukiem, plan i stan po wydruku. Android ostrzega raz o danym niedoborze, także w slocie używanym później. Włącz powiadomienia i ostrzeżenia o małej ilości filamentu.
 - Przy odmowie FTPS aplikacja sprawdza dane zadania, dostępny plik z Bambu Studio i poprzednie wydruki tej drukarki. Prognoza z archiwum wymaga zgodności nazwy, warstw, płyty i znanej średnicy dyszy. Masa z profilu 0,8 mm nie wymaga dodatkowego mnożnika. Różne pasujące plany blokują wybór. W polu „Wpisz gramy z Bambu Studio” wpisz zapotrzebowanie danej szpuli ze stratami. Ręczna prognoza i dopasowanie archiwalne nie zmieniają magazynu.
 - Po zakończeniu bez planu i pomiaru w gramach serwer może wykorzystać spadek odczytu AMS z tej samej szpuli. Potrzeba dwóch wiarygodnych odczytów powyżej zera. AMS Lite często ich nie udostępnia.

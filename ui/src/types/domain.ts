@@ -300,7 +300,7 @@ export interface BayForecast {
   after_g: number | null;
   shortfall_g: number | null;
   risk: "unknown" | "safe" | "risk" | "shortage";
-  source: "3mf" | "archive" | "cache" | "telemetry" | "cloud" | "studio" | "manual" | "input" | "unknown" | "conflict";
+  source: "3mf" | "profile" | "archive" | "cache" | "telemetry" | "cloud" | "studio" | "manual" | "input" | "unknown" | "conflict";
   replacement?: boolean;
 }
 
@@ -319,6 +319,7 @@ export interface SlotForecasts {
 
 export interface LivePrinterState {
   printer_info?: { stable_nozzle_diameter?: string };
+  plate_idx?: number;
   slot_forecasts?: SlotForecasts | null;
   online: boolean;
   printer_online?: boolean;

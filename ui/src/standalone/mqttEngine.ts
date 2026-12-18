@@ -111,6 +111,7 @@ export function parseBambuMqttPayload(rawPayload: unknown): ParsedMqttUpdate | n
   if ([1, 2, 3, 4].includes(speed)) livePatch.speed_level = speed;
   if (validNumber(pr.mc_percent)) livePatch.progress_pct = Math.min(100, Math.max(0, asNum(pr.mc_percent, 0)));
   if (validNumber(pr.layer_num)) livePatch.current_layer = asNum(pr.layer_num, 0);
+  if (Number.isInteger(Number(pr.plate_idx)) && Number(pr.plate_idx) > 0) livePatch.plate_idx = Number(pr.plate_idx);
   if (pr.total_layer_num !== undefined) livePatch.total_layers = asNum(pr.total_layer_num, 0);
   if (pr.mc_remaining_time !== undefined) livePatch.remaining_minutes = asNum(pr.mc_remaining_time, 0);
   if (validNumber(pr.nozzle_temper)) livePatch.nozzle_temp = asNum(pr.nozzle_temper, 0);

@@ -10,6 +10,7 @@ from ..gcode_analysis import (
     apply_filament_loss_factor, classify_runout_risk, compute_density_ratio_with_meta,
     compute_drift_margin_g, resolve_effective_waste_pct,
 )
+from .plate_accounting import PlateAccounting
 from .studio_plan import matches
 
 
@@ -45,11 +46,18 @@ def _plan(session, state):
     """Require an explicit tool map, or one observed feed for a one-tool plate."""
     from ..printer_hub import decode_tray_index
 
-    from .repeat_plate import compatible
+    from .repeat_plate import compatible, fitted
+    from .cloud_plate import current
     parsed = session.parsed_3mf
     cloud = session.cloud_plan
     if not cloud or state.get("lan_only") or not cloud.matches(state, session):
         cloud = None
+    profile = session.profile_plate
+    nozzle = fitted(state)
+    if (not parsed and not session.studio_plan and profile and current(state, session, session.profile_key)
+            and not session.skipped_objects and profile.total_layers == session.total_layers
+            and (not nozzle or profile.nozzle_mm == nozzle) and not (cloud and cloud.trays)):
+        parsed = profile
     if (not parsed and not session.studio_plan and session.repeat_plate and not session.skipped_objects
             and not (cloud and cloud.trays) and compatible(session.repeat_plate, session, state)):
         parsed = session.repeat_plate.parsed
@@ -85,7 +93,9 @@ def _plan(session, state):
     else:
         if tools and seen.issubset(parts) and (not parsed.total_grams or
                 abs(sum(s.used_g for s in tools) - parsed.total_grams) <= .05):
-            return ("3mf" if session.parsed_3mf else session.repeat_plate.source), parts
+            if session.parsed_3mf:
+                return "3mf", parts
+            return ("profile" if parsed is profile else session.repeat_plate.source), parts
 
     if cloud:
         if cloud.trays and seen.issubset(cloud.trays) and all(a == 0 and b in range(4) for a,b in cloud.trays):
@@ -142,14 +152,17 @@ def forecasts(session, state, slots, settings):
         return None
     source, parts = _plan(session, state)
     parsed = session.repeat_plate.parsed if source in ("archive","cache") else session.parsed_3mf
+    if source == "profile":
+        parsed = session.profile_plate
     ga = session.gcode if source == "3mf" else None
-    swaps = ga.color_changes_count_by_tool() if ga else {}
+    factors = (PlateAccounting(parsed, ga, session=session)
+               if source in ("3mf", "archive", "cache") else None)
     first = next(iter(parts), None)
     overhead = max(0, _float_set(settings, "per_print_overhead_g", 1.5))
     if ga and _bool_set(settings, "dynamic_gcode_overhead", True):
         overhead, _ = ga.compute_dynamic_startup_overhead_g(
             fallback_overhead_g=overhead, m983_extra_g=_float_set(settings, "m983_flow_cal_overhead_g", .95),
-            density_g_cm3=ga.slicer_density_for_tool(0, parsed.slots[0].filament_type or "PLA"),
+            density_g_cm3=factors.startup_density(),
             saw_flow_cali=session.saw_flow_cali if session.saw_prepare_stages else None)
     rows = []
     for sl in slots:
@@ -187,9 +200,9 @@ def forecasts(session, state, slots, settings):
             _float_set(settings, "waste_multiplier_pct", 2), _parse_json_dict_setting(settings, "material_waste_factors_json"),
             mat or "PLA", sp.get("subtype") or "", use_per_material=_bool_set(settings, "per_material_calibration", True))
         raw = adjusted = 0.
-        for index, (tool, grams, _) in enumerate(values):
-            if ga and len(parsed.slots) == 1 and ga.tools() == [0]:
-                tool = 0
+        for index, (project, grams, _) in enumerate(values):
+            project_sid = project + 1 if project is not None else None
+            tool = factors.tool(project_sid) if factors and project_sid is not None else project
             if mode in ("input", "telemetry"):
                 raw = adjusted = grams
                 break
@@ -201,15 +214,21 @@ def forecasts(session, state, slots, settings):
             if not share or not grams:
                 continue
             ratio = 1.
-            if mode in ("3mf", "archive", "cache") and _bool_set(settings, "use_density_correction", True):
-                density = parsed.slot_density.get(tool + 1)
-                density, origin = ga.resolve_slicer_density(tool, fallback_slot_density=density) if ga else (density, "3mf_project_settings")
+            if factors and _bool_set(settings, "use_density_correction", True):
+                density, origin = factors.density(project_sid)
                 ratio, _ = compute_density_ratio_with_meta(sp.get("density_g_cm3"), mat, sp.get("subtype") or "",
                     slicer_density=density, slicer_material=mat, slicer_density_source=origin)
-            flushed = ga and tool is not None and (parsed.purge_grams > .05 or ga.waste_mm(tool) > .5)
-            adjusted += apply_filament_loss_factor(grams * share, waste, overhead,
-                add_overhead=pair == first and index == 0 and session.slot_snapshot.get(pair, sid) == sid,
-                density_ratio=ratio, ams_changes_count=round(swaps.get(tool, 0) * share),
+            flushed = factors and factors.includes_flush(project_sid)
+            starts = project_sid == factors.start_sid if factors else pair == first and index == 0
+            changes = factors.changes.get(tool, 0) if factors else 0
+            if changes and session.assign_log:
+                # A skip removes model extrusion. Only a physical reel change splits AMS costs.
+                full = ga.tool_total_mm(tool) if ga else 0
+                counted = ga.counted_mm(tool, None, session.skipped_objects) if full else 0
+                changes = round(changes * (share * full / counted if counted else share))
+            adjusted += apply_filament_loss_factor(round(grams * share, 2), waste, overhead,
+                add_overhead=starts and session.slot_snapshot.get(pair, sid) == sid,
+                density_ratio=ratio, ams_changes_count=changes,
                 ams_change_waste_g=0 if flushed else _float_set(settings, "ams_change_waste_g", .1))
         if adjusted is None:
             continue
