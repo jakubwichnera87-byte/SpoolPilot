@@ -2,6 +2,23 @@ import type { I18nKey } from "./en";
 
 export const pl: Record<I18nKey, string> = {
   // Nawigacja (5 czystych zakładek, zero ukrytego menu Więcej)
+  "bay.archive": "Prognoza z archiwum 3MF",
+  "bay.cache": "Prognoza z wysłanego pliku 3MF",
+  "bay.refresh": "Odśwież AMS",
+  "bay.short": "Zabraknie",
+  "bay.low": "Mały zapas",
+  "bay.plan": "Plan",
+  "bay.unknown": "Brak danych o zużyciu",
+  "bay.conflict": "Sprawdź szpulę i materiał",
+  "bay.manual": "Tylko prognoza ręczna",
+  "bay.help": "Podaj zużycie tej szpuli w gramach razem ze stratami. Prognoza nie zmienia magazynu.",
+  "bay.enter": "Wpisz gramy z Bambu Studio",
+  "bay.clear": "Usuń prognozę",
+  "bay.new": "Nowe RFID. Powiąż szpulę z listy albo dodaj nową.",
+  "bay.link": "Powiązać to RFID z wybraną szpulą?",
+  "bay.create": "Dodaj i przypisz nową szpulę",
+  "bay.ambiguous": "Sprawdź powtórzone lub zarchiwizowane RFID w magazynie.",
+  "bay.synced": "Odświeżono odczyty AMS",
   "hist.outcome": "Potwierdź wynik i zużycie",
   "hist.offline_plan": "Zapisany plan przed korektami",
   "hist.offline_help": "Brak potwierdzonego odliczenia. Sprawdź historię i rzeczywiste szpule. Jeśli zapas został już poprawiony, wyłącz odliczenie. Ważenie po rozpoczęciu wydruku chroni stan szpuli.",

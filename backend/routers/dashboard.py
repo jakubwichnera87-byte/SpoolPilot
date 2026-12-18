@@ -196,6 +196,8 @@ async def get_dashboard(request: Request, lang: str = ""):
         active_print_filament = _compute_active_print_filament(hub.state, slots, spools, taste_prints, lang=ui_lang, settings=settings)
         import time
         session=hub._active_session
+        from ..services.slot_forecast import forecasts
+        slot_forecasts = forecasts(session, hub.state, slots, settings)
         if session and not session.finalized and session.printer_id==printer_id and active_print_filament:
             active_print_filament["ftps_status"] = session.ftps_status
             session.dashboard_mass=active_print_filament
@@ -242,6 +244,7 @@ async def get_dashboard(request: Request, lang: str = ""):
             "printer": printer_live_out,
             "lan_mode": lan_mode_out,
             "active_print_filament": active_print_filament,
+            "slot_forecasts": slot_forecasts,
             "printer_config": active_printer_cfg,
             "printers_list": printers_list,
             "hardware_catalog": _hardware_catalog_dict(),

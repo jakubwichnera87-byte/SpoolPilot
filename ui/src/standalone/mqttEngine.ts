@@ -102,6 +102,11 @@ export function parseBambuMqttPayload(rawPayload: unknown): ParsedMqttUpdate | n
   if (typeof pr.gcode_state === "string" && pr.gcode_state.trim()) {
     livePatch.gcode_state = pr.gcode_state.trim().toUpperCase();
   }
+  const nozzle = Number(String(pr.nozzle_diameter ?? "").replace(",", "."));
+  if ([0.2,0.4,0.6,0.8].includes(nozzle) && ["IDLE","RUNNING","PAUSE","FINISH"].includes(livePatch.gcode_state ?? "")
+      && ![4,24].includes(Number(pr.stg_cur))) {
+    livePatch.printer_info = {stable_nozzle_diameter:String(nozzle)};
+  }
   const speed = Number(pr.spd_lvl);
   if ([1, 2, 3, 4].includes(speed)) livePatch.speed_level = speed;
   if (validNumber(pr.mc_percent)) livePatch.progress_pct = Math.min(100, Math.max(0, asNum(pr.mc_percent, 0)));
@@ -136,8 +141,12 @@ export function parseBambuMqttPayload(rawPayload: unknown): ParsedMqttUpdate | n
     if (units.length > 0) {
       livePatch.ams_units = units.map((u) => {
         const uid = asNum(u.id, 0);
+        const bits = u.tray_exist_bits ?? (uid === 0 ? amsObj.tray_exist_bits : undefined);
+        const trayMask = typeof bits === "number" && Number.isSafeInteger(bits) && bits >= 0 ? bits :
+          typeof bits === "string" && /^(0x)?[0-9a-f]+$/i.test(bits.trim()) ? parseInt(bits,16) : undefined;
         const rawTrays = Array.isArray(u.tray) ? (u.tray as Array<Record<string, unknown>>) : [];
         rawTrays.forEach((tr, idx) => {
+          if (trayMask != null && !(trayMask & (1 << asNum(tr.id,idx)))) return;
           const parsed = parseSingleTray(uid, tr, idx);
           if (parsed) trays.push(parsed);
         });
@@ -145,7 +154,7 @@ export function parseBambuMqttPayload(rawPayload: unknown): ParsedMqttUpdate | n
           id: uid,
           humidity: (u.humidity as string | number | null) ?? null,
           temp: (u.temp as string | number | null) ?? null,
-          trays: rawTrays,
+          trays: rawTrays, ...(trayMask != null && {trayMask}),
         };
       });
     }

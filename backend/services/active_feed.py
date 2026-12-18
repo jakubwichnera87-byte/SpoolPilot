@@ -17,7 +17,8 @@ def _revision(session: ActivePrintSession) -> tuple:
     # Histories are append-only. A temperature or progress frame must not
     # serialize an entire multi-colour job, let alone write it to the SD card.
     return (
-        session.subtask_id, session.task_id, tuple(session.feed_materials.items()), len(session.tray_log), len(session.assign_log), tuple(session.slot_snapshot.items()),
+        tuple((k, tuple(v.items())) for k, v in session.feed_tags.items()),
+        session.subtask_id, session.task_id, tuple(session.feed_materials.items()), len(session.tray_log), len(session.assign_log), tuple(session.slot_snapshot.items()), tuple(session.forecast_grams.items()),
         tuple(session.ams_mapping), session.mapping_from_command, session.live_ams_swaps,
         session.saw_flow_cali, session.saw_prepare_stages, len(session.mid_print_swaps),
     )
@@ -26,10 +27,13 @@ def _revision(session: ActivePrintSession) -> tuple:
 def _encode(session: ActivePrintSession) -> str:
     return json.dumps({
         "version": 1,
+        "tags": [[*key, value] for key, value in session.feed_tags.items()],
+        "remain": [[*key, value] for key, value in session.start_remaining.items()],
         "materials": [[*key, value] for key, value in session.feed_materials.items()],
         "slots": [[*key, sid] for key, sid in session.slot_snapshot.items()],
         "feed": [[layer, *key] for layer, key in session.tray_log],
         "changes": [[layer, *key, sid] for layer, key, sid in session.assign_log],
+        "forecasts": [[*pair, sid, g] for pair, (sid, g) in session.forecast_grams.items()],
         "mapping": session.ams_mapping,
         "from_command": session.mapping_from_command,
         "switches": session.live_ams_swaps,
@@ -79,6 +83,8 @@ def restore_feed(session: ActivePrintSession, raw: str | None) -> None:
         data = json.loads(raw)
         if data["version"] != 1:
             return
+        session.feed_tags = {(int(a), int(b)): dict(v) for a,b,v in data.get("tags", [])}
+        session.start_remaining = {(int(a), int(b)): int(v) for a,b,v in data.get("remain", [])}
         materials = {(int(a), int(b)): str(value) for a, b, value in data.get("materials", [])}
         slots = {(int(a), int(b)): int(sid) for a, b, sid in data["slots"]}
         feed = [(int(layer), (int(a), int(b))) for layer, a, b in data["feed"]]
@@ -92,6 +98,11 @@ def restore_feed(session: ActivePrintSession, raw: str | None) -> None:
         logger.warning("Ignoring invalid reel history for print %s", session.print_db_id)
         return
 
+    try:
+        session.forecast_grams = {(0, b): (sid, g) for a,b,sid,g in data.get("forecasts", [])
+                                  if a == 0 and b in range(4) and type(sid) is int and 0 <= g <= 10000}
+    except (ValueError, TypeError):
+        session.forecast_grams = {}
     session.feed_materials = materials
     session.slot_snapshot = slots
     session.tray_log = feed
@@ -118,7 +129,8 @@ def mobile_feed(raw):
             return {}
         materials = {(int(a), int(b)): str(m)[:80] for a, b, m in data.get("materials", [])}
         slots = {(int(a), int(b)): int(sid) for a, b, sid in data["slots"]}
-        changed = {(int(a), int(b)) for _, a, b, sid in data["changes"]
+        ambiguous = {(int(a), int(b)) for a,b,v in data.get("tags", []) if dict(v).get("changed")}
+        changed = ambiguous | {(int(a), int(b)) for _, a, b, sid in data["changes"]
                    if slots.get((int(a), int(b))) != int(sid)}
         return {f"{a}:{b}": {"id": sid, "material": materials.get((a, b), "")}
                 for (a, b), sid in slots.items() if sid > 0 and (a, b) not in changed}

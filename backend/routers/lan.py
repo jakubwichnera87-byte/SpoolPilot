@@ -734,6 +734,8 @@ async def upload_and_print_lan_3mf(
         if start_print and use_ams:
             auto_mapping = _auto_resolve_ams_mapping_for_3mf(tmp_file, plate_index)
         up_res = await ftps_upload_file(ip, code, tmp_file, remote_filename=orig_name, remote_dir="/cache", model=model)
+        from ..services import repeat_plate
+        await repeat_plate.remember(row["id"], up_res["remote_filename"], tmp_file, plate_index)
     except HTTPException:
         raise
     except Exception as exc:
@@ -787,6 +789,8 @@ async def send_wizard_token_to_lan_printer(payload: WizardTokenLanPrintRequest):
         up_res = await ftps_upload_file(
             ip, code, local_path, remote_filename=out_filename, remote_dir="/cache", model=model
         )
+        from ..services import repeat_plate
+        await repeat_plate.remember(row["id"], up_res["remote_filename"], local_path, payload.plate_index)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"FTPS upload to printer SD card failed: {exc}") from exc
 

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from fastapi import APIRouter
+from pydantic import BaseModel, Field
+from ..services.slot_forecast import set_forecast, tags, tag_conflict
+from ..bambu_cloud import material_conflict
 
 from ..services.active_feed import save_feed
 from ..core import *  # noqa: F401, F403
@@ -16,8 +19,9 @@ async def assign_slot(payload: SlotAssignRequest):
     conn = await get_db()
     try:
         await conn.execute("BEGIN IMMEDIATE")
-        cur_s = await conn.execute("SELECT id, archived FROM spools WHERE id = ? AND archived = 0", (int(payload.spool_id),))
-        if await cur_s.fetchone() is None:
+        cur_s = await conn.execute("SELECT id, archived, tag_uid, tray_uuid, material FROM spools WHERE id = ? AND archived = 0", (int(payload.spool_id),))
+        reel = await cur_s.fetchone()
+        if reel is None:
             raise HTTPException(status_code=404, detail="Spool not found")
 
         if payload.printer_id is not None:
@@ -33,6 +37,23 @@ async def assign_slot(payload: SlotAssignRequest):
             owner = (await _other_mounts(conn, pr_id)).get(int(payload.spool_id))
             if (owner["printer_id"] if owner else 0) != payload.expected_owner_id:
                 raise HTTPException(status_code=412, detail="Spool moved to another printer. Review the current mounts.")
+        if payload.link_tag or payload.link_uuid:
+            link = {"tag_uid": payload.link_tag, "tray_uuid": payload.link_uuid}
+            ids = tags(link)
+            live = (hub.state.get("ams_trays") or {}).get(f"{payload.ams_id}:{payload.slot_id}", {}) if hub.state.get("printer_id") == pr_id else {}
+            if (not ids or not set(filter(None, link.values())).issubset(ids)
+                    or (tags(dict(reel)) and tag_conflict(link, dict(reel)))
+                    or (tags(live) and tag_conflict(live, link))
+                    or material_conflict(live.get("tray_type"), reel["material"])):
+                raise HTTPException(412, "RFID or material changed")
+            for identifier in ids:
+                taken = await (await conn.execute(
+                    "SELECT id FROM spools WHERE id!=? AND (UPPER(tag_uid)=? OR UPPER(tray_uuid)=?)",
+                    (payload.spool_id, identifier, identifier))).fetchone()
+                if taken:
+                    raise HTTPException(412, "RFID already linked")
+            await conn.execute("UPDATE spools SET tag_uid=?, tray_uuid=?, is_rfid=1, updated_at=datetime('now') WHERE id=?",
+                               (payload.link_tag or None, payload.link_uuid or None, payload.spool_id))
         await _release_spool_from_other_slots(conn, int(payload.spool_id), pr_id, int(payload.ams_id), int(payload.slot_id))
         await conn.execute(
             """
@@ -142,6 +163,7 @@ async def mount_spool_on_printer(payload: MountSpoolRequest):
             cur_s = await conn.execute("SELECT id FROM spools WHERE id = ? AND archived = 0 LIMIT 1", (sid,))
             if not await cur_s.fetchone():
                 raise HTTPException(status_code=404, detail="Spool not found")
+            await _release_spool_from_other_slots(conn, sid, pr_id, EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
             await conn.execute(
                 "UPDATE printers SET mounted_spool_id = ?, updated_at = datetime('now') WHERE id = ?",
                 (sid, pr_id),
@@ -184,3 +206,16 @@ async def sync_ams_now(payload: AmsSyncNowRequest | None = None):
     return res
 
 
+class ForecastInput(BaseModel):
+    printer_id: int
+    job: int
+    spool_id: int
+    slot_id: int = Field(ge=0, le=3)
+    grams: float | None = Field(ge=0, le=10000)
+
+
+@router.post("/api/slots/forecast")
+async def update_forecast(payload: ForecastInput):
+    if not await set_forecast(hub, payload.printer_id, payload.slot_id, payload.spool_id, payload.model_dump()):
+        raise HTTPException(412, "Job or reel has changed")
+    return {"ok": True}

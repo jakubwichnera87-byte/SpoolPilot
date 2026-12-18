@@ -1,0 +1,12 @@
+{
+  "serial": "A1MINITEST",
+  "task": 754,
+  "stock": [390, 125, 660, 30],
+  "mapping": [1, 3, 1],
+  "grams": [40, 50, 20],
+  "planned": [0, 61.5, 0, 50],
+  "after": [390, 63.5, 660, 0],
+  "shortfall": [0, 0, 0, 20],
+  "active": 1,
+  "nozzle": 0.8
+}

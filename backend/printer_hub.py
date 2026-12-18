@@ -628,19 +628,39 @@ class ActivePrintSession:
 
     cloud_plan: LivePlan | None = None
     task_id: str = ""
+    forecast_grams: dict[tuple[int, int], tuple[int, float]] = field(default_factory=dict)
     studio_plan: dict | None = None
     dashboard_mass: dict | None = None
     studio_checked: bool = False
+    repeat_plate: Any = None
+    start_remaining: dict[tuple[int, int], int] = field(default_factory=dict)
+    ignore_tags: bool = False
+    feed_tags: dict[tuple[int, int], dict] = field(default_factory=dict)
     feed_materials: dict[tuple[int, int], str] = field(default_factory=dict)
 
     def observe_material(self, pair: tuple[int, int], trays: dict) -> None:
         tray = trays.get(f"{pair[0]}:{pair[1]}") or {}
+        if self.ams_type == "ams_lite" and tray.get("present") is not False:
+            from .services.slot_forecast import tags, tag_conflict
+            current = {k: tray.get(k) for k in ("tag_uid", "tray_uuid")}
+            if tags(current):
+                previous_tag = self.feed_tags.get(pair)
+                if previous_tag and (previous_tag.get("changed") or tag_conflict(previous_tag, current)):
+                    self.feed_tags[pair] = {"changed": True}
+                else:
+                    self.feed_tags[pair] = current
         value = str(tray.get("tray_type") or "").strip()
         if not value or tray.get("present") is False:
             return
         previous = self.feed_materials.get(pair)
         # One tray reporting incompatible polymers cannot identify a single reel.
         self.feed_materials[pair] = "?" if material_conflict(previous, value) else value
+
+    def accepts_spool(self, pair, spool, project=""):
+        from .services.slot_forecast import tag_conflict
+        seen = {} if self.ignore_tags else self.feed_tags.get(pair, {})
+        return (not seen.get("changed") and not tag_conflict(seen, dict(spool))
+                and self.accepts_material(pair, spool["material"], project))
 
     def accepts_material(self, pair: tuple[int, int], material: str, project: str = "") -> bool:
         live = self.feed_materials.get(pair)
@@ -5055,7 +5075,7 @@ class PrinterHub:
                     logger.debug("resync pushall failed: %s", exc)
 
         unlocked_count = 0
-        if unlock_slots and printer_id:
+        if unlock_slots and printer_id and self.state.get("ams_type") != "ams_lite":
             conn = await get_db()
             try:
                 cur_u = await conn.execute(
@@ -5149,7 +5169,28 @@ class PrinterHub:
         # 2. Bambu RFID spool -> full RFID dedup + color naming pipeline
         if tray_info.get("is_rfid"):
             self._last_bambu_slot_sig.pop((ams_id, slot_id), None)
-            await self._sync_rfid_slot(ams_id, slot_id, tray_info)
+            await self._sync_rfid_slot(ams_id, slot_id, tray_info, exact_only=ams_id == 0 and self.state.get("ams_type") == "ams_lite")
+            return
+
+        if ams_id == 0 and self.state.get("ams_type") == "ams_lite":
+            # Never infer the physical reel from material/colour. Clear a stale
+            # automatic match on incompatible readings, keep manual pins.
+            self._last_rfid_sig.pop((ams_id, slot_id), None)
+            kind = tray_info.get("tray_type")
+            if kind and self._last_bambu_slot_sig.get((ams_id, slot_id)) != kind:
+                conn = await get_db()
+                try:
+                    row = await (await conn.execute(
+                        "SELECT s.material, s.id FROM slot_assignments a JOIN spools s ON s.id=a.spool_id "
+                        "WHERE a.printer_id=? AND a.ams_id=0 AND a.slot_id=? AND a.manual_lock=0",
+                        (printer_id, slot_id))).fetchone()
+                    if row and material_conflict(kind, row["material"]):
+                        await conn.execute("DELETE FROM slot_assignments WHERE printer_id=? AND ams_id=0 AND slot_id=? "
+                                           "AND manual_lock=0 AND spool_id=?", (printer_id, slot_id, row["id"]))
+                        await conn.commit()
+                    self._last_bambu_slot_sig[ams_id, slot_id] = kind
+                finally:
+                    await conn.close()
             return
 
         # 3. Non-RFID spool configured in Bambu Studio / Bambu Handy / printer screen (AMS or External vt_tray)
@@ -5347,7 +5388,7 @@ class PrinterHub:
         finally:
             await conn.close()
 
-    async def _sync_rfid_slot(self, ams_id: int, slot_id: int, tray_info: dict[str, Any]) -> None:
+    async def _sync_rfid_slot(self, ams_id: int, slot_id: int, tray_info: dict[str, Any], *, exact_only: bool = False) -> None:
         printer_id = self.state.get("printer_id")
         if not printer_id or not tray_info.get("is_rfid") or not tray_info.get("present"):
             return
@@ -5362,6 +5403,8 @@ class PrinterHub:
         conn = await get_db()
         prev_spool_id: int | None = None
         try:
+            if exact_only:
+                await conn.execute("BEGIN IMMEDIATE")
             cur_ignore = await conn.execute("SELECT value FROM settings WHERE key = 'ignore_ams_rfid'")
             ignore = await cur_ignore.fetchone()
             if ignore and str(ignore["value"]).lower() == "true":
@@ -5378,7 +5421,27 @@ class PrinterHub:
                     return
 
             spool = None
-            if tray_info["tray_uuid"]:
+            if exact_only:
+                from .services.slot_forecast import tags, tag_conflict
+                ids = tags(tray_info)
+                if not ids:
+                    return
+                uid, uuid = sorted(ids)[0], sorted(ids)[-1]
+                matches = await (await conn.execute(
+                    "SELECT * FROM spools WHERE UPPER(tag_uid) IN (?,?) OR UPPER(tray_uuid) IN (?,?)",
+                    (uid, uuid, uid, uuid))).fetchall()
+                if len(matches) != 1 or matches[0]["archived"] or tag_conflict(tray_info, dict(matches[0])) or material_conflict(
+                        tray_info.get("tray_type"), matches[0]["material"]):
+                    return
+                spool = matches[0]
+                blocked = await (await conn.execute(
+                    "SELECT 1 FROM slot_assignments WHERE spool_id=? AND (manual_lock=1 OR printer_id!=?) "
+                    "UNION ALL SELECT 1 FROM printers WHERE mounted_spool_id=?",
+                    (spool["id"], printer_id, spool["id"]))).fetchone()
+                if blocked or any(k != f"{ams_id}:{slot_id}" and t.get("present") and tags(t) & ids
+                                  for k,t in (self.state.get("ams_trays") or {}).items()):
+                    return
+            elif tray_info["tray_uuid"]:
                 cur = await conn.execute(
                     "SELECT * FROM spools WHERE UPPER(tray_uuid) = ? AND archived = 0 LIMIT 1",
                     (tray_info["tray_uuid"],),
@@ -5800,7 +5863,7 @@ class PrinterHub:
                 return sp
 
             def make_entry(base: dict[str, Any], pair: tuple[int, int], sp: Any, grams: float) -> dict[str, Any]:
-                if sp is not None and not sess.accepts_material(pair, sp["material"], base.get("filament_type")):
+                if sp is not None and not sess.accepts_spool(pair, sp, base.get("filament_type")):
                     sp = None
                 cost_kg = float(sp["cost_per_kg"]) if (sp is not None and sp["cost_per_kg"] is not None) else default_cost_kg
                 e = dict(base)
@@ -6079,7 +6142,7 @@ class PrinterHub:
             sess.notified_milestones = set()
 
         self._update_pace(sess)
-        if not sess.studio_checked and cur_layer>0 and tot_layers and self.state.get("active_slot") and sess.subtask_name:
+        if not sess.studio_checked and cur_layer>0 and tot_layers and (self.state.get("active_slot") or sess.ams_mapping) and sess.subtask_name:
             sess.studio_checked=True
             self._spawn_bg_task(studio_plan.discover(self,sess),name="studio-first-layer")
 
@@ -6718,6 +6781,13 @@ class PrinterHub:
             notified_milestones=already_passed,
             wet_spool_checked=attaching_mid_print,
         )
+        if not attaching_mid_print and not feed_json and cur_layer <= 1 and sess.ams_type == "ams_lite":
+            for pair in snapshot:
+                tray = (self.state.get("ams_trays") or {}).get(f"{pair[0]}:{pair[1]}") or {}
+                remain = tray.get("remain")
+                if (type(remain) is int and 0 < remain <= 100 and tray.get("present") is not False
+                        and not self.is_slot_bypassed(sess.printer_id, *pair)):
+                    sess.start_remaining[pair] = remain
         restore_feed(sess, feed_json)
         sess.resume_file_json = resume_file_json
         if studio_json and attaching_mid_print:
@@ -7245,8 +7315,21 @@ class PrinterHub:
                 except Exception:
                     mat_waste_factors = {}
 
-            if sess.parsed_3mf and sess.parsed_3mf.slots:
-                parsed = sess.parsed_3mf
+            sess.ignore_tags = str(settings.get("ignore_ams_rfid", "false")).lower() == "true"
+            measured = []
+            if (outcome == "completed" and not sess.late_finalize and sess.start_remaining
+                    and not sess.parsed_3mf and not sess.cloud_plan and not sess.mid_print_swaps
+                    and not (sess.studio_plan or {}).get("confirmed")
+                    and not sess.max_filament_g and not sess.max_filament_mm
+                    and not self.state.get("filament_used_g") and not self.state.get("filament_used_mm")):
+                from .services.slot_forecast import measured_entries
+                trays = getattr(sess, "_detached_ams_trays", None)
+                if trays is None and self.state.get("printer_id") == printer_id:
+                    trays = self.state.get("ams_trays")
+                measured = await measured_entries(conn, sess, trays or {}, default_cost_kg, sess.started_at_iso)
+            if measured or (sess.parsed_3mf and sess.parsed_3mf.slots):
+                # Empty tool list for AMS measurements. Use the same atomic per-reel booking below.
+                parsed = sess.parsed_3mf or Parsed3MF()
                 ga = sess.gcode
                 stop_layer: int | None = None if outcome == "completed" else int(sess.max_layer or 0)
                 started_extruding = (
@@ -7442,7 +7525,7 @@ class PrinterHub:
                             conn, printer_id, hw_ams, hw_slot, s_est.filament_type, s_est.color_hex
                         )
 
-                    if spool is not None and not sess.accepts_material((hw_ams, hw_slot), spool["material"], s_est.filament_type):
+                    if spool is not None and not sess.accepts_spool((hw_ams, hw_slot), spool, s_est.filament_type):
                         spool = None
 
                     # Precision Filament Accounting v2: real slicer density (never blind 1.24) + per-material waste % + dynamic G-code overhead + non-duplicating AMS swap waste
@@ -7603,6 +7686,9 @@ class PrinterHub:
                     )
                 except Exception as exc:  # never lose the whole finalize over a split
                     logger.warning("Spool split skipped: %s", exc)
+                if measured:
+                    breakdown = measured
+                    primary_type, primary_col = measured[0]["filament_type"], measured[0]["color"]
                 for b_ent in breakdown:
                     b_ent.pop("_filament", None)
                 total_g = round(sum(float(b.get("grams") or 0.0) for b in breakdown), 2)
@@ -7761,7 +7847,7 @@ class PrinterHub:
                         "SELECT * FROM spools WHERE id=? AND (archived=0 OR ?)",
                         (sid, sid in sess.finished_swap_spools))).fetchone()
                 pair_single = (resolved_ams, resolved_slot)
-                if spool is not None and not sess.accepts_material(pair_single, spool["material"]):
+                if spool is not None and not sess.accepts_spool(pair_single, spool):
                     spool = None
                 mat_type = str(spool["material"] or "PLA") if spool else sess.feed_materials.get(pair_single, "")
                 sp_sub_s = str(spool["subtype"] or "") if (spool is not None and "subtype" in spool.keys()) else ""

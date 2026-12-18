@@ -1,3 +1,5 @@
+import { alignActive, phoneForecasts } from "../standalone/slotForecast";
+import { materialConflict, tag, slotIssue } from "../standalone/slotCheck";
 import { parseLabel } from "../standalone/spoolLabels";
 import type {
   AppSettings,
@@ -103,6 +105,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           parsed.livePatch.printer_online = true;
         }
 
+        const lite = st.dashboard?.printer_config?.ams_type === "ams_lite";
         const curSpools = [...st.spools];
         const curSlots = [...st.slots];
         let spoolsChanged = false;
@@ -114,18 +117,36 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           if (curSlots.some(s => s.ams_id === ams && s.slot_id === slot)) return;
           const title = ams === 255 ? "EXT" : ams >= 128 ? "HT " + (ams - 127)
             : String.fromCharCode(65 + ams) + (slot + 1);
-          curSlots.push({ ams_id: ams, slot_id: slot, title, is_external: ams === 255, spool: null, spool_id: null });
+          curSlots.push({ ams_type: lite ? "ams_lite" : undefined, ams_id: ams, slot_id: slot, title, is_external: ams === 255, spool: null, spool_id: null });
           spoolsChanged = true;
         };
         let telemetryChanged = false;
-        const updateReading = (ams: number, id: number, raw: Record<string, unknown>) => {
+        const updateReading = (ams: number, id: number, raw: Record<string, unknown>, present?: boolean) => {
           ensureSlot(ams, id);
           const index = curSlots.findIndex(slot => slot.ams_id === ams && slot.slot_id === id);
           const slot = curSlots[index];
           if (!slot) return;
-          const previous = slot.live_tray || {};
+          const previous = slot.live_tray || slot.hardware || {};
+          if (lite && ams === 0 && (present === false || (present == null && Object.keys(raw).every(k => k === "id")))) {
+            curSlots[index] = { ...slot, live_tray: {present:false} };
+            telemetryChanged = true;
+            return;
+          }
           const reading = { ...previous };
-          let changed = false;
+          let changed = previous.present !== true;
+          reading.present = true;
+          if (materialConflict(String(raw.tray_type || ""),previous.tray_type)) {
+            delete reading.tag_uid;
+            delete reading.tray_uuid;
+          }
+          if (raw.tray_weight != null && Number(raw.tray_weight) !== previous.tray_weight) {
+            reading.tray_weight = Number(raw.tray_weight);
+            changed = true;
+          }
+          if (raw.remain != null && Number(raw.remain) !== previous.remain) {
+            reading.remain = Number(raw.remain);
+            changed = true;
+          }
           for (const field of ["tray_type", "tray_color", "tray_sub_brands", "tray_info_idx", "tray_uuid", "tag_uid"] as const) {
             if (raw[field] === undefined || raw[field] === null) continue;
             const value = String(raw[field]).trim();
@@ -139,8 +160,16 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
             telemetryChanged = true;
           }
         };
+        if (lite) for (let i=0; i<4; i++) ensureSlot(0,i);
         for (const unit of parsed.livePatch.ams_units ?? []) {
-          (unit.trays ?? []).forEach((tray, i) => updateReading(Number(unit.id), Number(tray.id ?? i), tray));
+          const mask = lite && unit.id === 0 ? unit.trayMask : undefined;
+          (unit.trays ?? []).forEach((tray,i) => {
+            const id = Number(tray.id ?? i);
+            updateReading(Number(unit.id),id,tray,mask == null ? undefined : !!(mask & (1 << id)));
+          });
+          if (mask != null) for (let i=0; i<4; i++) {
+            if (!(mask & (1 << i))) updateReading(0,i,{},false);
+          }
         }
         for (const tray of parsed.trays) {
           if (tray.ams_id === 255) updateReading(255, 0, { ...tray });
@@ -189,7 +218,19 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
             const matchesTag = (sp: Spool) => [tr.tag_uid, tr.tray_uuid].some(id =>
               id.length >= 8 && !/^0+$/.test(id) &&
               [sp.tag_uid, sp.tray_uuid].some(value => value?.trim().toUpperCase() === id.toUpperCase()));
-            if (st.archivedSpools?.some(matchesTag) && !curSpools.some(matchesTag)) continue;
+            if (st.archivedSpools?.some(matchesTag) && (lite || !curSpools.some(matchesTag))) continue;
+            if (lite && tr.ams_id === 0) {
+              const matches = curSpools.filter(matchesTag);
+              const sp = matches[0], target = curSlots[slotIdx]!;
+              if (!sp || matches.length !== 1 || sp.other_mount || target.dryer_feed?.active ||
+                  slotIssue({...target, spool:sp}) || curSlots.some(sl => sl !== target &&
+                    (sl.spool?.id === sp.id && sl.manual_lock || sl.live_tray?.present &&
+                     [tag(sl.live_tray.tag_uid),tag(sl.live_tray.tray_uuid)].some(id => id &&
+                       [tag(tr.tag_uid),tag(tr.tray_uuid)].includes(id))))) continue;
+              occupiedSpoolIds.add(sp.id);
+              assignSpoolToSlot(slotIdx,sp);
+              continue;
+            }
             const available = curSpools.filter(sp => sp.id === existingSlotSpoolId ||
               !occupiedSpoolIds.has(sp.id) || matchesTag(sp));
             const decision = matchOrCreateBambuRfidSpool(available, existingSlotSpoolId, tr);
@@ -246,7 +287,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
 
           // Pass 2: Non-RFID trays (3rd-party filaments configured in Bambu Studio/Handy -> auto-match by material + color)
           for (const tr of parsed.trays) {
-            if (tr.is_rfid) continue;
+            if (tr.is_rfid || (lite && tr.ams_id === 0)) continue;
             const slotIdx = curSlots.findIndex((sl) => sl.ams_id === tr.ams_id && sl.slot_id === tr.slot_id);
             if (slotIdx < 0 || curSlots[slotIdx]?.manual_lock || curSlots[slotIdx]?.spool) continue;
             const matched = findBestNonRfidSpoolMatch(curSpools, occupiedSpoolIds, tr.tray_type, tr.tray_color);
@@ -268,7 +309,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
         const nextLive: LivePrinterState = {
           ...st.live,
           ...(freshJob ? {
-            progress_pct: 0, current_layer: 0, total_layers: 0, remaining_minutes: 0,
+            active_tray:null, progress_pct: 0, current_layer: 0, total_layers: 0, remaining_minutes: 0,
             plate_needs_clearing: false, subtask_name: "", subtask_id: "", task_id: "", cover_url: "",
           } : {}),
           ...parsed.livePatch,
@@ -310,6 +351,10 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           }
         }
 
+        if (freshJob || changedId || changedTask) nextLive.slot_forecasts = null;
+        nextLive.slot_forecasts = phoneForecasts(nextLive, st.dashboard?.printer_config, curSlots, st.settings,
+          freshJob || changedId || changedTask ? null : st.lastCloudTask);
+        alignActive(nextLive);
         set({
           live: nextLive,
           ...(terminal || freshJob ? { lastCloudTask: null } : {}),
@@ -351,7 +396,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
 
           if (
             nextState === "RUNNING" &&
-            nextLive.active_print_filament?.risk_level === "shortage" &&
+            !nextLive.slot_forecasts && nextLive.active_print_filament?.risk_level === "shortage" &&
             !nextLive.active_print_filament?.backup_covered &&
             st.live.active_print_filament?.risk_level !== "shortage"
           ) {

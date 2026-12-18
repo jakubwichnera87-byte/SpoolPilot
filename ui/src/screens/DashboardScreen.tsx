@@ -1,5 +1,6 @@
 import { coolingAfterLayers, displayedStock } from "../standalone/cooling";
 import { PlatePlan } from "../components/PlatePlan";
+import { BayEstimate } from "../components/BayEstimate";
 import { MountPicker } from "../components/MountPicker";
 import { ReportAge } from "../components/ReportAge";
 import { slotIssue, slotReading } from "../standalone/slotCheck";
@@ -58,6 +59,7 @@ export const DashboardScreen: React.FC = () => {
   const dashboard = useAppStore((s) => s.dashboard);
   const live = useAppStore((s) => s.live);
   const slots = useAppStore((s) => s.slots);
+  const lite = dashboard?.printer_config?.ams_type === "ams_lite";
   const [savingSlot, setSavingSlot] = useState(false);
   const setTab = useAppStore((s) => s.setTab);
   const refreshAll = useAppStore((s) => s.refreshAll);
@@ -75,6 +77,10 @@ export const DashboardScreen: React.FC = () => {
   const isPaused = stateUpper === "PAUSE";
   const isActiveJob = isPrinting || isPaused || ["SLICING", "PRINTING", "PAUSED", "RESUME"].includes(stateUpper);
   const activeSpool = live.active_print_filament ?? null;
+  const activeBay = activeSpool?.active_ams_id === 0 ? live.slot_forecasts?.rows.find(r =>
+    r.slot_id === activeSpool.active_slot_id && r.spool_id === activeSpool.spool_id) : undefined;
+  const fitted = Number(live.printer_info?.stable_nozzle_diameter);
+  const sliced = live.slot_forecasts?.nozzle_mm;
   const stats = dashboard?.stats;
 
   const runPrinterPost = async (path: string, body?: Record<string, unknown>, label?: string) => {
@@ -180,7 +186,7 @@ export const DashboardScreen: React.FC = () => {
   const handleAutoSyncAms = async () => {
     setBusyAction("/api/ams/sync-now");
     try {
-      await autoSyncAmsSlots(true);
+      await autoSyncAmsSlots(!lite);
     } finally {
       setBusyAction(null);
     }
@@ -191,18 +197,21 @@ export const DashboardScreen: React.FC = () => {
     setAssignManualLock(false);
   }, [dashboard?.printer_config?.id, dashboard?.printer_config?.serial_number]);
 
-  const handleAssignSpool = async (slot: SlotView, spool: Spool | null) => {
+  const handleAssignSpool = async (slot: SlotView, spool: Spool | null,
+    link?: {link_tag:string;link_uuid:string}, draft?: Omit<Spool,"id">) => {
     if (savingSlot) return;
     setSavingSlot(true);
     try {
+      if (draft) spool = transportMode === "android_standalone" ? useAppStore.getState().applyLocalSpoolCreate(draft)
+        : await apiClient.request<Spool>("/api/spools", {method:"POST",body:draft});
       if (transportMode === "android_standalone") {
-        applyLocalSlotAssign(slot.ams_id, slot.slot_id, spool?.id ?? null, !!spool && assignManualLock);
+        applyLocalSlotAssign(slot.ams_id, slot.slot_id, spool?.id ?? null, !!spool && assignManualLock, link);
       } else {
         await apiClient.request(spool ? "/api/slots/assign" : "/api/slots/unassign", {
           method: "POST",
           body: {
             ams_id: slot.ams_id, slot_id: slot.slot_id, printer_id: dashboard?.printer_config?.id || undefined,
-            ...(spool && { spool_id: spool.id, manual_lock: assignManualLock,
+            ...(spool && { ...link, spool_id: spool.id, manual_lock: assignManualLock,
               expected_owner_id: spool.other_mount?.printer_id ?? 0 }),
           },
         });
@@ -524,10 +533,22 @@ export const DashboardScreen: React.FC = () => {
                   )}
                 </div>
               ) : (
-                <span className="text-xs opacity-80">{t("dash.no_usage_est")}</span>
+                <div className="text-xs space-y-1">
+                  {activeBay?.before_g != null && <div className="font-semibold">{t("dash.before_print")} · {activeBay.before_g} g</div>}
+                  <span>{activeBay ? t("bay.unknown") : t("dash.no_usage_est")}</span>
+                </div>
               )}
             </div>
 
+            {activeBay && <div className="text-xs flex flex-wrap gap-2">
+              {activeBay.source === "archive" && <span>{t("bay.archive")}</span>}
+              {activeBay.source === "cache" && <span>{t("bay.cache")}</span>}
+              {activeBay.source === "input" && <span>{t("bay.manual")}</span>}
+              {!!sliced && <span>3MF · Ø {sliced} mm</span>}
+              {!!fitted && <span className={sliced && fitted !== sliced ? "text-amber-500 font-bold" : ""}>
+                {lang === "pl" ? "Dysza" : "Nozzle"} · Ø {fitted} mm
+              </span>}
+            </div>}
             {isActiveJob && <PlatePlan key={String(activeSpool.tracking_id)+"-"+activeSpool.spool_id} info={activeSpool}/>}
             {Number(activeSpool.plate_grams) > 0 && (
               <div data-testid="mass-plan" className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
@@ -653,13 +674,15 @@ export const DashboardScreen: React.FC = () => {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400 border border-bambu-500/30 disabled:opacity-40"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${busyAction === "/api/ams/sync-now" ? "animate-spin" : ""}`} />
-            {t("dash.sync_ams")}
+            {t(lite ? "bay.refresh" : "dash.sync_ams")}
           </button>
         </div>
 
         <div className="tray-grid">
           {slots.map((slot) => {
             const sp = slot.spool;
+            const plan = isActiveJob ? live.slot_forecasts : null;
+            const estimate = plan?.rows.find(r => r.ams_id === slot.ams_id && r.slot_id === slot.slot_id && r.spool_id === (sp?.id ?? null));
             const reading = slotReading(slot);
             const issue = live.online ? slotIssue(slot) : undefined;
             const hex = swatchHex(sp?.rgba || reading?.tray_color);
@@ -720,6 +743,9 @@ export const DashboardScreen: React.FC = () => {
                     </div>
                   </div>
                 )}
+                {plan && estimate && <div className="mb-2"><BayEstimate
+                  key={[plan.serial,plan.task,plan.subtask,plan.job,sp?.id].join("-")}
+                  slot={slot} row={estimate} plan={plan}/></div>}
                 {sp ? (
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-2.5">
@@ -750,7 +776,7 @@ export const DashboardScreen: React.FC = () => {
                         type="button"
                         data-testid="choose-slot" disabled={savingSlot}
                         onClick={() => {
-                          setAssignManualLock(Boolean(slot.manual_lock));
+                          setAssignManualLock(Boolean(slot.manual_lock || (lite && slot.ams_id === 0)));
                           setAssignModalSlot(slot);
                         }}
                         className="flex-1 py-1 rounded-lg text-[11px] font-medium bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10"
@@ -782,7 +808,7 @@ export const DashboardScreen: React.FC = () => {
                         type="button"
                         data-testid="choose-slot" disabled={savingSlot}
                         onClick={() => {
-                          setAssignManualLock(false);
+                          setAssignManualLock(lite && slot.ams_id === 0);
                           setAssignModalSlot(slot);
                         }}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400"
@@ -845,7 +871,7 @@ export const DashboardScreen: React.FC = () => {
           {assignModalSlot && !assignModalSlot.is_external && <p className="text-xs text-slate-600 dark:text-slate-300">{t("dash.dryer_hint")}</p>}
 
           {assignModalSlot && <MountPicker slot={assignModalSlot} busy={savingSlot}
-            assign={spool => void handleAssignSpool(assignModalSlot, spool)} />}
+            assign={(spool,link,draft) => void handleAssignSpool(assignModalSlot, spool,link,draft)} />}
         </div>
       </Modal>
     </div>

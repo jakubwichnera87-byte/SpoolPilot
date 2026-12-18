@@ -23,6 +23,7 @@ export function PlatePlan({ info }: { info: ActivePrintFilament }) {
   const language = useAppStore(s => s.settings.language);
   const pl = language === "pl";
   const printer = useAppStore(s => s.dashboard?.printer_config?.id);
+  const lite = useAppStore(s => s.dashboard?.printer_config?.ams_type === "ams_lite");
   const mode = useAppStore(s => s.transportMode);
   const refresh = useAppStore(s => s.refreshAll);
   const [picked, setPicked] = useState<Option[]>([]);
@@ -89,9 +90,9 @@ export function PlatePlan({ info }: { info: ActivePrintFilament }) {
     {info.ftps_status === "cached" && <p className="text-xs text-emerald-600 dark:text-bambu-400" role="status">
       {pl ? "Odtworzono zweryfikowany plik 3MF tego wydruku" : "Restored this print’s verified 3MF"}
     </p>}
-    {reason && !info.plate_grams && <p className="text-xs text-amber-500" role="status">FTPS · {reason}
+    {reason && !info.has_usage_estimate && !info.plate_grams && <p className="text-xs text-amber-500" role="status">FTPS · {reason}
       {info.ftps_status!=="waiting" && info.ftps_status!=="reading" && (pl ? ". Ponowię automatycznie." : ". Will retry automatically.")}</p>}
-    {!info.plate_grams && reason && !["waiting","reading"].includes(info.ftps_status || "") &&
+    {!info.has_usage_estimate && !info.plate_grams && reason && !["waiting","reading"].includes(info.ftps_status || "") &&
       <button type="button" className="text-xs px-3 py-2 rounded-lg border border-current disabled:opacity-50"
         data-testid="retry-plate" disabled={busy} onClick={()=>void retry()}>
         {pl ? "Pobierz plan ponownie" : "Read plan again"}
@@ -114,14 +115,14 @@ export function PlatePlan({ info }: { info: ActivePrintFilament }) {
         </button>)}
       <input className="w-full min-w-0" type="file" accept=".3mf,.gcode" disabled={busy}
         aria-label="3MF / G-code" onChange={e => void load(e.currentTarget.files?.[0])}/>
-      <div className="flex items-center gap-2">
+      {(!lite || selected) && <div className="flex items-center gap-2">
         <input type="text" inputMode="decimal" placeholder={pl ? "Masa płyty (g)" : "Plate mass (g)"}
-          value={value} className="w-0 flex-1 bg-transparent border rounded-lg p-2"
+          readOnly={lite} value={value} className="w-0 flex-1 bg-transparent border rounded-lg p-2"
           onChange={e => {select(undefined); setValue(e.target.value);}} />
         <button type="button" className="rounded-lg p-2 bg-bambu-500 text-black disabled:opacity-50"
           disabled={busy || !/^\d{1,5}([.,]\d{1,2})?$/.test(value) || grams<=0 || grams>10000}
           onClick={()=>void apply()}>{pl ? "Przypisz" : "Assign"}</button>
-      </div>
+      </div>}
     </div>
   </details></>;
 }

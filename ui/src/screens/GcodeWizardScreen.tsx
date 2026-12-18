@@ -94,6 +94,7 @@ interface RtttlParseResult {
 
 const DEFAULT_PRINTER_MODELS = [
   "Bambu Lab A1 mini 0.4 nozzle",
+  "Bambu Lab A1 mini 0.8 nozzle",
   "Bambu Lab A1 0.4 nozzle",
   "Bambu Lab P1S 0.4 nozzle",
   "Bambu Lab P1P 0.4 nozzle",
@@ -145,14 +146,15 @@ export const GcodeWizardScreen: React.FC = () => {
   const addToast = useAppStore((s) => s.addToast);
   const dashboard = useAppStore((s) => s.dashboard);
 
+  const nozzle = useAppStore(s => s.live.printer_info?.stable_nozzle_diameter);
   const [printerModels, setPrinterModels] = useState<string[]>(DEFAULT_PRINTER_MODELS);
   const [melodyOptions, setMelodyOptions] = useState<string[]>(DEFAULT_MELODY_OPTIONS);
   const [starterTemplates, setStarterTemplates] = useState<Record<string, Record<string, unknown>>>({});
   const [slicerInstalled, setSlicerInstalled] = useState<boolean>(false);
 
   const [config, setConfig] = useState<Record<string, unknown>>({
-    base_printer: studioPrinter(dashboard?.printer_config?.model, DEFAULT_PRINTER_MODELS),
-    profile_name: studioPrinter(dashboard?.printer_config?.model, DEFAULT_PRINTER_MODELS) + " - SpoolPilot Wizard",
+    base_printer: studioPrinter(dashboard?.printer_config?.model, DEFAULT_PRINTER_MODELS, nozzle),
+    profile_name: studioPrinter(dashboard?.printer_config?.model, DEFAULT_PRINTER_MODELS, nozzle) + " - SpoolPilot Wizard",
     build_plate: "Textured PEI Plate (Teksturowana)",
     ams_load: true,
     flush_amount: "25 mm (Poop Saver)",
@@ -362,7 +364,7 @@ export const GcodeWizardScreen: React.FC = () => {
           Array.isArray(cat.wizard_melody_options) && cat.wizard_melody_options.length > 0
             ? cat.wizard_melody_options
             : DEFAULT_MELODY_OPTIONS;
-        const nextPrinter = studioPrinter(model, printers);
+        const nextPrinter = studioPrinter(model, printers, nozzle);
         setPrinterModels(printers.includes(nextPrinter) ? printers : [nextPrinter, ...printers]);
         setMelodyOptions(melodies);
         if (cat.wizard_templates && typeof cat.wizard_templates === "object") {
@@ -375,10 +377,10 @@ export const GcodeWizardScreen: React.FC = () => {
       })
       .catch(() => {
         if (!cancelled) {
-          const fallback = studioPrinter(dashboard?.printer_config?.model, DEFAULT_PRINTER_MODELS);
+          const fallback = studioPrinter(dashboard?.printer_config?.model, DEFAULT_PRINTER_MODELS, nozzle);
           const next = { ...config, base_printer: fallback, profile_name: fallback + " - SpoolPilot Wizard" };
           setConfig(next);
-          setPrinterModels(DEFAULT_PRINTER_MODELS);
+          setPrinterModels([...new Set([fallback, ...DEFAULT_PRINTER_MODELS])]);
           void runPreview(next);
         }
       }).finally(() => { if (!cancelled) setCatalogLoading(false); });

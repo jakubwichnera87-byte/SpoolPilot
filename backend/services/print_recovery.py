@@ -53,7 +53,7 @@ def preserve(root, session, path, parsed):
         dest.parent.mkdir(parents=True, exist_ok=True)
         receipt = json.dumps(dict(job=session.print_db_id, printer=session.printer_id,
             subtask=_stable(session.subtask_id), task=_stable(session.task_id),
-            plate=parsed.plate_index, layers=parsed.total_layers, sha256=_digest(path)))
+            plate=parsed.plate_index, layers=parsed.total_layers, name=getattr(session, "subtask_name", ""), sha256=_digest(path)))
         os.replace(path, dest)
         return dest, receipt
     except (OSError, ValueError, TypeError):

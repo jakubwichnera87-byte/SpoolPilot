@@ -2,6 +2,15 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md) | [Archiwum wydań](docs/releases/README.md)
 
+## [20.0.9]
+
+[Opis wydania](docs/releases/v20.0.9.md)
+
+- Podczas druku A1 mini z AMS Lite pokazuje osobno dla A1–A4 zapas przed drukiem, plan i stan po wydruku. Android ostrzega raz o danym niedoborze, także w slocie używanym później. Włącz powiadomienia i ostrzeżenia o małej ilości filamentu.
+- Przy odmowie FTPS aplikacja sprawdza dane zadania, dostępny plik z Bambu Studio i poprzednie wydruki tej drukarki. Prognoza z archiwum wymaga zgodności nazwy, warstw, płyty i znanej średnicy dyszy. Masa z profilu 0,8 mm nie wymaga dodatkowego mnożnika. Różne pasujące plany blokują wybór. W polu „Wpisz gramy z Bambu Studio” wpisz zapotrzebowanie danej szpuli ze stratami. Ręczna prognoza i dopasowanie archiwalne nie zmieniają magazynu.
+- Po zakończeniu bez planu i pomiaru w gramach serwer może wykorzystać spadek odczytu AMS z tej samej szpuli. Potrzeba dwóch wiarygodnych odczytów powyżej zera. AMS Lite często ich nie udostępnia.
+- Tylko jednoznaczne RFID przypisuje szpulę automatycznie. Przy nowym tagu wybierz szpulę lub dodaj ją do magazynu. Bez tagu wybierz podpowiedź w slocie. Aby kontynuować na telefonie po wyłączeniu PC, odśwież dane podczas wydruku, wybierz tryb Auto i zapewnij telefonowi dostęp do drukarki lub Bambu Cloud. Telefon musi otrzymywać dane, aby ostrzegać.
+
 ## [20.0.8 Stable] - 2026-12-17
 
 [Pobieranie i aktualizacja](docs/releases/v20.0.8.md) · [Podręcznik](docs/DOKUMENTACJA_PL.md) · [Testy](docs/TESTING_PL.md)

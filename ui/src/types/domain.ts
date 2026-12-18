@@ -117,11 +117,13 @@ export interface SlotView {
     humidity_raw?: number | string | null;
     temp?: number | string | null;
   } | null;
+  dryer_feed?: { active?: boolean } | null;
   hardware?: SlotView["live_tray"] | null;
   live_tray?: {
     present?: boolean;
     hex?: string;
     rgba?: string;
+    tray_weight?: number;
     tray_uuid?: string;
     tray_type?: string;
     tray_sub_brands?: string;
@@ -287,7 +289,37 @@ export interface LanModePayload {
   objects?: LanPlateObject[];
 }
 
+export interface BayForecast {
+  ams_id: number;
+  slot_id: number;
+  spool_id: number | null;
+  material?: string | null;
+  before_g: number | null;
+  raw_g: number | null;
+  planned_g: number | null;
+  after_g: number | null;
+  shortfall_g: number | null;
+  risk: "unknown" | "safe" | "risk" | "shortage";
+  source: "3mf" | "archive" | "cache" | "telemetry" | "cloud" | "studio" | "manual" | "input" | "unknown" | "conflict";
+  replacement?: boolean;
+}
+
+export interface SlotForecasts {
+  nozzle_mm?: number | null;
+  title?: string;
+  layers?: number;
+  state?: string;
+  serial: string;
+  task: string;
+  subtask: string;
+  job?: number | null;
+  captured: number;
+  rows: BayForecast[];
+}
+
 export interface LivePrinterState {
+  printer_info?: { stable_nozzle_diameter?: string };
+  slot_forecasts?: SlotForecasts | null;
   online: boolean;
   printer_online?: boolean;
   connected?: boolean;
@@ -337,6 +369,7 @@ export interface LivePrinterState {
   lan_mode?: LanModePayload | null;
   ams_units?: Array<{
     id: number;
+    trayMask?: number;
     humidity?: string | number | null;
     temp?: string | number | null;
     trays?: Array<Record<string, unknown>>;
@@ -575,6 +608,7 @@ export interface AppSettings {
 }
 
 export interface DashboardPayload {
+  slot_forecasts?: SlotForecasts | null;
   pi_server?: { architecture: string; uptime_seconds: number; free_mib: number; database_kib: number };
   has_configured_printer: boolean;
   archived_spools_count?: number;

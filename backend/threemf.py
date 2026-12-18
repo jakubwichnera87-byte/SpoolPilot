@@ -40,6 +40,7 @@ class Parsed3MF:
     slot_flow_ratio: dict[int, float] = field(default_factory=dict)
     slot_pa_k: dict[int, float] = field(default_factory=dict)
     thumbnail_bytes: bytes | None = None
+    nozzle_mm: float | None = None
 
 
 def _norm_hex(color: str | None) -> str:
@@ -216,6 +217,11 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                     proj = json.loads(raw_proj.decode("utf-8", errors="ignore")) if raw_proj else {}
                     if isinstance(proj.get("filament_type"),list):
                         project_types = [v.strip() if isinstance(v,str) else "" for v in proj["filament_type"]]
+                    nozzle = proj.get("nozzle_diameter")
+                    if isinstance(nozzle, list):
+                        nozzle = nozzle[0] if nozzle else None
+                    if re.fullmatch(r"0[.,]\d+", str(nozzle)):
+                        out.nozzle_mm = float(str(nozzle).replace(",", "."))
                     densities = proj.get("filament_density") or []
                     if isinstance(densities, list):
                         for idx, d in enumerate(densities):
@@ -315,7 +321,10 @@ def parse_3mf_file(file_path: Path, wanted_plate: int | None = None) -> Parsed3M
                                         out.slot_pa_k[idx_p + 1] = round(kv, 4)
                                 except ValueError:
                                     pass
-                    m_layers = re.search(r";\s*total\s+layer\s+number[:\s]+(\d+)", header_bytes, re.IGNORECASE)
+                    nozzle = re.search(r"^;\s*nozzle_diameter\s*[:=]\s*(0[.,]\d+)", cfg_blob, re.I | re.M)
+                    if nozzle:
+                        out.nozzle_mm = float(nozzle[1].replace(",", "."))
+                    m_layers = re.search(r";\s*total\s+layer\s+number[:=\s]+(\d+)", header_bytes, re.IGNORECASE)
                     if m_layers:
                         out.total_layers = int(m_layers.group(1))
                     # The total does not identify tools. Preserve zero positions in per-tool data.

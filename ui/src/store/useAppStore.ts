@@ -1,3 +1,4 @@
+import { alignActive, phoneForecasts, shortageAlerts } from "../standalone/slotForecast";
 import { localizeMessage } from "../i18n/messages";
 import { watchDashboard } from "../platform/dashboardSocket";
 import { updateServiceItems } from "../standalone/serviceHistory";
@@ -324,6 +325,19 @@ export const useAppStore = create<AppState>((set, get) => ({
         : bundle.dashboard?.active_print_filament,
     );
 
+    nextLive.slot_forecasts = bundle.slot_forecasts ?? bundle.dashboard?.printer?.slot_forecasts ?? null;
+    // The compact mobile bundle lacks a live MQTT snapshot. Keep the job identity
+    // until the phone can compare the first report with the paired PC plan.
+    if (!bundle.dashboard?.printer && nextLive.slot_forecasts && nextPrCfg?.serial_number === nextLive.slot_forecasts.serial) {
+      nextLive.task_id = nextLive.slot_forecasts.task;
+      nextLive.subtask_id = nextLive.slot_forecasts.subtask;
+      nextLive.subtask_name = nextLive.slot_forecasts.title || "";
+      nextLive.total_layers = nextLive.slot_forecasts.layers || 0;
+      nextLive.gcode_state = nextLive.slot_forecasts.state ?? nextLive.gcode_state;
+      nextLive.online = false;
+      nextLive.awaiting_report = true;
+    }
+    alignActive(nextLive);
     const computedStats = computeStatsFromPrints(rawPrints, active, nextPrCfg);
     const nextDashboard: DashboardPayload = bundle.dashboard
       ? {
@@ -434,6 +448,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // Save BOTH v10 keys AND v9/Java NativeBridge keys so PrintProgressService & PrinterAppWidget work seamlessly!
     const snap: PersistedSnapshot = {
+      slot_forecasts: s.live.slot_forecasts,
       dashboard: s.dashboard && {
         ...s.dashboard, printer: s.live, active_print_filament: s.live.active_print_filament ?? null,
       },
@@ -849,6 +864,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         nextLive.active_print_filament = normalizedFil;
       }
+      nextLive.slot_forecasts = dash.slot_forecasts ?? null;
+      alignActive(nextLive);
       const labeledSpools = (dash.spools || []).map(catalogSpool);
       const nextDash: DashboardPayload = {
         ...dash,
@@ -1008,7 +1025,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
       await get().refreshAll(true);
       const synced = Number(res?.synced_trays || 0);
-      const msg =
+      const msg = get().dashboard?.printer_config?.ams_type === "ams_lite" ? get().t("bay.synced") :
         synced > 0
           ? `${get().t("dash.ams_synced_toast")} (${synced})`
           : get().t("dash.ams_synced_toast");
@@ -1280,8 +1297,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       const nextSlots =
         reconciled.deductedCount > 0 ? hydrateSlotSpools(cur.slots, nextSpools) : cur.slots;
 
+      const finished = tasks.some(t => [2,3].includes(Number(t.status)) &&
+        [cur.live.task_id,cur.live.subtask_id].includes(String(t.id)));
+      nextLive.slot_forecasts = finished ? null : phoneForecasts(nextLive, cur.dashboard?.printer_config,
+        nextSlots, cur.settings, runningTask);
+      if (finished) nextLive.active_print_filament = null;
+      alignActive(nextLive);
       set({
-        lastCloudTask: runningTask ?? cur.lastCloudTask,
+        lastCloudTask: finished ? null : runningTask ?? cur.lastCloudTask,
         live: nextLive,
         prints: nextPrints,
         totalPrintsCount: Math.max(cur.totalPrintsCount, nextPrints.length),
@@ -1465,3 +1488,20 @@ export function closeLiveSockets(): void {
     pollTimer = null;
   }
 }
+
+// Both paired dashboard refreshes and standalone MQTT/Cloud updates pass here.
+useAppStore.subscribe((s, prev) => {
+  const plan = s.live.slot_forecasts;
+  if (!plan || plan === prev.live.slot_forecasts || !s.live.online || !s.settings.notify_low_spool ||
+      !["RUNNING","PAUSE"].includes(s.live.gcode_state) || s.transportMode === "pc_local") return;
+  const bridge = getNativeBridge();
+  if (!bridge?.notifyUser) return;
+  try {
+    shortageAlerts(plan, localStorage, row => {
+      const reel = s.slots.find(sl => sl.ams_id === 0 && sl.slot_id === row.slot_id)?.spool;
+      bridge.notifyUser!(s.t("notif.runout_title"),
+        "A" + (row.slot_id+1) + " · " + [reel?.material, reel?.color_name].filter(Boolean).join(" ") +
+        " · " + s.t("bay.short") + " " + row.shortfall_g + " g");
+    });
+  } catch { /* Notification permissions and WebView storage may be unavailable. */ }
+});

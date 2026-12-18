@@ -9,7 +9,7 @@ export function materialConflict(a?: string, b?: string): boolean {
   const left = family(a), right = family(b);
   return !!left && !!right && left !== right;
 }
-const tag = (raw?: string) => {
+export const tag = (raw?: string) => {
   const value = String(raw || "").trim().toUpperCase();
   return value.length >= 8 && !/^0+$/.test(value) ? value : "";
 };
@@ -23,12 +23,14 @@ export function slotReading(slot: SlotView): Tray | undefined {
 export function slotIssue(slot: SlotView): "dash.no_link" | "dash.wrong_material" | "dash.wrong_tag" | undefined {
   const reading = slotReading(slot);
   const reported = material(reading?.tray_type);
-  if (!reading) return;
+  if (!reading || slot.dryer_feed?.active) return;
   const spool = slot.spool;
   if (!spool) return reported ? "dash.no_link" : undefined;
   if (materialConflict(reading.tray_type, spool.material)) return "dash.wrong_material";
   const a = tag(reading.tag_uid), b = tag(spool.tag_uid);
   const c = tag(reading.tray_uuid), d = tag(spool.tray_uuid);
+  if (slot.ams_type === "ams_lite" && (a || c) && ![a,c].some(id => id && (id === b || id === d)))
+    return "dash.wrong_tag";
   if ((c && d && c !== d) || (a && b && a !== b && b !== c && !(c && c === d))) return "dash.wrong_tag";
 }
 

@@ -1,6 +1,16 @@
-# Zużycie filamentu w SpoolPilot 20.0.8
+# Zużycie filamentu w SpoolPilot 20.0.9
 
 Opis dotyczy serwera Windows i Raspberry Pi oraz Androida połączonego z tym serwerem. Samodzielny Android korzysta z własnej bazy i osobnej implementacji. [Źródła danych i konfiguracja FTPS](PRINT_DATA_PL.md).
+
+## A1 mini, AMS Lite i dysza 0,8 mm
+
+1. Sprawdź w Bambu Studio profil drukarki, dyszę i mapowanie fizycznych podajników. Masa w pociętym pliku uwzględnia dyszę. Przy przeliczaniu długości podanego materiału na gramy aplikacja używa średnicy filamentu, zwykle 1,75 mm.
+2. Na pulpicie sprawdź szpulę w każdym z A1–A4. Jeśli AMS odczyta nowe RFID, otwórz wybór szpuli i połącz tag z istniejącą pozycją lub dodaj nową. Przy braku tagu materiał i kolor służą do uporządkowania podpowiedzi.
+3. Przy odmowie FTPS sprawdź adres IP i kod LAN drukarki. Jeśli PC ma pasujący plik z wcześniejszego wysłania lub archiwum, może pokazać prognozę. Dla archiwum porównuje drukarkę, nazwę zadania, warstwy oraz znany numer płyty i średnicę dyszy. Samo podobieństwo nazwy nie wystarcza.
+4. Jeśli w slocie brakuje planu, użyj „Wpisz gramy z Bambu Studio”. Podaj łączne zapotrzebowanie z tej szpuli wraz ze stratami. Gdy kilka kolorów projektu trafia na tę samą szpulę, zsumuj ich gramy. Wpisz 0 tylko dla nieużywanego slotu. Ręczna prognoza jest przypisana do konkretnego wydruku i szpuli. Potwierdzenie pliku całej płyty w sekcji „Plan z Bambu Studio” jest osobną czynnością, która może zmienić magazyn.
+5. Przy braku pliku i potwierdzonych danych o zużyciu serwer może po ukończeniu policzyć różnicę wiarygodnych wskazań AMS. Spadek z 85% do 80% na szpuli o nominalnej masie 1000 g daje 50 g. Zmiana szpuli, brak odczytów lub wartości 0 i −1 wykluczają takie rozliczenie. AMS Lite często nie przekazuje procentów.
+
+Wersje 9.0.0–9.5.8 mogły wyświetlać prognozę na podstawie 0,42 g/min z minimum 4 g. Nie był to pomiar z dyszy. Od wersji 20.0.5 brak planu i telemetrii pozostawia prognozę nieznaną.
 
 ## Telefon po wyłączeniu komputera
 

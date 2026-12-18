@@ -1,3 +1,4 @@
+import { alignActive, phoneForecasts } from "../standalone/slotForecast";
 import { materialConflict } from "../standalone/slotCheck";
 import { newSpoolIdentity } from "../standalone/spoolLabels";
 import { editService, type ServiceDraft } from "../standalone/serviceHistory";
@@ -115,7 +116,7 @@ export interface OfflineActions {
   applyLocalSpoolFinish: (spoolId: number) => EmaCalibrationResult | null;
   applyLocalSpoolRestore: (spoolId: number) => void;
   applyLocalSpoolDelete: (spoolId: number) => void;
-  applyLocalSlotAssign: (amsId: number, slotId: number, spoolId: number | null, manualLock?: boolean) => void;
+  applyLocalSlotAssign: (amsId: number, slotId: number, spoolId: number | null, manualLock?: boolean, link?: {link_tag:string;link_uuid:string}) => void;
   applyLocalDryerStart: (spoolId: number, durationHours: number, tempC: number) => void;
   applyLocalDryerStop: (spoolId: number, complete?: boolean) => void;
   applyLocalRecordDrying: (spoolId: number, durationHours: number, tempC: number) => void;
@@ -163,16 +164,16 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         ...draft,
         client_uuid: identity,
         id: tempId,
-        weight_used: 0,
+        weight_used: Number((draft as Partial<Spool>).weight_used ?? 0),
         created_at: new Date().toISOString(),
-        remaining_g: labelW,
-        theoretical_remaining_g: labelW,
-        is_rfid: false,
+        remaining_g: (draft as Partial<Spool>).remaining_g ?? labelW,
+        theoretical_remaining_g: (draft as Partial<Spool>).remaining_g ?? labelW,
+        is_rfid: !!(draft.tag_uid || draft.tray_uuid),
         archived: false,
       };
       enqueuePendingOp("spool_create", {
         client_temp_id: tempId,
-        spool_data: { ...draft, client_uuid: identity },
+        spool_data: { ...draft, client_uuid: identity, ...(created.is_rfid && {_explicit_rfid:true}) },
       });
       set((s) => ({
         spools: [created, ...s.spools],
@@ -360,10 +361,11 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       get().persistSnapshot();
     },
 
-    applyLocalSlotAssign: (amsId, slotId, spoolId, manualLock = false) => {
+    applyLocalSlotAssign: (amsId, slotId, spoolId, manualLock = false, link) => {
       const current = spoolId ? get().spools.find(sp => sp.id === spoolId) : undefined;
       if (spoolId && !current) throw new Error("Missing spool");
       enqueuePendingOp("slot", {
+        ...link,
         expected_owner_id: current?.other_mount?.printer_id ?? 0,
         printer_serial: get().dashboard?.printer_config?.serial_number,
         ams_id: amsId,
@@ -372,7 +374,8 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         spool_id: spoolId ?? 0,
       });
       set((s) => {
-        const chosen = current?.other_mount ? { ...current, other_mount: undefined } : current ?? null;
+        const chosen = current ? { ...current, other_mount: undefined,
+          ...(link && {tag_uid:link.link_tag, tray_uuid:link.link_uuid, is_rfid:true}) } : null;
         const nextSlots = s.slots.map((sl) => {
           if (sl.ams_id === amsId && sl.slot_id === slotId) {
             return { ...sl, spool_id: chosen ? chosen.id : null, spool: chosen, manual_lock: !!chosen && manualLock,
@@ -383,7 +386,13 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           }
           return sl;
         });
+        const live = {...s.live};
+        live.slot_forecasts = phoneForecasts(live,s.dashboard?.printer_config,nextSlots,s.settings);
+        if (live.active_print_filament?.active_ams_id === amsId && live.active_print_filament?.active_slot_id === slotId &&
+            live.active_print_filament.spool_id !== spoolId) live.active_print_filament = null;
+        alignActive(live);
         return {
+          live,
           spools: chosen ? s.spools.map(sp => sp.id === chosen.id ? chosen : sp) : s.spools,
           slots: nextSlots,
           pendingOpsCount: loadPendingOps().length,

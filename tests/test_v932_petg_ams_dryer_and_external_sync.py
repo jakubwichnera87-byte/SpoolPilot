@@ -52,10 +52,10 @@ def _seed_db(tmp_path: Path, monkeypatch):
     return asyncio.run(_init())
 
 
-def test_v932_dryer_ptfe_into_ams_slot_a3_purges_stale_rfid_and_matches_petg(tmp_path: Path, monkeypatch):
+def test_v932_dryer_ptfe_into_ams_slot_a3_purges_stale_rfid_and_waits_for_selection(tmp_path: Path, monkeypatch):
     """Taking an RFID PLA Basic Black spool off AMS Lite Slot A3 and feeding PETG Basic Black
     via PTFE tube straight into Slot A3 (incremental MQTT delta omitting tray_uuid) MUST purge
-    the stale PLA RFID tag and auto-sync Slot A3 to user's PETG Black spool."""
+    the stale PLA RFID tag and wait for confirmation instead of selecting the similar PETG spool."""
     pla_id, petg_id = _seed_db(tmp_path, monkeypatch)
 
     async def _run():
@@ -126,9 +126,7 @@ def test_v932_dryer_ptfe_into_ams_slot_a3_purges_stale_rfid_and_matches_petg(tmp
             row2 = await (await conn2.execute(
                 "SELECT spool_id, manual_lock FROM slot_assignments WHERE printer_id=1 AND ams_id=0 AND slot_id=2"
             )).fetchone()
-            assert row2 is not None
-            assert int(row2["spool_id"]) == petg_id, f"Expected PETG spool {petg_id}, got {row2['spool_id']}"
-            assert int(row2["manual_lock"]) == 0
+            assert row2 is None
         finally:
             await conn2.close()
 

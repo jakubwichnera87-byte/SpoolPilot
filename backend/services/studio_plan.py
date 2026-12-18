@@ -43,7 +43,7 @@ def inspect_slice(path: Path, requested=None):
         feeds = [f for f in parsed.slots if f.used_g>0]
         if len(feeds)!=1 or not 0<parsed.total_grams<=10000 or abs(parsed.total_grams-feeds[0].used_g)>.05:
             return None
-        return dict(grams=parsed.total_grams, layers=parsed.total_layers, plate=number,
+        return dict(nozzle=parsed.nozzle_mm, grams=parsed.total_grams, layers=parsed.total_layers, plate=number,
                     material=feeds[0].filament_type or "",name=title_key(parsed.title or path.name))
     with path.open("rb") as f:
         head=f.read(256*1024)
@@ -69,7 +69,7 @@ def inspect_slice(path: Path, requested=None):
     index=next((i for i,n in enumerate(used) if n),0)
     if not used and len(materials)>1:
         return None
-    return dict(name=title_key(path.name), grams=round(sum(total),2),plate=None,
+    return dict(nozzle=field("nozzle_diameter"),name=title_key(path.name), grams=round(sum(total),2),plate=None,
                 material=materials[index].strip(' "') if index<len(materials) else "",
                 layers=int(field("total layer number") or 0) or None)
 
@@ -174,8 +174,15 @@ async def discover(hub,session):
     offers=[o for o in getattr(hub,"studio_offers",[]) if o["name"]==name and 0<=now-o["received"]<=6*3600]
     if sys.platform=="win32":
         offers.extend(await asyncio.to_thread(cached_slices,name,plate_number(hub.state),now))
+    from . import repeat_plate
+    nozzle = repeat_plate.fitted(hub.state)
+    if nozzle:
+        offers = [o for o in offers if str(o.get("nozzle")).replace(",", ".") == str(nozzle)]
+    if not offers and session.ams_type == "ams_lite":
+        await repeat_plate.discover(hub, session)
     if len(offers)!=1:
         return
     a=hub.state.get("active_slot") or {}
     pair=(a.get("ams_id"),a.get("slot_id"))
-    await attach(hub,session,offers[0],session.slot_snapshot.get(pair),"studio",False)
+    if not await attach(hub,session,offers[0],session.slot_snapshot.get(pair),"studio",False):
+        await repeat_plate.discover(hub, session)

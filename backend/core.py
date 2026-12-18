@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.8"
+APP_VERSION = "20.0.9"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -712,6 +712,8 @@ class SlotAssignRequest(BaseModel):
     ams_id: int
     slot_id: int
     spool_id: int
+    link_tag: str = ""
+    link_uuid: str = ""
     manual_lock: bool = True
     printer_id: int | None = None
 
@@ -1907,7 +1909,7 @@ def _compute_active_print_filament(
                 lt_rgba = normalize_rgba(live_tray.get("rgba") or live_tray.get("hex") or "")
                 lt_sub_low = lt_sub_raw.lower()
                 best_live_sp: tuple[tuple[int, float, int], dict[str, Any]] | None = None
-                for cand_sp in spools:
+                for cand_sp in ([] if eff_pair[0] == 0 and pr_state.get("ams_type") == "ams_lite" else spools):
                     if cand_sp.get("archived"):
                         continue
                     c_base = str(cand_sp.get("material") or "").strip().upper().split(" ")[0].split("-")[0]
@@ -4032,6 +4034,8 @@ class MobilePendingOp(BaseModel):
     drying_log_id: int | None = None
     ams_id: int | None = None
     slot_id: int | None = None
+    link_tag: str = ""
+    link_uuid: str = ""
     manual_lock: bool | None = None
     notes: str | None = None
     permanent: bool = False
@@ -4823,6 +4827,12 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     else:
                         applied += 1
                     continue
+            elif op.kind == "slot_forecast" and isinstance(op.print_data, dict):
+                from .services.slot_forecast import set_forecast
+                if await set_forecast(hub, await _target_printer(op), op.slot_id, eff_spool_id, op.print_data):
+                    applied += 1
+                else:
+                    skipped_stale += 1
             elif op.kind == "slot" and op.ams_id is not None and op.slot_id is not None:
                 target_pr_id = await _target_printer(op)
                 if target_pr_id is None:
@@ -4831,7 +4841,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 if eff_spool_id and eff_spool_id > 0:
                     await assign_slot(SlotAssignRequest(
                         printer_id=target_pr_id, ams_id=op.ams_id, slot_id=op.slot_id,
-                        expected_owner_id=op.expected_owner_id,
+                        expected_owner_id=op.expected_owner_id, link_tag=op.link_tag, link_uuid=op.link_uuid,
                         spool_id=int(eff_spool_id), manual_lock=bool(op.manual_lock),
                     ))
                 else:
@@ -4897,7 +4907,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     real_id = existing_real_id
                     skipped_duplicates += 1
                 else:
-                    linked_manual_id = await _link_existing_manual_bambu_spool_for_rfid(sdata)
+                    linked_manual_id = None if op.spool_data.get("_explicit_rfid") else await _link_existing_manual_bambu_spool_for_rfid(sdata)
                     if linked_manual_id is not None:
                         real_id = linked_manual_id
                         applied += 1
@@ -5609,6 +5619,8 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
         ui_lang = (lang or settings.get("language") or "en").strip()
         active_print_filament = _compute_active_print_filament(hub.state, slots, active_spools, prints, lang=ui_lang, settings=settings)
 
+        from .services.slot_forecast import forecasts
+        slot_forecasts = forecasts(hub._active_session, hub.state, slots, settings)
         cur_del_cs = await conn.execute("SELECT cloud_spool_id FROM deleted_cloud_spools")
         deleted_cloud_spool_ids = [int(r["cloud_spool_id"]) for r in await cur_del_cs.fetchall() if r["cloud_spool_id"]]
         cur_del_ct = await conn.execute("SELECT cloud_task_id FROM deleted_cloud_tasks")
@@ -5652,6 +5664,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
             "deleted_cloud_spool_ids": deleted_cloud_spool_ids,
             "deleted_cloud_task_ids": deleted_cloud_task_ids,
             "printer": active_printer_cfg,
+            "slot_forecasts": slot_forecasts,
             "active_print_filament": active_print_filament,
             "printer_config": active_printer_cfg,
             "printers_list": printers_list,
@@ -5812,6 +5825,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
                     "is_external": s["is_external"],
                     "unit_telemetry": s["unit_telemetry"],
                     "spool_id": s["spool"]["id"] if s["spool"] else None,
+                    "hardware": s.get("hardware"),
                     "manual_lock": bool(s.get("manual_lock")),
                     "assigned_at": s.get("assigned_at"),
                     "dryer_feed": s.get("dryer_feed"),

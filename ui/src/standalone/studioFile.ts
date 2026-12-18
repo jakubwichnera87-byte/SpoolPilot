@@ -21,8 +21,13 @@ export function printerFamily(value?: string) {
     .replace(/\s+\d+(?:\.\d+)?\s*(?:mm\s*)?nozzle.*$/, "").replace(/[\s_-]+/g, "");
   return families[name];
 }
-export function studioPrinter(hint: string | undefined, models: string[]) {
+export function studioPrinter(hint: string | undefined, models: string[], fitted?: string) {
   const family = printerFamily(hint);
+  const diameter = Number(fitted?.replace(",", "."));
+  if (family && [0.2,0.4,0.6,0.8].includes(diameter)) {
+    return models.find(p => printerFamily(p) === family && p.toLowerCase().endsWith(" "+diameter+" nozzle"))
+      ?? `Bambu Lab ${family} ${diameter} nozzle`;
+  }
   const exact = models.find(p => p.toLowerCase() === hint?.trim().toLowerCase());
   if (exact) return exact;
   if (!family) return models[0] || "Bambu Lab A1 mini 0.4 nozzle";

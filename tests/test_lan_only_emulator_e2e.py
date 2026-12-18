@@ -157,7 +157,7 @@ async def test_full_lan_only_printer_and_ams_emulator_lifecycle(
                     tray_uuid="1234567890ABCDEF1234567890ABCDEF",
                     tag_uid="E0040100AABBCCDD",
                 )
-                # Wait until SQLite auto-creates the unknown RFID spool
+                # Unknown Lite RFID waits for explicit user choice, even with an exact Bambu colour.
                 async def _has_ash_gray_rfid() -> bool:
                     r = await client.get("/api/spools")
                     items = r.json()
@@ -168,7 +168,15 @@ async def test_full_lan_only_printer_and_ams_emulator_lifecycle(
                     ]
                     return len(matches) == 1
 
-                assert await _wait_until(_has_ash_gray_rfid, timeout_s=6.0)
+                assert await _wait_until(lambda: (core.hub.state.get("ams_trays", {}).get("0:3", {})
+                    .get("tag_uid") == "E0040100AABBCCDD"), timeout_s=6.0)
+                assert not await _has_ash_gray_rfid()
+                created = await client.post("/api/spools", json=dict(brand="Bambu Lab", material="PLA",
+                    subtype="Matte", color_name="Ash Gray", rgba="9B9EA0FF", label_weight=1000))
+                link = await client.post("/api/slots/assign", json=dict(ams_id=0, slot_id=3,
+                    spool_id=created.json()["id"], link_tag="E0040100AABBCCDD",
+                    link_uuid="1234567890ABCDEF1234567890ABCDEF"))
+                assert link.status_code == 200 and await _has_ash_gray_rfid()
                 # Re-broadcasting same RFID telemetry must NOT duplicate the spool
                 emu.publish_report()
                 await asyncio.sleep(0.25)
