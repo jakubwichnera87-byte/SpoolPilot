@@ -1,3 +1,4 @@
+import { ProfileButton, StudioProfileEditor } from "../components/StudioProfileEditor";
 import { studioText } from "../i18n/studio";
 import { inspectLocalFile, printerFamily, studioPrinter, type StudioPlate } from "../standalone/studioFile";
 import { StudioSummary } from "../components/StudioSummary";
@@ -137,6 +138,7 @@ const ZHOP_PRESETS: Record<ZhopPresetId, { z_hop_height: string; z_hop_type: str
 const DEFAULT_MELODY_OPTIONS = ["Fabryczna Bambu", "Cisza (Mute)"];
 
 export const GcodeWizardScreen: React.FC = () => {
+  const [editingProfile, setEditingProfile] = useState(false);
   const language = useAppStore(s => s.settings.language);
   const display = (text: string) => studioText(text, language);
   const t = useAppStore((s) => s.t);
@@ -547,11 +549,13 @@ export const GcodeWizardScreen: React.FC = () => {
   };
 
   // Local inspection stays read-only. Patching and dispatch require the PC.
+  if (editingProfile) return <StudioProfileEditor close={() => setEditingProfile(false)} />;
   if (transportMode === "android_standalone") {
     return (
       <div className="space-y-4 max-w-lg mx-auto">
         <section className="space-y-3 rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border">
           <h1 className="font-bold text-lg">{t("gcode.local_title")}</h1>
+          <ProfileButton open={() => setEditingProfile(true)} />
           <p className="text-sm">{t("gcode.local_intro")}</p>
           {filePicker}
           {fileSummary}
@@ -590,6 +594,7 @@ export const GcodeWizardScreen: React.FC = () => {
           <p className="text-xs text-slate-500 dark:text-cockpit-muted mt-0.5">{t("gcode.subtitle")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <ProfileButton open={() => setEditingProfile(true)} />
           {transportMode === "pc_local" && (
             <button
               type="button"

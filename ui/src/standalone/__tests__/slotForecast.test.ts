@@ -77,3 +77,20 @@ it("keeps the PC's per-tool 3MF corrections and skipped objects after switching 
   const resumed = phoneForecasts(live, printer, slots, settings, task)!;
   expect(resumed.rows[1]).toMatchObject({source:"3mf", planned_g:46.5, after_g:78.5});
 });
+
+it("holds an idle feeder's last layer and applies no layer estimate after a skip or nozzle change", () => {
+  const live = {gcode_state:"RUNNING", task_id:String(C.task), active_tray:1, total_layers:60, current_layer:2, progress_pct:5,
+    active_print_filament:{active_ams_id:0,active_slot_id:1, spool_id:2}} as LivePrinterState;
+  const source = phoneForecasts(live, printer, slots, settings, task)!;
+  live.slot_forecasts = {...source, nozzle_mm:.8, plate:2, rows:source.rows.map(row => row.slot_id === 1 ?
+    {...row, source:"3mf", planned_g:56.6, layer_usage:[[1,1525,2900],[3,4285,5660]]} : row)};
+  live.slot_forecasts = phoneForecasts(live,printer,slots,settings);
+  alignActive(live);
+  expect(live.active_print_filament).toMatchObject({used_so_far_g:29, now_remaining_g:96,used_source:"gcode"});
+  live.current_layer=3;
+  alignActive(live);
+  expect(live.active_print_filament?.used_so_far_g).toBe(42.85);
+  for (const patch of [{skipped_ids:[5]}, {plate_idx:3}, {total_layers:100}, {printer_info:{stable_nozzle_diameter:"0.6"}}]) {
+    expect(phoneForecasts({...live,...patch},printer,slots,settings)?.rows[1]?.layer_usage).toBeUndefined();
+  }
+});

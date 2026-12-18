@@ -133,6 +133,8 @@ def test_self_calibrating_waste_factor_guards_and_ema():
 def test_api_drift_tracking_risk_and_weigh_calibration_flow(isolated_api):
     client, _ = isolated_api
 
+    # This case exercises global EMA on a manual print without a nozzle.
+    assert client.patch("/api/settings",json={"per_nozzle_calibration":False}).is_success
     # 1. Create a brand new 1000 g spool
     sp = client.post(
         "/api/spools",

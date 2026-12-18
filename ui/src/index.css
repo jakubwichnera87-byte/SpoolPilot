@@ -90,12 +90,28 @@ html:not(.dark) .workshop :is(.text-amber-400,.text-amber-300,.text-orange-400) 
   max-width:100%; flex-wrap:wrap; gap:2px; padding:5px;
 }
 .workshop :is([data-testid^=spools-sub-],[data-testid^=history-sub-]) { min-height:35px; font-weight:700 }
-.monitor { display:grid; gap:16px; grid-template-columns:minmax(0,1fr) }
-.monitor > *, .tray-grid > * { min-width:0 }
-.monitor > article,.monitor > .material {
-  background:var(--panel); border:1px solid var(--line); border-radius:19px;
-  padding:22px; display:flex; flex-direction:column; gap:15px;
+.monitor {
+  display:grid; gap:16px; grid-template-columns:minmax(0,1fr);
+  border:1px solid var(--line); background:var(--panel); border-radius:19px; padding:22px;
 }
+.monitor > *, .tray-grid > * { min-width:0 }
+.monitor > article,.monitor > .material,.print-controls { display:flex; flex-direction:column; gap:15px }
+.print-controls { padding-top:14px; border-top:1px solid var(--line) }
+.print-plan { font-size:12px; color:var(--quiet) }
+.print-plan summary {
+  cursor:pointer; display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap;
+  padding:6px 0; min-height:32px; font-weight:600; list-style:none;
+}
+.print-plan summary::-webkit-details-marker { display:none }
+.print-plan b { color:var(--accent); margin-left:3px; font-weight:750 }
+.print-plan summary::after {
+  content:""; width:7px; height:7px; border-right:1.5px solid; border-bottom:1.5px solid;
+  transform:rotate(45deg); margin:-4px 5px 0 auto;
+}
+.print-plan[open] summary::after { transform:rotate(225deg); margin-top:4px }
+.print-plan > div { display:grid; gap:6px; padding-block:6px; border-top:1px solid var(--line) }
+.finish-time { white-space:nowrap; margin-left:auto }
+.finish-time::before { content:"→ "; color:var(--quiet) }
 .job-head,.job-state,.job-name,.job-progress,.speed-row,.job-buttons,.risk-info,.reel-header > div { display:flex; align-items:center }
 .job-head,.reel-header > div { justify-content:space-between; gap:10px }
 .job-head > span { color:var(--quiet); font-size:12px; font-weight:600 }
@@ -125,7 +141,7 @@ html:not(.dark) .workshop :is(.text-amber-400,.text-amber-300,.text-orange-400) 
 .speed-row > span { color:var(--quiet); margin-right:6px }
 .speed-row button { min-height:32px; border-radius:8px; padding:5px 13px; font-weight:650 }
 .speed-row button[aria-pressed=true] { color:var(--accent); background:#9ece4814; border-color:var(--accent) }
-.job-buttons { border-top:1px solid var(--line); padding-top:14px; gap:8px }
+.job-buttons { gap:8px }
 .job-buttons button { min-height:36px; padding:7px 12px; border-radius:9px; font-size:12px; font-weight:700 }
 .workshop .job-buttons button[data-control=pause],.workshop .job-buttons button:has(.lucide-play) { color:#18210f; background:var(--key); border-color:transparent }
 .job-buttons button:disabled { opacity:.55 }
@@ -153,12 +169,17 @@ html:not(.dark) .risk-info { color:#007451 }
 .tray-grid button { min-height:32px }
 .tray-grid [data-active=true] .active-mark { font-size:10px; padding:3px 5px }
 @media (min-width:1100px) {
-  .monitor.with-reel { grid-template-columns:minmax(0,1.9fr) minmax(310px,1fr) }
+  .monitor.with-reel { grid-template-columns:minmax(0,1.8fr) minmax(315px,1fr); column-gap:22px; grid-template-rows:1fr auto }
+  .monitor > .material { grid-column:2; grid-row:1/3; border-left:1px solid var(--line); padding-left:22px }
+  .monitor .reel-header svg { height:145px }
+  .monitor.with-reel .job-buttons { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .monitor.with-reel .job-buttons button { justify-content:center; padding-inline:6px }
 }
 @media (max-width:1099px) {
   .workshop main { padding-inline:18px }
-  .reel-header { display:block; padding-right:40%; min-height:110px }
-  .reel-header svg { position:absolute; right:0; top:0; width:40%; height:100% }
+  .monitor > .material { border-top:1px solid var(--line); padding-top:12px; gap:10px }
+  .reel-header { display:flex; justify-content:center; padding-right:104px; min-height:72px }
+  .reel-header svg { position:absolute; right:0; top:0; width:98px; height:100% }
   .reel-header > div { justify-content:flex-start; flex-wrap:wrap; gap:5px }
   .reel-header h3 { font-size:17px }
 }
@@ -170,23 +191,33 @@ html:not(.dark) .risk-info { color:#007451 }
   .workshop > nav button span { font-size:11px; font-weight:700 }
   .page-title { margin-bottom:14px }
   .page-title h1,.workshop [data-testid=screen-gcode] h1 { font-size:22px }
-  .monitor { gap:12px }
-  .monitor > article,.monitor > .material { gap:12px; border-radius:16px; padding:16px }
-  .job-progress strong { font-size:38px }
-  .job-name h2 { font-size:20px }
+  .monitor { gap:12px; padding:14px; border-radius:16px }
+  .monitor > article { gap:10px }
+  .monitor > .material { gap:8px; padding-top:9px; background:none }
+  .job-progress strong { font-size:32px }
+  .job-progress [role] { height:10px }
+  .job-name h2 { font-size:18px }
   .job-progress { gap:16px }
   .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px }
-  .workshop .metrics > div { padding:10px }
-  .metrics .font-mono { font-size:17px; margin-top:4px; gap:3px }
-  .metrics > div:first-child,.metrics > div:nth-child(2) { display:flex; align-items:center; justify-content:space-between; gap:5px; flex-wrap:wrap }
-  .metrics .font-mono span { font-size:10px }
-  .metrics > div:first-child .font-mono,.metrics > div:nth-child(2) .font-mono { font-size:15px; margin-top:0 }
-  .speed-row > span { width:100%; font-size:11px }
+  .workshop .metrics > div { padding:8px 10px }
+  .metrics .font-mono { font-size:16px; margin-top:3px; gap:3px }
+  .metrics .font-mono span { font-size:11px }
+  .metrics > div:first-child .font-mono,.metrics > div:nth-child(2) .font-mono { font-size:15px }
+  .metrics > div > :first-child { font-size:11px; gap:4px }
+  .print-controls { gap:8px; padding-top:12px }
+  .speed-row > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
   .speed-row button { flex:1; padding-inline:4px; min-height:36px; font-size:11px }
-  .job-buttons { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; padding-top:10px }
+  .job-buttons { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
   .job-buttons button { padding:6px 3px; justify-content:center; min-height:40px; font-size:11px; line-height:1.2 }
   .job-buttons svg { flex-shrink:0 }
-  .reel-header { min-height:92px }
+  .reel-header { min-height:60px; padding-right:80px }
+  .reel-header svg { width:78px }
+  .reel-header h3 { font-size:16px; line-height:1.2; overflow-wrap:anywhere }
+  .risk-info { padding:6px }
+  .material-title { font-size:10px; letter-spacing:.08em }
+  .material-amounts { font-size:11px }
+  .print-plan summary { padding:4px 0; margin-bottom:-4px }
+  .tray-label { padding:3px 6px }
   .material-amounts .font-bold { font-size:16px }
   .tray-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
   .tray-grid > div { padding:10px }

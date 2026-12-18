@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.9"
+APP_VERSION = "20.0.10"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -2022,8 +2022,10 @@ def _compute_active_print_filament(
 
     sp_mat_live = str((sp or {}).get("material") or "PLA")
     sp_sub_live = str((sp or {}).get("subtype") or "")
+    from .services.nozzles import job_nozzle
     waste_mult_pct, _ = resolve_effective_waste_pct(
-        global_waste_pct, mat_factors_live, sp_mat_live, sp_sub_live, use_per_material=use_pmat_live
+        global_waste_pct, mat_factors_live, sp_mat_live, sp_sub_live, use_per_material=use_pmat_live,
+        nozzle_mm=job_nozzle(sess, parsed_3mf) if _bool_set(settings or {}, "per_nozzle_calibration", True) else None
     )
     from .services.plate_accounting import PlateAccounting
     factors = (PlateAccounting(parsed_3mf, ga_live, session=sess)
@@ -2607,6 +2609,10 @@ async def _build_archived_calibration_preview(conn: Any, settings: dict[str, Any
             "density_adjusted": False,
             "density_ratio": round(spool_density / 1.24, 4),
         }
+        # Archived residuals cannot be bound to the period since the last weighing.
+        if _bool_set(settings, "per_nozzle_calibration", True):
+            skipped.append({**base_info, "reason": "unknown_nozzle"})
+            continue
         if used_w < 500.0:
             skipped.append({**base_info, "reason": "used_under_500g"})
             continue
@@ -3264,49 +3270,9 @@ async def _finish_spool_impl(
         prev_cal_drift = _float_set(settings, "waste_last_drift_g", 0.0)
         prev_mat_waste_json = settings.get("material_waste_factors_json") or "{}"
 
-        # Self-learning waste calibration using exact physical ground truth: measured_remaining_g = 0.0 g!
-        waste_cal: dict[str, Any] | None = None
-        mat_waste_cal: dict[str, Any] | None = None
-        from .services.calibration import mixed_history
-        if await mixed_history(conn, row):
-            skip_calibration = True
-            waste_cal = {"updated": False, "reason": "material_conflict"}
-        if not skip_calibration and _bool_set(settings, "auto_calibrate_waste_factor", True):
-            cal_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-            # Pass unclamped theoretical remaining (`label_weight - weight_used`) directly so
-            # over-counted spools (negative theoretical remaining) still calibrate EMA downward cleanly.
-            waste_cal = compute_self_calibrated_waste_pct(
-                prev_cal_waste_pct,
-                expected_remaining_g=expected_remaining_raw,
-                measured_remaining_g=0.0,
-                grams_used_since_last_weigh=since_weigh_g,
-            )
-            if waste_cal.get("updated"):
-                new_samples = prev_cal_samples + 1
-                await set_setting(conn, "waste_multiplier_pct", f"{waste_cal['new_waste_pct']:.2f}")
-                await set_setting(conn, "waste_calibration_samples", str(new_samples))
-                await set_setting(conn, "waste_last_calibrated_at", cal_ts)
-                await set_setting(conn, "waste_last_drift_g", f"{waste_cal['drift_g']:.1f}")
-                settings["waste_multiplier_pct"] = f"{waste_cal['new_waste_pct']:.2f}"
-                settings["waste_calibration_samples"] = str(new_samples)
-                settings["waste_last_calibrated_at"] = cal_ts
-                settings["waste_last_drift_g"] = f"{waste_cal['drift_g']:.1f}"
-            if _bool_set(settings, "per_material_calibration", True):
-                mat_factors = _parse_json_dict_setting(settings, "material_waste_factors_json")
-                new_factors, mat_waste_cal = update_material_waste_factors(
-                    mat_factors,
-                    row["material"] or "PLA",
-                    row["subtype"] or "",
-                    prev_cal_waste_pct,
-                    expected_remaining_g=expected_remaining_raw,
-                    measured_remaining_g=0.0,
-                    grams_used_since_last_weigh=since_weigh_g,
-                    timestamp_str=cal_ts,
-                )
-                if mat_waste_cal.get("updated"):
-                    serialized_mf = json.dumps(new_factors, ensure_ascii=False)
-                    await set_setting(conn, "material_waste_factors_json", serialized_mf)
-                    settings["material_waste_factors_json"] = serialized_mf
+        from .services.calibration import calibrate
+        waste_cal, mat_waste_cal = await calibrate(
+            conn, settings, row, expected_remaining_raw, 0., since_weigh_g, skip=skip_calibration)
 
         # Reconcile remaining grams into spool_usage_logs so usage history sums cleanly to 100% of spool
         usage_log_id: int | None = None
@@ -4003,6 +3969,7 @@ class MobilePendingOp(BaseModel):
     external_id: str | None = None
     slot_spool_map: dict[str, int] | None = None
     observed_running: bool | None = None
+    nozzle_mm: float | None = None
     target_waste_pct: float | None = None
     reset_ema: bool | None = None
     settings_data: dict[str, Any] | None = None
@@ -4285,6 +4252,9 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
             key = f"{serial}/{tid_s}" if serial else tid_s
             merged_entry = dict(hints_obj.get(key) or {}) if isinstance(hints_obj.get(key), dict) else {}
             merged_entry.update(clean_map)
+            if serial and op.observed_running and op.nozzle_mm is not None:
+                from .services.nozzles import agreed
+                merged_entry["_nozzle_mm"] = agreed(merged_entry.get("_nozzle_mm"), op.nozzle_mm) or 0
             hints_obj[key] = merged_entry
             if len(hints_obj) > 200:
                 for old_k in list(hints_obj.keys())[:-200]:
@@ -5300,6 +5270,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     "dynamic_gcode_overhead",
                     "use_density_correction",
                     "auto_calibrate_waste_factor",
+                    "per_nozzle_calibration",
                     "auto_create_rfid_spools",
                     "ignore_ams_rfid",
                     "auto_add_rfid_spools",
@@ -5666,6 +5637,7 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
                 "manual_load_purge_g": _float_set(settings, "manual_load_purge_g", 1.0),
                 "use_density_correction": _bool_set(settings, "use_density_correction", True),
                 "per_material_calibration": _bool_set(settings, "per_material_calibration", True),
+                "per_nozzle_calibration": _bool_set(settings, "per_nozzle_calibration", True),
                 "material_waste_factors": _parse_json_dict_setting(settings, "material_waste_factors_json"),
                 "ams_change_waste_g": _float_set(settings, "ams_change_waste_g", 0.10),
                 "waste_multiplier_pct": _float_set(settings, "waste_multiplier_pct", 2.0),

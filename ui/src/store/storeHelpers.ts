@@ -107,6 +107,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   manual_load_purge_g: 1.0,
   use_density_correction: true,
   per_material_calibration: true,
+  per_nozzle_calibration: true,
   ams_change_waste_g: 0.1,
   waste_multiplier_pct: 2.0,
   auto_calibrate_waste_factor: true,

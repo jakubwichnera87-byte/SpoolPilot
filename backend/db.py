@@ -584,6 +584,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "manual_load_purge_g": "1.0",
     "use_density_correction": "true",
     "per_material_calibration": "true",
+    "per_nozzle_calibration": "true",
     "material_waste_factors_json": "{}",
     "ams_change_waste_g": "0.10",
     "waste_multiplier_pct": "2.0",

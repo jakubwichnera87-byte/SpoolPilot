@@ -7,7 +7,7 @@ import { fullRollTare, unchangedWeight, weighPreview, weightSnapshot } from "../
 import type { Spool } from "../types/domain";
 import type { I18nKey } from "../i18n";
 
-type Calibration = { updated?: boolean; reason?: string; new_waste_pct?: number };
+type Calibration = { nozzle_mm?: number; updated?: boolean; reason?: string; new_waste_pct?: number };
 const mass = (raw: string) => /^\d+(?:[.,]\d{1,2})?$/.test(raw.trim()) ? Number(raw.trim().replace(",", ".")) : NaN;
 const input = "w-full mt-1 px-3 py-2 rounded-xl text-base font-mono bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border";
 
@@ -56,7 +56,10 @@ export function WeighModal({ spool, close }: { spool: Spool; close: () => void }
         await state.refreshAll(true);
       }
       if (full && tare !== null) state.addToast(t("spools.tare_calibrated") + " · " + fmt(tare), "success");
-      else if (calibration?.updated) state.addToast(t("spools.ema_calibrated") + " · " + calibration.new_waste_pct + "%", "success");
+      else if (calibration?.updated) state.addToast(t("spools.ema_calibrated") + " · " + calibration.new_waste_pct + "%" +
+        (calibration.nozzle_mm ? " · Ø " + calibration.nozzle_mm + " mm" : ""), "success");
+      else if (calibration?.reason === "mixed_nozzles" || calibration?.reason === "unknown_nozzle")
+        state.addToast(t(calibration.reason === "mixed_nozzles" ? "set.mixed_nozzles" : "set.unknown_nozzle"), "info");
       else if (calibration?.reason === "outlier") state.addToast(t("spools.ema_outlier"), "info");
       else state.addToast(t("common.saved"), "success");
       close();

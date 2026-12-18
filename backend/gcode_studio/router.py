@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from ..db import get_data_dir, get_db
 from . import engine as eng
+from . import profile_editor
 from . import i18n_en
 from . import melodies as mel
 from . import wizard_engine as wiz
@@ -1382,3 +1383,34 @@ async def diff_user_profiles(req: ProfileDiffReq) -> dict[str, Any]:
         "diff_count": len(diffs),
         "diffs": diffs,
     }
+
+
+class EditorSelection(BaseModel):
+    key: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class EditorPatch(EditorSelection):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    changes: dict[str, Any]
+
+
+def _editor_call(fn, *args):
+    try:
+        return fn(*args)
+    except (ValueError, OSError, TypeError) as exc:
+        raise HTTPException(400, "Could not read or write this Bambu Studio preset.") from exc
+
+
+@router.get("/profiles/editor")
+def profile_catalog():
+    return _editor_call(profile_editor.catalog)
+
+
+@router.post("/profiles/editor/read")
+def read_profile(payload: EditorSelection):
+    return _editor_call(profile_editor.read, payload.key)
+
+
+@router.post("/profiles/editor/save")
+def save_profile(payload: EditorPatch):
+    return _editor_call(profile_editor.save, payload.key, payload.revision, payload.changes)

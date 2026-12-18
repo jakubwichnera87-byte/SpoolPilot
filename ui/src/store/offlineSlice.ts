@@ -6,7 +6,7 @@ import { appendNote } from "../standalone/sync";
 import { delivery, orderParts, splitOrder } from "../standalone/restock";
 import { dryerClock } from "../standalone/dryer";
 import { fullRollTare, weightSnapshot } from "../standalone/weighSeries";
-import { manualRecord, type ManualPrint } from "../standalone/manualPrint";
+import { beforeLastWeigh, manualRecord, type ManualPrint } from "../standalone/manualPrint";
 import { annotateUsage, historyLinkPayload } from "../standalone/spoolHistory";
 import type {
   AppSettings,
@@ -24,7 +24,7 @@ import type {
 } from "../types/domain";
 import { getNativeBridge } from "../platform/androidBridge";
 import { enqueuePendingOp, loadPendingOps, requirePendingOps, newPendingOp, savePendingOps, temporaryIdAllocator, type PairingConfig } from "../platform/transport";
-import { round2, roundDecimal, computeSelfCalibratedWastePct, gramsSinceWeigh, materialKey, type EmaCalibrationResult } from "../standalone/accountingLocal";
+import { agreedNozzle, wasteForMaterial, round2, roundDecimal, computeSelfCalibratedWastePct, gramsSinceWeigh, materialKey, type EmaCalibrationResult } from "../standalone/accountingLocal";
 import {
   DEFAULT_LIVE,
   computeStatsFromPrints,
@@ -74,7 +74,34 @@ function measuredSettings(st: OfflineSliceState, target: Spool, measuredRem: num
       (row.spool_id ?? row.history_spool_id) === target.id && materialConflict(row.filament_type,target.material)));
   let calRes: EmaCalibrationResult | null = null;
   let nextSettings = st.settings;
-  if (!mixed && st.settings.auto_calibrate_waste_factor !== false) {
+  if (!mixed && st.settings.auto_calibrate_waste_factor !== false && st.settings.per_nozzle_calibration !== false) {
+    const sizes = new Set<number | null>();
+    let sum = 0;
+    for (const job of st.prints) {
+      if (!job.grams_deducted || beforeLastWeigh(job.completed_at ?? undefined, target.last_weighed_at)) continue;
+      for (const row of job.slot_breakdown ?? []) {
+        if (row.spool_id !== target.id || !(row.grams > 0)) continue;
+        sum += row.grams;
+        sizes.add(row.nozzle_mm === null ? null : agreedNozzle(row.nozzle_mm, job.settings?.nozzle));
+      }
+    }
+    const nozzle = sizes.size === 1 && Math.abs(sum - sampleGrams) <= .05 ? [...sizes][0] : null;
+    const perMaterial = st.settings.per_material_calibration !== false;
+    const factors = st.settings.material_waste_factors;
+    const current = wasteForMaterial(st.settings.waste_multiplier_pct, factors, target.material,
+      target.subtype, nozzle, perMaterial).waste_multiplier_pct;
+    calRes = computeSelfCalibratedWastePct(current, prevTheoretical, measuredRem, sampleGrams);
+    if (!nozzle && calRes.updated) {
+      calRes = {...calRes, updated:false, new_waste_pct:current,
+        reason:[...sizes].filter(Boolean).length > 1 ? "mixed_nozzles" : "unknown_nozzle"};
+    } else if (nozzle && calRes.updated) {
+      const key = (perMaterial ? materialKey(target.material,target.subtype) : "*") + " @" + nozzle.toFixed(1);
+      calRes.nozzle_mm = nozzle;
+      nextSettings = {...st.settings, waste_calibration_samples:(st.settings.waste_calibration_samples || 0)+1,
+        waste_last_drift_g:calRes.drift_g, waste_last_calibrated_at:new Date().toISOString(),
+        material_waste_factors:{...factors,[key]:{waste_pct:calRes.new_waste_pct,samples:(factors?.[key]?.samples || 0)+1}}};
+    }
+  } else if (!mixed && st.settings.auto_calibrate_waste_factor !== false) {
     calRes = computeSelfCalibratedWastePct(
       st.settings.waste_multiplier_pct,
       prevTheoretical,

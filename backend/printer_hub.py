@@ -575,6 +575,8 @@ class ActivePrintSession:
     tray_log: list[tuple[int, tuple[int, int]]] = field(default_factory=list)
     # Spool (re)assignments made while printing: [(layer, (ams_id, slot_id), spool_id)].
     assign_log: list[tuple[int, tuple[int, int], int]] = field(default_factory=list)
+    observed_nozzles: set[float] = field(default_factory=set)
+    layer_forecast_cache: tuple | None = field(default=None, repr=False, compare=False)
     feed_revision: tuple | None = field(default=None, repr=False, compare=False)
     feed_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     # Objects skipped on the printer: object id -> layer at which it was skipped.
@@ -4259,6 +4261,12 @@ class PrinterHub:
 
         # Backfill active_trays_seen when a single-color print transitions from PREPARE -> RUNNING
         sess_tr = self._active_session
+        if (sess_tr and not sess_tr.finalized and self.state.get("gcode_state") in ("RUNNING", "PAUSE")
+                and _int_or_none(pr.get("stg_cur", self.state.get("stage_code"))) not in (4, 24)):
+            from .services.nozzles import diameter
+            mm = diameter(pr.get("nozzle_diameter"))
+            if mm:
+                sess_tr.observed_nozzles.add(mm)
         cur_slot_tr = self.state.get("active_slot")
         if (
             sess_tr is not None
@@ -7318,6 +7326,9 @@ class PrinterHub:
             use_dynamic_overhead = (settings.get("dynamic_gcode_overhead") or "true").lower() == "true"
             m983_extra_g = max(0.0, min(5.0, _safe_float_pref(settings, "m983_flow_cal_overhead_g", 0.95)))
             use_density_corr = (settings.get("use_density_correction") or "true").lower() == "true"
+            from .services.nozzles import job_nozzle
+            nozzle_mm = job_nozzle(sess, sess.parsed_3mf)
+            profile_mm = nozzle_mm if (settings.get("per_nozzle_calibration") or "true").lower() == "true" else None
             use_per_mat_cal = (settings.get("per_material_calibration") or "true").lower() == "true"
             ams_change_waste_g = max(0.0, min(3.0, _safe_float_pref(settings, "ams_change_waste_g", 0.10)))
             mat_waste_factors: dict[str, Any] = {}
@@ -7565,7 +7576,7 @@ class PrinterHub:
                             "applied": False,
                         }
                     eff_waste_pct, waste_src = resolve_effective_waste_pct(
-                        waste_mult_pct, mat_waste_factors, sp_mat, sp_sub, use_per_material=use_per_mat_cal
+                        waste_mult_pct, mat_waste_factors, sp_mat, sp_sub, use_per_material=use_per_mat_cal, nozzle_mm=profile_mm
                     )
                     slot_swaps = factors.changes.get(factors.tool(s_est.slot_id), 0)
                     slicer_includes_flush = factors.includes_flush(s_est.slot_id)
@@ -7650,6 +7661,7 @@ class PrinterHub:
                             else ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
                             "filament_label": format_spool_filament_label(spool) if spool else "",
                             "cost_pln": c_pln,
+                            "nozzle_mm": nozzle_mm,
                             "accounting": acct_breakdown,
                         }
                     )
@@ -7854,7 +7866,7 @@ class PrinterHub:
                                 sess.studio_plan,sess,pair_single,spool["id"],mat_type)):
                         raw_single_g = sess.studio_plan["grams"]
                 eff_waste_single, waste_src_single = resolve_effective_waste_pct(
-                    waste_mult_pct, mat_waste_factors, mat_type, sp_sub_s, use_per_material=use_per_mat_cal
+                    waste_mult_pct, mat_waste_factors, mat_type, sp_sub_s, use_per_material=use_per_mat_cal, nozzle_mm=profile_mm
                 )
                 # Static fallback when no G-code is available: NEVER sum per_print_overhead_g + m983_extra_g!
                 single_over_g = round(per_print_overhead_g, 2)
@@ -7970,6 +7982,7 @@ class PrinterHub:
                                 "spool_name": format_spool_display_name(part_sp),
                                 "filament_label": format_spool_filament_label(part_sp),
                                 "cost_pln": part_cost,
+                                "nozzle_mm": nozzle_mm,
                                 "accounting": by_sid_acct.get(int(part_sp["id"]), dict(single_acct, total_deducted_g=part_g)),
                             }
                             for part_sp, part_g, part_cost in deduct_entries
@@ -7989,6 +8002,7 @@ class PrinterHub:
                                 "spool_name": ("Nieprzypisana szpula" if is_pl else "Unassigned spool"),
                                 "filament_label": "",
                                 "cost_pln": total_cost,
+                                "nozzle_mm": nozzle_mm,
                                 "accounting": single_acct,
                             }
                         ]

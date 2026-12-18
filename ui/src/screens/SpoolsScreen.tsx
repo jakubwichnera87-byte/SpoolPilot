@@ -341,8 +341,9 @@ export const SpoolsScreen: React.FC = () => {
     const text = lang==="pl" ? "Szpula fizycznie pusta? Zapisz 0 g i przenieś do archiwum." :
       "Is the reel physically empty? Set it to 0 g and archive it.";
     if (!window.confirm(text+"\n"+sp.color_name+" · "+sp.remaining_g.toFixed(2)+" g → 0 g")) return;
-    const result = (cal?: { updated: boolean; old_waste_pct?:number; new_waste_pct?:number } | null) =>
-      addToast(cal?.updated ? (lang==="pl" ? "Korekta zużycia " : "Waste correction ")+cal.old_waste_pct+"% → "+cal.new_waste_pct+"%" :
+    const result = (cal?: { updated: boolean; reason?:string; nozzle_mm?:number; old_waste_pct?:number; new_waste_pct?:number } | null) =>
+      addToast(cal?.updated ? (lang==="pl" ? "Korekta zużycia " : "Waste correction ")+cal.old_waste_pct+"% → "+cal.new_waste_pct+"%"+(cal.nozzle_mm ? " · Ø "+cal.nozzle_mm+" mm" : "") :
+        cal?.reason === "mixed_nozzles" ? t("set.mixed_nozzles") : cal?.reason === "unknown_nozzle" ? t("set.unknown_nozzle") :
         (lang==="pl" ? "Zapisano 0 g bez zmiany współczynnika" : "Saved 0 g. Calibration unchanged."), "success");
     try {
       if (transportMode === "android_standalone") {

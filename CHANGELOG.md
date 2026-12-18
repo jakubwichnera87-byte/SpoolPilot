@@ -2,6 +2,10 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md) | [Release archive](docs/releases/README.md)
 
+## [20.0.10] TEST
+
+- Bambu Studio preset editor with backups and JSON exchange, separate calibration for four nozzle sizes, combined print and spool card, and per-layer estimates on Android after server disconnect. [PL / EN](docs/releases/v20.0.10.md)
+
 ## [20.0.9]
 
 [Release notes](docs/releases/v20.0.9.md)

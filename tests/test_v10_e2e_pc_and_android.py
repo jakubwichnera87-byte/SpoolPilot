@@ -324,6 +324,10 @@ def test_v10_e2e_android_1scan_qr_pairing_restores_full_history_and_catalog(live
         page.goto(and_srv.index_url, settle_ms=500)
         page.wait_for("!!document.querySelector('[data-testid=\"screen-dashboard\"]')", timeout=12.0)
 
+        # A first pairing must also work if the phone previously had "Without PC" selected.
+        page.eval("""localStorage.setItem('spoolpilot_v10_pairing',JSON.stringify({connectionMode:'standalone'}))""")
+        page.goto(and_srv.index_url, settle_ms=500)
+        page.wait_for("!!document.querySelector('[data-testid=screen-dashboard]')", timeout=12.0)
         # Trigger 1-scan QR pairing callback exactly like MainActivity.java does!
         page.eval(f"window.onNativeQrScanned({json.dumps(qr_uri)})")
 
@@ -335,6 +339,7 @@ def test_v10_e2e_android_1scan_qr_pairing_restores_full_history_and_catalog(live
             "document.querySelector('[data-testid=\"screen-history\"]').innerText.includes('Historical_Print_Item_001')"
         )
         assert has_oldest, "1-scan QR pairing did not transfer full historical prints to Android!"
+        assert page.eval("JSON.parse(localStorage.getItem('spoolpilot_v10_pairing')).connectionMode") == "auto"
 
         # Verify full color catalog also transferred to Android
         page.eval("document.querySelector('[data-testid=\"mob-nav-spools\"]').click()")
@@ -372,3 +377,30 @@ def test_v10_e2e_android_1scan_qr_pairing_restores_full_history_and_catalog(live
         assert not overflow, "Paired Android horizontal overflow detected"
         assert not page.page_errors, f"Paired Android page errors: {page.page_errors}"
         assert not page.console_errors, f"Paired Android console errors: {page.console_errors}"
+
+
+def test_pc_profile_editor_roundtrip(live_pc_server, tmp_path, monkeypatch):
+    from tests.test_profile_editor import studio
+    from backend.gcode_studio import engine
+    pw = pytest.importorskip("playwright.sync_api")
+    monkeypatch.setenv("BAMBUSPOOL_STUDIO_APPDATA_DIR", str(tmp_path))
+    monkeypatch.setattr(engine, "is_bambu_studio_running", lambda:False)
+    p = studio(tmp_path)
+    base_url, _ = live_pc_server
+    with pw.sync_playwright() as runtime:
+        browser = runtime.chromium.launch()
+        page = browser.new_page(viewport={"width":1280, "height":860})
+        page.set_default_timeout(7000)
+        page.goto(base_url)
+        page.get_by_test_id("nav-gcode").click()
+        page.get_by_test_id("studio-profiles").click()
+        page.get_by_test_id("profile-load").click()
+        area = page.get_by_label("machine_start_gcode",exact=True)
+        assert area.input_value() == "; 0.8\nG28"
+        area.fill("; 0.8 mm\nG28\nM400")
+        page.get_by_test_id("profile-save").click()
+        assert "machine_start_gcode" not in json.loads(p.read_bytes())
+        page.get_by_test_id("profile-confirm").click()
+        page.get_by_test_id("studio-editor").get_by_role("status").filter(has_text="Daily.json").wait_for()
+        assert json.loads(p.read_bytes())["machine_start_gcode"] == "; 0.8 mm\nG28\nM400"
+        browser.close()

@@ -920,12 +920,14 @@ async def sync_cloud_tasks(
             }
 
             baseline_raw = settings.get("cloud_baseline_task_id")
+            cloud_nozzles = {}
             cloud_task_spool_hints: dict[str, dict[str, int]] = {}
             try:
                 _raw_hints = json.loads(settings.get("cloud_task_spool_hints_json") or "{}")
                 if isinstance(_raw_hints, dict):
                     for _tk, _tv in _raw_hints.items():
                         if isinstance(_tv, dict):
+                            cloud_nozzles[str(_tk).strip()] = _tv.get("_nozzle_mm")
                             cloud_task_spool_hints[str(_tk).strip()] = {
                                 str(sk): int(sv)
                                 for sk, sv in _tv.items()
@@ -1337,6 +1339,10 @@ async def sync_cloud_tasks(
                     linked_count += 1
                     continue
 
+                from .services.nozzles import agreed
+                cloud_mm = agreed(h.get("nozzleDiameter"), h.get("nozzle_diameter"),
+                                  cloud_nozzles.get(f"{str(dev_id).upper()}/{tid_str}"))
+                profile_mm = cloud_mm if str(settings.get("per_nozzle_calibration") or "true").lower() == "true" else None
                 raw_ams_details = h.get("amsDetailMapping")
                 ams_details = [d for d in raw_ams_details if isinstance(d, dict)] if isinstance(raw_ams_details, list) else []
                 try:
@@ -1409,7 +1415,7 @@ async def sync_cloud_tasks(
                         sp_mat_c = (spool["material"] if spool else ftype) or "PLA"
                         sp_sub_c = (spool["subtype"] if (spool and "subtype" in spool.keys()) else "") or ""
                         eff_waste_c, waste_src_c = resolve_effective_waste_pct(
-                            waste_mult_pct, mat_waste_factors, sp_mat_c, sp_sub_c, use_per_material=use_per_mat_cal
+                            waste_mult_pct, mat_waste_factors, sp_mat_c, sp_sub_c, use_per_material=use_per_mat_cal, nozzle_mm=profile_mm
                         )
                         if effective_deduct and raw_scaled_g > 0.0 and (eff_waste_c > 0.0 or per_print_overhead_g > 0.0):
                             add_ov_c = not overhead_added
@@ -1482,6 +1488,7 @@ async def sync_cloud_tasks(
                                 else (f"{ftype or 'PLA'} ({hex6(fcol)})"),
                                 "filament_label": format_spool_filament_label(spool) if spool else "",
                                 "cost_pln": slot_cost,
+                                "nozzle_mm": cloud_mm,
                                 "accounting": acct_c,
                                 **({"awaiting_assignment": True} if not spool and effective_deduct and not info.get("conflict") else {}),
                             }
@@ -1504,7 +1511,7 @@ async def sync_cloud_tasks(
                     sp_mat_e = (spool["material"] if spool else "PLA") or "PLA"
                     sp_sub_e = (spool["subtype"] if (spool and "subtype" in spool.keys()) else "") or ""
                     eff_waste_e, waste_src_e = resolve_effective_waste_pct(
-                        waste_mult_pct, mat_waste_factors, sp_mat_e, sp_sub_e, use_per_material=use_per_mat_cal
+                        waste_mult_pct, mat_waste_factors, sp_mat_e, sp_sub_e, use_per_material=use_per_mat_cal, nozzle_mm=profile_mm
                     )
                     if effective_deduct and raw_ext_g > 0.0 and (eff_waste_e > 0.0 or per_print_overhead_g > 0.0):
                         grams, acct_e = build_filament_accounting_breakdown(
@@ -1564,6 +1571,7 @@ async def sync_cloud_tasks(
                             else "Bambu Cloud Archive",
                             "filament_label": format_spool_filament_label(spool) if spool else "",
                             "cost_pln": slot_cost,
+                            "nozzle_mm": cloud_mm,
                             "accounting": acct_e,
                         }
                     )

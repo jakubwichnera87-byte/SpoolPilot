@@ -290,6 +290,8 @@ export interface LanModePayload {
 }
 
 export interface BayForecast {
+  /** [layer, cumulative centigrams at midpoint, cumulative centigrams at end]. */
+  layer_usage?: [number, number, number][];
   ams_id: number;
   slot_id: number;
   spool_id: number | null;
@@ -305,6 +307,8 @@ export interface BayForecast {
 }
 
 export interface SlotForecasts {
+  plate?: number | null;
+  skipped?: number[];
   nozzle_mm?: number | null;
   title?: string;
   layers?: number;
@@ -318,6 +322,7 @@ export interface SlotForecasts {
 }
 
 export interface LivePrinterState {
+  skipped_ids?: number[];
   printer_info?: { stable_nozzle_diameter?: string };
   plate_idx?: number;
   slot_forecasts?: SlotForecasts | null;
@@ -417,6 +422,7 @@ export interface PrintBreakdown {
 }
 
 export interface PrintSlotUsage {
+  nozzle_mm?: number | null;
   // History-only assignment. Never use as an inventory debit or refund.
   history_spool_id?: number;
   history_spool_name?: string;
@@ -438,6 +444,7 @@ export interface PrintSlotUsage {
 }
 
 export interface PrintJob {
+  settings?: {nozzle?: string | number} | null;
   subtask_id?: string | null;
   reported_task_id?: string | null;
   running_feed?: Record<string, {id: number; material: string}> | null;
@@ -572,6 +579,7 @@ export interface AppSettings {
   manual_load_purge_g: number;
   use_density_correction: boolean;
   per_material_calibration: boolean;
+  per_nozzle_calibration?: boolean;
   material_waste_factors?: Record<string, { waste_pct: number; samples?: number }>;
   ams_change_waste_g: number;
   waste_multiplier_pct: number;

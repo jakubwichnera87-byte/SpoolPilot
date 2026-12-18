@@ -329,6 +329,7 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "manual_load_purge_g": _float_set(settings, "manual_load_purge_g", 1.0),
                 "use_density_correction": _bool_set(settings, "use_density_correction", True),
                 "per_material_calibration": _bool_set(settings, "per_material_calibration", True),
+                "per_nozzle_calibration": _bool_set(settings, "per_nozzle_calibration", True),
                 "material_waste_factors": _parse_json_dict_setting(settings, "material_waste_factors_json"),
                 "ams_change_waste_g": _float_set(settings, "ams_change_waste_g", 0.10),
                 "waste_multiplier_pct": _float_set(settings, "waste_multiplier_pct", 2.0),

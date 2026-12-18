@@ -2,6 +2,10 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md) | [Archiwum wydań](docs/releases/README.md)
 
+## [20.0.10] TEST
+
+- Edycja profili Bambu Studio z kopią oryginału i wymianą JSON, osobna kalibracja czterech dysz, wspólny kafelek wydruku i szpuli oraz prognoza według warstw na Androidzie po odłączeniu serwera. [PL / EN](docs/releases/v20.0.10.md)
+
 ## [20.0.9]
 
 [Opis wydania](docs/releases/v20.0.9.md)

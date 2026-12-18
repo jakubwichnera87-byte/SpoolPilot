@@ -309,7 +309,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
         const nextLive: LivePrinterState = {
           ...st.live,
           ...(freshJob ? {
-            active_tray:null, plate_idx:undefined, progress_pct: 0, current_layer: 0, total_layers: 0, remaining_minutes: 0,
+            active_tray:null, plate_idx:undefined, skipped_ids:undefined, progress_pct: 0, current_layer: 0, total_layers: 0, remaining_minutes: 0,
             plate_needs_clearing: false, subtask_name: "", subtask_id: "", task_id: "", cover_url: "",
           } : {}),
           ...parsed.livePatch,

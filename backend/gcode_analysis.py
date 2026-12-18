@@ -563,12 +563,25 @@ def resolve_effective_waste_pct(
     subtype: str = "",
     *,
     use_per_material: bool = True,
+    nozzle_mm: float | None = None,
 ) -> tuple[float, str]:
     """Return `(waste_pct, source_key)` using per-material calibrated waste % when available, else global."""
     g_pct = max(0.0, min(25.0, float(global_waste_pct or 0.0)))
-    if not use_per_material or not isinstance(material_factors, dict) or not material_factors:
+    if not isinstance(material_factors, dict) or not material_factors:
         return g_pct, "global"
     mkey = normalize_material_cal_key(material, subtype)
+    if nozzle_mm is not None:
+        key = f"{mkey if use_per_material else '*'} @{nozzle_mm:.1f}"
+        learned = material_factors.get(key)
+        if isinstance(learned, dict):
+            try:
+                value = float(learned["waste_pct"])
+                if math.isfinite(value) and int(learned.get("samples") or 0) > 0:
+                    return max(0., min(25., value)), key
+            except (TypeError, ValueError, KeyError, OverflowError):
+                pass
+    if not use_per_material:
+        return g_pct, "global"
     entry = material_factors.get(mkey)
     if isinstance(entry, dict) and int(entry.get("samples") or 0) >= 1 and entry.get("waste_pct") is not None:
             try:

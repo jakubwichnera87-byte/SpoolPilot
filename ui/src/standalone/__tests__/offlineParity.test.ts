@@ -589,6 +589,7 @@ it("learns an empty reel once, including offline undo and conflicting polymers",
   const app = setup();
   const c = weighFixture.empty_spool;
   Object.assign(app.spool, { label_weight:c.label, weight_used:c.used, remaining_g:c.drift, grams_used_since_last_weigh:c.used });
+  app.state.settings.per_nozzle_calibration = false; // legacy global learning without job history
   app.state.settings.waste_multiplier_pct = c.old;
   app.state.settings.auto_calibrate_waste_factor = true;
   expect(app.applyLocalSpoolFinish(1)).toMatchObject({updated:true,new_waste_pct:c.new});
@@ -603,4 +604,25 @@ it("learns an empty reel once, including offline undo and conflicting polymers",
   expect(app.applyLocalSpoolFinish(1)).toBeNull();
   expect(app.state.settings.waste_multiplier_pct).toBe(c.old);
   expect(loadPendingOps()[0]?.payload.skip_calibration).toBe(true);
+});
+
+it.each(weighFixture.nozzle_samples.map(sizes => ({sizes})))("isolates nozzle learning for $sizes", ({sizes}) => {
+  const app = setup();
+  const c = weighFixture.empty_spool;
+  Object.assign(app.spool, { label_weight:c.label, weight_used:c.used, remaining_g:c.drift, grams_used_since_last_weigh:c.used });
+  Object.assign(app.state.settings, {auto_calibrate_waste_factor:true, waste_multiplier_pct:c.old, material_waste_factors:{}});
+  app.state.prints = sizes.map(nozzle_mm => ({
+    grams_deducted:true, slot_breakdown:[{spool_id:1, nozzle_mm, grams:c.used/sizes.length, filament_type:"PLA"}],
+  } as PrintJob));
+  const result = app.applyLocalSpoolFinish(1);
+  expect(app.state.settings.waste_multiplier_pct).toBe(c.old);
+  if (sizes.length === 1 && sizes[0]) {
+    expect(result).toMatchObject({updated:true,new_waste_pct:c.new,nozzle_mm:sizes[0]});
+    expect(app.state.settings.material_waste_factors).toEqual({["PLA MATTE @" + sizes[0]]:{samples:1,waste_pct:c.new}});
+    app.applyLocalSpoolRestore(1);
+    expect(app.state.settings.material_waste_factors).toEqual({});
+  } else {
+    expect(result).toMatchObject({updated:false,reason:sizes.includes(null) ? "unknown_nozzle" : "mixed_nozzles"});
+    expect(app.state.settings.material_waste_factors).toEqual({});
+  }
 });

@@ -10,6 +10,8 @@ from ..gcode_analysis import (
     apply_filament_loss_factor, classify_runout_risk, compute_density_ratio_with_meta,
     compute_drift_margin_g, resolve_effective_waste_pct,
 )
+from .nozzles import job_nozzle
+from .layer_forecast import LayerTool, attach_layers
 from .plate_accounting import PlateAccounting
 from .studio_plan import matches
 
@@ -165,6 +167,8 @@ def forecasts(session, state, slots, settings):
             density_g_cm3=factors.startup_density(),
             saw_flow_cali=session.saw_flow_cali if session.saw_prepare_stages else None)
     rows = []
+    layer_tools = []
+    profile_mm = job_nozzle(session, parsed) if _bool_set(settings, "per_nozzle_calibration", True) else None
     for sl in slots:
         pair = sl["ams_id"], sl["slot_id"]
         if pair[0] != 0 or pair[1] not in range(4):
@@ -198,7 +202,8 @@ def forecasts(session, state, slots, settings):
                 continue
         waste, _ = resolve_effective_waste_pct(
             _float_set(settings, "waste_multiplier_pct", 2), _parse_json_dict_setting(settings, "material_waste_factors_json"),
-            mat or "PLA", sp.get("subtype") or "", use_per_material=_bool_set(settings, "per_material_calibration", True))
+            mat or "PLA", sp.get("subtype") or "", use_per_material=_bool_set(settings, "per_material_calibration", True),
+            nozzle_mm=profile_mm)
         raw = adjusted = 0.
         for index, (project, grams, _) in enumerate(values):
             project_sid = project + 1 if project is not None else None
@@ -226,10 +231,12 @@ def forecasts(session, state, slots, settings):
                 full = ga.tool_total_mm(tool) if ga else 0
                 counted = ga.counted_mm(tool, None, session.skipped_objects) if full else 0
                 changes = round(changes * (share * full / counted if counted else share))
-            adjusted += apply_filament_loss_factor(round(grams * share, 2), waste, overhead,
-                add_overhead=starts and session.slot_snapshot.get(pair, sid) == sid,
-                density_ratio=ratio, ams_changes_count=changes,
-                ams_change_waste_g=0 if flushed else _float_set(settings, "ams_change_waste_g", .1))
+            start = overhead if starts and session.slot_snapshot.get(pair, sid) == sid else 0
+            swap = 0 if flushed else _float_set(settings, "ams_change_waste_g", .1)
+            adjusted += apply_filament_loss_factor(round(grams * share, 2), waste, start,
+                density_ratio=ratio, ams_changes_count=changes, ams_change_waste_g=swap)
+            if ga and mode == "3mf" and not any(bay == pair for _, bay, _ in session.assign_log):
+                layer_tools.append(LayerTool(pair[1], tool, grams, waste, start, ratio, swap))
         if adjusted is None:
             continue
         delta = round(before - adjusted, 2)
@@ -237,7 +244,10 @@ def forecasts(session, state, slots, settings):
         row.update(raw_g=round(raw, 2), planned_g=round(adjusted, 2), after_g=max(0, delta),
                    shortfall_g=max(0, -delta), risk=classify_runout_risk(delta, margin)["level"] if adjusted else "safe",
                    source=mode)
+    if layer_tools and any(str(value or "").strip("0") for value in (session.task_id, session.subtask_id)):
+        attach_layers(session, factors, layer_tools, rows)
     return dict(nozzle_mm=getattr(parsed, "nozzle_mm", None), job=session.print_db_id,
+                plate=session.plate_idx, skipped=sorted(session.skipped_objects),
                 title=session.subtask_name, layers=session.total_layers, state=state["gcode_state"], serial=state.get("serial_number") or "",
                 task=str(session.task_id or state.get("task_id") or ""),
                 subtask=str(session.subtask_id or state.get("subtask_id") or ""),

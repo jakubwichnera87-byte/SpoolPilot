@@ -40,8 +40,8 @@ export function headerForecast(text:string, task:CloudTaskPayload, live:LivePrin
       materialConflict(sp.material,parsed.strands[0]?.material) ||
       (Number(task.weight)>0 && Math.abs(grams-Number(task.weight))>.05)) return;
   const total = buildFilamentAccountingBreakdown(grams,{
-    ...wasteForMaterial(settings.waste_multiplier_pct, settings.per_material_calibration ? settings.material_waste_factors : undefined,
-      sp.material,sp.subtype), startup_overhead_g:settings.per_print_overhead_g, add_overhead:true,
+    ...wasteForMaterial(settings.waste_multiplier_pct, settings.material_waste_factors,
+      sp.material,sp.subtype,settings.per_nozzle_calibration === false ? null : nozzle,settings.per_material_calibration), startup_overhead_g:settings.per_print_overhead_g, add_overhead:true,
   }).total_g;
   return {row:bayResult(slot,"profile",grams,total), nozzle:nozzle || null};
 }

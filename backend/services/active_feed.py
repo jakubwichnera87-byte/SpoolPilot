@@ -20,7 +20,7 @@ def _revision(session: ActivePrintSession) -> tuple:
         tuple((k, tuple(v.items())) for k, v in session.feed_tags.items()),
         session.subtask_id, session.task_id, tuple(session.feed_materials.items()), len(session.tray_log), len(session.assign_log), tuple(session.slot_snapshot.items()), tuple(session.forecast_grams.items()),
         tuple(session.ams_mapping), session.mapping_from_command, session.live_ams_swaps,
-        session.saw_flow_cali, session.saw_prepare_stages, len(session.mid_print_swaps),
+        tuple(sorted(session.observed_nozzles)), session.saw_flow_cali, session.saw_prepare_stages, len(session.mid_print_swaps),
     )
 
 
@@ -37,6 +37,7 @@ def _encode(session: ActivePrintSession) -> str:
         "mapping": session.ams_mapping,
         "from_command": session.mapping_from_command,
         "switches": session.live_ams_swaps,
+        "nozzles": sorted(session.observed_nozzles),
         "flow": session.saw_flow_cali,
         "prepared": session.saw_prepare_stages,
         "swaps": session.mid_print_swaps,
@@ -92,6 +93,7 @@ def restore_feed(session: ActivePrintSession, raw: str | None) -> None:
         mapping = [int(item) for item in data["mapping"]]
         finished = {int(sid) for sid in data["finished"]}
         swaps = [dict(item) for item in data["swaps"]]
+        nozzles = {float(mm) for mm in data.get("nozzles", [])}
         switches = int(data["switches"])
         from_command, flow, prepared = data["from_command"], data["flow"], data["prepared"]
     except (KeyError, TypeError, ValueError, OverflowError):
@@ -110,6 +112,7 @@ def restore_feed(session: ActivePrintSession, raw: str | None) -> None:
     session.assign_log = changes
     session.mid_print_swaps = swaps
     session.finished_swap_spools = finished
+    session.observed_nozzles = nozzles
     session.live_ams_swaps = switches
     session.saw_flow_cali = bool(flow)
     session.saw_prepare_stages = bool(prepared)

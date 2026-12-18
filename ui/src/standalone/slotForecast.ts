@@ -1,5 +1,5 @@
 import type { AppSettings, BayForecast, LivePrinterState, PrinterConfig, SlotForecasts, SlotView } from "../types/domain";
-import { buildFilamentAccountingBreakdown, classifyRunoutRisk, driftMarginG, round2, wasteForMaterial } from "./accountingLocal";
+import { agreedNozzle, buildFilamentAccountingBreakdown, classifyRunoutRisk, driftMarginG, round2, wasteForMaterial } from "./accountingLocal";
 import { cloudSlotKey, extractCloudTaskSlotGrams, type CloudTaskPayload } from "./cloudSync";
 import { materialConflict, slotIssue } from "./slotCheck";
 
@@ -30,7 +30,9 @@ export function phoneForecasts(live: LivePrinterState, printer: PrinterConfig | 
   const previous = live.slot_forecasts;
   const nozzle = Number(live.printer_info?.stable_nozzle_diameter);
   const mismatch = previous?.nozzle_mm && nozzle && nozzle !== previous.nozzle_mm;
-  const prior = previous && samePrint(previous, live, serial) ? previous : null;
+  const prior = previous && samePrint(previous, live, serial)
+    && !(previous.plate && live.plate_idx && previous.plate !== live.plate_idx)
+    && !(previous.layers && live.total_layers && previous.layers !== live.total_layers) ? previous : null;
   const task = !printer.lan_only && cloud && Number(cloud.status) === 1 && String(cloud.deviceId).toUpperCase() === serial.toUpperCase() &&
     [live.task_id,live.subtask_id].some(id => known(id) && id === String(cloud.id)) ? cloud : null;
   const mapped = task && extractCloudTaskSlotGrams(task);
@@ -51,6 +53,7 @@ export function phoneForecasts(live: LivePrinterState, printer: PrinterConfig | 
       (materialConflict(sp.material, item.filamentType) || materialConflict(sp.material,item.targetFilamentType)));
     if (error || materialConflict(prev?.material ?? "",sp.material)) return bayResult(slot,"conflict",null,null);
     const raw = !badPlan && mapped && keys.length ? mapped.perSlotGrams[key] ?? 0 : null;
+    if (prev?.layer_usage && (mismatch || live.skipped_ids?.some(id => !prior?.skipped?.includes(id)))) return empty;
     if (prev?.spool_id === sp.id && prev.planned_g != null && (raw == null || prev.source === "3mf" ||
         (prev.source !== "input" && prev.raw_g != null && Math.abs(prev.raw_g - raw) <= .05) || prev.replacement)) {
       return { ...prev, ...bayResult(slot,prev.source,prev.raw_g,prev.planned_g) };
@@ -65,14 +68,39 @@ export function phoneForecasts(live: LivePrinterState, printer: PrinterConfig | 
     if (prev?.replacement && prev.planned_g == null && !replaced) return prev;
     const needed = replaced ? round2(mass * Math.max(0,1-live.progress_pct/100)) : mass;
     const grams = needed > 0 ? buildFilamentAccountingBreakdown(needed, {
-      ...wasteForMaterial(settings.waste_multiplier_pct, settings.per_material_calibration ? settings.material_waste_factors : undefined,
-        sp.material, sp.subtype), startup_overhead_g: settings.per_print_overhead_g,
+      ...wasteForMaterial(settings.waste_multiplier_pct, settings.material_waste_factors,
+        sp.material, sp.subtype, settings.per_nozzle_calibration === false ? null :
+          agreedNozzle(task?.nozzleDiameter, task?.nozzle_diameter, nozzle || null, prior?.nozzle_mm), settings.per_material_calibration), startup_overhead_g: settings.per_print_overhead_g,
       add_overhead: !replaced && key === keys[0],
     }).total_g : 0;
     return { ...bayResult(slot,raw == null && prev ? prev.source : "cloud",needed,grams), replacement: replaced };
   });
-  return { serial, title:live.subtask_name, layers:live.total_layers, state:live.gcode_state, nozzle_mm:prior?.nozzle_mm, task: live.task_id || "", subtask: live.subtask_id || "", job: prior?.job,
+  return { serial, title:live.subtask_name, plate:prior?.plate ?? live.plate_idx, skipped:prior?.skipped,
+    layers:live.total_layers || prior?.layers, state:live.gcode_state, nozzle_mm:prior?.nozzle_mm, task: live.task_id || "", subtask: live.subtask_id || "", job: prior?.job,
     captured: prior?.captured ?? Date.now(), rows };
+}
+
+/** Sparse cumulative centigrams. Hold the last completed value between active layers. */
+export function layerUsed(live: LivePrinterState, row: BayForecast): number | null {
+  const plan = live.slot_forecasts, points = row.layer_usage, layer = live.current_layer;
+  if (!plan || !points?.length || row.source !== "3mf" || row.planned_g == null ||
+      !plan.layers || (!known(plan.task) && !known(plan.subtask)) ||
+      (known(plan.task) && plan.task !== live.task_id) || (known(plan.subtask) && plan.subtask !== live.subtask_id) ||
+      (plan.plate && live.plate_idx && plan.plate !== live.plate_idx) ||
+      (live.total_layers && plan.layers !== live.total_layers) ||
+      live.skipped_ids?.some(id => !plan.skipped?.includes(id))) return null;
+  if (live.gcode_state === "PREPARE") return 0;
+  if (!["RUNNING","PAUSE"].includes(live.gcode_state) || !Number.isInteger(layer) || layer < 1 || layer > plan.layers) return null;
+  let lo = 0, hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (points[mid]![0] <= layer) lo = mid + 1;
+    else hi = mid;
+  }
+  if (!lo) return 0;
+  const [at, middle, end] = points[lo - 1]!;
+  const grams = (at === layer ? middle : end) / 100;
+  return Number.isFinite(grams) && grams >= 0 && grams <= row.planned_g ? grams : null;
 }
 
 // Keep the large active reel card and the four smaller bay cards in agreement.
@@ -89,8 +117,10 @@ export function alignActive(live: LivePrinterState) {
   }
   const done = info.estimated_total_g && info.used_so_far_g != null && info.used_source && !["none","progress"].includes(info.used_source)
     ? info.used_so_far_g / info.estimated_total_g : live.progress_pct / 100;
-  const used = round2(row.planned_g * Math.max(0, Math.min(1, done)));
+  const byLayer = info.used_source === "printer" ? null : layerUsed(live, row);
+  const used = byLayer ?? round2(row.planned_g * Math.max(0, Math.min(1, done)));
   live.active_print_filament = { ...info, before_print_g: row.before_g ?? undefined,
+    used_source: byLayer != null ? "gcode" : info.used_source,
     estimated_total_g: row.planned_g, total_job_g: row.planned_g, raw_estimated_total_g: row.raw_g ?? undefined,
     now_remaining_g: Math.max(0,(row.before_g ?? 0)-used), spool_live_g: Math.max(0,(row.before_g ?? 0)-used),
     used_so_far_g: used, to_use_g: round2(row.planned_g - used),

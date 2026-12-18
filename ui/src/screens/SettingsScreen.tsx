@@ -688,7 +688,7 @@ export const SettingsScreen: React.FC = () => {
 
       const apkUrl = String(res.apk_download_url || res.assets?.android_apk?.url || "");
       const relSha = String(res.build_sha || "").trim();
-      const curVer = String(res.current_version || clientBuild.version || "20.0.9");
+      const curVer = String(res.current_version || clientBuild.version || "20.0.10");
 
       // On Android Paired, compare the PHONE's installed APK SHA/version against the GitHub release (not the PC's!)
       let isUpdateAvail = Boolean(res.update_available);
@@ -1291,6 +1291,7 @@ export const SettingsScreen: React.FC = () => {
               { key: "dynamic_gcode_overhead", label: t("set.acc_dynamic_overhead") },
               { key: "use_density_correction", label: t("set.acc_density_corr") },
               { key: "auto_calibrate_waste_factor", label: t("set.acc_auto_ema") },
+              { key: "per_nozzle_calibration", label: t("set.nozzle_calibration") },
               { key: "ignore_ams_rfid", label: t("set.ignore_rfid") },
               { key: "auto_create_rfid_spools", label: t("set.acc_auto_rfid") },
             ] as const
@@ -1310,6 +1311,19 @@ export const SettingsScreen: React.FC = () => {
           ))}
         </div>
 
+        {settings.per_nozzle_calibration && <div className="space-y-2 text-xs">
+          <p>{t("set.nozzle_hint")}</p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {["0.2","0.4","0.6","0.8"].map(mm => {
+              const profiles = Object.entries(settings.material_waste_factors ?? {}).filter(([key]) => key.endsWith(" @"+mm));
+              return <div key={mm} className="rounded-xl bg-slate-50 dark:bg-cockpit-card p-3 space-y-1">
+                <strong>Ø {mm} mm</strong>
+                {profiles.length ? profiles.map(([key,p]) => <p key={key}>{key.split(" @")[0]} · {p.waste_pct}% ({p.samples})</p>)
+                  : <p className="opacity-70">{t("set.nozzle_empty")}</p>}
+              </div>;
+            })}
+          </div>
+        </div>}
         <div className="pt-2">
           <button
             type="button"

@@ -199,6 +199,7 @@ def test_ema_downward_calibration_from_zero_display_and_90g_physical_surplus(tmp
         r_set = client.patch(
             "/api/settings",
             json={
+                "per_nozzle_calibration": False,  # global + PLA Matte EMA without nozzle history
                 "waste_multiplier_pct": 3.2,
                 "auto_calibrate_waste_factor": True,
                 "per_material_calibration": True,

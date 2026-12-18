@@ -522,48 +522,9 @@ async def _weigh_spool(spool_id: int, payload: SpoolWeighRequest, *, measured_at
             label_w = round(remaining, 2)
         used_w = round(max(0.0, label_w - remaining), 2)
 
-        waste_cal: dict[str, Any] | None = None
-        mat_waste_cal: dict[str, Any] | None = None
-        from ..services.calibration import mixed_history
-        if await mixed_history(conn, row):
-            waste_cal = {"updated": False, "reason": "material_conflict"}
-        elif _bool_set(settings, "auto_calibrate_waste_factor", True):
-            cur_waste_pct = _float_set(settings, "waste_multiplier_pct", 2.0)
-            cal_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-            # Pass unclamped theoretical remaining (`label_weight - weight_used`) directly so
-            # over-deducted spools displaying 0.0 g preserve full signed negative drift and drive EMA DOWN.
-            waste_cal = compute_self_calibrated_waste_pct(
-                cur_waste_pct,
-                expected_remaining_g=expected_remaining_raw,
-                measured_remaining_g=remaining,
-                grams_used_since_last_weigh=since_weigh_g,
-            )
-            if waste_cal.get("updated"):
-                new_samples = _int_set(settings, "waste_calibration_samples", 0) + 1
-                await set_setting(conn, "waste_multiplier_pct", f"{waste_cal['new_waste_pct']:.2f}")
-                await set_setting(conn, "waste_calibration_samples", str(new_samples))
-                await set_setting(conn, "waste_last_calibrated_at", cal_ts)
-                await set_setting(conn, "waste_last_drift_g", f"{waste_cal['drift_g']:.1f}")
-                settings["waste_multiplier_pct"] = f"{waste_cal['new_waste_pct']:.2f}"
-                settings["waste_calibration_samples"] = str(new_samples)
-                settings["waste_last_calibrated_at"] = cal_ts
-                settings["waste_last_drift_g"] = f"{waste_cal['drift_g']:.1f}"
-            if _bool_set(settings, "per_material_calibration", True):
-                mat_factors = _parse_json_dict_setting(settings, "material_waste_factors_json")
-                new_factors, mat_waste_cal = update_material_waste_factors(
-                    mat_factors,
-                    row["material"] or "PLA",
-                    row["subtype"] or "",
-                    cur_waste_pct,
-                    expected_remaining_g=expected_remaining_raw,
-                    measured_remaining_g=remaining,
-                    grams_used_since_last_weigh=since_weigh_g,
-                    timestamp_str=cal_ts,
-                )
-                if mat_waste_cal.get("updated"):
-                    serialized_mf = json.dumps(new_factors, ensure_ascii=False)
-                    await set_setting(conn, "material_waste_factors_json", serialized_mf)
-                    settings["material_waste_factors_json"] = serialized_mf
+        from ..services.calibration import calibrate
+        waste_cal, mat_waste_cal = await calibrate(
+            conn, settings, row, expected_remaining_raw, remaining, since_weigh_g)
 
         # A print recorded after weighing but before reconnect must still consume filament.
         now = datetime.now(timezone.utc)

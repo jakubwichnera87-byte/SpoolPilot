@@ -138,11 +138,20 @@ export function materialKey(material: string, subtype = ""): string {
   return (mat.split(" ")[0] || "PLA").slice(0, 20);
 }
 
+export function agreedNozzle(...values: unknown[]): number | null {
+  const sizes = new Set(values.filter(v => v != null && v !== "").map(v => Number(String(v).trim().replace(",","."))));
+  const mm = [...sizes][0];
+  return sizes.size === 1 && mm && [.2,.4,.6,.8].includes(mm) ? mm : null;
+}
+
 export function wasteForMaterial(
   globalPct: number, factors: AppSettings["material_waste_factors"], material: string, subtype = "",
+  nozzle?: number | null, perMaterial = true,
 ) {
   const key = materialKey(material, subtype);
-  for (const source of [key, key.split(/[ -]/)[0]!]) {
+  const keys = perMaterial ? [key, key.split(/[ -]/)[0]!] : [];
+  if (nozzle) keys.unshift((perMaterial ? key : "*") + " @" + nozzle.toFixed(1));
+  for (const source of keys) {
     const entry = factors?.[source];
     if (entry && Number(entry.samples) >= 1 && Number.isFinite(entry.waste_pct)) {
       return { waste_multiplier_pct: entry.waste_pct, waste_source: source };
@@ -224,7 +233,8 @@ export function buildFilamentAccountingBreakdown(
 
 export interface EmaCalibrationResult {
   updated: boolean;
-  reason: "calibrated" | "sample_too_small" | "outlier";
+  reason: "calibrated" | "sample_too_small" | "outlier" | "unknown_nozzle" | "mixed_nozzles";
+  nozzle_mm?: number;
   old_waste_pct: number;
   new_waste_pct: number;
   drift_g: number;

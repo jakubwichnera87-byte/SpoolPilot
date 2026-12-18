@@ -157,6 +157,8 @@ def test_offline_phone_a2_print_a4_manual_alert():
         assert "20.5 g" in bay.inner_text()
         assert page.evaluate("window.alerts.filter(s=>s.includes('A4')).length") == 1
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1")
+        page.get_by_test_id("pair-from-forecast").click()
+        page.get_by_test_id("qr-scanner-modal").wait_for()
         browser.close()
 
 
@@ -203,6 +205,9 @@ async def test_booking_once_for_used_bays(tmp_path, monkeypatch, with_gcode):
     await hub._finalize_print_session("completed")
     await hub._finalize_print_session("completed")
     with sqlite3.connect(db.get_db_path()) as conn:
+        if with_gcode:
+            parts = json.loads(conn.execute("SELECT slot_breakdown_json FROM prints WHERE id=2").fetchone()[0])
+            assert {part["nozzle_mm"] for part in parts} == {.8}
         assert conn.execute("SELECT id,weight_used FROM spools ORDER BY id").fetchall() == expected
         assert conn.execute("SELECT filament_grams,grams_deducted FROM prints").fetchall() == [(sum(g for _, g in expected),1)]
         assert conn.execute("SELECT count(*) FROM spool_usage_logs").fetchone()[0] == 2
@@ -211,7 +216,10 @@ async def test_booking_once_for_used_bays(tmp_path, monkeypatch, with_gcode):
 def test_paired_plan_survives_pc_shutdown_but_not_next_task():
     pw = pytest.importorskip("playwright.sync_api")
     session, state, slots = setup()
+    from backend.gcode_analysis import GcodeAnalysis
     session.parsed_3mf = Parsed3MF(nozzle_mm=0.8,slots=[FilamentSlotEstimate(i+1, g) for i,g in enumerate(C["grams"])])
+    session.gcode = GcodeAnalysis(total_layers=60, start_tool=0,
+        mm_layer_tool={1:{0:40},15:{2:20},60:{1:50}})
     plan = slot_forecast.forecasts(session,state,slots,{"waste_multiplier_pct":"0"})
     for sl in slots:
         sl.update(ams_type="ams_lite", spool_id=sl["spool"]["id"], title="A"+str(sl["slot_id"]+1))
@@ -237,12 +245,19 @@ def test_paired_plan_survives_pc_shutdown_but_not_next_task():
         bay = page.get_by_test_id("bay-forecast")
         bay.nth(3).get_by_text("Zabraknie",exact=False).wait_for()
         assert "63.5 g" in bay.nth(1).inner_text()
-        assert "0.8 mm" in page.get_by_test_id("active-spool-card").inner_text()
+        monitor = page.get_by_test_id("print-monitor")
+        assert "0.8 mm" in monitor.get_by_test_id("active-spool-card").inner_text()
+        assert monitor.get_by_role("progressbar").get_attribute("aria-valuenow") == "23"
+        assert monitor.locator(".material-amounts").inner_text().find("74 g") >= 0
+        assert "73.50 g" in bay.nth(1).get_by_test_id("layer-balance").inner_text()
+        assert "30.00 g" in bay.nth(3).get_by_test_id("layer-balance").inner_text()
+        assert monitor.locator(".print-controls").bounding_box()["y"] > monitor.locator(".material").bounding_box()["y"]
         report(C["task"])
         assert page.evaluate("window.alerts.filter(s=>s.includes('A4')).length") == 1
         report(855)
         bay.nth(3).get_by_text("Brak danych",exact=False).wait_for()
         assert "63.5 g" not in bay.nth(1).inner_text()
+        assert page.get_by_test_id("layer-balance").count() == 0
         browser.close()
 
 
@@ -448,3 +463,40 @@ def test_v2_without_gcode_counts_one_observed_swap_on_its_destination():
     rows = slot_forecast.forecasts(session, state, slots, {"waste_multiplier_pct":"0"})["rows"]
     assert rows[1]["planned_g"] == 50.1
     assert rows[3]["planned_g"] == 41.5
+
+
+def test_layer_plan_keeps_start_and_swap_once_and_updates_after_skip():
+    session, state, slots = precision_job()
+    settings = {"waste_multiplier_pct":"0"}
+    def rows():
+        return slot_forecast.forecasts(session, state, slots, settings)["rows"]
+
+    first = rows()
+    assert first[1]["layer_usage"] == [[1, 1525, 2900], [3, 4285, 5660]]
+    assert first[3]["layer_usage"] == [[2, 1500, 3000]]
+    assert rows()[1]["layer_usage"] is first[1]["layer_usage"]
+    session.skipped_objects.clear()
+    assert rows()[3]["layer_usage"] == [[2, 2000, 4000]]
+    session.assign_log.append((2, (0,1), 2))
+    assert "layer_usage" not in rows()[1]
+    session.total_layers += 1
+    assert "layer_usage" not in rows()[3]
+
+
+def test_pi_layer_plan_is_bounded_and_never_uses_cloud_or_manual_estimates():
+    from backend.services.layer_forecast import MAX_POINTS
+    session, state, slots = precision_job()
+    session.total_layers = session.gcode.total_layers = MAX_POINTS + 2
+    session.gcode.mm_layer_tool = {i: {1:1,0:1} for i in range(1,session.total_layers+1)}
+    session.skipped_objects.clear()
+    def check():
+        rows = slot_forecast.forecasts(session,state,slots,{})["rows"]
+        assert rows[1]["planned_g"] > 0
+        assert all("layer_usage" not in row for row in rows)
+    check()
+    session.parsed_3mf = session.gcode = None
+    session.forecast_grams = {(0,1):(2,123.45)}
+    check()
+    session.cloud_plan = read_plan(state,session,[dict(deviceId=C["serial"], id=C["task"], status=1, weight=90,
+        amsDetailMapping=[dict(ams=1,weight=40),dict(ams=3,weight=50)])])
+    check()

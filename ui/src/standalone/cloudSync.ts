@@ -3,7 +3,7 @@
  * Verified against `tests/fixtures/cloud_tasks_grams.json`.
  */
 import type { ActivePrintFilament, AppSettings, PrintJob, SlotView, Spool } from "../types/domain";
-import { buildFilamentAccountingBreakdown, classifyRunoutRisk, driftMarginG, gramsSinceWeigh, round2, wasteForMaterial } from "./accountingLocal";
+import { agreedNozzle, buildFilamentAccountingBreakdown, classifyRunoutRisk, driftMarginG, gramsSinceWeigh, round2, wasteForMaterial } from "./accountingLocal";
 import { beforeLastWeigh, utcMillis } from "./manualPrint";
 import { materialConflict, slotIssue } from "./slotCheck";
 import { evaluateAmsBackupCoverage } from "./amsBackup";
@@ -21,6 +21,8 @@ export interface CloudAmsMappingItem {
 }
 
 export interface CloudTaskPayload {
+  nozzleDiameter?: string | number;
+  nozzle_diameter?: string | number;
   modelId?: string | number;
   profileId?: string | number;
   plateIndex?: number;
@@ -236,6 +238,9 @@ export function reconcileFinishedCloudTasksOffline(params: {
   slots: SlotView[];
   deletedCloudTaskIds?: string[];
   observedSlots?: Map<string, Record<string, number>>;
+  observedNozzles?: Map<string, number>;
+  perNozzle?: boolean;
+  perMaterial?: boolean;
   wasteMultiplierPct?: number;
   materialFactors?: AppSettings["material_waste_factors"];
   perPrintOverheadG?: number;
@@ -304,6 +309,8 @@ export function reconcileFinishedCloudTasksOffline(params: {
     }
     const tidNum = Number(tid);
     const observed = params.observedSlots?.get(tid);
+    const nozzle = agreedNozzle(task.nozzleDiameter, task.nozzle_diameter, open?.settings?.nozzle,
+      params.observedNozzles?.get(tid));
     // Without a history baseline accept only a job witnessed running on this printer.
     // The usual history and deletion checks above still prevent a second debit.
     if (!open && !observed && (!maxKnownNumericId || !Number.isSafeInteger(tidNum) || tidNum <= maxKnownNumericId)) continue;
@@ -349,7 +356,8 @@ export function reconcileFinishedCloudTasksOffline(params: {
 
       const { total_g, breakdown } = buildFilamentAccountingBreakdown(rawG, {
         ...wasteForMaterial(wasteMultiplierPct, params.materialFactors,
-          nextSpools[spIdx]?.material || materials[0] || "PLA", nextSpools[spIdx]?.subtype),
+          nextSpools[spIdx]?.material || materials[0] || "PLA", nextSpools[spIdx]?.subtype,
+          params.perNozzle === false ? null : nozzle, params.perMaterial),
         startup_overhead_g: perPrintOverheadG,
         add_overhead: breakdownList.length === 0,
         density_ratio: 1.0, // Cloud mode: never blindly assume 1.24
@@ -374,6 +382,7 @@ export function reconcileFinishedCloudTasksOffline(params: {
       }
 
       breakdownList.push({
+        nozzle_mm: nozzle,
         ams_id: amsId,
         slot_id: slotId,
         slot_label: sl?.title || (amsId < 0 ? "—" : slotKey),

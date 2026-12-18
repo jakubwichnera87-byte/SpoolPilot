@@ -67,6 +67,7 @@ export const DashboardScreen: React.FC = () => {
   const applyLocalSlotAssign = useAppStore((s) => s.applyLocalSlotAssign);
   const addToast = useAppStore((s) => s.addToast);
   const transportMode = useAppStore((s) => s.transportMode);
+  const unpaired = useAppStore(s => !s.pairing.pcBaseUrl && !s.pairing.tailscaleUrl);
 
   const [assignModalSlot, setAssignModalSlot] = useState<SlotView | null>(null);
   const [assignManualLock, setAssignManualLock] = useState(false);
@@ -81,6 +82,11 @@ export const DashboardScreen: React.FC = () => {
     r.slot_id === activeSpool.active_slot_id && r.spool_id === activeSpool.spool_id) : undefined;
   const fitted = Number(live.printer_info?.stable_nozzle_diameter);
   const sliced = live.slot_forecasts?.nozzle_mm;
+  const diameterMismatch = !!(sliced && fitted && fitted !== sliced);
+  const plateGrams = Number(activeSpool?.plate_grams || 0);
+  const rawGrams = Number(activeSpool?.raw_estimated_total_g || 0);
+  const plannedGrams = Number(activeSpool?.estimated_total_g || 0);
+  const planSource = activeBay?.source ?? activeSpool?.plan_source;
   const stats = dashboard?.stats;
 
   const runPrinterPost = async (path: string, body?: Record<string, unknown>, label?: string) => {
@@ -257,7 +263,7 @@ export const DashboardScreen: React.FC = () => {
         </div>
       )}
 
-      <section className={hasReel ? "monitor with-reel" : "monitor"}>
+      <section className={hasReel ? "monitor with-reel" : "monitor"} data-testid="print-monitor">
         <article className="job">
           <div className="job-head flex-wrap">
             <div className={`job-state ${!live.online ? "offline" : isPaused ? "paused" : isPrinting ? "running" : ""}`}>
@@ -341,23 +347,192 @@ export const DashboardScreen: React.FC = () => {
             <div className="mt-1 font-mono font-bold text-base tabular-nums flex items-baseline gap-2 flex-wrap">
               <strong>{cooling ? t("dash.heating_off") : formatEta(live.remaining_minutes)}</strong>
               {!cooling && live.online && isPrinting && (live.remaining_minutes || 0) > 0 && (
-                <span className="text-[11px] font-normal text-slate-400">
-                  ({t("dash.finish_at")}{" "}
+                <span className="finish-time" title={t("dash.finish_at")}>
+                  <span className="sr-only">{t("dash.finish_at")} </span>
                   {new Date(Date.now() + Math.max(0, Number(live.remaining_minutes || 0)) * 60000).toLocaleTimeString(
                     lang === "pl" ? "pl-PL" : undefined,
                     { hour: "2-digit", minute: "2-digit" },
                   )}
-                  )
                 </span>
               )}
             </div>
           </div>
         </div>
 
+        </article>
+
+        {/* Active Spool Live Filament Accounting Banner + Color Change Timeline Bar */}
+        {activeSpool && (activeSpool.spool_name || activeSpool.spool_label) && (
+          <div className="material" data-risk={risk} data-testid="active-spool-card">
+            <div className="reel-header">
+              <div>
+                <span className="material-title">{t("dash.active_spool")}</span>
+                {(activeSpool.active_slot_label || activeSpool.slot_label) && (
+                  <span className="tray-label">{activeSpool.active_slot_label || activeSpool.slot_label}</span>
+                )}
+              </div>
+              <h3>{activeSpool.spool_name || activeSpool.spool_label}</h3>
+              <Reel color={swatchHex(activeSpool.spool_color_hex || activeSpool.hex || loaded?.spool?.rgba)}
+                fraction={stock != null && loaded?.spool?.label_weight ? stock / loaded.spool.label_weight : 1} />
+            </div>
+            <div className="risk-info">
+              <div className="empty:hidden">
+                {Number(activeSpool.skipped_objects_count || live.skipped_objects_count || 0) > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[11px] font-mono">
+                    {t("dash.skipped_objects")}: {activeSpool.skipped_objects_count || live.skipped_objects_count}
+                    {activeSpool.skipped_saved_g ? ` (-${Number(activeSpool.skipped_saved_g).toFixed(1)} g)` : ""}
+                  </span>
+                )}
+              </div>
+
+              {activeSpool.material_mismatch ? (
+                <span role="alert" className="text-sm font-semibold text-amber-500">
+                  {lang === "pl" ? "Niezgodny materiał. Sprawdź szpulę w tym podajniku przed rozliczeniem."
+                    : "Material mismatch. Check the reel in this feeder before booking usage."}
+                </span>
+              ) : activeSpool.has_usage_estimate || Number(activeSpool.estimated_total_g || 0) > 0 ? (
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  {(activeSpool.risk_level || activeSpool.runout_risk) === "shortage" ? (
+                    <>
+                      <AlertTriangle className="w-4 h-4 text-red-400" />
+                      <span>
+                        {t("dash.risk_shortage")} {Math.round(activeSpool.shortfall_g || 0)} g
+                      </span>
+                    </>
+                  ) : (activeSpool.risk_level || activeSpool.runout_risk) === "risk" ? (
+                    <>
+                      <AlertTriangle className="w-4 h-4 text-amber-400" />
+                      <span>{t("dash.risk_tight")}</span>
+                    </>
+                  ) : risk === "safe" ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                      <span>{t("work.safe")}</span>
+                    </>
+                  ) : (
+                    <span>{t("dash.no_usage_est")}</span>
+                  )}
+                </div>
+              ) : (
+                <div className="text-xs space-y-1">
+                  {activeBay?.before_g != null && <div className="font-semibold">{t("dash.before_print")} · {activeBay.before_g} g</div>}
+                  <span>{activeBay ? t("bay.unknown") : t("dash.no_usage_est")}</span>
+                </div>
+              )}
+            </div>
+
+            {(activeSpool.has_usage_estimate || Number(activeSpool.estimated_total_g || 0) > 0) && (
+              <div className="material-amounts tabular-nums">
+                <div>
+                  <div className="opacity-70">{t("dash.before_print")}</div>
+                  <div className="font-bold text-sm">
+                    {Math.round(activeSpool.before_print_g ?? activeSpool.spool_before_g ?? activeSpool.remaining_now_g ?? 0)} g
+                  </div>
+                </div>
+                <div>
+                  <div className="opacity-70">{forecast ? t("dash.forecast") : t("dash.now_rem")}</div>
+                  <div className="font-bold text-sm">
+                    {forecast ? "≈ " : ""}{Math.round(stock ?? 0)} g
+                  </div>
+                </div>
+                <div>
+                  <div className="opacity-70">{t("dash.after_print")}</div>
+                  <div className="font-bold text-sm">
+                    {Math.round(activeSpool.after_print_g ?? activeSpool.spool_after_g ?? 0)} g
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {diameterMismatch && <p role="alert" className="text-xs text-amber-500 font-bold">
+              {t("dash.nozzle")} Ø {fitted} mm · {planSource === "profile" ? "G-code" : "3MF"} Ø {sliced} mm
+            </p>}
+            {isActiveJob && (plateGrams > 0 || plannedGrams > 0) && (
+              <details className="print-plan tabular-nums" data-testid="mass-plan">
+                <summary>
+                  <span>{t("bay.plan")} <b>{(plannedGrams || plateGrams).toFixed(2)} g</b></span>
+                  {!diameterMismatch && (fitted || sliced) ? <span>Ø {fitted || sliced} mm</span> : null}
+                  {planSource === "3mf" && <span>3MF</span>}
+                  {planSource === "cloud" && <span>Bambu Cloud</span>}
+                  {planSource === "studio" && <span>Bambu Studio</span>}
+                  {planSource === "profile" && <span>Bambu Cloud · G-code</span>}
+                </summary>
+                <div>
+                  {plateGrams > 0 && <span>{t("dash.plate_mass")} · {plateGrams.toFixed(2)} g</span>}
+                  {rawGrams > 0 && rawGrams !== plateGrams && <span>
+                    {activeSpool.active_slot_label || activeSpool.slot_label} · {rawGrams.toFixed(2)} g
+                  </span>}
+                  {plannedGrams > 0 && rawGrams > 0 && plannedGrams !== rawGrams &&
+                    <span>{t("dash.adjusted_mass")} · {plannedGrams.toFixed(2)} g</span>}
+                  {planSource === "3mf" && activeSpool.ftps_status === "cloud_3mf" && <span>3MF · Bambu Cloud</span>}
+                  {activeSpool.plan_owner && <span>{lang === "pl" ? "Plan zapisany na telefonie" : "Plan saved on phone"}</span>}
+                  {planSource === "manual" && <span>{lang === "pl" ? "Plan ręczny" : "Manual plan"}</span>}
+                  {(sliced || fitted) ? <span>{sliced ? (planSource === "profile" ? "G-code" : "3MF") : t("dash.nozzle")} · Ø {sliced || fitted} mm</span> : null}
+                </div>
+              </details>
+            )}
+            {planSource === "archive" && <p className="text-xs">{t("bay.archive")}</p>}
+            {planSource === "cache" && <p className="text-xs">{t("bay.cache")}</p>}
+            {planSource === "input" && <p className="text-xs">{t("bay.manual")}</p>}
+            {activeSpool.plan_source === "studio" && !activeSpool.plan_confirmed && <span className="text-xs">
+              {lang === "pl" ? "Prognoza · potwierdź szpulę przed rozliczeniem" : "Forecast · confirm reel before deduction"}
+            </span>}
+            {isActiveJob && <PlatePlan key={String(activeSpool.tracking_id)+"-"+activeSpool.spool_id} info={activeSpool}/>}
+
+            {activeSpool.backup_covered && Array.isArray(activeSpool.backup_spools) && activeSpool.backup_spools.length > 0 && (
+              <div
+                data-testid="active-spool-backup-badge"
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-xs text-cyan-200"
+              >
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <RefreshCw className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  {t("dash.backup_refill")}:{" "}
+                  {activeSpool.backup_spools
+                    .map((b) => `${b.slot_label} (+${Math.round(b.remaining_g)} g)`)
+                    .join(", ")}
+                </span>
+                <span className="font-mono text-[11px] opacity-90">
+                  {t("dash.backup_covered")}
+                  {typeof activeSpool.pooled_after_print_g === "number"
+                    ? ` • ${Math.round(activeSpool.pooled_after_print_g)} g`
+                    : ""}
+                </span>
+              </div>
+            )}
+
+            {(!activeSpool.next_color_change?.schedule || activeSpool.next_color_change.schedule.length === 0) &&
+              activeSpool.upcoming_color_changes &&
+              activeSpool.upcoming_color_changes.length > 0 && (
+                <div className="pt-2 border-t border-white/10">
+                  <div className="text-[11px] uppercase tracking-wider opacity-75 mb-1.5">
+                    {t("dash.color_timeline")}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {activeSpool.upcoming_color_changes.slice(0, 5).map((ev, i) => (
+                      <span
+                        key={i}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/25 text-xs font-mono"
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full"
+                          style={{ backgroundColor: ev.to_color || "#00AE42" }}
+                        />
+                        <span>
+                          L{ev.layer ?? "?"} → {ev.to_slot || ev.to_name || "AMS"}
+                          {ev.eta_minutes ? ` (~${Math.round(ev.eta_minutes)}m)` : ""}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+          </div>
+        )}
+        <div className="print-controls">
         {/* Speed level switcher during active prints (PC, Paired Android, and Standalone Android MQTT) */}
         {isActiveJob && !cooling && (
           <div className="speed-row">
-            <span className="text-slate-400 font-semibold">{t("dash.speed")}:</span>
+            <span className="text-slate-400 font-semibold">{t("dash.speed")}</span>
             {[
               { lvl: 1, label: t("dash.speed_silent") },
               { lvl: 2, label: t("dash.speed_standard") },
@@ -478,168 +653,7 @@ export const DashboardScreen: React.FC = () => {
               {t("dash.clear_plate")}
             </button>
           </div>
-        </article>
-
-        {/* Active Spool Live Filament Accounting Banner + Color Change Timeline Bar */}
-        {activeSpool && (activeSpool.spool_name || activeSpool.spool_label) && (
-          <div className="material" data-risk={risk} data-testid="active-spool-card">
-            <div className="reel-header">
-              <div>
-                <span className="material-title">{t("dash.active_spool")}</span>
-                {(activeSpool.active_slot_label || activeSpool.slot_label) && (
-                  <span className="tray-label">{activeSpool.active_slot_label || activeSpool.slot_label}</span>
-                )}
-              </div>
-              <h3>{activeSpool.spool_name || activeSpool.spool_label}</h3>
-              <Reel color={swatchHex(activeSpool.spool_color_hex || activeSpool.hex || loaded?.spool?.rgba)}
-                fraction={stock != null && loaded?.spool?.label_weight ? stock / loaded.spool.label_weight : 1} />
-            </div>
-            <div className="risk-info">
-              <div className="empty:hidden">
-                {Number(activeSpool.skipped_objects_count || live.skipped_objects_count || 0) > 0 && (
-                  <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[11px] font-mono">
-                    {t("dash.skipped_objects")}: {activeSpool.skipped_objects_count || live.skipped_objects_count}
-                    {activeSpool.skipped_saved_g ? ` (-${Number(activeSpool.skipped_saved_g).toFixed(1)} g)` : ""}
-                  </span>
-                )}
-              </div>
-
-              {activeSpool.material_mismatch ? (
-                <span role="alert" className="text-sm font-semibold text-amber-500">
-                  {lang === "pl" ? "Niezgodny materiał. Sprawdź szpulę w tym podajniku przed rozliczeniem."
-                    : "Material mismatch. Check the reel in this feeder before booking usage."}
-                </span>
-              ) : activeSpool.has_usage_estimate || Number(activeSpool.estimated_total_g || 0) > 0 ? (
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  {(activeSpool.risk_level || activeSpool.runout_risk) === "shortage" ? (
-                    <>
-                      <AlertTriangle className="w-4 h-4 text-red-400" />
-                      <span>
-                        {t("dash.risk_shortage")} {Math.round(activeSpool.shortfall_g || 0)} g
-                      </span>
-                    </>
-                  ) : (activeSpool.risk_level || activeSpool.runout_risk) === "risk" ? (
-                    <>
-                      <AlertTriangle className="w-4 h-4 text-amber-400" />
-                      <span>{t("dash.risk_tight")}</span>
-                    </>
-                  ) : risk === "safe" ? (
-                    <>
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                      <span>{t("work.safe")}</span>
-                    </>
-                  ) : (
-                    <span>{t("dash.no_usage_est")}</span>
-                  )}
-                </div>
-              ) : (
-                <div className="text-xs space-y-1">
-                  {activeBay?.before_g != null && <div className="font-semibold">{t("dash.before_print")} · {activeBay.before_g} g</div>}
-                  <span>{activeBay ? t("bay.unknown") : t("dash.no_usage_est")}</span>
-                </div>
-              )}
-            </div>
-
-            {activeBay && <div className="text-xs flex flex-wrap gap-2">
-              {activeBay.source === "profile" && <span>Bambu Cloud · G-code</span>}
-              {activeBay.source === "archive" && <span>{t("bay.archive")}</span>}
-              {activeBay.source === "cache" && <span>{t("bay.cache")}</span>}
-              {activeBay.source === "input" && <span>{t("bay.manual")}</span>}
-              {!!sliced && <span>{activeBay.source === "profile" ? "G-code" : "3MF"} · Ø {sliced} mm</span>}
-              {!!fitted && <span className={sliced && fitted !== sliced ? "text-amber-500 font-bold" : ""}>
-                {lang === "pl" ? "Dysza" : "Nozzle"} · Ø {fitted} mm
-              </span>}
-            </div>}
-            {isActiveJob && <PlatePlan key={String(activeSpool.tracking_id)+"-"+activeSpool.spool_id} info={activeSpool}/>}
-            {Number(activeSpool.plate_grams) > 0 && (
-              <div data-testid="mass-plan" className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
-                <span>{t("dash.plate_mass")} · {Number(activeSpool.plate_grams).toFixed(2)} g
-                  {activeSpool.plan_source === "3mf" ? (activeSpool.ftps_status==="cloud_3mf" ? " · 3MF (Bambu Cloud)" : " · 3MF") : activeSpool.plan_source === "cloud" ? " · Bambu Cloud" :
-                    activeSpool.plan_source === "studio" ? " · Bambu Studio" :
-                    activeSpool.plan_source === "manual" ? (lang === "pl" ? " · ręcznie" : " · manual") : ""}</span>
-                {activeSpool.plan_owner && <span>{lang === "pl" ? "Plan zapisany na telefonie" : "Plan saved on phone"}</span>}
-                {activeSpool.plan_source === "studio" && !activeSpool.plan_confirmed && <span>
-                  {lang === "pl" ? "Prognoza · potwierdź szpulę przed rozliczeniem" : "Forecast · confirm reel before deduction"}
-                </span>}
-                {Number(activeSpool.raw_estimated_total_g) > 0 && <span>
-                  {activeSpool.active_slot_label || activeSpool.slot_label} · {Number(activeSpool.raw_estimated_total_g).toFixed(2)} g
-                </span>}
-                {Number(activeSpool.estimated_total_g) > 0 && activeSpool.estimated_total_g !== activeSpool.raw_estimated_total_g &&
-                  <span>{t("dash.adjusted_mass")} · {Number(activeSpool.estimated_total_g).toFixed(2)} g</span>}
-              </div>
-            )}
-            {(activeSpool.has_usage_estimate || Number(activeSpool.estimated_total_g || 0) > 0) && (
-              <div className="material-amounts tabular-nums">
-                <div>
-                  <div className="opacity-70">{t("dash.before_print")}</div>
-                  <div className="font-bold text-sm">
-                    {Math.round(activeSpool.before_print_g ?? activeSpool.spool_before_g ?? activeSpool.remaining_now_g ?? 0)} g
-                  </div>
-                </div>
-                <div>
-                  <div className="opacity-70">{forecast ? t("dash.forecast") : t("dash.now_rem")}</div>
-                  <div className="font-bold text-sm">
-                    {forecast ? "≈ " : ""}{Math.round(stock ?? 0)} g
-                  </div>
-                </div>
-                <div>
-                  <div className="opacity-70">{t("dash.after_print")}</div>
-                  <div className="font-bold text-sm">
-                    {Math.round(activeSpool.after_print_g ?? activeSpool.spool_after_g ?? 0)} g
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {activeSpool.backup_covered && Array.isArray(activeSpool.backup_spools) && activeSpool.backup_spools.length > 0 && (
-              <div
-                data-testid="active-spool-backup-badge"
-                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-cyan-500/15 border border-cyan-400/35 text-xs text-cyan-200"
-              >
-                <span className="inline-flex items-center gap-1.5 font-semibold">
-                  <RefreshCw className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                  {t("dash.backup_refill")}:{" "}
-                  {activeSpool.backup_spools
-                    .map((b) => `${b.slot_label} (+${Math.round(b.remaining_g)} g)`)
-                    .join(", ")}
-                </span>
-                <span className="font-mono text-[11px] opacity-90">
-                  {t("dash.backup_covered")}
-                  {typeof activeSpool.pooled_after_print_g === "number"
-                    ? ` • ${Math.round(activeSpool.pooled_after_print_g)} g`
-                    : ""}
-                </span>
-              </div>
-            )}
-
-            {(!activeSpool.next_color_change?.schedule || activeSpool.next_color_change.schedule.length === 0) &&
-              activeSpool.upcoming_color_changes &&
-              activeSpool.upcoming_color_changes.length > 0 && (
-                <div className="pt-2 border-t border-white/10">
-                  <div className="text-[11px] uppercase tracking-wider opacity-75 mb-1.5">
-                    {t("dash.color_timeline")}
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {activeSpool.upcoming_color_changes.slice(0, 5).map((ev, i) => (
-                      <span
-                        key={i}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/25 text-xs font-mono"
-                      >
-                        <span
-                          className="w-2.5 h-2.5 rounded-full"
-                          style={{ backgroundColor: ev.to_color || "#00AE42" }}
-                        />
-                        <span>
-                          L{ev.layer ?? "?"} → {ev.to_slot || ev.to_name || "AMS"}
-                          {ev.eta_minutes ? ` (~${Math.round(ev.eta_minutes)}m)` : ""}
-                        </span>
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-          </div>
-        )}
+        </div>
       </section>
 
         {/* Active HMS Printer Alerts */}
@@ -679,6 +693,17 @@ export const DashboardScreen: React.FC = () => {
           </button>
         </div>
 
+        {isActiveJob && transportMode === "android_standalone" && unpaired &&
+          live.slot_forecasts?.rows.some(r => r.spool_id && r.source === "unknown" &&
+            (r.slot_id === live.active_tray || live.active_tray == null)) && (
+          <div className="text-sm space-y-2">
+            <p>{t("bay.unpaired")}</p>
+            <button type="button" className="text-bambu-500 font-bold underline" data-testid="pair-from-forecast"
+              onClick={() => { setTab("settings"); useAppStore.getState().setQrScannerOpen(true); }}>
+              {t("bay.scan")}
+            </button>
+          </div>
+        )}
         <div className="tray-grid">
           {slots.map((slot) => {
             const sp = slot.spool;

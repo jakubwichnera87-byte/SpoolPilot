@@ -1,4 +1,5 @@
 {
+  "nozzle_samples": [[0.2], [0.4], [0.6], [0.8], [0.4, 0.8], [null], [0.8, null]],
   "empty_spool": {"label":1000,"used":970,"drift":30,"old":2,"new":2.93},
   "multiple_plates": {
     "plates": [1, 2, 3], "used_g": 40.0, "support_g": 0.01,

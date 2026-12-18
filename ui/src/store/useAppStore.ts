@@ -1,4 +1,5 @@
 import { fetchPlateHeader, headerForecast } from "../standalone/cloudPlate";
+import { agreedNozzle } from "../standalone/accountingLocal";
 import { alignActive, phoneForecasts, shortageAlerts } from "../standalone/slotForecast";
 import { localizeMessage } from "../i18n/messages";
 import { watchDashboard } from "../platform/dashboardSocket";
@@ -451,7 +452,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const snap: PersistedSnapshot = {
       slot_forecasts: s.live.slot_forecasts,
       dashboard: s.dashboard && {
-        ...s.dashboard, printer: s.live, active_print_filament: s.live.active_print_filament ?? null,
+        // The top-level snapshot already carries the per-layer plan. Keep a single copy.
+        ...s.dashboard, slot_forecasts: undefined, printer: { ...s.live, slot_forecasts: undefined },
+        active_print_filament: s.live.active_print_filament ?? null,
       },
       cc_sched: s.live.active_print_filament?.next_color_change?.schedule?.length && s.live.subtask_name
         ? { ...s.live.active_print_filament.next_color_change, job: s.live.subtask_name } : null,
@@ -1238,23 +1241,31 @@ export const useAppStore = create<AppState>((set, get) => ({
       // Reuse the durable slot hint after an app restart. A hint from another
       // printer or one generated only after completion cannot bootstrap history.
       const observedSlots = new Map<string, Record<string, number>>();
+      const observedNozzles = new Map<string, number>();
       for (const op of loadPendingOps()) {
         const data = op.payload;
         if (op.kind !== "cloud_task_spool_map" || !serial || data.printer_serial !== serial ||
             data.observed_running !== true || !data.slot_spool_map || typeof data.slot_spool_map !== "object") continue;
-        observedSlots.set(String(data.cloud_task_id), data.slot_spool_map as Record<string, number>);
+        const tid = String(data.cloud_task_id);
+        observedSlots.set(tid, data.slot_spool_map as Record<string, number>);
+        if (data.nozzle_mm != null) observedNozzles.set(tid, agreedNozzle(observedNozzles.get(tid),data.nozzle_mm) ?? 0);
       }
       const maybeQueueCloudTaskHint = (taskId: string | number | undefined, slotMap: Record<string, number>, observed = false) => {
         const tid = String(taskId ?? "").trim();
         if (!tid || Object.keys(slotMap).length === 0) return;
-        if (JSON.stringify(observedSlots.get(tid)) === JSON.stringify(slotMap)) return;
-        const dedupeKey = `${serial}|${tid}|${observed}|${JSON.stringify(slotMap)}`;
+        const nozzle = observed && [cur.live.task_id,cur.live.subtask_id].includes(tid) &&
+          ["RUNNING","PAUSE"].includes(cur.live.gcode_state)
+          ? agreedNozzle(cur.live.printer_info?.stable_nozzle_diameter,cur.live.slot_forecasts?.nozzle_mm) : null;
+        if (JSON.stringify(observedSlots.get(tid)) === JSON.stringify(slotMap) &&
+            (!nozzle || observedNozzles.get(tid) === nozzle)) return;
+        const dedupeKey = `${serial}|${tid}|${observed}|${nozzle}|${JSON.stringify(slotMap)}`;
         if (emittedCloudHintKeys.has(dedupeKey)) return;
         emittedCloudHintKeys.add(dedupeKey);
         enqueuePendingOp("cloud_task_spool_map", {
           cloud_task_id: tid,
           printer_serial: serial,
           observed_running: observed,
+          nozzle_mm: nozzle,
           slot_spool_map: slotMap,
         });
       };
@@ -1281,13 +1292,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       const reconciled = reconcileFinishedCloudTasksOffline({
-        tasks, observedSlots, printer: cur.dashboard?.printer_config,
+        tasks, observedSlots, observedNozzles, printer: cur.dashboard?.printer_config,
         existingPrints: cur.prints,
         spools: cur.spools,
         slots: cur.slots,
         deletedCloudTaskIds: cur.deletedCloudTaskIds,
         wasteMultiplierPct: cur.settings.waste_multiplier_pct,
-        materialFactors: cur.settings.per_material_calibration ? cur.settings.material_waste_factors : undefined,
+        materialFactors: cur.settings.material_waste_factors,
+        perNozzle: cur.settings.per_nozzle_calibration,
+        perMaterial: cur.settings.per_material_calibration,
         perPrintOverheadG: cur.settings.per_print_overhead_g,
       });
 
@@ -1412,7 +1425,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setPairingAndConnect: async (cfg: PairingConfig) => {
-    apiClient.setPairing(cfg);
+    apiClient.setPairing(apiClient.getConnectionMode() === "standalone" && cfg.connectionMode == null
+      ? { ...cfg, connectionMode:"auto" } : cfg);
     set({ pairing: apiClient.getPairing() });
     get().persistSnapshot();
     try {
@@ -1461,6 +1475,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           pcBaseUrl: base,
           tailscaleUrl: altUrl,
           pairToken: parsed.token,
+          connectionMode: apiClient.getConnectionMode() === "standalone" ? "auto" : apiClient.getConnectionMode(),
         });
         apiClient.setPcReachable(true);
         set({

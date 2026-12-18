@@ -25,18 +25,20 @@ class PlateAccounting:
                         self.feeds[self.tool(sid)] = tray
         self.changes = self.swaps_until(stop_layer) if ga else self._observed_swaps(session)
 
-    def swaps_until(self, layer=None):
+    def swap_events(self, layer=None):
         """Several project colours can be printed from a single physical reel."""
-        if len(set(self.feeds.values())) == len(self.feeds):
-            return self.ga.color_changes_count_by_tool(layer)
         previous = self.feeds.get(self.ga.start_tool)
-        counts = {}
         for change in self.ga.color_changes_up_to(layer):
             tool = int(change.get("tool", 0))
             tray = self.feeds.get(tool)
             if tray is None or tray != previous:
-                counts[tool] = counts.get(tool, 0) + 1
+                yield int(change.get("layer") or 0), tool
             previous = tray
+
+    def swaps_until(self, layer=None):
+        counts = {}
+        for _, tool in self.swap_events(layer):
+            counts[tool] = counts.get(tool, 0) + 1
         return counts
 
     def _observed_swaps(self, session):

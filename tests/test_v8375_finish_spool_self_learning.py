@@ -31,6 +31,8 @@ def test_finish_spool_zeros_archives_reconciles_and_self_calibrates_petg(tmp_pat
     assert get_material_density("PETG Basic") == 1.27
 
     with TestClient(main_mod.app) as client:
+        # Explicit legacy mode for a roll entered manually without print/nozzle history.
+        assert client.patch("/api/settings", json={"per_nozzle_calibration":False}).is_success
         # Create a Bambu PETG spool with 975 g used (25 g expected remaining = +2.56% drift on 975 g)
         r_cr = client.post(
             "/api/spools",

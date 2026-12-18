@@ -2,10 +2,11 @@ import { useState } from "react";
 import type { BayForecast, SlotForecasts, SlotView } from "../types/domain";
 import { useAppStore } from "../store/useAppStore";
 import { apiClient, enqueuePendingOp, loadPendingOps } from "../platform/transport";
-import { alignActive, bayResult } from "../standalone/slotForecast";
+import { alignActive, bayResult, layerUsed } from "../standalone/slotForecast";
 
 export function BayEstimate({slot,plan,row}: {slot: SlotView; plan: SlotForecasts; row: BayForecast}) {
   const t = useAppStore(s => s.t);
+  const used = useAppStore(s => layerUsed(s.live, row));
   const [value,setValue] = useState("");
   const [editing,setEditing] = useState(false);
   const [busy,setBusy] = useState(false);
@@ -46,6 +47,10 @@ export function BayEstimate({slot,plan,row}: {slot: SlotView; plan: SlotForecast
           <span>{t("dash.before_print")} {row.before_g} g</span>
           <span>{t("bay.plan")} {row.planned_g} g</span>
         </div>
+        {used != null && row.before_g != null && <div data-testid="layer-balance" className="flex flex-wrap justify-between gap-1">
+          <span>{t("dash.now_rem")} · G-code</span>
+          <span>≈ {Math.max(0, row.before_g - used).toFixed(2)} g</span>
+        </div>}
         <div className="flex flex-wrap justify-between gap-1 font-bold">
           <span>{t("dash.after_print")}</span><span>≈ {row.after_g} g</span>
         </div>
