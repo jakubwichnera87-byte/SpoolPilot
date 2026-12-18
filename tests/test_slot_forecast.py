@@ -249,6 +249,19 @@ def test_paired_plan_survives_pc_shutdown_but_not_next_task():
         assert "0.8 mm" in monitor.get_by_test_id("active-spool-card").inner_text()
         assert monitor.get_by_role("progressbar").get_attribute("aria-valuenow") == "23"
         assert monitor.locator(".material-amounts").inner_text().find("74 g") >= 0
+        assert monitor.get_by_test_id("after-balance").is_visible()
+        assert "Po wydruku" in monitor.get_by_test_id("after-balance").inner_text()
+        assert monitor.get_by_test_id("time-left").is_visible()
+        assert monitor.get_by_role("progressbar").locator("svg").last.bounding_box()["width"] <= 16
+        assert monitor.bounding_box()["height"] < 550
+        more = monitor.get_by_test_id("more-print-controls")
+        assert more.get_attribute("aria-expanded") == "false"
+        assert not monitor.locator(".speed-row").is_visible()
+        more.click()
+        assert monitor.locator(".speed-row").is_visible()
+        assert more.get_attribute("aria-expanded") == "true"
+        more.click()
+        assert not monitor.locator(".speed-row").is_visible()
         assert "73.50 g" in bay.nth(1).get_by_test_id("layer-balance").inner_text()
         assert "30.00 g" in bay.nth(3).get_by_test_id("layer-balance").inner_text()
         assert monitor.locator(".print-controls").bounding_box()["y"] > monitor.locator(".material").bounding_box()["y"]

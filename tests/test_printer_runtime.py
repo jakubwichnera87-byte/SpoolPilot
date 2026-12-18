@@ -212,6 +212,7 @@ def test_real_phone_ui_to_printer_and_pc(machine):
                 phone.evaluate("uri => window.onNativeQrScanned(uri)",
                                "spoolpilot://pair?" + urlencode({"lan": srv.base_url, "t": token}))
                 phone.get_by_text("Lab_Speed", exact=True).first.wait_for()
+                phone.get_by_test_id("more-print-controls").click()
                 phone.get_by_role("button", name="Sport", exact=True).click()
             else:
                 phone.evaluate("""async () => {

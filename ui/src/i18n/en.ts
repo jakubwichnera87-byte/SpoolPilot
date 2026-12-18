@@ -509,6 +509,7 @@ export const en = {
   "dash.nozzle": "Nozzle",
   "dash.bed": "Bed",
   "dash.layer": "Layer",
+  "dash.more_controls": "Speed and bed controls",
   "dash.eta": "ETA",
   "dash.progress": "Progress",
   "dash.cool_bed": "Cool Bed",

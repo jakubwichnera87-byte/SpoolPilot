@@ -288,3 +288,88 @@ html:not(.dark) .risk-info { color:#007451 }
 @media(max-width:600px) {
   .change-destination { display:block; margin:4px 0 0 }
 }
+
+/* Live job. Keep the three main readings above the filament and controls. */
+.print-overview {
+  display:flex; align-items:center; justify-content:space-evenly; gap:clamp(14px,5vw,36px);
+  padding-block:4px; max-width:540px; width:100%; margin:auto;
+}
+.progress-dial {
+  position:relative; flex:none; width:clamp(108px,35vw,166px); aspect-ratio:1;
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px;
+}
+.progress-dial > svg { position:absolute; inset:0; width:100%; height:100%; fill:none; stroke-width:7; transform:rotate(-90deg); color:var(--accent) }
+.job:has(.paused) .progress-dial > svg { color:#e69c32 }
+.job:has(.offline) .progress-dial > svg { color:var(--quiet) }
+.progress-dial strong { font-size:clamp(29px,8.5vw,43px); letter-spacing:-.06em; font-weight:800; line-height:1 }
+.progress-dial > span,.print-outlook > div > span,.print-telemetry > span {
+  display:flex; gap:6px; align-items:center; font-size:12px; color:var(--quiet); font-weight:650;
+}
+.progress-dial > span { gap:4px; font-size:clamp(10px,2.9vw,13px) }
+.print-outlook { flex:1; min-width:0; max-width:235px; line-height:1.2 }
+.print-outlook > div > span { flex-wrap:wrap }
+.print-outlook strong { font-size:clamp(25px,7vw,35px); letter-spacing:-.04em; font-weight:800; line-height:1.15; display:block; margin-top:3px }
+.print-outlook .balance { padding-top:9px; margin-top:9px; border-top:1px solid var(--line) }
+.balance b { color:var(--accent); font-size:11px; font-weight:800 }
+.balance strong { color:var(--accent) }
+.balance small { font-size:.65em }
+.balance[data-risk=shortage] strong { color:#ef5666 }
+.balance[data-risk=risk] strong { color:#e29723 }
+.balance[data-risk=unknown] strong { color:var(--quiet) }
+.eta-line { display:flex; align-items:baseline; gap:2px 8px; flex-wrap:wrap }
+.eta-line .finish-time { color:var(--quiet); font-size:13px; font-weight:650; margin:0 }
+.print-telemetry { display:flex; justify-content:space-evenly; align-items:center; padding:9px 0; border-radius:11px; background:var(--inset); flex-wrap:wrap; gap:4px 0 }
+.print-telemetry > span { justify-content:center; flex:1; gap:4px; white-space:nowrap; padding-inline:4px }
+.print-telemetry > span+span { border-left:1px solid var(--line) }
+.print-telemetry b { color:var(--ink,inherit); font-weight:800; font-size:13px }
+.dark .print-telemetry b { color:#e9edf4 }
+.printing .material-amounts { display:flex; align-items:center; gap:8px; margin:0; justify-content:flex-start }
+.printing .material-amounts > div { display:flex; align-items:baseline; gap:5px; border:0 }
+.printing .material-amounts > div+div::before { content:"→"; color:var(--quiet); margin-right:3px }
+.printing .material-amounts .font-bold { margin:0; font-size:14px; color:inherit }
+.printing .print-controls > .job-buttons { display:flex; gap:7px; flex-wrap:nowrap }
+.printing .print-controls > .job-buttons button { flex:1; min-height:44px; justify-content:center; padding-inline:4px }
+.printing .print-controls > .job-buttons .control-toggle {
+  flex:0 0 44px; display:flex; align-items:center; border:1px solid var(--line); background:var(--inset)
+}
+.printing .control-toggle[aria-expanded=true] { color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent) }
+#printer-options .speed-row { margin-bottom:10px }
+#printer-options .job-buttons { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
+#printer-options .job-buttons button { justify-content:center }
+.monitor:not(.printing) .print-controls { display:grid; grid-template-columns:auto 1fr; gap:8px }
+.monitor:not(.printing) .print-controls > .job-buttons { display:flex; flex-wrap:nowrap }
+.monitor:not(.printing) .print-controls > .job-buttons button { flex:1 }
+@media (max-width:1099px) {
+  .printing .material { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px 10px }
+  .printing .material > * { grid-column:1/-1; min-width:0 }
+  .printing .reel-header { min-height:50px; padding:0 0 0 65px; gap:2px }
+  .printing .reel-header svg { left:0; right:auto; width:58px }
+  .printing .reel-header h3 { margin-top:0; overflow-wrap:anywhere }
+  .printing .risk-info { justify-content:flex-start; background:none; padding:0 }
+  .printing .risk-info .text-xs { font-size:11px }
+  .printing .material[data-risk=safe] .risk-info { grid-column:2; justify-self:end }
+  .printing .material[data-risk=safe] .material-amounts { grid-column:1; grid-row:2 }
+  .printing .material:not([data-risk=safe]) .risk-info { padding:7px }
+  .printing .print-plan summary { min-height:34px }
+}
+@media (max-width:767px) {
+  .monitor.printing { gap:10px }
+  .printing .print-controls { padding-top:10px }
+  .printing .job-name h2 { font-size:19px }
+  .monitor:not(.printing) .print-controls { display:flex; gap:8px }
+  .print-overview { padding:2px 0 }
+  .print-outlook > div > span { font-size:12px }
+}
+@media (max-width:369px) {
+  .printing .material[data-risk=safe] .risk-info { grid-column:1/-1; justify-self:start }
+  .printing .material[data-risk=safe] .material-amounts { grid-column:1/-1 }
+  .print-telemetry > span { gap:2px; font-size:10px }
+  .print-telemetry b { font-size:11px }
+  .print-telemetry svg { width:13px }
+  .printing .print-controls > .job-buttons button { font-size:10px; gap:3px }
+  .printing .speed-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media (min-width:1100px) {
+  .printing .material-amounts { justify-content:center }
+  .printing .material-amounts .font-bold { font-size:17px }
+}

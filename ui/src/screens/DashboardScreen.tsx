@@ -7,6 +7,8 @@ import { slotIssue, slotReading } from "../standalone/slotCheck";
 import React, { useState } from "react";
 import {
   Flame,
+  Gauge,
+  SlidersHorizontal,
   Thermometer,
   Layers,
   Clock,
@@ -44,7 +46,7 @@ function formatEta(minutes: number): string {
   if (m === 0) return "—";
   const h = Math.floor(m / 60);
   const rem = m % 60;
-  return h > 0 ? `${h}h ${rem}m` : `${rem}m`;
+  return h > 0 ? `${h}h ${rem}m` : `${rem} min`;
 }
 
 function swatchHex(rgba?: string | null): string {
@@ -60,6 +62,7 @@ export const DashboardScreen: React.FC = () => {
   const live = useAppStore((s) => s.live);
   const slots = useAppStore((s) => s.slots);
   const lite = dashboard?.printer_config?.ams_type === "ams_lite";
+  const [moreControls, setMoreControls] = useState(false);
   const [savingSlot, setSavingSlot] = useState(false);
   const setTab = useAppStore((s) => s.setTab);
   const refreshAll = useAppStore((s) => s.refreshAll);
@@ -74,9 +77,9 @@ export const DashboardScreen: React.FC = () => {
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
   const stateUpper = String(live.gcode_state || "IDLE").toUpperCase();
-  const isPrinting = stateUpper === "RUNNING" || stateUpper === "PREPARE";
-  const isPaused = stateUpper === "PAUSE";
-  const isActiveJob = isPrinting || isPaused || ["SLICING", "PRINTING", "PAUSED", "RESUME"].includes(stateUpper);
+  const isPrinting = stateUpper === "RUNNING" || stateUpper === "PREPARE" || stateUpper === "PRINTING";
+  const isPaused = stateUpper === "PAUSE" || stateUpper === "PAUSED";
+  const isActiveJob = isPrinting || isPaused || ["SLICING", "RESUME"].includes(stateUpper);
   const activeSpool = live.active_print_filament ?? null;
   const activeBay = activeSpool?.active_ams_id === 0 ? live.slot_forecasts?.rows.find(r =>
     r.slot_id === activeSpool.active_slot_id && r.spool_id === activeSpool.spool_id) : undefined;
@@ -240,6 +243,20 @@ export const DashboardScreen: React.FC = () => {
   const cooling = coolingAfterLayers(live);
   const {grams: stock, forecast} = displayedStock(activeSpool, cooling);
   const hasReel = !!(activeSpool?.spool_name || activeSpool?.spool_label);
+  const compact = isActiveJob && !cooling;
+  const hasEstimate = activeSpool?.has_usage_estimate || plannedGrams > 0;
+  const after = activeSpool?.after_print_g ?? activeSpool?.spool_after_g;
+  const before = activeSpool?.before_print_g ?? activeSpool?.spool_before_g ?? activeSpool?.remaining_now_g;
+  const hasBalance = hasReel && hasEstimate && !activeSpool?.material_mismatch && after != null && Number.isFinite(after);
+  const shortfall = risk === "shortage" ? activeSpool?.shortfall_g : null;
+  const tray = activeSpool?.active_slot_label || activeSpool?.slot_label;
+  const speeds = [
+    { lvl: 1, label: t("dash.speed_silent") },
+    { lvl: 2, label: t("dash.speed_standard") },
+    { lvl: 3, label: t("dash.speed_sport") },
+    { lvl: 4, label: t("dash.speed_ludicrous") },
+  ];
+  const speed = speeds.find(option => option.lvl === live.speed_level);
   const progress = Math.max(0, Math.min(100, Math.round(live.progress_pct || 0)));
   const status = live.awaiting_report ? t("link.wait") : !live.online ? t("status.offline") : cooling ? t("status.cooling") : isPrinting
     ? t("status.printing") : isPaused ? t("status.paused") : t("status.idle");
@@ -263,7 +280,7 @@ export const DashboardScreen: React.FC = () => {
         </div>
       )}
 
-      <section className={hasReel ? "monitor with-reel" : "monitor"} data-testid="print-monitor">
+      <section className={`monitor${hasReel ? " with-reel" : ""}${compact ? " printing" : ""}`} data-testid="print-monitor">
         <article className="job">
           <div className="job-head flex-wrap">
             <div className={`job-state ${!live.online ? "offline" : isPaused ? "paused" : isPrinting ? "running" : ""}`}>
@@ -286,6 +303,45 @@ export const DashboardScreen: React.FC = () => {
               <strong className="text-sky-500">{t("dash.cooling_wait")}</strong>
               <p className="mt-1">{t("dash.cooling_note")} {progress}%.</p>
             </div>
+          ) : compact ? (
+            <div className="print-overview tabular-nums" data-testid="print-overview">
+              <div className="progress-dial" role="progressbar" aria-label={t("dash.progress")}
+                aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
+                <svg viewBox="0 0 120 120" aria-hidden="true">
+                  <circle cx="60" cy="60" r="54" stroke="var(--line)" />
+                  {progress > 0 && <circle cx="60" cy="60" r="54" pathLength="100"
+                    stroke="currentColor" strokeDasharray={`${progress} 100`} strokeLinecap="round" />}
+                </svg>
+                <strong>{progress}%</strong>
+                <span title={t("dash.layer")}><Layers size={13} aria-hidden="true"/>
+                  <span className="sr-only">{t("dash.layer")}</span>
+                  {live.current_layer || 0} / {live.total_layers || "—"}
+                </span>
+              </div>
+              <div className="print-outlook">
+                <div>
+                  <span><Clock size={14}/>{t("dash.eta")}</span>
+                  <div className="eta-line" data-testid="time-left">
+                    <strong>{formatEta(live.remaining_minutes)}</strong>
+                    {live.online && isPrinting && !live.awaiting_report && live.remaining_minutes > 0 && (
+                      <span className="finish-time" title={t("dash.finish_at")}>
+                        <span className="sr-only">{t("dash.finish_at")} </span>
+                        {new Date(Date.now() + live.remaining_minutes * 60000).toLocaleTimeString(
+                          lang === "pl" ? "pl-PL" : undefined, { hour: "2-digit", minute: "2-digit" })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {hasReel && <div className="balance" data-risk={hasBalance ? risk : "unknown"} data-testid="after-balance">
+                  <span><Disc3 size={15}/>{shortfall && shortfall > 0 && hasBalance ? t("bay.short") : t("dash.after_print")}
+                    {tray && <b>{tray}</b>}
+                  </span>
+                  <strong>{hasBalance ? <>
+                    {shortfall && shortfall > 0 ? Math.ceil(shortfall) : Math.round(Math.max(0,after))} <small>g</small>
+                  </> : "—"}</strong>
+                </div>}
+              </div>
+            </div>
           ) : <div className="job-progress">
             <strong>{progress}%</strong>
             <div role="progressbar" aria-label={t("dash.progress")} aria-valuenow={progress}
@@ -304,8 +360,17 @@ export const DashboardScreen: React.FC = () => {
               />
             )}
 
-        {/* Telemetry Readout Grid */}
-        <div className="metrics">
+        {compact ? <div className="print-telemetry tabular-nums">
+          <span title={t("dash.nozzle")}><Flame size={16} className="text-orange-400"/>
+            <span className="sr-only">{t("dash.nozzle")}</span>
+            <b>{Math.round(live.nozzle_temp || 0)}°</b> / {Math.round(live.nozzle_target || 0)}°
+          </span>
+          <span title={t("dash.bed")}><Thermometer size={16} className="text-rose-400"/>
+            <span className="sr-only">{t("dash.bed")}</span>
+            <b>{Math.round(live.bed_temp || 0)}°</b> / {Math.round(live.bed_target || 0)}°
+          </span>
+          {speed && <span title={t("dash.speed")}><Gauge size={16}/><b>{speed.label}</b></span>}
+        </div> : <div className="metrics">
           <div className="rounded-xl p-3 bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
             <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-cockpit-muted">
               <Flame className="w-3.5 h-3.5 text-orange-400" />
@@ -357,7 +422,7 @@ export const DashboardScreen: React.FC = () => {
               )}
             </div>
           </div>
-        </div>
+        </div>}
 
         </article>
 
@@ -375,7 +440,7 @@ export const DashboardScreen: React.FC = () => {
               <Reel color={swatchHex(activeSpool.spool_color_hex || activeSpool.hex || loaded?.spool?.rgba)}
                 fraction={stock != null && loaded?.spool?.label_weight ? stock / loaded.spool.label_weight : 1} />
             </div>
-            <div className="risk-info">
+            <div className="risk-info" role={risk === "shortage" ? "alert" : undefined}>
               <div className="empty:hidden">
                 {Number(activeSpool.skipped_objects_count || live.skipped_objects_count || 0) > 0 && (
                   <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[11px] font-mono">
@@ -396,7 +461,7 @@ export const DashboardScreen: React.FC = () => {
                     <>
                       <AlertTriangle className="w-4 h-4 text-red-400" />
                       <span>
-                        {t("dash.risk_shortage")} {Math.round(activeSpool.shortfall_g || 0)} g
+                        {t("dash.risk_shortage")} {Math.ceil(activeSpool.shortfall_g || 0)} g
                       </span>
                     </>
                   ) : (activeSpool.risk_level || activeSpool.runout_risk) === "risk" ? (
@@ -421,26 +486,24 @@ export const DashboardScreen: React.FC = () => {
               )}
             </div>
 
-            {(activeSpool.has_usage_estimate || Number(activeSpool.estimated_total_g || 0) > 0) && (
+            {hasEstimate && !activeSpool.material_mismatch && (
               <div className="material-amounts tabular-nums">
                 <div>
                   <div className="opacity-70">{t("dash.before_print")}</div>
                   <div className="font-bold text-sm">
-                    {Math.round(activeSpool.before_print_g ?? activeSpool.spool_before_g ?? activeSpool.remaining_now_g ?? 0)} g
+                    {before == null ? "—" : Math.round(before) + " g"}
                   </div>
                 </div>
                 <div>
                   <div className="opacity-70">{forecast ? t("dash.forecast") : t("dash.now_rem")}</div>
                   <div className="font-bold text-sm">
-                    {forecast ? "≈ " : ""}{Math.round(stock ?? 0)} g
+                    {forecast ? "≈ " : ""}{stock == null ? "—" : Math.round(stock) + " g"}
                   </div>
                 </div>
-                <div>
+                {!compact && <div>
                   <div className="opacity-70">{t("dash.after_print")}</div>
-                  <div className="font-bold text-sm">
-                    {Math.round(activeSpool.after_print_g ?? activeSpool.spool_after_g ?? 0)} g
-                  </div>
-                </div>
+                  <div className="font-bold text-sm">{after == null ? "—" : Math.round(after) + " g"}</div>
+                </div>}
               </div>
             )}
 
@@ -529,34 +592,6 @@ export const DashboardScreen: React.FC = () => {
           </div>
         )}
         <div className="print-controls">
-        {/* Speed level switcher during active prints (PC, Paired Android, and Standalone Android MQTT) */}
-        {isActiveJob && !cooling && (
-          <div className="speed-row">
-            <span className="text-slate-400 font-semibold">{t("dash.speed")}</span>
-            {[
-              { lvl: 1, label: t("dash.speed_silent") },
-              { lvl: 2, label: t("dash.speed_standard") },
-              { lvl: 3, label: t("dash.speed_sport") },
-              { lvl: 4, label: t("dash.speed_ludicrous") },
-            ].map((spOpt) => (
-              <button
-                key={spOpt.lvl}
-                aria-pressed={live.speed_level === spOpt.lvl}
-                type="button"
-                disabled={!live.online || busyAction !== null}
-                onClick={() => void runPrinterPost("/api/printer/speed", { level: spOpt.lvl }, spOpt.label)}
-                className={`px-2.5 py-1 rounded-lg font-medium border transition-colors ${
-                  live.speed_level === spOpt.lvl
-                    ? "bg-bambu-500 text-white border-bambu-500"
-                    : "bg-slate-100 dark:bg-cockpit-card border-slate-300 dark:border-cockpit-border hover:border-bambu-500/50"
-                }`}
-              >
-                {spOpt.label}
-              </button>
-            ))}
-          </div>
-        )}
-
           <div className="job-buttons">
             {isPrinting && !cooling && (
               <button
@@ -610,6 +645,37 @@ export const DashboardScreen: React.FC = () => {
               />
               {t("dash.light")}
             </button>
+            {compact && <button type="button" className="control-toggle" data-testid="more-print-controls"
+              aria-expanded={moreControls} aria-controls="printer-options" title={t("dash.more_controls")}
+              aria-label={t("dash.more_controls")} onClick={()=>setMoreControls(v=>!v)}>
+              <SlidersHorizontal size={18}/>
+            </button>}
+          </div>
+          <div id="printer-options" hidden={compact && !moreControls}>
+        {/* Speed level switcher during active prints (PC, Paired Android, and Standalone Android MQTT) */}
+        {isActiveJob && !cooling && (
+          <div className="speed-row">
+            <span className="text-slate-400 font-semibold">{t("dash.speed")}</span>
+            {speeds.map((spOpt) => (
+              <button
+                key={spOpt.lvl}
+                aria-pressed={live.speed_level === spOpt.lvl}
+                type="button"
+                disabled={!live.online || busyAction !== null}
+                onClick={() => void runPrinterPost("/api/printer/speed", { level: spOpt.lvl }, spOpt.label)}
+                className={`px-2.5 py-1 rounded-lg font-medium border transition-colors ${
+                  live.speed_level === spOpt.lvl
+                    ? "bg-bambu-500 text-white border-bambu-500"
+                    : "bg-slate-100 dark:bg-cockpit-card border-slate-300 dark:border-cockpit-border hover:border-bambu-500/50"
+                }`}
+              >
+                {spOpt.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+          <div className="job-buttons">
             <button
               type="button"
               disabled={!live.online || busyAction !== null || isActiveJob}
@@ -652,6 +718,7 @@ export const DashboardScreen: React.FC = () => {
               <Sparkles className="w-3.5 h-3.5" />
               {t("dash.clear_plate")}
             </button>
+          </div>
           </div>
         </div>
       </section>

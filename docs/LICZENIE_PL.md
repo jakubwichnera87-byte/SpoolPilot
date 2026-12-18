@@ -1,4 +1,4 @@
-# Zużycie filamentu w SpoolPilot 20.0.10
+# Zużycie filamentu w SpoolPilot 20.0.11
 
 Opis dotyczy serwera Windows i Raspberry Pi oraz Androida połączonego z tym serwerem. Samodzielny Android korzysta z własnej bazy i osobnej implementacji. [Źródła danych i konfiguracja FTPS](PRINT_DATA_PL.md).
 
@@ -94,7 +94,7 @@ odpis = baza × współczynnik gęstości × (1 + straty % / 100)
 
 Współczynnik gęstości to stosunek gęstości szpuli do gęstości slicera, ograniczony do 0,80–1,25. Gdy brak wiarygodnej gęstości slicera lub różnica jest pomijalna, wynosi 1. Domyślne straty to 2%. Ustawienie materiału i odmiany może zastąpić globalne. Dla 120 g, współczynnika 1, strat 2%, stałego startu 1,5 g i braku zmian wychodzi 123,90 g. Kwoty masy są zaokrąglane do setnych grama. Taka precyzja zapisu nie określa dokładności fizycznej.
 
-Domyślnie od wersji 20.0.10 aplikacja rozdziela korekty dla dysz 0,2, 0,4, 0,6 i 0,8 mm. Przy włączonym podziale materiałów PLA Matte na 0,8 mm ma osobny współczynnik. Jeśli go brakuje, aplikacja korzysta z poprzedniej wartości materiału lub wartości ogólnej. Oznaczenie pustej szpuli ani ważenie nie nadpisze współczynników innej dyszy. Historia musi pokrywać zużycie od poprzedniego pomiaru dla jednej średnicy. Przy zmianie dyszy zważ najpierw szpulę. Pomiar po mieszanym okresie rozpocznie nową próbkę bez przypisania różnicy do ostatniej użytej dyszy.
+Domyślnie od wersji 20.0.11 aplikacja rozdziela korekty dla dysz 0,2, 0,4, 0,6 i 0,8 mm. Przy włączonym podziale materiałów PLA Matte na 0,8 mm ma osobny współczynnik. Jeśli go brakuje, aplikacja korzysta z poprzedniej wartości materiału lub wartości ogólnej. Oznaczenie pustej szpuli ani ważenie nie nadpisze współczynników innej dyszy. Historia musi pokrywać zużycie od poprzedniego pomiaru dla jednej średnicy. Przy zmianie dyszy zważ najpierw szpulę. Pomiar po mieszanym okresie rozpocznie nową próbkę bez przypisania różnicy do ostatniej użytej dyszy.
 
 Po ważeniu podaj masę samego filamentu, odejmując tarę szpuli. Przy fizycznym końcu użyj funkcji oznaczenia pustej szpuli. Przy włączonym uczeniu mechanizm porównuje stan teoretyczny przed ograniczeniem do zera z pomiarem. Domyślnie wymaga co najmniej 150 g próbki, odrzuca odchylenie ponad 15% próbki i uwzględnia 30% obserwowanej różnicy procentowej. Dla 970 g naliczonego zużycia i 30 g brakujących do faktycznego zera współczynnik 2% wzrośnie do około 2,93%, o ile próbka kwalifikuje się do uczenia. Przy sprzeczności przypisań najpierw popraw szpulę. Kalibracja wpływa na przyszłe wydruki.
 

@@ -31,7 +31,7 @@ export const DebugLogsModal: React.FC<DebugLogsModalProps> = ({ open, onClose })
       const nb = getNativeBridge();
       const mqttDiag = nb && typeof nb.getMqttDiagnostic === "function" ? nb.getMqttDiagnostic() : "N/A";
       const netMode = nb && typeof nb.getNetworkMode === "function" ? nb.getNetworkMode() : "web";
-      const appVer = nb && typeof nb.getAppVersion === "function" ? nb.getAppVersion() : "20.0.10";
+      const appVer = nb && typeof nb.getAppVersion === "function" ? nb.getAppVersion() : "20.0.11";
       const ts = new Date().toISOString().slice(0, 19);
       setDebugLogs({
         debug_logging: Boolean(st.settings.debug_logging),
