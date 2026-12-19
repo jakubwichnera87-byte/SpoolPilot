@@ -4,6 +4,7 @@
 
 | Polski | English |
 | --- | --- |
+| [20.0.12 Stable · Zmiany](v20.0.12.md) | [20.0.12 Stable · Changes](v20.0.12.md) |
 | [20.0.11 Stable · Zmiany](v20.0.11.md) | [20.0.11 Stable · Changes](v20.0.11.md) |
 | [20.0.9 · Zmiany](v20.0.9.md) | [20.0.9 · Changes](v20.0.9.md) |
 | [20.0.8 Stable · Zmiany i pliki](v20.0.8.md) | [20.0.8 Stable · Changes and downloads](v20.0.8.md) |

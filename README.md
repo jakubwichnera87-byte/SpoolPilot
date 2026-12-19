@@ -1,8 +1,8 @@
-# SpoolPilot 20.0.11 · Stable
+# SpoolPilot 20.0.12 · Stable
 
 [Latest stable release](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest)
 
-**[Polski](README_PL.md) · English** &nbsp; / &nbsp; [20.0.11 notes](docs/releases/v20.0.11.md) · [Documentation](docs/README.md) · [Raspberry Pi](docs/RASPBERRY_PI_EN.md) · [What changed](docs/releases/v20.0.11.md)
+**[Polski](README_PL.md) · English** &nbsp; / &nbsp; [20.0.12 notes](docs/releases/v20.0.12.md) · [Documentation](docs/README.md) · [Raspberry Pi](docs/RASPBERRY_PI_EN.md) · [What changed](docs/releases/v20.0.12.md)
 
 **Find a reel, check if it will last and follow the print from your phone.** SpoolPilot brings Bambu Lab printer status, AMS assignments, filament inventory and job costs together on Windows, Android and Raspberry Pi.
 
@@ -10,15 +10,15 @@
 
 *SpoolPilot 20 with a simulated P1S. The active reel has an estimated 726 g left now and 712 g after the job. The next colour change is due on layer 4.*
 
-## 20.0.11 Stable downloads
+## 20.0.12 Stable downloads
 
 | Where you want to work | Download | Start here |
 | --- | --- | --- |
-| Windows 10/11 x64 | [Windows installer · EXE](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.11/SpoolPilot_Setup_v20.0.11.exe) | Run the installer and open SpoolPilot. The desktop window uses WebView2. |
-| Android 8 or later | [Android app · APK](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.11/SpoolPilot-v20.0.11.apk) | Install the APK, then choose standalone use or pair with your PC or Pi. Keep Android System WebView current. |
-| Raspberry Pi OS 64-bit | [Server · TAR.GZ](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.11/SpoolPilot-Raspberry-Pi-v20.0.11.tar.gz) | Follow the [Pi guide](docs/RASPBERRY_PI_EN.md) to install a server that stays on when the PC is off. |
+| Windows 10/11 x64 | [Windows installer · EXE](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.12/SpoolPilot_Setup_v20.0.12.exe) | Run the installer and open SpoolPilot. The desktop window uses WebView2. |
+| Android 8 or later | [Android app · APK](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.12/SpoolPilot-v20.0.12.apk) | Install the APK, then choose standalone use or pair with your PC or Pi. Keep Android System WebView current. |
+| Raspberry Pi OS 64-bit | [Server · TAR.GZ](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.12/SpoolPilot-Raspberry-Pi-v20.0.12.tar.gz) | Follow the [Pi guide](docs/RASPBERRY_PI_EN.md) to install a server that stays on when the PC is off. |
 
-[Offline guide · ZIP](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.11/SpoolPilot-Guide-v20.0.11.zip) · [SHA-256 checksums](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.11/SHA256SUMS.txt) · [Verify the download and migrate](docs/DOCUMENTATION_EN.md#install) · [Source and development](CONTRIBUTING.md)
+[Offline guide · ZIP](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.12/SpoolPilot-Guide-v20.0.12.zip) · [SHA-256 checksums](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/download/v20.0.12/SHA256SUMS.txt) · [Verify the download and migrate](docs/DOCUMENTATION_EN.md#install) · [Source and development](CONTRIBUTING.md)
 
 > [!IMPORTANT]
 > **Upgrading from 9.5.8 or TEST?** Let the print finish, sync pending phone changes and make a private backup. The TEST Android package and Pi service have separate data. Keep the old copy until you have checked your inventory and history in stable. A backup can contain access codes and account tokens.
