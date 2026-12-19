@@ -102,3 +102,56 @@ def test_retain_ams_plan_for_same_job_only():
         page.get_by_text("New", exact=True).wait_for()
         assert not bar.is_visible()
         browser.close()
+
+
+@pytest.mark.parametrize("result,expected", [("native","Wydruk zakończony"),(2,"Wydruk zakończony"),(3,"Wydruk przerwany"),(None,"Brak potwierdzenia")])
+def test_power_lost_at_last_layer(result, expected):
+    import json
+    playwright = pytest.importorskip("playwright.sync_api")
+    entry = Path(__file__).resolve().parents[1] / "android/assets/www/index.html"
+    frame = json.loads((Path(__file__).parent / "fixtures/mqtt_ams_telemetry.json").read_text())["lost_finish"]
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width":360,"height":740}, offline=True)
+        page.set_default_timeout(5000)
+        page.add_init_script("""window.frame=""" + json.dumps(frame) + """;
+            window.old = Date.now()-11*3600000;
+            window.result=""" + json.dumps(result) + """;
+            window.NativeBridge = {
+              loadState:()=>window.name || JSON.stringify({settings:{language:"pl",cloud_sync_enabled:true},
+                cloud:{token:"simulation",uid:"test",authenticated:true},
+                printer_config:{id:1,serial_number:"A1",is_active:true,ams_type:"ams_lite"},
+                dashboard:{printer:{online:true,gcode_state:"RUNNING",last_report_ms:window.old,task_id:"754",
+                  subtask_name:window.frame.subtask_name,progress_pct:93,remaining_minutes:5,
+                  current_layer:204,total_layers:204,nozzle_temp:57,bed_temp:48,nozzle_target:0,bed_target:0}},
+                spools:[{id:1,material:"PLA",label_weight:1000,weight_used:100,remaining_g:900}]}),
+              lastPrintResult:()=>window.result==="native"? JSON.stringify({
+                serial:"A1",task:"754",state:"FINISH",received:Date.now()-3500}):"",
+              saveState:s=>{window.name=s;return true},
+              saveStateAsync:s=>{window.name=s},startMqtt:()=>{},
+              httpRequestAsync:(id,method,url)=>{
+                const task = {id:754,deviceId:"A1",status:window.result};
+                setTimeout(()=>window.__onNativeHttpAsync(id,200,JSON.stringify({hits:typeof window.result==="number"?[task]:[]}),""),10);
+              }
+            };""")
+        page.goto(entry.as_uri())
+        card = page.get_by_test_id("offline-result")
+        card.filter(has_text=expected).wait_for()
+        page.evaluate("window.onNativeMqttMessage('device/A1/report',JSON.stringify({print:window.frame}),window.old)")
+        card.filter(has_text=expected).wait_for()
+        assert not page.get_by_test_id("time-left").is_visible()
+        assert not page.get_by_role("progressbar").count()
+        if result is None:
+            assert "204/204" in card.inner_text()
+        else:
+            page.wait_for_function("window.name && JSON.parse(window.name).dashboard.printer.remaining_minutes===0")
+            assert page.evaluate("JSON.parse(window.name).spools[0].weight_used") == 100
+            page.reload()
+            card.filter(has_text=expected).wait_for()
+        page.evaluate("""window.onNativeMqttMessage('device/A1/report',JSON.stringify({print:{
+          gcode_state:"RUNNING",task_id:"755",subtask_name:"Kolejny",mc_percent:2,mc_remaining_time:52
+        }}),Date.now())""")
+        page.get_by_text("Kolejny",exact=True).wait_for()
+        assert not card.is_visible()
+        assert "52 min" in page.get_by_test_id("time-left").inner_text()
+        browser.close()

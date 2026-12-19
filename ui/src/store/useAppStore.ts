@@ -1,3 +1,4 @@
+import { closeObservedJob, restoredResult } from "../standalone/printResult";
 import { fetchPlateHeader, headerForecast } from "../standalone/cloudPlate";
 import { agreedNozzle } from "../standalone/accountingLocal";
 import { alignActive, phoneForecasts, shortageAlerts } from "../standalone/slotForecast";
@@ -49,6 +50,7 @@ import {
 import {
   computeStandaloneActiveSpoolInfo,
   findRunningCloudTask,
+  offlineResult,
   reconcileFinishedCloudTasksOffline,
   type CloudTaskPayload,
 } from "../standalone/cloudSync";
@@ -500,7 +502,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         job: s.live.subtask_name,
         progress_pct: s.live.progress_pct,
         progress: s.live.progress_pct,
-        remaining_minutes: s.live.remaining_minutes,
+        remaining_minutes: s.live.online ? s.live.remaining_minutes : 0,
         nozzle_temp: s.live.nozzle_temp,
         bed_temp: s.live.bed_temp,
         active_spool: s.live.active_print_filament?.spool_name || "",
@@ -663,6 +665,21 @@ export const useAppStore = create<AppState>((set, get) => ({
       applyThemeAndLangToDom(DEFAULT_SETTINGS.ui_theme, DEFAULT_SETTINGS.language);
     }
 
+    const recoverResult = () => {
+      const state = get();
+      if (state.transportMode !== "android_standalone") return;
+      const printer = state.dashboard?.printer_config;
+      const result = restoredResult(state.live, printer?.serial_number);
+      if (!result) return;
+      const live = { ...disconnectedSnapshot(state.live), gcode_state:result.state,
+        remaining_minutes:0, last_report_ms:result.received, active_print_filament:null, slot_forecasts:null,
+        ...(result.state === "FINISH" ? {progress_pct:100, plate_needs_clearing:true} : {}) };
+      set({live, lastCloudTask:null, prints:result.state === "FINISH" ?
+        closeObservedJob(state.prints, printer?.id, live, result.received) : state.prints});
+      get().persistSnapshot(true);
+    };
+    recoverResult();
+
     // 3. Attach to the synchronous pre-mount Android bridge & drain any early buffered events!
     attachAndroidBridgeHandler({
       onEvent: (ev) => get().handleNativeEvent(ev),
@@ -687,6 +704,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // 4. Initial sync from PC/Pi backend (pulls dashboard + FULL print history + FULL catalog!)
     await get().refreshAll(false);
+    recoverResult();
     if (!apiClient.isAndroidEnv() || apiClient.getMode() === "android_paired") {
       void get().refreshPrints();
       void get().refreshCatalogs();
@@ -753,7 +771,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     stopPhoneRefresh?.();
     if (apiClient.isAndroidEnv() && typeof window !== "undefined" && typeof document !== "undefined") {
       const resume = () => {
-        if (document.visibilityState === "visible") pollDashboard(true);
+        if (document.visibilityState === "visible") {
+          recoverResult();
+          pollDashboard(true);
+          const state = get();
+          if (!state.live.online && Date.now() - lastCloudPoll >= 30000) void state.syncBambuCloudStandalone();
+        }
       };
       window.addEventListener("online", resume);
       document.addEventListener("visibilitychange", resume);
@@ -805,6 +828,11 @@ export const useAppStore = create<AppState>((set, get) => ({
           void get().syncBambuCloudStandalone();
         }
         return;
+      }
+
+      // A manual refresh should also check the result when a paired PC is off.
+      if (!silent && !get().live.online && get().transportMode === "android_standalone") {
+        void get().syncBambuCloudStandalone();
       }
 
       // Do not replace local inventory with a stale server response after an interrupted upload.
@@ -1306,13 +1334,23 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       // Never send the current tray as historical evidence after a print.
       // Only observations made while the same device was printing can do that.
-      const nextPrints = reconciled.mergedPrints;
+      let nextPrints = reconciled.mergedPrints;
       const nextSpools = reconciled.deductedCount > 0 ? reconciled.updatedSpools : cur.spools;
       const nextSlots =
         reconciled.deductedCount > 0 ? hydrateSlotSpools(cur.slots, nextSpools) : cur.slots;
 
-      const finished = tasks.some(t => [2,3].includes(Number(t.status)) &&
-        [cur.live.task_id,cur.live.subtask_id].includes(String(t.id)));
+      // A printer can lose power before MQTT delivers FINISH. A matching cloud
+      // receipt closes only the live view. Inventory remains owned by reconciliation above.
+      const finished = offlineResult(tasks, cur.live, serial);
+      if (finished) {
+        nextLive.gcode_state = finished;
+        nextLive.remaining_minutes = 0;
+        if (finished === "FINISH") {
+          nextLive.progress_pct = 100;
+          nextLive.plate_needs_clearing = true;
+          nextPrints = closeObservedJob(nextPrints, cur.dashboard?.printer_config?.id, nextLive);
+        }
+      }
       nextLive.slot_forecasts = finished ? null : phoneForecasts(nextLive, cur.dashboard?.printer_config,
         nextSlots, cur.settings, runningTask);
       if (finished) nextLive.active_print_filament = null;

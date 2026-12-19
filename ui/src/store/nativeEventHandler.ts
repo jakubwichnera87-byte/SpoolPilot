@@ -1,3 +1,5 @@
+import { closeObservedJob } from "../standalone/printResult";
+import { coolingReadings, REPORT_STALE_MS } from "../standalone/cooling";
 import { alignActive, phoneForecasts } from "../standalone/slotForecast";
 import { materialConflict, tag, slotIssue } from "../standalone/slotCheck";
 import { parseLabel } from "../standalone/spoolLabels";
@@ -5,6 +7,7 @@ import type {
   AppSettings,
   DashboardPayload,
   LivePrinterState,
+  PrintJob,
   SlotView,
   Spool,
   TabId,
@@ -26,6 +29,7 @@ export interface NativeEventStoreContext {
   dashboard: DashboardPayload | null;
   live: LivePrinterState;
   spools: Spool[];
+  prints: PrintJob[];
   archivedSpools?: Spool[];
   slots: SlotView[];
   settings: AppSettings;
@@ -34,7 +38,7 @@ export interface NativeEventStoreContext {
   pendingOpsCount: number;
   t: (key: I18nKey) => string;
   addToast: (text: string, kind?: "success" | "error" | "info") => void;
-  persistSnapshot: () => void;
+  persistSnapshot: (synchronous?: boolean) => void;
   claimQrPairing: (rawQrOrUrl: string) => Promise<boolean>;
   refreshAll: (silent?: boolean) => Promise<void>;
   syncBambuCloudStandalone: () => Promise<boolean>;
@@ -80,6 +84,10 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           cloud_mqtt_connected: ev.connected && /cloud/i.test(ev.detail),
         },
       }) as Partial<T>);
+      if (!ev.connected && st.live.online && ["RUNNING","PAUSE","PREPARE"].includes(st.live.gcode_state)) {
+        get().persistSnapshot();
+        if (coolingReadings(st.live)) void get().syncBambuCloudStandalone();
+      }
       break;
     }
     case "cloud_auth_failed": {
@@ -101,9 +109,31 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           // Replaying the latest frame on resume must preserve its original age.
           const received = ev.receivedMs && Number.isFinite(ev.receivedMs) && ev.receivedMs > 0
             ? ev.receivedMs : Date.now();
+          // An Android service replay is a snapshot, not a new job after a cloud receipt.
+          const prior = st.live.last_report_ms;
+          const closed = ["FINISH","FAILED"].includes(st.live.gcode_state);
+          if (ev.receivedMs && prior && prior <= Date.now() &&
+              (received < prior || (closed && received === prior))) return;
+          const replay = Date.now() - received >= REPORT_STALE_MS;
+          if (replay && closed && ["RUNNING","PAUSE","PREPARE"].includes(parsed.livePatch.gcode_state ?? "")) return;
           parsed.livePatch.last_report_ms = received;
-          parsed.livePatch.printer_online = true;
+          parsed.livePatch.printer_online = !replay;
+          if (replay) parsed.livePatch.online = false;
         }
+
+        const prevState = String(st.live.gcode_state || "").toUpperCase();
+        const patch = parsed.livePatch;
+        const ending = ["FINISH","FAILED"].includes(patch.gcode_state ?? "");
+        const valid = (value?: string | null) => !!value && value !== "0" && value !== "-1";
+        // Some final frames clear the IDs. Keep the last known identity, but
+        // reject a delayed result for a different job before processing AMS data.
+        if (ending) {
+          if (!valid(patch.task_id)) delete patch.task_id;
+          if (!valid(patch.subtask_id)) delete patch.subtask_id;
+        }
+        const changedId = valid(patch.subtask_id) && valid(st.live.subtask_id) && st.live.subtask_id !== patch.subtask_id;
+        const changedTask = valid(patch.task_id) && valid(st.live.task_id) && st.live.task_id !== patch.task_id;
+        if (ending && ["PREPARE","RUNNING","PAUSE"].includes(prevState) && (changedTask || changedId)) return;
 
         const lite = st.dashboard?.printer_config?.ams_type === "ams_lite";
         const curSpools = [...st.spools];
@@ -298,12 +328,6 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           }
         }
 
-        const prevState = String(st.live.gcode_state || "").toUpperCase();
-        const previousId = st.live.subtask_id;
-        const id = parsed.livePatch.subtask_id;
-        const changedId = id && id !== "0" && previousId && previousId !== "0" && previousId !== id;
-        const taskId = parsed.livePatch.task_id;
-        const changedTask = taskId && taskId !== "0" && st.live.task_id && st.live.task_id !== "0" && st.live.task_id !== taskId;
         const freshJob = (changedTask || changedId || ["FINISH", "FAILED", "IDLE"].includes(prevState))
           && ["PREPARE", "RUNNING", "PAUSE"].includes(parsed.livePatch.gcode_state ?? "");
         const nextLive: LivePrinterState = {
@@ -322,6 +346,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
         }
         const terminal = ["FINISH", "FAILED", "IDLE"].includes(nextState);
         if (terminal) nextLive.remaining_minutes = 0;
+        if (nextState === "FINISH") nextLive.progress_pct = 100;
         if (st.transportMode === "android_standalone") {
           const { amsId, slotId } = resolveTrayNowToSlot(nextLive.active_tray);
           nextLive.active_print_filament = (nextState === "RUNNING" || nextState === "PAUSE") && amsId !== null
@@ -357,6 +382,9 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
         alignActive(nextLive);
         set({
           live: nextLive,
+          ...(nextState === "FINISH" && prevState !== "FINISH" ? {
+            prints: closeObservedJob(st.prints, st.dashboard?.printer_config?.id, nextLive, nextLive.last_report_ms),
+          } : {}),
           ...(terminal || freshJob ? { lastCloudTask: null } : {}),
           ...(spoolsChanged ? { spools: curSpools, slots: curSlots, pendingOpsCount: loadPendingOps().length } : telemetryChanged ? { slots: curSlots } : {}),
         } as Partial<T>);
@@ -427,7 +455,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
             );
           }
 
-          if (spoolsChanged || prevState !== nextState) get().persistSnapshot();
+          if (spoolsChanged || prevState !== nextState) get().persistSnapshot(terminal);
 
           if (st.cloudSession?.token && st.settings.cloud_sync_enabled !== false) {
             if (!["RUNNING", "PAUSE"].includes(prevState) && nextState === "RUNNING") {

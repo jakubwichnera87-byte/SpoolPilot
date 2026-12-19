@@ -138,6 +138,23 @@ public class PrintProgressService extends Service {
     private volatile String lastState = "IDLE";
     private volatile String lastNonOfflineState = "IDLE";
     private volatile String lastSubtaskId = "";
+    private volatile String lastTaskId = "";
+
+    // The widget snapshot becomes OFFLINE on power loss. Keep the final MQTT
+    // receipt independently so the WebView can recover after being suspended.
+    private void saveJobResult(String state, long receivedMs) {
+        try {
+            JSONObject result = new JSONObject();
+            result.put("serial", serial);
+            result.put("task", lastTaskId);
+            result.put("subtask", lastSubtaskId);
+            result.put("state", state);
+            result.put("received", receivedMs);
+            getSharedPreferences("print_result", MODE_PRIVATE).edit()
+                .putString("last", result.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
     private final java.util.concurrent.atomic.AtomicInteger alertSeq = new java.util.concurrent.atomic.AtomicInteger(2000);
     private volatile long lastUiNotifMs = 0;
 
@@ -945,6 +962,7 @@ public class PrintProgressService extends Service {
                     boolean hadPrevSerial = !serial.isEmpty();
                     serial = nextSerial;
                     lastNonOfflineState = "IDLE";
+                    lastTaskId = lastSubtaskId = "";
                     lastLanAuthFailed = false;
                     lastCloudCodeRefreshMs = 0L;
                     if (!sameAsOverride) {
@@ -1459,16 +1477,27 @@ public class PrintProgressService extends Service {
             String rawState = pr.has("gcode_state") ? MqttHelper.optStr(pr, "gcode_state", "").toUpperCase(Locale.ROOT) : "";
             boolean isClearedFinish = plateCleared && ("FINISH".equals(rawState) || (rawState.isEmpty() && "IDLE".equals(gcodeState)));
             if (!isClearedFinish) {
+                String task = MqttHelper.optStr(pr, "task_id", "").trim();
                 String id = MqttHelper.optStr(pr, "subtask_id", "").trim();
+                if ("0".equals(task) || "-1".equals(task)) task = "";
+                if ("0".equals(id) || "-1".equals(id)) id = "";
                 boolean newId = !id.isEmpty() && !"0".equals(id) && !lastSubtaskId.isEmpty()
                         && !"0".equals(lastSubtaskId) && !lastSubtaskId.equals(id);
                 boolean starting = "PREPARE".equals(rawState) || "RUNNING".equals(rawState) || "PAUSE".equals(rawState);
-                if (starting && (newId || "IDLE".equals(lastNonOfflineState)
+                boolean newTask = !task.isEmpty() && !lastTaskId.isEmpty() && !lastTaskId.equals(task);
+                if (starting && (newTask || newId || "IDLE".equals(lastNonOfflineState)
                         || "FINISH".equals(lastNonOfflineState) || "FAILED".equals(lastNonOfflineState))) {
                     pct = etaMin = layer = totLayers = 0;
-                    jobName = lastSubtaskId = "";
+                    jobName = lastSubtaskId = lastTaskId = "";
+                    getSharedPreferences("print_result", MODE_PRIVATE).edit().remove("last").apply();
                 }
                 if (!id.isEmpty()) lastSubtaskId = id;
+                if (!task.isEmpty()) lastTaskId = task;
+                if (("FINISH".equals(rawState) || "FAILED".equals(rawState))
+                        && (!rawState.equals(lastNonOfflineState) || newId || newTask)
+                        && (!lastSubtaskId.isEmpty() || !lastTaskId.isEmpty())) {
+                    saveJobResult(rawState, receivedMs);
+                }
                 if (pr.has("mc_percent")) { pct = pr.optInt("mc_percent", pct); changed = true; }
                 if (pr.has("mc_remaining_time")) { etaMin = pr.optInt("mc_remaining_time", etaMin); changed = true; }
                 if (pr.has("layer_num")) { layer = pr.optInt("layer_num", layer); changed = true; }

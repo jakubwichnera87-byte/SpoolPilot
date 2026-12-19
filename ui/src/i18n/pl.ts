@@ -512,6 +512,8 @@ export const pl: Record<I18nKey, string> = {
   "dash.bed": "Stół",
   "dash.layer": "Warstwa",
   "dash.more_controls": "Prędkość i sterowanie stołem",
+  "dash.end_unknown": "Brak potwierdzenia zakończenia",
+  "dash.last_layer": "Ostatnia zgłoszona warstwa",
   "dash.eta": "Pozostało",
   "dash.progress": "Postęp",
   "dash.cool_bed": "Schłódź stół",

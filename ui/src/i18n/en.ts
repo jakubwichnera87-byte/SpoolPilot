@@ -510,6 +510,8 @@ export const en = {
   "dash.bed": "Bed",
   "dash.layer": "Layer",
   "dash.more_controls": "Speed and bed controls",
+  "dash.end_unknown": "Print outcome unconfirmed",
+  "dash.last_layer": "Last reported layer",
   "dash.eta": "ETA",
   "dash.progress": "Progress",
   "dash.cool_bed": "Cool Bed",

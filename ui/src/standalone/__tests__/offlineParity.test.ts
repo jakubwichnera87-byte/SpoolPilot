@@ -626,3 +626,59 @@ it.each(weighFixture.nozzle_samples.map(sizes => ({sizes})))("isolates nozzle le
     expect(app.state.settings.material_waste_factors).toEqual({});
   }
 });
+
+it("does not revive a finished job from an old Android MQTT replay", () => {
+  const {state,emit,spool} = setup();
+  const old = Date.now() - 11 * 3600000;
+  const replay = {type:"mqtt_message" as const, topic:"report", receivedMs:old,
+    payload:JSON.stringify({print:telemetry.lost_finish})};
+  emit(replay);
+  expect(state.live).toMatchObject({online:false,progress_pct:93,current_layer:204});
+  const initial = spool.weight_used;
+  emit({type:"mqtt_message",topic:"report",payload:JSON.stringify({print:{gcode_state:"FINISH",task_id:"754"}})});
+  emit(replay);
+  expect(state.live).toMatchObject({gcode_state:"FINISH",progress_pct:100,remaining_minutes:0});
+  expect(spool.weight_used).toBe(initial);
+  emit({type:"mqtt_message",topic:"report",payload:JSON.stringify({print:{gcode_state:"RUNNING",task_id:"755",mc_percent:1}})});
+  expect(state.live).toMatchObject({gcode_state:"RUNNING",online:true,progress_pct:1,current_layer:0});
+});
+
+it("closes immediately at FINISH, then charges once when the Cloud reports grams", () => {
+  const {state,emit,applyLocalPrinterSave,spool} = setup();
+  const {open,task,printer} = tasks.phone_handoff;
+  applyLocalPrinterSave(printer);
+  const printerId = state.dashboard!.printer_config!.id;
+  state.prints = [{...open,printer_id:printerId} as PrintJob];
+  state.spools = [{...spool,id:10,weight_used:200,remaining_g:800}];
+  const send = (gcode_state:string,task_id:string) => emit({type:"mqtt_message", topic:"report",
+    payload:JSON.stringify({print:{gcode_state,task_id,mc_percent:93,mc_remaining_time:5}})});
+  send("RUNNING","888");
+  send("FINISH","999");
+  expect(state.live.gcode_state).toBe("RUNNING");
+  expect(state.prints[0]?.status).toBe("printing");
+  send("FINISH","0");
+  send("FINISH","0");
+  expect(state.live).toMatchObject({gcode_state:"FINISH",task_id:"888",progress_pct:100,remaining_minutes:0,
+    plate_needs_clearing:true,active_print_filament:null});
+  expect(state.persistSnapshot).toHaveBeenLastCalledWith(true);
+  expect(state.prints[0]).toMatchObject({status:"completed",awaiting_cloud_usage:true,notes:"retain"});
+  expect(state.spools[0]?.weight_used).toBe(200);
+  const params = {printer:state.dashboard!.printer_config,existingPrints:state.prints,spools:state.spools,
+    tasks:[task],slots:state.slots,wasteMultiplierPct:0,perPrintOverheadG:0};
+  const result = reconcileFinishedCloudTasksOffline(params);
+  expect(result.mergedPrints).toHaveLength(1);
+  expect(result.mergedPrints[0]).toMatchObject({id:31,grams_deducted:true,status:"completed",notes:"retain"});
+  expect(result.updatedSpools[0]?.weight_used).toBe(245);
+  const retry = reconcileFinishedCloudTasksOffline({...params,existingPrints:result.mergedPrints,spools:result.updatedSpools});
+  expect(retry.deductedCount).toBe(0);
+  expect(retry.updatedSpools[0]?.weight_used).toBe(245);
+});
+
+it("does not close a different subtask or ambiguous history row", async () => {
+  const {closeObservedJob} = await import("../printResult");
+  const {open,printer} = tasks.phone_handoff;
+  const live = {...DEFAULT_LIVE,task_id:"888",subtask_id:"777"};
+  for (const rows of [[open,{...open,id:33}], [{...open,subtask_id:"778"}], [{...open,printer_id:6}]]) {
+    expect(closeObservedJob(rows as PrintJob[],printer.id,live)).toBe(rows);
+  }
+});

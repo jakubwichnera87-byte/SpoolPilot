@@ -102,6 +102,12 @@ def test_android_direct_lan_no_pc(tmp_path):
             receive("FINISH", 100)
             page.get_by_text("100%", exact=True).first.wait_for()
             assert not page.get_by_role("button", name="Pause", exact=True).is_visible()
+            page.locator(".job-state").filter(has_text="Print Finished").wait_for()
+            page.evaluate("window.onNativeMqttStatus('disconnected')")
+            card = page.get_by_test_id("offline-result")
+            card.filter(has_text="Print Finished").wait_for()
+            assert "100%" in card.inner_text()
+            assert not page.get_by_test_id("time-left").is_visible()
             assert not errors
             browser.close()
     finally:

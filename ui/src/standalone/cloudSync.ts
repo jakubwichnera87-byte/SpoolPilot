@@ -2,7 +2,7 @@
  * Standalone Android Bambu Cloud running-task grams & per-slot breakdown engine.
  * Verified against `tests/fixtures/cloud_tasks_grams.json`.
  */
-import type { ActivePrintFilament, AppSettings, PrintJob, SlotView, Spool } from "../types/domain";
+import type { ActivePrintFilament, AppSettings, LivePrinterState, PrintJob, SlotView, Spool } from "../types/domain";
 import { agreedNozzle, buildFilamentAccountingBreakdown, classifyRunoutRisk, driftMarginG, gramsSinceWeigh, round2, wasteForMaterial } from "./accountingLocal";
 import { beforeLastWeigh, utcMillis } from "./manualPrint";
 import { materialConflict, slotIssue } from "./slotCheck";
@@ -202,6 +202,17 @@ export function computeStandaloneActiveSpoolInfo(params: {
   };
 }
 
+/** Match only an unambiguous receipt from this printer. A title can be reused. */
+export function offlineResult(tasks: CloudTaskPayload[], live: LivePrinterState, serial?: string) {
+  if (!serial || live.online || !["RUNNING","PAUSE","PREPARE","PAUSED","PRINTING"].includes(live.gcode_state)) return null;
+  const ids = [live.task_id, live.subtask_id].filter(id => id && id !== "0" && id !== "-1");
+  const matches = tasks.filter(task => task.deviceId?.trim().toUpperCase() === serial &&
+    ids.includes(String(task.id ?? "").trim()));
+  if (matches.length !== 1) return null;
+  const status = Number(matches[0]!.status);
+  return status === 2 ? "FINISH" : status === 3 ? "FAILED" : null;
+}
+
 export function findRunningCloudTask(
   tasks: CloudTaskPayload[],
   subtaskName?: string,
@@ -260,7 +271,8 @@ export function reconcileFinishedCloudTasksOffline(params: {
     perPrintOverheadG = 1.5,
   } = params;
 
-  const isOpen = (job: PrintJob) => ["printing","finalizing","needs_review"].includes(job.status)
+  const isOpen = (job: PrintJob) => (["printing","finalizing","needs_review"].includes(job.status)
+      || (job.status === "completed" && job.awaiting_cloud_usage === true))
     && !job.grams_deducted && job.logged_grams == null && !job.slot_breakdown?.length;
   const printer = params.printer;
   const serial = printer?.serial_number?.trim().toUpperCase();
@@ -318,6 +330,7 @@ export function reconcileFinishedCloudTasksOffline(params: {
     // status=2 (completed), status=3 (failed/cancelled)
     const stNum = Number(task.status);
     if (stNum !== 2 && stNum !== 3) continue;
+    if (open?.awaiting_cloud_usage && stNum !== 2) continue;
 
     const { totalJobG, perSlotGrams } = extractCloudTaskSlotGrams(task);
     if (totalJobG <= 0 && !(open && stNum === 3)) continue;
@@ -401,6 +414,7 @@ export function reconcileFinishedCloudTasksOffline(params: {
       id: open?.id ?? nextTempPrintId--,
       printer_id: open?.printer_id ?? printer?.id,
       running_feed: undefined,
+      awaiting_cloud_usage: undefined,
       cloud_task_id: tid,
       title: String(open?.title || task.title || `Cloud Print #${tid}`),
       status: cancelled ? "cancelled" : "completed",

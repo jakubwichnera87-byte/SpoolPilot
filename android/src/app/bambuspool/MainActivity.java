@@ -1582,6 +1582,12 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         }
 
         @JavascriptInterface
+        public String lastPrintResult() {
+            return MainActivity.this.getSharedPreferences("print_result", android.content.Context.MODE_PRIVATE)
+                    .getString("last", "");
+        }
+
+        @JavascriptInterface
         public String loadState() {
             return MqttHelper.loadStoreRaw(MainActivity.this);
         }

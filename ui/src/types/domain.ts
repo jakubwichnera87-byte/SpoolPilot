@@ -444,6 +444,7 @@ export interface PrintSlotUsage {
 }
 
 export interface PrintJob {
+  awaiting_cloud_usage?: boolean;
   settings?: {nozzle?: string | number} | null;
   subtask_id?: string | null;
   reported_task_id?: string | null;

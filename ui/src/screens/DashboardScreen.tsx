@@ -1,4 +1,4 @@
-import { coolingAfterLayers, displayedStock } from "../standalone/cooling";
+import { coolingAfterLayers, coolingReadings, displayedStock, REPORT_STALE_MS } from "../standalone/cooling";
 import { PlatePlan } from "../components/PlatePlan";
 import { BayEstimate } from "../components/BayEstimate";
 import { MountPicker } from "../components/MountPicker";
@@ -243,6 +243,19 @@ export const DashboardScreen: React.FC = () => {
   const cooling = coolingAfterLayers(live);
   const {grams: stock, forecast} = displayedStock(activeSpool, cooling);
   const hasReel = !!(activeSpool?.spool_name || activeSpool?.spool_label);
+  const offlineEnd = !live.online && (stateUpper === "FINISH" || stateUpper === "FAILED");
+  const unconfirmed = !live.online && isActiveJob;
+  const lastCooling = unconfirmed && coolingReadings(live);
+  const lastReport = unconfirmed ? live.last_report_ms : null;
+  const [, refreshAge] = useState(0);
+  React.useEffect(() => {
+    if (!lastReport) return;
+    const wait = lastReport + REPORT_STALE_MS - Date.now();
+    if (wait <= 0 || wait > REPORT_STALE_MS) return;
+    const timer = setTimeout(() => refreshAge(n => n + 1), wait + 50);
+    return () => clearTimeout(timer);
+  }, [lastReport]);
+  const pendingEnd = lastCooling || (!!lastReport && Date.now() - lastReport >= REPORT_STALE_MS);
   const compact = isActiveJob && !cooling;
   const hasEstimate = activeSpool?.has_usage_estimate || plannedGrams > 0;
   const after = activeSpool?.after_print_g ?? activeSpool?.spool_after_g;
@@ -257,8 +270,10 @@ export const DashboardScreen: React.FC = () => {
     { lvl: 4, label: t("dash.speed_ludicrous") },
   ];
   const speed = speeds.find(option => option.lvl === live.speed_level);
-  const progress = Math.max(0, Math.min(100, Math.round(live.progress_pct || 0)));
-  const status = live.awaiting_report ? t("link.wait") : !live.online ? t("status.offline") : cooling ? t("status.cooling") : isPrinting
+  const progress = stateUpper === "FINISH" ? 100 : Math.max(0, Math.min(100, Math.round(live.progress_pct || 0)));
+  const status = live.awaiting_report ? t("link.wait") : !live.online ? t("status.offline") :
+    stateUpper === "FINISH" ? t("notif.print_finished_title") : stateUpper === "FAILED" ? t("notif.print_failed_title") :
+    cooling ? t("status.cooling") : isPrinting
     ? t("status.printing") : isPaused ? t("status.paused") : t("status.idle");
 
   return (
@@ -280,7 +295,25 @@ export const DashboardScreen: React.FC = () => {
         </div>
       )}
 
-      <section className={`monitor${hasReel ? " with-reel" : ""}${compact ? " printing" : ""}`} data-testid="print-monitor">
+      {(offlineEnd || pendingEnd) ? (
+        <section className="monitor" data-testid="print-monitor">
+          <div className="job-head flex-wrap">
+            <div className="job-state offline"><span/>{t("status.offline")}</div>
+            {live.last_report_ms ? <ReportAge stamp={live.last_report_ms}/> : null}
+          </div>
+          <div className="job-name"><h2>{live.subtask_name || dashboard?.printer_config?.name}</h2></div>
+          <div role="status" data-testid="offline-result" className="text-sm space-y-1">
+            <strong className={stateUpper === "FINISH" ? "text-emerald-500" : "text-amber-500"}>
+              {t(pendingEnd ? "dash.end_unknown" : stateUpper === "FINISH" ? "notif.print_finished_title" : "notif.print_failed_title")}
+              {stateUpper === "FINISH" && " · 100%"}
+            </strong>
+            {pendingEnd && live.total_layers > 0 && <p className="stale-reading">
+              {t("dash.last_layer")} {live.current_layer}/{live.total_layers}
+              {lastCooling && <span> · {t("dash.heating")} {t("dash.heating_off").toLowerCase()}</span>}
+            </p>}
+          </div>
+        </section>
+      ) : <section className={`monitor${hasReel ? " with-reel" : ""}${compact ? " printing" : ""}`} data-testid="print-monitor">
         <article className="job">
           <div className="job-head flex-wrap">
             <div className={`job-state ${!live.online ? "offline" : isPaused ? "paused" : isPrinting ? "running" : ""}`}>
@@ -322,7 +355,7 @@ export const DashboardScreen: React.FC = () => {
                 <div>
                   <span><Clock size={14}/>{t("dash.eta")}</span>
                   <div className="eta-line" data-testid="time-left">
-                    <strong>{formatEta(live.remaining_minutes)}</strong>
+                    <strong>{unconfirmed ? "—" : formatEta(live.remaining_minutes)}</strong>
                     {live.online && isPrinting && !live.awaiting_report && live.remaining_minutes > 0 && (
                       <span className="finish-time" title={t("dash.finish_at")}>
                         <span className="sr-only">{t("dash.finish_at")} </span>
@@ -407,10 +440,11 @@ export const DashboardScreen: React.FC = () => {
           <div className="rounded-xl p-3 bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border">
             <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-cockpit-muted">
               <Clock className="w-3.5 h-3.5 text-bambu-400" />
-              {cooling ? t("dash.heating") : t("dash.eta")}
+              {cooling || stateUpper === "FINISH" ? t("dash.heating") : t("dash.eta")}
             </div>
             <div className="mt-1 font-mono font-bold text-base tabular-nums flex items-baseline gap-2 flex-wrap">
-              <strong>{cooling ? t("dash.heating_off") : formatEta(live.remaining_minutes)}</strong>
+              <strong>{cooling || (stateUpper === "FINISH" && !live.nozzle_target && !live.bed_target) ?
+                t("dash.heating_off") : stateUpper === "FINISH" || stateUpper === "FAILED" ? "—" : formatEta(live.remaining_minutes)}</strong>
               {!cooling && live.online && isPrinting && (live.remaining_minutes || 0) > 0 && (
                 <span className="finish-time" title={t("dash.finish_at")}>
                   <span className="sr-only">{t("dash.finish_at")} </span>
@@ -721,7 +755,7 @@ export const DashboardScreen: React.FC = () => {
           </div>
           </div>
         </div>
-      </section>
+      </section>}
 
         {/* Active HMS Printer Alerts */}
         {Array.isArray(live.hms_alerts) && live.hms_alerts.length > 0 && (
@@ -760,7 +794,7 @@ export const DashboardScreen: React.FC = () => {
           </button>
         </div>
 
-        {isActiveJob && transportMode === "android_standalone" && unpaired &&
+        {isActiveJob && !pendingEnd && transportMode === "android_standalone" && unpaired &&
           live.slot_forecasts?.rows.some(r => r.spool_id && r.source === "unknown" &&
             (r.slot_id === live.active_tray || live.active_tray == null)) && (
           <div className="text-sm space-y-2">
@@ -774,7 +808,7 @@ export const DashboardScreen: React.FC = () => {
         <div className="tray-grid">
           {slots.map((slot) => {
             const sp = slot.spool;
-            const plan = isActiveJob ? live.slot_forecasts : null;
+            const plan = isActiveJob && !pendingEnd ? live.slot_forecasts : null;
             const estimate = plan?.rows.find(r => r.ams_id === slot.ams_id && r.slot_id === slot.slot_id && r.spool_id === (sp?.id ?? null));
             const reading = slotReading(slot);
             const issue = live.online ? slotIssue(slot) : undefined;

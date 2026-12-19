@@ -55,6 +55,7 @@ export interface NativeBridgeApi {
   openExternalUrl?: (url: string) => void;
   openBambuHandy?: () => boolean;
   saveTextToDownloads?: (fileName: string, content: string, mimeType: string) => string;
+  lastPrintResult?: () => string;
   clearFinishedPrintState?: () => void;
   shareText?: (title: string, text: string) => void;
 

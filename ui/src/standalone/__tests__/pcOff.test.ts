@@ -99,3 +99,35 @@ it("migrates pending edits to native storage, surviving a reset of the local pag
   expect(api.loadPendingOps()).toEqual([]);
   expect(raw).toBe("[]");
 });
+
+it("accepts only the offline job's unambiguous printer and task IDs", async () => {
+  const {offlineResult} = await import("../cloudSync");
+  const {DEFAULT_LIVE} = await import("../../store/storeHelpers");
+  const frame = {...DEFAULT_LIVE, gcode_state:"RUNNING", online:false, task_id:"754", subtask_id:"124"};
+  const task = {id:754,deviceId:"A1",status:2};
+  expect(offlineResult([task],frame,"A1")).toBe("FINISH");
+  expect(offlineResult([{...task,status:3}],frame,"A1")).toBe("FAILED");
+  expect(offlineResult([{...task,id:124}],frame,"A1")).toBe("FINISH");
+  expect(offlineResult([task],{...frame,online:true},"A1")).toBeNull();
+  expect(offlineResult([task],{...frame,gcode_state:"FAILED"},"A1")).toBeNull();
+  expect(offlineResult([task],frame,"OTHER")).toBeNull();
+  expect(offlineResult([{...task,deviceId:undefined}],frame,"A1")).toBeNull();
+  expect(offlineResult([task,{...task,id:124,status:1}],frame,"A1")).toBeNull();
+  expect(offlineResult([{...task,id:0}],{...frame,task_id:"0"},"A1")).toBeNull();
+  expect(offlineResult([{...task,id:755}],frame,"A1")).toBeNull();
+});
+
+it("recovers a background result only for the same printer and current print", async () => {
+  const {restoredResult} = await import("../printResult");
+  const {DEFAULT_LIVE} = await import("../../store/storeHelpers");
+  const received = Date.now() - 1500;
+  const receipt = {serial:"A1", task:"754", subtask:"124", state:"FINISH", received};
+  vi.stubGlobal("NativeBridge", {lastPrintResult:()=>JSON.stringify(receipt)});
+  const live = {...DEFAULT_LIVE, gcode_state:"RUNNING", task_id:"754", subtask_id:"124", last_report_ms:received-500};
+  expect(restoredResult(live,"a1")).toEqual({state:"FINISH",received});
+  expect(restoredResult(live,"A2")).toBeNull();
+  for (const patch of [{task_id:"755"}, {subtask_id:"125"}, {task_id:"0",subtask_id:"-1"},
+      {gcode_state:"FINISH"}, {last_report_ms:received+500}]) {
+    expect(restoredResult({...live,...patch},"A1")).toBeNull();
+  }
+});
