@@ -97,6 +97,7 @@ export interface Spool {
     prints_count?: number;
   } | null;
   updated_at?: string;
+  cloud_spool_id?: number | null;
   created_at?: string;
 }
 

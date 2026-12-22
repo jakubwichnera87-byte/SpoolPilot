@@ -2,6 +2,10 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md) | [Archiwum wydań](docs/releases/README.md)
 
+## [20.0.15] Stable
+
+- Naprawiono synchronizację zarchiwizowanych i zakończonych („Pusta · 0 g”) szpul między PC a Androidem: automatyczne odświeżanie `archivedSpools` w `refreshAll()`, koniec fałszywego odrzucania offline `spool_finish`/`spool_delete` po synchronizacji Bambu Cloud, spójne Archiwizuj vs Usuń trwale między PC a Androidem oraz blokada odradzania się zarchiwizowanych szpul Bambu RFID jako nowych 1000 g. [PL / EN](docs/releases/v20.0.15.md)
+
 ## [20.0.14] Stable
 
 - 1-klikowe podawanie z zewnętrznej suszarki przez AMS (bypass AMS PTFE): odblokowuje wybór dowolnej szpuli z suszarki mimo wiszącej fizycznej szpuli Bambu RFID na AMS Lite, automatycznie wstrzymuje/przywraca czytnik RFID AMS i wgrywa profil szpuli w trybie LAN-Only + Developer Mode (PC, Raspberry Pi i Android Standalone), działa w 100% bezpiecznie w trybie Cloud-Safe bez komend zapisu MQTT oraz wyklucza zbaipasowane sloty z uczenia dryftu `%` AMS. [PL / EN](docs/releases/v20.0.14.md)

@@ -41,7 +41,7 @@ try:
 except Exception:  # pragma: no cover - headless Linux CI without GUI runtime
     webview = None  # type: ignore[assignment]
 
-APP_VERSION = "20.0.14"
+APP_VERSION = "20.0.15"
 WINDOW_TITLE = "SpoolPilot — Bambu Lab 3D Printer & Filament Command Center"
 
 

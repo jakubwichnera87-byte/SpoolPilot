@@ -143,7 +143,7 @@ export interface OfflineActions {
   calibrateFullSpool: (spoolId: number, grossWeightG: number, receipt: string) => void;
   applyLocalSpoolFinish: (spoolId: number) => EmaCalibrationResult | null;
   applyLocalSpoolRestore: (spoolId: number) => void;
-  applyLocalSpoolDelete: (spoolId: number) => void;
+  applyLocalSpoolDelete: (spoolId: number, permanent?: boolean) => void;
   applyLocalSlotAssign: (
     amsId: number,
     slotId: number,
@@ -325,7 +325,11 @@ export function createOfflineSlice<T extends OfflineSliceState>(
           st.live.active_print_filament?.spool_id === spoolId) throw Error("Active print");
       const { nextSettings, calRes, mixed } = measuredSettings(st, original, 0,
         original.label_weight-original.weight_used, gramsSinceWeigh(original));
-      const op = enqueuePendingOp("spool_finish", { spool_id: spoolId, skip_calibration: mixed });
+      const op = enqueuePendingOp("spool_finish", {
+        spool_id: spoolId,
+        skip_calibration: mixed,
+        ...(original.cloud_spool_id ? { cloud_spool_id: original.cloud_spool_id } : {}),
+      });
       set((s) => {
         const target = s.spools.find((sp) => sp.id === spoolId);
         if (!target) return { pendingOpsCount: loadPendingOps().length } as Partial<T>;
@@ -347,7 +351,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         return {
           spools: nextSpools,
           settings: nextSettings,
-          archivedSpools: [archivedItem, ...s.archivedSpools],
+          archivedSpools: [archivedItem, ...s.archivedSpools.filter((sp) => sp.id !== spoolId)],
           ...detachSpool(s, spoolId),
           pendingOpsCount: loadPendingOps().length,
         } as Partial<T>;
@@ -368,7 +372,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         const restored: Spool = { ...target, archived: false, empty_undo:undefined,
           ...(pending ? { weight_used:pending.used, remaining_g:pending.remaining, theoretical_remaining_g:target.label_weight-pending.used,
             grams_used_since_last_weigh:pending.since, last_weighed_at:pending.weighed } : {}) };
-        const nextSpools = [restored, ...s.spools];
+        const nextSpools = [restored, ...s.spools.filter((sp) => sp.id !== spoolId)];
         const nextArchived = s.archivedSpools.filter((sp) => sp.id !== spoolId);
         return {
           spools: nextSpools,
@@ -381,11 +385,35 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       get().persistSnapshot();
     },
 
-    applyLocalSpoolDelete: (spoolId) => {
-      enqueuePendingOp("spool_delete", { spool_id: spoolId, permanent: true });
+    applyLocalSpoolDelete: (spoolId, permanent = false) => {
+      const st = get();
+      const activeTarget = st.spools.find((sp) => sp.id === spoolId);
+      const archivedTarget = st.archivedSpools.find((sp) => sp.id === spoolId);
+      const target = activeTarget ?? archivedTarget;
+      const isPermanent = Boolean(permanent || (!activeTarget && archivedTarget));
+      enqueuePendingOp("spool_delete", {
+        spool_id: spoolId,
+        permanent: isPermanent,
+        ...(target?.cloud_spool_id ? { cloud_spool_id: target.cloud_spool_id } : {}),
+      });
       set((s) => {
         const nextSpools = s.spools.filter((sp) => sp.id !== spoolId);
-        const nextArchived = s.archivedSpools.filter((sp) => sp.id !== spoolId);
+        const curActive = s.spools.find((sp) => sp.id === spoolId);
+        const nextArchived = isPermanent
+          ? s.archivedSpools.filter((sp) => sp.id !== spoolId)
+          : curActive
+            ? [
+                {
+                  ...curActive,
+                  archived: true,
+                  dryer_active: null,
+                  drying_started_at: undefined,
+                  drying_until: undefined,
+                  drying_target_temp: undefined,
+                },
+                ...s.archivedSpools.filter((sp) => sp.id !== spoolId),
+              ]
+            : s.archivedSpools;
         return {
           spools: nextSpools,
           archivedSpools: nextArchived,

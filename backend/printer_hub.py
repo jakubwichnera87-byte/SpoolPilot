@@ -5508,18 +5508,22 @@ class PrinterHub:
 
             if spool is None:
                 archived_spool = None
-                if tray_info["tray_uuid"]:
+                rfid_ids_chk = [
+                    rid
+                    for rid in (
+                        str(tray_info.get("tray_uuid") or "").strip().upper(),
+                        str(tray_info.get("tag_uid") or "").strip().upper(),
+                    )
+                    if len(rid) >= 8 and not all(ch == "0" for ch in rid)
+                ]
+                for rid in rfid_ids_chk:
                     cur_arch = await conn.execute(
-                        "SELECT id FROM spools WHERE UPPER(tray_uuid) = ? AND archived = 1 LIMIT 1",
-                        (tray_info["tray_uuid"],),
+                        "SELECT id FROM spools WHERE (UPPER(tray_uuid) = ? OR UPPER(tag_uid) = ?) AND archived = 1 LIMIT 1",
+                        (rid, rid),
                     )
                     archived_spool = await cur_arch.fetchone()
-                if archived_spool is None and tray_info["tag_uid"]:
-                    cur_arch = await conn.execute(
-                        "SELECT id FROM spools WHERE UPPER(tag_uid) = ? AND archived = 1 LIMIT 1",
-                        (tray_info["tag_uid"],),
-                    )
-                    archived_spool = await cur_arch.fetchone()
+                    if archived_spool is not None:
+                        break
                 if archived_spool is not None:
                     self._last_rfid_sig[(ams_id, slot_id)] = sig
                     return

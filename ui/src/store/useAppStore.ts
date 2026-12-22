@@ -912,10 +912,23 @@ export const useAppStore = create<AppState>((set, get) => ({
       const statsTotal = Number(dash.stats?.total_prints || 0);
       const nextTotalPrints = Math.max(statsTotal, mergedPrints.length);
 
+      const prevSpools = get().spools;
+      const prevArchived = get().archivedSpools;
+      const activeIds = new Set(labeledSpools.map((s) => s.id));
+      const prunedArchived = prevArchived.filter((s) => !activeIds.has(s.id));
+      const expectedArchivedCount =
+        typeof dash.archived_spools_count === "number" ? dash.archived_spools_count : null;
+      const activeDisappeared = prevSpools.some((s) => !activeIds.has(s.id));
+      const archivedNeedsSync =
+        (expectedArchivedCount !== null && expectedArchivedCount !== prunedArchived.length) ||
+        activeDisappeared ||
+        prunedArchived.length !== prevArchived.length;
+
       set({
         dashboard: nextDash,
         live: nextLive,
         spools: nextDash.spools,
+        archivedSpools: prunedArchived,
         slots: nextDash.slots,
         prints: mergedPrints,
         totalPrintsCount: nextTotalPrints,
@@ -927,6 +940,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         lastError: null,
       });
       get().persistSnapshot();
+
+      // Keep archivedSpools in sync with PC so archived RFID tombstones and restored spools never diverge.
+      if (archivedNeedsSync) {
+        void get().refreshSpools(true);
+      }
 
       // If backend has more prints than currently loaded in memory, fetch the full history!
       if (statsTotal > mergedPrints.length) {
@@ -956,10 +974,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (protectPhoneState()) return;
       const list = (Array.isArray(res) ? res : res.spools ?? res.items ?? []).map(catalogSpool);
       if (includeArchived) {
-        set({
-          spools: list.filter((s) => !s.archived),
-          archivedSpools: list.filter((s) => Boolean(s.archived)),
-        });
+        const activeList = list.filter((s) => !s.archived);
+        const archivedList = list.filter((s) => Boolean(s.archived));
+        set((s) => ({
+          spools: activeList,
+          archivedSpools: archivedList,
+          dashboard: s.dashboard
+            ? { ...s.dashboard, spools: activeList, archived_spools_count: archivedList.length }
+            : s.dashboard,
+        }));
       } else {
         set({ spools: list });
       }

@@ -4,6 +4,7 @@
 
 | Polski | English |
 | --- | --- |
+| [20.0.15 Stable · Zmiany](v20.0.15.md) | [20.0.15 Stable · Changes](v20.0.15.md) |
 | [20.0.14 Stable · Zmiany](v20.0.14.md) | [20.0.14 Stable · Changes](v20.0.14.md) |
 | [20.0.13 Stable · Zmiany](v20.0.13.md) | [20.0.13 Stable · Changes](v20.0.13.md) |
 | [20.0.12 Stable · Zmiany](v20.0.12.md) | [20.0.12 Stable · Changes](v20.0.12.md) |

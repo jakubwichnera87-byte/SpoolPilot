@@ -354,7 +354,7 @@ export const SpoolsScreen: React.FC = () => {
       if (res.undo_snapshot) lastFinish.current = { id:sp.id, snapshot:res.undo_snapshot };
       result(res.waste_calibration);
       await refreshAll(true);
-      if (showArchived) await refreshSpools(true);
+      await refreshSpools(true);
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
     }
@@ -418,16 +418,21 @@ export const SpoolsScreen: React.FC = () => {
   }, [statsId, transportMode]);
 
   const handleDeleteSpool = async (sp: Spool) => {
+    const isPermanent = Boolean(sp.archived);
     if (!window.confirm(`${t("spools.delete")}: ${sp.color_name}?`)) return;
     try {
       if (transportMode === "android_standalone") {
-        applyLocalSpoolDelete(sp.id);
+        applyLocalSpoolDelete(sp.id, isPermanent);
         addToast(t("common.saved"), "success");
         return;
       }
-      await apiClient.request(`/api/spools/${sp.id}`, { method: "DELETE" });
+      await apiClient.request(
+        isPermanent ? `/api/spools/${sp.id}?permanent=true` : `/api/spools/${sp.id}`,
+        { method: "DELETE" },
+      );
       addToast(t("common.saved"), "success");
       await refreshAll(true);
+      await refreshSpools(true);
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
     }

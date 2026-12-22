@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.14"
+APP_VERSION = "20.0.15"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -4182,6 +4182,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
     skipped_stale = 0
     temp_id_map: dict[int, int] = {}
     batch_created_spools: set[int] = set()
+    archived_auto_rfid_temp_ids: set[int] = set()
     unapplied_op_ids: list[str] = []
     failed_op_ids: list[str] = []
     rejected_op_ids: list[str] = []
@@ -4369,6 +4370,28 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 return False
             # Guard: if DB spool was updated strictly AFTER the offline mobile op was recorded, reject stale weight write!
             return op_dt < eff_dt
+        finally:
+            await c.close()
+
+    async def _is_stale_archive_write(sid: int, op_ts_raw: Any) -> bool:
+        """Explicit finish/archive/delete from phone must NOT be dropped just because Bambu Cloud
+        synced a print or bumped updated_at. Only treat as stale if the spool is still active and
+        was explicitly weighed on PC strictly >60s AFTER the offline mobile op."""
+        if sid in batch_created_spools:
+            return False
+        op_dt = _parse_mobile_op_ts(op_ts_raw)
+        if op_dt is None or sid <= 0:
+            return False
+        c = await get_db()
+        try:
+            cur = await c.execute("SELECT archived, last_weighed_at FROM spools WHERE id = ?", (sid,))
+            r = await cur.fetchone()
+            if not r or int(r["archived"] or 0) == 1 or not r["last_weighed_at"]:
+                return False
+            weighed_dt = parse_iso(str(r["last_weighed_at"]))
+            if weighed_dt is None:
+                return False
+            return (weighed_dt - op_dt).total_seconds() > 60.0
         finally:
             await c.close()
 
@@ -4771,6 +4794,9 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 else:
                     skipped_stale += 1
             elif op.kind == "slot" and op.ams_id is not None and op.slot_id is not None:
+                if op.spool_id is not None and int(op.spool_id) in archived_auto_rfid_temp_ids:
+                    skipped_duplicates += 1
+                    continue
                 target_pr_id = await _target_printer(op)
                 if target_pr_id is None:
                     unapplied_op_ids.append(op_id)
@@ -4843,6 +4869,17 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                 )
                 if existing_real_id is not None:
                     real_id = existing_real_id
+                    if is_auto_rfid:
+                        c_ar = await get_db()
+                        try:
+                            ar_row = await (await c_ar.execute("SELECT archived FROM spools WHERE id = ? LIMIT 1", (int(real_id),))).fetchone()
+                        finally:
+                            await c_ar.close()
+                        if ar_row and int(ar_row["archived"] or 0) == 1:
+                            if op.client_temp_id is not None:
+                                archived_auto_rfid_temp_ids.add(int(op.client_temp_id))
+                            if op.spool_id is not None and int(op.spool_id) < 0:
+                                archived_auto_rfid_temp_ids.add(int(op.spool_id))
                     skipped_duplicates += 1
                 else:
                     linked_manual_id = None if op.spool_data.get("_explicit_rfid") else await _link_existing_manual_bambu_spool_for_rfid(sdata)
@@ -4908,21 +4945,23 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     finally:
                         await c_f.close()
                 if fin_target_id and fin_target_id > 0:
-                    if await _is_stale_spool_write(int(fin_target_id), op.ts):
+                    if await _is_stale_archive_write(int(fin_target_id), op.ts):
                         skipped_stale += 1
                     else:
                         c_chk = await get_db()
                         try:
-                            ex = await (await c_chk.execute("SELECT id FROM spools WHERE id = ? LIMIT 1", (int(fin_target_id),))).fetchone()
+                            ex = await (await c_chk.execute("SELECT id, archived FROM spools WHERE id = ? LIMIT 1", (int(fin_target_id),))).fetchone()
                         finally:
                             await c_chk.close()
                         if ex:
-                            await finish_spool(int(fin_target_id), skip_calibration=op.skip_calibration)
-                            applied += 1
+                            if int(ex["archived"] or 0) == 1:
+                                skipped_duplicates += 1
+                            else:
+                                await finish_spool(int(fin_target_id), skip_calibration=op.skip_calibration)
+                                applied += 1
                         else:
-                            if op_id:
-                                unapplied_op_ids.append(op_id)
-                            continue
+                            # Already permanently deleted on PC -> treat as idempotent duplicate so queue clears cleanly.
+                            skipped_duplicates += 1
                 else:
                     if op_id:
                         unapplied_op_ids.append(op_id)
@@ -4942,21 +4981,23 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     finally:
                         await c_t.close()
                 if del_target_id and del_target_id > 0:
-                    if await _is_stale_spool_write(int(del_target_id), op.ts):
+                    if await _is_stale_archive_write(int(del_target_id), op.ts):
                         skipped_stale += 1
                     else:
                         c_chk = await get_db()
                         try:
-                            ex = await (await c_chk.execute("SELECT id FROM spools WHERE id = ? LIMIT 1", (int(del_target_id),))).fetchone()
+                            ex = await (await c_chk.execute("SELECT id, archived FROM spools WHERE id = ? LIMIT 1", (int(del_target_id),))).fetchone()
                         finally:
                             await c_chk.close()
                         if ex:
-                            await delete_spool(int(del_target_id), permanent=bool(op.permanent))
-                            applied += 1
+                            if not op.permanent and int(ex["archived"] or 0) == 1:
+                                skipped_duplicates += 1
+                            else:
+                                await delete_spool(int(del_target_id), permanent=bool(op.permanent))
+                                applied += 1
                         else:
-                            if op_id:
-                                unapplied_op_ids.append(op_id)
-                            continue
+                            # Already permanently deleted on PC -> treat as idempotent duplicate so queue clears cleanly.
+                            skipped_duplicates += 1
                 else:
                     if op_id:
                         unapplied_op_ids.append(op_id)

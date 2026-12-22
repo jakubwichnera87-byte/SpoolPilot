@@ -225,6 +225,20 @@ it.each(["applyLocalSpoolFinish", "applyLocalSpoolDelete"] as const)("releases m
   expect(app.state.slots[1]?.spool).toBeNull();
 });
 
+it("archives active spools with permanent=false and permanently deletes already-archived spools offline", () => {
+  const app = setup();
+  app.applyLocalSpoolDelete(1);
+  expect(app.state.spools.find((s) => s.id === 1)).toBeUndefined();
+  expect(app.state.archivedSpools.find((s) => s.id === 1)?.archived).toBe(true);
+  const ops1 = loadPendingOps();
+  expect(ops1[ops1.length - 1]).toMatchObject({ kind: "spool_delete", payload: { spool_id: 1, permanent: false } });
+
+  app.applyLocalSpoolDelete(1, true);
+  expect(app.state.archivedSpools.find((s) => s.id === 1)).toBeUndefined();
+  const ops2 = loadPendingOps();
+  expect(ops2[ops2.length - 1]).toMatchObject({ kind: "spool_delete", payload: { spool_id: 1, permanent: true } });
+});
+
 it("does not discard operations on a malformed sync acknowledgement", async () => {
   const client = new ApiClient();
   client.setPairing({ pcBaseUrl: "http://127.0.0.1:8090", pairToken: "test" });

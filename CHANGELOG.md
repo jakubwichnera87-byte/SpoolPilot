@@ -2,6 +2,10 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md) | [Release archive](docs/releases/README.md)
 
+## [20.0.15] Stable
+
+- Fixed PC ↔ Android synchronization for archived and finished ("Empty · 0 g") spools: automatically sync `archivedSpools` in `refreshAll()`, stop Bambu Cloud timestamps from dropping offline `spool_finish`/`spool_delete` ops as stale, unify Archive vs Permanent Delete parity between PC and offline Android, and prevent archived Bambu RFID spools from respawning as new 1000 g rolls. [PL / EN](docs/releases/v20.0.15.md)
+
 ## [20.0.14] Stable
 
 - 1-click External Dryer Feed (AMS PTFE Bypass) on AMS slots: unlocks selecting any dryer spool even while a physical Bambu RFID spool hangs on the AMS Lite spindle, automatically pauses/restores AMS RFID & pushes the dryer spool profile in LAN-Only + Developer Mode (PC, Raspberry Pi, and Standalone Android), stays 100% Cloud-Safe when MQTT writes are restricted, and excludes bypassed bays from AMS `%` drift learning. [PL / EN](docs/releases/v20.0.14.md)
