@@ -4,7 +4,7 @@ import { matchOrCreateBambuRfidSpool } from "../standalone/rfidAutoAdd";
 import { mountOptions, tag, slotReading } from "../standalone/slotCheck";
 import type { SlotView, Spool } from "../types/domain";
 
-export function MountPicker({ slot, assign, busy }: { slot: SlotView; assign: (spool: Spool | null, link?: {link_tag:string;link_uuid:string}, draft?:Omit<Spool,"id">) => void; busy: boolean }) {
+export function MountPicker({ slot, assign, busy, dryerFeed }: { slot: SlotView; assign: (spool: Spool | null, link?: {link_tag:string;link_uuid:string}, draft?:Omit<Spool,"id">) => void; busy: boolean; dryerFeed?: boolean }) {
   const t = useAppStore(s => s.t);
   const spools = useAppStore(s => s.spools);
   const slots = useAppStore(s => s.slots);
@@ -15,8 +15,14 @@ export function MountPicker({ slot, assign, busy }: { slot: SlotView; assign: (s
   const archived = useAppStore(s => s.archivedSpools);
   const current = slots.find(sl => sl.ams_id === slot.ams_id && sl.slot_id === slot.slot_id);
   if (!current) return <p role="alert">{t("mount.moved")}</p>;
-  const options = mountOptions(current, spools, slots, online, query, free);
-  const reading = online && lite && current.ams_id === 0 && !current.dryer_feed?.active ? slotReading(current) : undefined;
+  const effectiveCurrent: SlotView =
+    dryerFeed === true
+      ? { ...current, dryer_feed: { ...(current.dryer_feed || {}), active: true } }
+      : dryerFeed === false
+        ? { ...current, dryer_feed: null }
+        : current;
+  const options = mountOptions(effectiveCurrent, spools, slots, online, query, free);
+  const reading = online && lite && effectiveCurrent.ams_id === 0 && !effectiveCurrent.dryer_feed?.active ? slotReading(effectiveCurrent) : undefined;
   const ids = [tag(reading?.tag_uid),tag(reading?.tray_uuid)].filter(Boolean);
   const matches = [...spools,...archived].filter(sp => ids.includes(tag(sp.tag_uid)) || ids.includes(tag(sp.tray_uuid)));
   const ambiguous = matches.length > 1 || matches[0]?.archived;

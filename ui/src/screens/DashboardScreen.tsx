@@ -74,7 +74,14 @@ export const DashboardScreen: React.FC = () => {
 
   const [assignModalSlot, setAssignModalSlot] = useState<SlotView | null>(null);
   const [assignManualLock, setAssignManualLock] = useState(false);
+  const [assignDryerFeed, setAssignDryerFeed] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  const serverLanMode = live.lan_mode ?? dashboard?.lan_mode ?? null;
+  const prCfg = dashboard?.printer_config;
+  const canLanWrite = transportMode === "android_standalone"
+    ? Boolean(prCfg?.ip_address && prCfg?.access_code && live.online && live.lan_connected)
+    : serverLanMode?.tier === "lan_unlocked";
 
   const stateUpper = String(live.gcode_state || "IDLE").toUpperCase();
   const isPrinting = stateUpper === "RUNNING" || stateUpper === "PREPARE" || stateUpper === "PRINTING";
@@ -204,6 +211,7 @@ export const DashboardScreen: React.FC = () => {
   React.useEffect(() => {
     setAssignModalSlot(null);
     setAssignManualLock(false);
+    setAssignDryerFeed(false);
   }, [dashboard?.printer_config?.id, dashboard?.printer_config?.serial_number]);
 
   const handleAssignSpool = async (slot: SlotView, spool: Spool | null,
@@ -211,24 +219,57 @@ export const DashboardScreen: React.FC = () => {
     if (savingSlot) return;
     setSavingSlot(true);
     try {
+      const effDryerFeed = !slot.is_external && spool ? assignDryerFeed : undefined;
+      const effManualLock = effDryerFeed ? true : assignManualLock;
+      const effLink = effDryerFeed ? undefined : link;
+      let lanHardwareOverride = false;
+      let lanRfidRestored = false;
       if (draft) spool = transportMode === "android_standalone" ? useAppStore.getState().applyLocalSpoolCreate(draft)
         : await apiClient.request<Spool>("/api/spools", {method:"POST",body:draft});
       if (transportMode === "android_standalone") {
-        applyLocalSlotAssign(slot.ams_id, slot.slot_id, spool?.id ?? null, !!spool && assignManualLock, link);
+        const res = applyLocalSlotAssign(
+          slot.ams_id,
+          slot.slot_id,
+          spool?.id ?? null,
+          !!spool && effManualLock,
+          effLink,
+          effDryerFeed,
+        );
+        lanHardwareOverride = Boolean(res?.lanHardwareOverride);
+        lanRfidRestored = Boolean(res?.lanRfidRestored);
       } else {
-        await apiClient.request(spool ? "/api/slots/assign" : "/api/slots/unassign", {
+        const res = await apiClient.request<{
+          ok?: boolean;
+          lan_hardware_override?: boolean;
+          lan_rfid_restored?: boolean;
+        }>(spool ? "/api/slots/assign" : "/api/slots/unassign", {
           method: "POST",
           body: {
             ams_id: slot.ams_id, slot_id: slot.slot_id, printer_id: dashboard?.printer_config?.id || undefined,
-            ...(spool && { ...link, spool_id: spool.id, manual_lock: assignManualLock,
-              expected_owner_id: spool.other_mount?.printer_id ?? 0 }),
+            ...(spool && {
+              ...effLink,
+              spool_id: spool.id,
+              manual_lock: effManualLock,
+              ...(effDryerFeed !== undefined ? { dryer_feed: effDryerFeed } : {}),
+              expected_owner_id: spool.other_mount?.printer_id ?? 0,
+            }),
           },
         });
+        lanHardwareOverride = Boolean(res?.lan_hardware_override);
+        lanRfidRestored = Boolean(res?.lan_rfid_restored);
         await refreshAll(true);
       }
       setAssignModalSlot(null);
       setAssignManualLock(false);
-      addToast(t("common.saved"), "success");
+      setAssignDryerFeed(false);
+      addToast(
+        lanHardwareOverride
+          ? t("dash.dryer_bypass_lan_applied")
+          : lanRfidRestored
+            ? t("dash.dryer_bypass_lan_restored")
+            : t("common.saved"),
+        "success",
+      );
     } catch (err) {
       if ((err as {status?: number}).status === 412) {
         addToast(t("mount.moved"), "error");
@@ -840,8 +881,17 @@ export const DashboardScreen: React.FC = () => {
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {sp?.is_rfid ? (
+                  <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                    {slot.dryer_feed?.active ? (
+                      <span
+                        data-testid="slot-dryer-bypass-badge"
+                        className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 text-[10px] font-bold"
+                      >
+                        🔥 {t("dash.dryer_bypass_badge")}
+                        {slot.dryer_feed.lan_rfid_disabled ? " · RFID OFF" : ""}
+                      </span>
+                    ) : null}
+                    {sp?.is_rfid && !slot.dryer_feed?.active ? (
                       <span className="px-1.5 py-0.5 rounded bg-bambu-500/15 text-bambu-400 text-[10px] font-bold">
                         RFID
                       </span>
@@ -903,7 +953,8 @@ export const DashboardScreen: React.FC = () => {
                         type="button"
                         data-testid="choose-slot" disabled={savingSlot}
                         onClick={() => {
-                          setAssignManualLock(Boolean(slot.manual_lock || (lite && slot.ams_id === 0)));
+                          setAssignManualLock(Boolean(slot.manual_lock || slot.dryer_feed?.active || (lite && slot.ams_id === 0)));
+                          setAssignDryerFeed(Boolean(slot.dryer_feed?.active));
                           setAssignModalSlot(slot);
                         }}
                         className="flex-1 py-1 rounded-lg text-[11px] font-medium bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10"
@@ -935,7 +986,8 @@ export const DashboardScreen: React.FC = () => {
                         type="button"
                         data-testid="choose-slot" disabled={savingSlot}
                         onClick={() => {
-                          setAssignManualLock(lite && slot.ams_id === 0);
+                          setAssignManualLock(Boolean(slot.dryer_feed?.active || (lite && slot.ams_id === 0)));
+                          setAssignDryerFeed(Boolean(slot.dryer_feed?.active));
                           setAssignModalSlot(slot);
                         }}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-bambu-500/15 hover:bg-bambu-500/25 text-bambu-400"
@@ -995,9 +1047,33 @@ export const DashboardScreen: React.FC = () => {
             />
             <span>{t("dash.ams_manual_lock_label")}</span>
           </label>
-          {assignModalSlot && !assignModalSlot.is_external && <p className="text-xs text-slate-600 dark:text-slate-300">{t("dash.dryer_hint")}</p>}
+          {assignModalSlot && !assignModalSlot.is_external && (
+            <div className="space-y-1.5">
+              <label className="flex items-center gap-2 text-xs p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/25 cursor-pointer">
+                <input
+                  type="checkbox"
+                  data-testid="toggle-dryer-bypass"
+                  checked={assignDryerFeed}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setAssignDryerFeed(next);
+                    if (next) setAssignManualLock(true);
+                  }}
+                  className="accent-sky-500"
+                />
+                <span className="font-medium text-sky-900 dark:text-sky-200">
+                  🔥 {t("dash.dryer_bypass_label")}
+                </span>
+              </label>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 px-1">
+                {assignDryerFeed
+                  ? (canLanWrite ? t("dash.dryer_bypass_lan_hint") : t("dash.dryer_bypass_cloud_hint"))
+                  : t("dash.dryer_hint")}
+              </p>
+            </div>
+          )}
 
-          {assignModalSlot && <MountPicker slot={assignModalSlot} busy={savingSlot}
+          {assignModalSlot && <MountPicker slot={assignModalSlot} busy={savingSlot} dryerFeed={!assignModalSlot.is_external ? assignDryerFeed : undefined}
             assign={(spool,link,draft) => void handleAssignSpool(assignModalSlot, spool,link,draft)} />}
         </div>
       </Modal>

@@ -2,6 +2,10 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md) | [Release archive](docs/releases/README.md)
 
+## [20.0.14] Stable
+
+- 1-click External Dryer Feed (AMS PTFE Bypass) on AMS slots: unlocks selecting any dryer spool even while a physical Bambu RFID spool hangs on the AMS Lite spindle, automatically pauses/restores AMS RFID & pushes the dryer spool profile in LAN-Only + Developer Mode (PC, Raspberry Pi, and Standalone Android), stays 100% Cloud-Safe when MQTT writes are restricted, and excludes bypassed bays from AMS `%` drift learning. [PL / EN](docs/releases/v20.0.14.md)
+
 ## [20.0.13] Stable
 
 - Per-slot AMS `%` drift learning from Wi-Fi MQTT (with mid-print run-dry & tangle retraction), PC-off Standalone Android live/post-print gram accounting fixes (`PREPARE`, monotonicity, external spool, `ignore_ams_rfid`), `ams_mapping2` + `ColorTimelineBar` fixes, and an Android launcher for PocketSlice / Plateful. [PL / EN](docs/releases/v20.0.13.md)

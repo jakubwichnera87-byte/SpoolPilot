@@ -7273,6 +7273,8 @@ class PrinterHub:
         sess = self._active_session
         if sess is None or sess.finalized or ams_id in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2):
             return
+        if self.is_slot_bypassed(sess.printer_id, int(ams_id), int(slot_id)):
+            return
         gstate = str(self.state.get("gcode_state") or "").upper()
         if gstate not in ("RUNNING", "PAUSE"):
             return
@@ -7334,7 +7336,6 @@ class PrinterHub:
             return
         from .services.ams_tray_drift import (
             commit_tray_run_dry,
-            tray_drift_key,
             update_tray_drift_from_print,
         )
 
@@ -7373,9 +7374,9 @@ class PrinterHub:
             return lw
 
         changed = False
-        # 1. Commit real mid-print run-dry events (retracted tangles are ignored).
+        # 1. Commit real mid-print run-dry events (retracted tangles and dryer-bypassed bays are ignored).
         for (u_id, s_id), info in (sess.pending_run_dries or {}).items():
-            if info.get("retracted"):
+            if info.get("retracted") or self.is_slot_bypassed(printer_id, u_id, s_id):
                 continue
             lw = await _label_weight(sess.slot_snapshot.get((u_id, s_id)))
             drift_map, accepted = commit_tray_run_dry(
@@ -7392,7 +7393,7 @@ class PrinterHub:
             if accepted:
                 changed = True
 
-        # 2. Learn % vs actual grams drift on sound completed prints (never from skips/swaps/late/measured).
+        # 2. Learn % vs actual grams drift on sound completed prints (never from skips/swaps/late/measured/bypassed).
         if (
             outcome == "completed"
             and not sess.skipped_objects
@@ -7419,6 +7420,8 @@ class PrinterHub:
                 actual_by_pair[pair] = (round(prev_g + g_val, 2), int(sp_id) if sp_id is not None else prev_sid)
 
             for pair, (actual_g, sp_id) in actual_by_pair.items():
+                if self.is_slot_bypassed(printer_id, pair[0], pair[1]):
+                    continue
                 if sp_id is not None and sp_id in sess.finished_swap_spools:
                     continue
                 if any(bay == pair and (sp_id is None or other != sp_id) for _, bay, other in sess.assign_log):

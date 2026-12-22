@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from ..services.slot_forecast import set_forecast, tags, tag_conflict
 from ..bambu_cloud import material_conflict
 
+from ..services.lan_pro import build_virtual_rfid_from_spool
 from ..services.active_feed import save_feed
 from ..core import *  # noqa: F401, F403
 
@@ -16,13 +17,22 @@ router = APIRouter()
 @router.post("/api/slots/assign")
 async def assign_slot(payload: SlotAssignRequest):
     is_ext_slot = (int(payload.ams_id), int(payload.slot_id)) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+    dryer_mode = payload.dryer_feed if not is_ext_slot else None
+    eff_manual_lock = True if dryer_mode is True else bool(payload.manual_lock)
+    pr_id = 0
+    spool_dict_for_rfid: dict[str, Any] = {}
+    was_bypassed = False
+    is_bypassed_now = False
+    ov_k = ""
+
     conn = await get_db()
     try:
         await conn.execute("BEGIN IMMEDIATE")
-        cur_s = await conn.execute("SELECT id, archived, tag_uid, tray_uuid, material FROM spools WHERE id = ? AND archived = 0", (int(payload.spool_id),))
+        cur_s = await conn.execute("SELECT * FROM spools WHERE id = ? AND archived = 0", (int(payload.spool_id),))
         reel = await cur_s.fetchone()
         if reel is None:
             raise HTTPException(status_code=404, detail="Spool not found")
+        spool_dict_for_rfid = dict(reel)
 
         if payload.printer_id is not None:
             cur_p = await conn.execute("SELECT id FROM printers WHERE id = ? LIMIT 1", (int(payload.printer_id),))
@@ -37,12 +47,13 @@ async def assign_slot(payload: SlotAssignRequest):
             owner = (await _other_mounts(conn, pr_id)).get(int(payload.spool_id))
             if (owner["printer_id"] if owner else 0) != payload.expected_owner_id:
                 raise HTTPException(status_code=412, detail="Spool moved to another printer. Review the current mounts.")
-        if payload.link_tag or payload.link_uuid:
+        # Never link the physical spindle's RFID tag to a dryer-fed spool when Dryer Bypass is being enabled.
+        if (payload.link_tag or payload.link_uuid) and dryer_mode is not True:
             link = {"tag_uid": payload.link_tag, "tray_uuid": payload.link_uuid}
             ids = tags(link)
             live = (hub.state.get("ams_trays") or {}).get(f"{payload.ams_id}:{payload.slot_id}", {}) if hub.state.get("printer_id") == pr_id else {}
             if (not ids or not set(filter(None, link.values())).issubset(ids)
-                    or (tags(dict(reel)) and tag_conflict(link, dict(reel)))
+                    or (tags(spool_dict_for_rfid) and tag_conflict(link, spool_dict_for_rfid))
                     or (tags(live) and tag_conflict(live, link))
                     or material_conflict(live.get("tray_type"), reel["material"])):
                 raise HTTPException(412, "RFID or material changed")
@@ -62,7 +73,7 @@ async def assign_slot(payload: SlotAssignRequest):
             ON CONFLICT(printer_id, ams_id, slot_id) DO UPDATE
             SET spool_id = excluded.spool_id, manual_lock = excluded.manual_lock, updated_at = datetime('now')
             """,
-            (pr_id, payload.ams_id, payload.slot_id, payload.spool_id, 1 if payload.manual_lock else 0),
+            (pr_id, payload.ams_id, payload.slot_id, payload.spool_id, 1 if eff_manual_lock else 0),
         )
         if is_ext_slot:
             await conn.execute(
@@ -71,12 +82,96 @@ async def assign_slot(payload: SlotAssignRequest):
             )
         ov_all = await _load_ams_slot_overrides(conn)
         ov_k = f"{pr_id}:{int(payload.ams_id)}:{int(payload.slot_id)}"
-        if ov_k in ov_all and isinstance(ov_all[ov_k], dict):
-            ov_all[ov_k]["dryer_spool_id"] = int(payload.spool_id)
+        ov_dirty = False
+        # Clean up any stale dryer_feed entry on another slot that used to point at this moved spool.
+        for stale_k in [
+            k for k, v in ov_all.items()
+            if k != ov_k and isinstance(v, dict)
+            and str(v.get("mode") or "").lower() == "dryer_feed"
+            and int(v.get("dryer_spool_id") or 0) == int(payload.spool_id)
+        ]:
+            ov_all.pop(stale_k, None)
+            ov_dirty = True
+
+        prev_ov = ov_all.get(ov_k) if isinstance(ov_all.get(ov_k), dict) else None
+        was_bypassed = bool(prev_ov and str(prev_ov.get("mode") or "").lower() == "dryer_feed")
+
+        if dryer_mode is True:
+            ov_all[ov_k] = {
+                "mode": "dryer_feed",
+                "dryer_spool_id": int(payload.spool_id),
+                "printer_id": pr_id,
+                "ams_id": int(payload.ams_id),
+                "slot_id": int(payload.slot_id),
+                "lan_rfid_disabled": bool((prev_ov or {}).get("lan_rfid_disabled", False)),
+                "lan_profile_pushed": bool((prev_ov or {}).get("lan_profile_pushed", False)),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            ov_dirty = True
+            is_bypassed_now = True
+        elif dryer_mode is False:
+            if ov_k in ov_all:
+                ov_all.pop(ov_k, None)
+                ov_dirty = True
+            is_bypassed_now = False
+        else:
+            if ov_k in ov_all and isinstance(ov_all[ov_k], dict):
+                ov_all[ov_k]["dryer_spool_id"] = int(payload.spool_id)
+                ov_dirty = True
+                is_bypassed_now = str(ov_all[ov_k].get("mode") or "").lower() == "dryer_feed"
+
+        if ov_dirty:
             await _save_ams_slot_overrides(conn, ov_all)
         await conn.commit()
     finally:
         await conn.close()
+
+    # Automatic LAN-Only hardware RFID unlock & Virtual RFID push (zero writes in Cloud-Safe mode).
+    same_pr = (
+        int(hub.state.get("printer_id") or 0) == pr_id
+        and str(hub.state.get("driver_type") or "bambu").lower() == "bambu"
+    )
+    can_lan_write = bool(same_pr and not hub.is_mqtt_write_restricted())
+    lan_hardware_override = False
+    lan_rfid_restored = False
+
+    if not is_ext_slot and dryer_mode is True and can_lan_write:
+        ok_rfid = await hub.send_ams_user_setting(
+            ams_id=int(payload.ams_id),
+            tray_read_option=False,
+            startup_read_option=False,
+        )
+        vrfid = build_virtual_rfid_from_spool(spool_dict_for_rfid)
+        ok_fil = await hub.send_ams_filament_setting(
+            ams_id=int(payload.ams_id),
+            tray_id=int(payload.slot_id),
+            tray_info_idx=vrfid["tray_info_idx"],
+            tray_color_rgba=vrfid["tray_color"],
+            nozzle_temp_min=vrfid["nozzle_temp_min"],
+            nozzle_temp_max=vrfid["nozzle_temp_max"],
+            tray_type=vrfid["tray_type"],
+        )
+        lan_hardware_override = bool(ok_rfid or ok_fil)
+        if lan_hardware_override:
+            conn_ov = await get_db()
+            try:
+                ov_now = await _load_ams_slot_overrides(conn_ov)
+                if isinstance(ov_now.get(ov_k), dict):
+                    ov_now[ov_k]["lan_rfid_disabled"] = bool(ok_rfid)
+                    ov_now[ov_k]["lan_profile_pushed"] = bool(ok_fil)
+                    await _save_ams_slot_overrides(conn_ov, ov_now)
+                    await conn_ov.commit()
+            finally:
+                await conn_ov.close()
+    elif not is_ext_slot and dryer_mode is False and was_bypassed and can_lan_write:
+        if not hub.has_any_bypass_on_ams(pr_id, int(payload.ams_id)):
+            lan_rfid_restored = await hub.send_ams_user_setting(
+                ams_id=int(payload.ams_id),
+                tray_read_option=True,
+                startup_read_option=True,
+            )
+        await hub.send_ams_get_rfid(int(payload.ams_id), int(payload.slot_id))
+
     # Reassigning a slot while it prints: remember from which layer, so the finished print charges the old spool
     # up to here and the new one after (the print-start snapshot alone would charge everything to the old one).
     sess_a = getattr(hub, "_active_session", None)
@@ -105,13 +200,21 @@ async def assign_slot(payload: SlotAssignRequest):
     # printers.mounted_spool_id, and the hub's cached mounted spool would otherwise keep pointing at it.
     await hub.reload_active_printer_meta()
     await hub.broadcast("refresh")
-    return {"ok": True}
+    return {
+        "ok": True,
+        "dryer_feed": is_bypassed_now,
+        "lan_hardware_override": lan_hardware_override,
+        "lan_rfid_restored": lan_rfid_restored,
+        "cloud_safe": not can_lan_write,
+    }
 
 
 @router.post("/api/slots/unassign")
 async def unassign_slot(payload: SlotUnassignRequest):
     is_ext_slot = (int(payload.ams_id), int(payload.slot_id)) == (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
     had_pr = False
+    pr_id = 0
+    was_bypassed = False
     conn = await get_db()
     try:
         if payload.printer_id is not None:
@@ -134,15 +237,34 @@ async def unassign_slot(payload: SlotUnassignRequest):
             ov_all = await _load_ams_slot_overrides(conn)
             ov_k = f"{pr_id}:{int(payload.ams_id)}:{int(payload.slot_id)}"
             if ov_k in ov_all:
-                ov_all.pop(ov_k, None)
+                prev_ov = ov_all.pop(ov_k, None)
+                was_bypassed = bool(isinstance(prev_ov, dict) and str(prev_ov.get("mode") or "").lower() == "dryer_feed")
                 await _save_ams_slot_overrides(conn, ov_all)
             await conn.commit()
     finally:
         await conn.close()
+
+    lan_rfid_restored = False
+    if (
+        had_pr
+        and was_bypassed
+        and not is_ext_slot
+        and int(hub.state.get("printer_id") or 0) == pr_id
+        and str(hub.state.get("driver_type") or "bambu").lower() == "bambu"
+        and not hub.is_mqtt_write_restricted()
+    ):
+        if not hub.has_any_bypass_on_ams(pr_id, int(payload.ams_id)):
+            lan_rfid_restored = await hub.send_ams_user_setting(
+                ams_id=int(payload.ams_id),
+                tray_read_option=True,
+                startup_read_option=True,
+            )
+        await hub.send_ams_get_rfid(int(payload.ams_id), int(payload.slot_id))
+
     if had_pr and is_ext_slot:
         await hub.reload_active_printer_meta()
     await hub.broadcast("refresh")
-    return {"ok": True}
+    return {"ok": True, "lan_rfid_restored": lan_rfid_restored}
 
 
 @router.post("/api/printer/mount-spool")

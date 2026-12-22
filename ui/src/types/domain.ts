@@ -117,7 +117,14 @@ export interface SlotView {
     humidity_raw?: number | string | null;
     temp?: number | string | null;
   } | null;
-  dryer_feed?: { active?: boolean } | null;
+  dryer_feed?: {
+    active?: boolean;
+    mode?: string;
+    dryer_spool_id?: number;
+    lan_rfid_disabled?: boolean;
+    lan_profile_pushed?: boolean;
+    rfid_drift?: boolean;
+  } | null;
   hardware?: SlotView["live_tray"] | null;
   live_tray?: {
     present?: boolean;

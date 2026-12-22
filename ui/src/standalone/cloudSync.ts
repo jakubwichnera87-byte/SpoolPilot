@@ -121,9 +121,9 @@ export function computeStandaloneActiveSpoolInfo(params: {
 
   const activeKey =
     activeAmsId !== null && activeSlotId !== null ? `${activeAmsId}:${activeSlotId}` : "";
-  const conflicting = task?.amsDetailMapping?.some(item => cloudSlotKey(item) === activeKey &&
+  const conflicting = !matchedSlot?.dryer_feed?.active && Boolean(task?.amsDetailMapping?.some(item => cloudSlotKey(item) === activeKey &&
     Number(item.weight) > 0 && (materialConflict(item.filamentType, spool?.material) ||
-      materialConflict(item.targetFilamentType, spool?.material) || materialConflict(item.targetFilamentType, item.filamentType)));
+      materialConflict(item.targetFilamentType, spool?.material) || materialConflict(item.targetFilamentType, item.filamentType))));
   const reported = Number(task?.weight || 0);
   const mismatch = reported > 0 && Math.abs(reported - totalJobG) > 0.05;
   const mappedKeys = Object.keys(perSlotGrams);
@@ -431,7 +431,7 @@ export function reconcileFinishedCloudTasksOffline(params: {
       const conflict = sl && current && assigned === candidate && slotIssue({ ...sl, spool: current });
       const materials = (task.amsDetailMapping ?? []).filter(item => cloudSlotKey(item) === slotKey && Number(item.weight) > 0)
         .flatMap(item => [item.targetFilamentType?.trim(), item.filamentType?.trim()]).filter(Boolean);
-      const wrongMaterial = materials.some(m => materialConflict(m, current?.material));
+      const wrongMaterial = !sl?.dryer_feed?.active && materials.some(m => materialConflict(m, current?.material));
       const replaced = !observed && sl?.assigned_at && utcMillis(sl.assigned_at) > end;
       const changedDuringPrint = !observed && feed == null && sl?.assigned_at && open?.started_at
         && utcMillis(sl.assigned_at) > utcMillis(open.started_at);

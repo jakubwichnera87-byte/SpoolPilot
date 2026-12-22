@@ -1,7 +1,7 @@
 {
   "name": "spoolpilot-ui",
   "private": true,
-  "version": "20.0.13",
+  "version": "20.0.14",
   "type": "module",
   "scripts": {
     "dev": "vite",

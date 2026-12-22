@@ -188,6 +188,100 @@ export function buildBambuCleanPrintErrorCmd(): string {
   });
 }
 
+export function buildBambuAmsGetRfidCmd(amsId: number, slotId: number): string {
+  return JSON.stringify({
+    print: {
+      sequence_id: nextSeq(),
+      command: "ams_get_rfid",
+      ams_id: Math.max(0, Math.trunc(amsId)),
+      slot_id: Math.max(0, Math.min(3, Math.trunc(slotId))),
+    },
+  });
+}
+
+const STANDALONE_MATERIAL_DEFAULTS: Record<string, { idx: string; min: number; max: number }> = {
+  PLA: { idx: "GFL99", min: 190, max: 230 },
+  "PLA-CF": { idx: "GFL98", min: 210, max: 240 },
+  PETG: { idx: "GFG99", min: 220, max: 270 },
+  "PETG-CF": { idx: "GFG98", min: 240, max: 270 },
+  ABS: { idx: "GFB99", min: 240, max: 280 },
+  ASA: { idx: "GFB98", min: 240, max: 280 },
+  TPU: { idx: "GFU99", min: 200, max: 250 },
+  PA: { idx: "GFN99", min: 260, max: 300 },
+  "PA-CF": { idx: "GFN98", min: 260, max: 300 },
+  PC: { idx: "GFC99", min: 260, max: 300 },
+  PVA: { idx: "GFS99", min: 190, max: 220 },
+  HIPS: { idx: "GFS98", min: 220, max: 260 },
+};
+
+export function applyStandaloneDryerBypassMqtt(params: {
+  serial: string;
+  amsId: number;
+  slotId: number;
+  enable: boolean;
+  spool?: {
+    material?: string;
+    subtype?: string;
+    rgba?: string;
+    hex?: string;
+    tray_info_idx?: string;
+  } | null;
+  otherBypassOnSameAms?: boolean;
+  sendFn?: (serial: string, cmd: string) => boolean;
+}): { okRfid: boolean; okFilament: boolean; rfidRestored: boolean } {
+  const send = params.sendFn ?? dispatchAndroidMqttCommand;
+  const serial = String(params.serial || "").trim();
+  if (!serial || params.amsId === 255 || params.amsId === 254) {
+    return { okRfid: false, okFilament: false, rfidRestored: false };
+  }
+
+  if (params.enable) {
+    const okRfid = send(
+      serial,
+      buildBambuAmsUserSettingCmd({
+        amsId: params.amsId,
+        trayReadOption: false,
+        startupReadOption: false,
+      }),
+    );
+    let okFilament = false;
+    if (params.spool) {
+      const rawMat = String(params.spool.material || "PLA").trim().toUpperCase();
+      const sub = String(params.spool.subtype || "").trim().toUpperCase();
+      const combined = (sub === "CF" || sub === "GF") && !rawMat.endsWith(`-${sub}`) ? `${rawMat}-${sub}` : rawMat;
+      const baseMat = STANDALONE_MATERIAL_DEFAULTS[combined] ? combined : (rawMat.split(/\s+/)[0] || "PLA");
+      const defaults = STANDALONE_MATERIAL_DEFAULTS[baseMat] ?? { idx: "GFL99", min: 190, max: 240 };
+      okFilament = send(
+        serial,
+        buildBambuAmsFilamentSettingCmd({
+          amsId: params.amsId,
+          slotId: params.slotId,
+          trayType: baseMat,
+          trayInfoIdx: String(params.spool.tray_info_idx || "").trim() || defaults.idx,
+          trayColorRgba: params.spool.rgba || params.spool.hex || "00AE42FF",
+          nozzleTempMin: defaults.min,
+          nozzleTempMax: defaults.max,
+        }),
+      );
+    }
+    return { okRfid, okFilament, rfidRestored: false };
+  }
+
+  let rfidRestored = false;
+  if (!params.otherBypassOnSameAms) {
+    rfidRestored = send(
+      serial,
+      buildBambuAmsUserSettingCmd({
+        amsId: params.amsId,
+        trayReadOption: true,
+        startupReadOption: true,
+      }),
+    );
+  }
+  send(serial, buildBambuAmsGetRfidCmd(params.amsId, params.slotId));
+  return { okRfid: false, okFilament: false, rfidRestored };
+}
+
 export function dispatchAndroidMqttCommand(serial: string, commandJson: string): boolean {
   const cleanSerial = String(serial || "").trim();
   if (!cleanSerial) return false;

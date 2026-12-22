@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.13"
+APP_VERSION = "20.0.14"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -715,6 +715,7 @@ class SlotAssignRequest(BaseModel):
     link_tag: str = ""
     link_uuid: str = ""
     manual_lock: bool = True
+    dryer_feed: bool | None = None
     printer_id: int | None = None
 
 class SlotUnassignRequest(BaseModel):
@@ -1897,8 +1898,11 @@ def _compute_active_print_filament(
 
     # Live Bambu tray material sanity guard: if Bambu explicitly reports e.g. PETG Basic in this physical tray
     # (such as a dryer-fed PTFE tube straight into AMS Lite / External without RFID), NEVER display a stale PLA spool!
+    # Skip when this slot explicitly has Dryer Bypass enabled, because in Cloud-Safe mode the physical hanging RFID
+    # spool on the AMS spindle still reports its old material while the PTFE tube feeds the dryer spool.
+    dryer_bypass_active = bool(matched_slot and (matched_slot.get("dryer_feed") or {}).get("active"))
     live_tray_fallback: dict[str, Any] | None = None
-    if is_printing and eff_pair is not None:
+    if is_printing and eff_pair is not None and not dryer_bypass_active:
         live_tray = (pr_state.get("ams_trays") or {}).get(f"{eff_pair[0]}:{eff_pair[1]}")
         if isinstance(live_tray, dict) and live_tray.get("present") and str(live_tray.get("tray_type") or "").strip():
             lt_mat_raw = str(live_tray.get("tray_type") or "").strip()
@@ -3965,6 +3969,7 @@ class MobilePendingOp(BaseModel):
     link_tag: str = ""
     link_uuid: str = ""
     manual_lock: bool | None = None
+    dryer_feed: bool | None = None
     notes: str | None = None
     permanent: bool = False
     restore_grams: bool = False
@@ -4775,6 +4780,7 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                         printer_id=target_pr_id, ams_id=op.ams_id, slot_id=op.slot_id,
                         expected_owner_id=op.expected_owner_id, link_tag=op.link_tag, link_uuid=op.link_uuid,
                         spool_id=int(eff_spool_id), manual_lock=bool(op.manual_lock),
+                        dryer_feed=op.dryer_feed,
                     ))
                 else:
                     await unassign_slot(SlotUnassignRequest(

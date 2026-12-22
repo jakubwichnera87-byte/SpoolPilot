@@ -47,7 +47,7 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_v951_version_parity_and_health(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     _db, main_mod = _isolate(tmp_path, monkeypatch)
     ver = main_mod.app.version
-    assert ver == "20.0.13"
+    assert ver == "20.0.14"
     assert f'APP_VERSION = "{ver}"' in (ROOT / "desktop_app.py").read_text(encoding="utf-8")
     assert f'#define AppVersion "{ver}"' in (ROOT / "installer.iss").read_text(encoding="utf-8")
     man = (ROOT / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")

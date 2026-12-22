@@ -8,6 +8,7 @@ import { dryerClock } from "../standalone/dryer";
 import { fullRollTare, weightSnapshot } from "../standalone/weighSeries";
 import { beforeLastWeigh, manualRecord, type ManualPrint } from "../standalone/manualPrint";
 import { annotateUsage, historyLinkPayload } from "../standalone/spoolHistory";
+import { applyStandaloneDryerBypassMqtt } from "../standalone/mqttCommands";
 import type {
   AppSettings,
   DashboardPayload,
@@ -143,7 +144,14 @@ export interface OfflineActions {
   applyLocalSpoolFinish: (spoolId: number) => EmaCalibrationResult | null;
   applyLocalSpoolRestore: (spoolId: number) => void;
   applyLocalSpoolDelete: (spoolId: number) => void;
-  applyLocalSlotAssign: (amsId: number, slotId: number, spoolId: number | null, manualLock?: boolean, link?: {link_tag:string;link_uuid:string}) => void;
+  applyLocalSlotAssign: (
+    amsId: number,
+    slotId: number,
+    spoolId: number | null,
+    manualLock?: boolean,
+    link?: {link_tag:string;link_uuid:string},
+    dryerFeed?: boolean,
+  ) => { lanHardwareOverride?: boolean; lanRfidRestored?: boolean } | void;
   applyLocalDryerStart: (spoolId: number, durationHours: number, tempC: number) => void;
   applyLocalDryerStop: (spoolId: number, complete?: boolean) => void;
   applyLocalRecordDrying: (spoolId: number, durationHours: number, tempC: number) => void;
@@ -388,28 +396,94 @@ export function createOfflineSlice<T extends OfflineSliceState>(
       get().persistSnapshot();
     },
 
-    applyLocalSlotAssign: (amsId, slotId, spoolId, manualLock = false, link) => {
-      const current = spoolId ? get().spools.find(sp => sp.id === spoolId) : undefined;
+    applyLocalSlotAssign: (amsId, slotId, spoolId, manualLock = false, link, dryerFeed) => {
+      const stateBefore = get();
+      const current = spoolId ? stateBefore.spools.find(sp => sp.id === spoolId) : undefined;
       if (spoolId && !current) throw new Error("Missing spool");
+      const isExt = amsId === 255 || amsId === 254;
+      const effDryerFeed = !isExt && spoolId != null ? dryerFeed : undefined;
+      const effManualLock = effDryerFeed === true ? true : manualLock;
+      const effLink = effDryerFeed === true ? undefined : link;
+
+      const prevSlot = stateBefore.slots.find((sl) => sl.ams_id === amsId && sl.slot_id === slotId);
+      const wasBypassed = Boolean(prevSlot?.dryer_feed?.active);
+
+      const prCfg = stateBefore.dashboard?.printer_config;
+      const serial = String(prCfg?.serial_number || "").trim();
+      const canLanWrite = Boolean(
+        !isExt && serial && prCfg?.ip_address && prCfg?.access_code && stateBefore.live.online && stateBefore.live.lan_connected,
+      );
+
+      let lanHardwareOverride = false;
+      let lanRfidRestored = false;
+      let okRfid = false;
+      let okFil = false;
+
+      if (canLanWrite && effDryerFeed === true && current) {
+        const mqttRes = applyStandaloneDryerBypassMqtt({
+          serial,
+          amsId,
+          slotId,
+          enable: true,
+          spool: current,
+        });
+        okRfid = mqttRes.okRfid;
+        okFil = mqttRes.okFilament;
+        lanHardwareOverride = Boolean(okRfid || okFil);
+      } else if (canLanWrite && wasBypassed && (spoolId == null || effDryerFeed === false)) {
+        const otherBypassOnSameAms = stateBefore.slots.some(
+          (sl) =>
+            sl.ams_id === amsId &&
+            sl.slot_id !== slotId &&
+            Boolean(sl.dryer_feed?.active) &&
+            !(current && (sl.spool_id === current.id || sl.spool?.id === current.id)),
+        );
+        const mqttRes = applyStandaloneDryerBypassMqtt({
+          serial,
+          amsId,
+          slotId,
+          enable: false,
+          otherBypassOnSameAms,
+        });
+        lanRfidRestored = mqttRes.rfidRestored;
+      }
+
       enqueuePendingOp("slot", {
-        ...link,
+        ...effLink,
         expected_owner_id: current?.other_mount?.printer_id ?? 0,
-        printer_serial: get().dashboard?.printer_config?.serial_number,
+        printer_serial: prCfg?.serial_number,
         ams_id: amsId,
         slot_id: slotId,
-        manual_lock: spoolId != null && manualLock,
+        manual_lock: spoolId != null && effManualLock,
+        ...(effDryerFeed !== undefined ? { dryer_feed: effDryerFeed } : {}),
         spool_id: spoolId ?? 0,
       });
       set((s) => {
         const chosen = current ? { ...current, other_mount: undefined,
-          ...(link && {tag_uid:link.link_tag, tray_uuid:link.link_uuid, is_rfid:true}) } : null;
+          ...(effLink && {tag_uid:effLink.link_tag, tray_uuid:effLink.link_uuid, is_rfid:true}) } : null;
         const nextSlots = s.slots.map((sl) => {
           if (sl.ams_id === amsId && sl.slot_id === slotId) {
-            return { ...sl, spool_id: chosen ? chosen.id : null, spool: chosen, manual_lock: !!chosen && manualLock,
+            const nextDryerFeed = !chosen
+              ? null
+              : effDryerFeed === true
+                ? {
+                    active: true,
+                    mode: "dryer_feed",
+                    dryer_spool_id: chosen.id,
+                    lan_rfid_disabled: okRfid || Boolean(sl.dryer_feed?.lan_rfid_disabled),
+                    lan_profile_pushed: okFil || Boolean(sl.dryer_feed?.lan_profile_pushed),
+                  }
+                : effDryerFeed === false
+                  ? null
+                  : sl.dryer_feed?.active
+                    ? { ...sl.dryer_feed, dryer_spool_id: chosen.id }
+                    : sl.dryer_feed ?? null;
+            return { ...sl, spool_id: chosen ? chosen.id : null, spool: chosen, manual_lock: !!chosen && effManualLock,
+              dryer_feed: nextDryerFeed,
               assigned_at: chosen && chosen.id !== (sl.spool_id ?? sl.spool?.id) ? new Date().toISOString() : sl.assigned_at };
           }
           if (chosen && (sl.spool_id === chosen.id || sl.spool?.id === chosen.id)) {
-            return { ...sl, spool_id: null, spool: null, manual_lock: false };
+            return { ...sl, spool_id: null, spool: null, manual_lock: false, dryer_feed: null };
           }
           return sl;
         });
@@ -426,6 +500,7 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         } as Partial<T>;
       });
       get().persistSnapshot();
+      return { lanHardwareOverride, lanRfidRestored };
     },
 
     applyLocalDryerStart: (spoolId, durationHours, tempC) => {
