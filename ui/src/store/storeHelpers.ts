@@ -114,6 +114,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   waste_calibration_samples: 0,
   waste_last_calibrated_at: "",
   waste_last_drift_g: 0,
+  ams_tray_drift_enabled: true,
+  ams_tray_drift: {},
   auto_create_rfid_spools: true,
   ignore_ams_rfid: false,
   voice_tts_enabled: false,

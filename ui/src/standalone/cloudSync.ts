@@ -4,6 +4,7 @@
  */
 import type { ActivePrintFilament, AppSettings, LivePrinterState, PrintJob, SlotView, Spool } from "../types/domain";
 import { agreedNozzle, buildFilamentAccountingBreakdown, classifyRunoutRisk, driftMarginG, gramsSinceWeigh, round2, wasteForMaterial } from "./accountingLocal";
+import { effectiveTrayDriftMarginG } from "./amsTrayDrift";
 import { beforeLastWeigh, utcMillis } from "./manualPrint";
 import { materialConflict, slotIssue } from "./slotCheck";
 import { evaluateAmsBackupCoverage } from "./amsBackup";
@@ -88,15 +89,17 @@ export function computeStandaloneActiveSpoolInfo(params: {
   preparing?: boolean;
   carry?: ActivePrintFilament | null;
   serial?: string;
+  printerId?: number | null;
   taskId?: string;
   subtaskId?: string;
   activeAmsId: number | null;
   activeSlotId: number | null;
   slots: SlotView[];
   spools: Spool[];
+  settings?: AppSettings;
   driftMarginG?: number;
 }): ActivePrintFilament | null {
-  const { task, progressPct, activeAmsId, activeSlotId, slots, spools } = params;
+  const { task, progressPct, activeAmsId, activeSlotId, slots, spools, settings } = params;
   const pct = params.preparing ? 0 : Math.max(0, Math.min(100, Number(progressPct || 0)));
 
   const matchedSlot =
@@ -104,7 +107,8 @@ export function computeStandaloneActiveSpoolInfo(params: {
       ? slots.find((s) => s.ams_id === activeAmsId && s.slot_id === activeSlotId) || null
       : null;
 
-  if (matchedSlot?.spool && slotIssue(matchedSlot)) return null;
+  const issue = matchedSlot?.spool ? slotIssue(matchedSlot) : null;
+  if (issue && !(issue === "dash.wrong_tag" && settings?.ignore_ams_rfid)) return null;
   const spool =
     matchedSlot?.spool ||
     (matchedSlot?.spool_id ? spools.find((sp) => sp.id === matchedSlot.spool_id) || null : null);
@@ -122,8 +126,10 @@ export function computeStandaloneActiveSpoolInfo(params: {
       materialConflict(item.targetFilamentType, spool?.material) || materialConflict(item.targetFilamentType, item.filamentType)));
   const reported = Number(task?.weight || 0);
   const mismatch = reported > 0 && Math.abs(reported - totalJobG) > 0.05;
-  const cloudG = conflicting || mismatch ? 0 : Object.keys(perSlotGrams).length
-    ? perSlotGrams[activeKey] || 0 : activeAmsId === 255 && !slots.some(sl => sl.ams_id !== 255) ? totalJobG : 0;
+  const mappedKeys = Object.keys(perSlotGrams);
+  const cloudRawG = conflicting || mismatch ? 0 : mappedKeys.length
+    ? perSlotGrams[activeKey] || 0
+    : (activeAmsId === 255 || activeAmsId === 254) ? totalJobG : 0;
   // Carry only the paired PC's forecast, never a receipt or a fabricated Cloud task.
   const prior = params.carry;
   const owner = prior?.plan_owner;
@@ -132,19 +138,69 @@ export function computeStandaloneActiveSpoolInfo(params: {
     Date.now() - owner.captured < 7 * 86400000 && (known(owner.task) || known(owner.subtask)) &&
     (!known(owner.task) || owner.task === params.taskId) && (!known(owner.subtask) || owner.subtask === params.subtaskId) &&
     prior?.active_ams_id === activeAmsId && prior.active_slot_id === activeSlotId &&
-    spool && spool.id === prior.spool_id && matchedSlot && !slotIssue(matchedSlot) && !conflicting && !mismatch &&
-    (!task || (cloudG > 0 && Math.abs(cloudG - Number(prior.raw_estimated_total_g)) < 0.06)) &&
+    spool && spool.id === prior.spool_id && matchedSlot && !issue && !conflicting && !mismatch &&
+    (!task || (cloudRawG > 0 && Math.abs(cloudRawG - Number(prior.raw_estimated_total_g)) < 0.06)) &&
     ["3mf", "manual", "studio", "cloud"].includes(prior.plan_source || "") ? prior : null;
-  const slotJobG = keepPlan?.estimated_total_g || keepPlan?.total_job_g || cloudG;
+
+  let slotJobG = keepPlan?.estimated_total_g || keepPlan?.total_job_g || 0;
+  if (!keepPlan && cloudRawG > 0) {
+    if (settings && spool) {
+      const nozzle = settings.per_nozzle_calibration === false
+        ? null
+        : agreedNozzle(task?.nozzleDiameter, task?.nozzle_diameter);
+      const isPrimaryKey = mappedKeys.length === 0 || activeKey === mappedKeys[0];
+      slotJobG = buildFilamentAccountingBreakdown(cloudRawG, {
+        ...wasteForMaterial(
+          settings.waste_multiplier_pct,
+          settings.material_waste_factors,
+          spool.material,
+          spool.subtype,
+          nozzle,
+          settings.per_material_calibration,
+        ),
+        startup_overhead_g: settings.per_print_overhead_g,
+        add_overhead: isPrimaryKey,
+      }).total_g;
+    } else {
+      slotJobG = cloudRawG;
+    }
+  }
   const hasEstimate = slotJobG > 0;
 
   const beforeG = spool ? Math.max(0, Math.round(spool.remaining_g * 10) / 10) : 0;
-  const usedSoFarG = hasEstimate ? Math.round(slotJobG * (pct / 100) * 10) / 10 : 0;
-  const remainingNeededG = hasEstimate ? Math.round((slotJobG - usedSoFarG) * 10) / 10 : 0;
+  let usedSoFarG = hasEstimate ? Math.round(slotJobG * (pct / 100) * 10) / 10 : 0;
+  // Monotonic live tracking on Standalone Android (matches PC backend core.py):
+  // never drop used_so_far_g backward on brief mc_percent=0 glitches mid-print.
+  if (
+    !params.preparing &&
+    hasEstimate &&
+    prior &&
+    prior.spool_id != null &&
+    prior.spool_id === spool?.id &&
+    prior.active_ams_id === activeAmsId &&
+    prior.active_slot_id === activeSlotId &&
+    typeof prior.used_so_far_g === "number" &&
+    prior.used_so_far_g > usedSoFarG
+  ) {
+    usedSoFarG = Math.min(slotJobG, Math.round(prior.used_so_far_g * 10) / 10);
+  }
+  const remainingNeededG = hasEstimate ? Math.round(Math.max(0, slotJobG - usedSoFarG) * 10) / 10 : 0;
   const nowRemainingG = Math.max(0, Math.round((beforeG - usedSoFarG) * 10) / 10);
   // Stock is debited on finalization, so the baseline still includes the whole job.
   const afterPrintRawG = hasEstimate ? Math.round((beforeG - slotJobG) * 10) / 10 : beforeG;
-  const driftMargin = params.driftMarginG ?? (spool ? driftMarginG(spool) : 5);
+  const baseMargin = params.driftMarginG ?? (spool ? driftMarginG(spool) : 5);
+  const { effectiveMarginG: driftMargin, learnedReserveG } =
+    params.driftMarginG == null && settings && activeAmsId !== null && activeSlotId !== null
+      ? effectiveTrayDriftMarginG(
+          baseMargin,
+          settings.ams_tray_drift,
+          params.serial,
+          activeAmsId,
+          activeSlotId,
+          params.printerId,
+          settings.ams_tray_drift_enabled !== false,
+        )
+      : { effectiveMarginG: baseMargin, learnedReserveG: 0 };
   const risk = hasEstimate && spool
     ? classifyRunoutRisk(afterPrintRawG, driftMargin)
     : { level: "unknown" as const, shortfall_g: 0 };
@@ -184,7 +240,7 @@ export function computeStandaloneActiveSpoolInfo(params: {
     now_remaining_g: nowRemainingG,
     total_job_g: slotJobG,
     estimated_total_g: slotJobG,
-    raw_estimated_total_g: keepPlan?.raw_estimated_total_g ?? slotJobG,
+    raw_estimated_total_g: keepPlan?.raw_estimated_total_g ?? cloudRawG,
     plate_grams: keepPlan?.plate_grams ?? (mismatch ? 0 : totalJobG),
     plan_source: keepPlan?.plan_source ?? (task ? "cloud" : "unknown"),
     plan_owner: keepPlan?.plan_owner, plan_confirmed: keepPlan?.plan_confirmed,
@@ -194,6 +250,8 @@ export function computeStandaloneActiveSpoolInfo(params: {
     risk_level: effectiveRisk,
     runout_risk: effectiveRisk,
     shortfall_g: risk.shortfall_g,
+    drift_margin_g: driftMargin,
+    learned_tray_reserve_g: learnedReserveG > 0 ? learnedReserveG : undefined,
     backup_covered: backupInfo.backup_covered,
     pooled_after_print_g: backupInfo.pooled_after_print_g,
     backup_spools: backupInfo.backup_spools,
@@ -339,7 +397,22 @@ export function reconcileFinishedCloudTasksOffline(params: {
     const cancelled = stNum === 3;
     const end = utcMillis(task.endTime);
     const finished = new Date(Number.isFinite(end) ? end : Date.now()).toISOString();
-    const slotEntries = cancelled ? [] : Object.entries(perSlotGrams);
+    let slotEntries: [string, number][] = cancelled ? [] : Object.entries(perSlotGrams);
+    if (!cancelled && slotEntries.length === 0 && totalJobG > 0) {
+      const feedKeys = open?.running_feed ? Object.keys(open.running_feed) : [];
+      const obsKeys = observed ? Object.keys(observed) : [];
+      if (feedKeys.length === 1) {
+        slotEntries = [[feedKeys[0]!, totalJobG]];
+      } else if (obsKeys.length === 1) {
+        slotEntries = [[obsKeys[0]!, totalJobG]];
+      } else {
+        const ext = slots.find((sl) => (sl.ams_id === 255 || sl.ams_id === 254) && (sl.spool || sl.spool_id));
+        const hasAmsSpool = slots.some((sl) => sl.ams_id !== 255 && sl.ams_id !== 254 && (sl.spool || sl.spool_id));
+        if (ext && !hasAmsSpool) {
+          slotEntries = [[`${ext.ams_id}:${ext.slot_id}`, totalJobG]];
+        }
+      }
+    }
     const breakdownList: NonNullable<PrintJob["slot_breakdown"]> = [];
     let totalDeductedForJob = 0;
     const countBefore = deductedCount;

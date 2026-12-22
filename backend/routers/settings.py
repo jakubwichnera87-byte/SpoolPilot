@@ -348,6 +348,8 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "ams_change_waste_g",
         "waste_multiplier_pct",
         "auto_calibrate_waste_factor",
+        "ams_tray_drift_enabled",
+        "ams_tray_drift_json",
         "extra_reusable_spools",
         "backup_auto_enabled",
         "backup_interval_hours",
@@ -474,6 +476,7 @@ async def patch_settings(payload: dict[str, Any], request: Request):
         "per_material_calibration",
         "per_nozzle_calibration",
         "auto_calibrate_waste_factor",
+        "ams_tray_drift_enabled",
         "backup_auto_enabled",
         "backup_after_print",
         "backup_include_thumbnails",
@@ -520,6 +523,20 @@ async def patch_settings(payload: dict[str, Any], request: Request):
                 detail=f"Setting '{k}' requires local PC access or a paired mobile token.",
             )
         if k in secret_non_empty_keys and str(v).strip() == "":
+            continue
+        if k == "ams_tray_drift_json":
+            if isinstance(v, dict):
+                validated_updates.append((k, json.dumps(v, separators=(",", ":"))))
+            elif isinstance(v, str):
+                try:
+                    parsed_d = json.loads(v.strip() or "{}")
+                except Exception as exc:
+                    raise HTTPException(status_code=422, detail="Setting 'ams_tray_drift_json' must be a JSON object.") from exc
+                if not isinstance(parsed_d, dict):
+                    raise HTTPException(status_code=422, detail="Setting 'ams_tray_drift_json' must be a JSON object.")
+                validated_updates.append((k, json.dumps(parsed_d, separators=(",", ":"))))
+            else:
+                raise HTTPException(status_code=422, detail="Setting 'ams_tray_drift_json' must be a JSON object.")
             continue
         if k == "material_reserves_g":
             try:

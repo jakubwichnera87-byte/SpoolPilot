@@ -115,12 +115,22 @@ export const ColorTimelineBar: React.FC<ColorTimelineBarProps> = ({
   let fromP = 0;
   let curCol = colorOf(ncc.start);
   for (const c of items) {
-    const p = pos(Number(c.remaining_min));
-    if (p > fromP) segs.push({ a: fromP, b: p, col: curCol });
+    const rawP = pos(Number(c.remaining_min));
+    const p = Math.max(fromP, rawP);
+    if (p > fromP) {
+      segs.push({ a: fromP, b: p, col: curCol });
+    } else if (segs.length > 0 && fromP < 99.6) {
+      // Two color changes inside the same integer M73 minute: render a thin 0.4% sliver so the color is visible.
+      const sliverEnd = Math.min(100, fromP + 0.4);
+      segs.push({ a: fromP, b: sliverEnd, col: curCol });
+      fromP = sliverEnd;
+      curCol = colorOf(c);
+      continue;
+    }
     fromP = p;
     curCol = colorOf(c);
   }
-  segs.push({ a: fromP, b: 100, col: curCol });
+  if (fromP < 100) segs.push({ a: fromP, b: 100, col: curCol });
   const nowP = currentLayer <= 0 ? 0 : pos(slicerCur);
 
   const nextEv = upcoming[0] ?? null;

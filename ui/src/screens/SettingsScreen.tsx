@@ -688,7 +688,7 @@ export const SettingsScreen: React.FC = () => {
 
       const apkUrl = String(res.apk_download_url || res.assets?.android_apk?.url || "");
       const relSha = String(res.build_sha || "").trim();
-      const curVer = String(res.current_version || clientBuild.version || "20.0.12");
+      const curVer = String(res.current_version || clientBuild.version || "20.0.13");
 
       // On Android Paired, compare the PHONE's installed APK SHA/version against the GitHub release (not the PC's!)
       let isUpdateAvail = Boolean(res.update_available);
@@ -1291,6 +1291,7 @@ export const SettingsScreen: React.FC = () => {
               { key: "dynamic_gcode_overhead", label: t("set.acc_dynamic_overhead") },
               { key: "use_density_correction", label: t("set.acc_density_corr") },
               { key: "auto_calibrate_waste_factor", label: t("set.acc_auto_ema") },
+              { key: "ams_tray_drift_enabled", label: t("set.ams_tray_drift") },
               { key: "per_nozzle_calibration", label: t("set.nozzle_calibration") },
               { key: "ignore_ams_rfid", label: t("set.ignore_rfid") },
               { key: "auto_create_rfid_spools", label: t("set.acc_auto_rfid") },
@@ -1302,7 +1303,7 @@ export const SettingsScreen: React.FC = () => {
             >
               <input
                 type="checkbox"
-                checked={Boolean(settings[item.key])}
+                checked={item.key === "ams_tray_drift_enabled" ? settings.ams_tray_drift_enabled !== false : Boolean(settings[item.key])}
                 onChange={(e) => void updateSettings({ [item.key]: e.target.checked })}
                 className="accent-bambu-500"
               />
@@ -1310,6 +1311,54 @@ export const SettingsScreen: React.FC = () => {
             </label>
           ))}
         </div>
+
+        {settings.ams_tray_drift_enabled !== false && (() => {
+          const entries = Object.entries(settings.ams_tray_drift ?? {});
+          return (
+            <div className="space-y-2 text-xs rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-slate-500 dark:text-cockpit-muted leading-relaxed">{t("set.ams_tray_drift_hint")}</p>
+                {entries.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="btn-reset-ams-tray-drift"
+                    onClick={() => {
+                      void updateSettings({ ams_tray_drift_json: "{}", ams_tray_drift: {} });
+                      addToast(t("set.ams_tray_drift_reset_done"), "info");
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-200 dark:bg-cockpit-panel hover:bg-rose-500/20 hover:text-rose-400 transition-colors"
+                  >
+                    {t("set.ams_tray_drift_reset")}
+                  </button>
+                )}
+              </div>
+              {entries.length === 0 ? (
+                <p className="opacity-70">{t("set.ams_tray_drift_empty")}</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                  {entries.map(([key, rec]) => {
+                    const parts = key.split(":");
+                    const amsNum = Number(parts[1] ?? 0);
+                    const slotNum = Number(parts[2] ?? 0);
+                    const bayLbl = amsNum >= 128 ? `HT ${amsNum - 127}` : `${String.fromCharCode(65 + Math.max(0, amsNum))}${slotNum + 1}`;
+                    return (
+                      <div key={key} className="rounded-lg bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border p-2.5 space-y-0.5 font-mono">
+                        <div className="flex items-center justify-between">
+                          <strong className="font-sans">{bayLbl}</strong>
+                          <span className="text-bambu-500 font-semibold">+{rec.recommended_reserve_g} g</span>
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          EMA {rec.ema_error_g >= 0 ? "+" : ""}{rec.ema_error_g} g · n={rec.samples}
+                          {rec.run_dry_samples > 0 ? ` · dry ${rec.run_dry_g} g (${rec.run_dry_samples})` : ""}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {settings.per_nozzle_calibration && <div className="space-y-2 text-xs">
           <p>{t("set.nozzle_hint")}</p>

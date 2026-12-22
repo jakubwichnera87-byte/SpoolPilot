@@ -1578,7 +1578,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "20.0.12";
+            return "20.0.13";
         }
 
         @JavascriptInterface
@@ -2310,6 +2310,37 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         public boolean openBambuHandy() {
             triggerShortVibration();
             return launchBambuHandyApp(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean openExternalSlicer(String pkg, String fallbackUrl) {
+            triggerShortVibration();
+            final String cleanPkg = pkg != null ? pkg.trim() : "";
+            final String cleanUrl = fallbackUrl != null ? fallbackUrl.trim() : "";
+            if (!cleanPkg.isEmpty()) {
+                try {
+                    final Intent launch = getPackageManager().getLaunchIntentForPackage(cleanPkg);
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                try { startActivity(launch); } catch (Exception ignored) {}
+                            }
+                        });
+                        return true;
+                    }
+                } catch (Exception ignored) {}
+            }
+            if (cleanUrl.startsWith("https://") || cleanUrl.startsWith("http://")) {
+                openExternalUrl(cleanUrl);
+            }
+            return false;
+        }
+
+        @JavascriptInterface
+        public boolean openPocketSlice() {
+            return openExternalSlicer("com.pavel.pocketslice", "https://github.com/pavel0009/PocketSlice");
         }
 
         @JavascriptInterface

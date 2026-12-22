@@ -1,5 +1,6 @@
 import type { AppSettings, BayForecast, LivePrinterState, PrinterConfig, SlotForecasts, SlotView } from "../types/domain";
 import { agreedNozzle, buildFilamentAccountingBreakdown, classifyRunoutRisk, driftMarginG, round2, wasteForMaterial } from "./accountingLocal";
+import { effectiveTrayDriftMarginG } from "./amsTrayDrift";
 import { cloudSlotKey, extractCloudTaskSlotGrams, type CloudTaskPayload } from "./cloudSync";
 import { materialConflict, slotIssue } from "./slotCheck";
 
@@ -13,14 +14,35 @@ export function samePrint(plan: SlotForecasts, live: LivePrinterState, serial: s
     (!known(plan.task) || plan.task === live.task_id) && (!known(plan.subtask) || plan.subtask === live.subtask_id);
 }
 
-export function bayResult(slot: SlotView, source: BayForecast["source"], raw: number | null, grams: number | null): BayForecast {
+export function bayResult(
+  slot: SlotView,
+  source: BayForecast["source"],
+  raw: number | null,
+  grams: number | null,
+  settings?: AppSettings,
+  printer?: PrinterConfig | null,
+): BayForecast {
   const sp = slot.spool;
   const before = sp?.remaining_g ?? null;
   const delta = grams != null && before != null ? round2(before - grams) : null;
-  return { ams_id: 0, slot_id: slot.slot_id, spool_id: sp?.id ?? null, before_g: before, material: sp?.material,
+  const baseMargin = sp ? driftMarginG(sp) : 5;
+  const { effectiveMarginG: marginG, learnedReserveG } = sp && settings
+    ? effectiveTrayDriftMarginG(
+        baseMargin,
+        settings.ams_tray_drift,
+        printer?.serial_number,
+        slot.ams_id,
+        slot.slot_id,
+        printer?.id,
+        settings.ams_tray_drift_enabled !== false,
+      )
+    : { effectiveMarginG: baseMargin, learnedReserveG: 0 };
+  const row: BayForecast = { ams_id: 0, slot_id: slot.slot_id, spool_id: sp?.id ?? null, before_g: before, material: sp?.material,
     raw_g: raw, planned_g: grams, source,
     after_g: delta == null ? null : Math.max(0, delta), shortfall_g: delta == null ? null : Math.max(0, -delta),
-    risk: delta == null || !sp ? "unknown" : grams === 0 ? "safe" : classifyRunoutRisk(delta, driftMarginG(sp)).level };
+    risk: delta == null || !sp ? "unknown" : grams === 0 ? "safe" : classifyRunoutRisk(delta, marginG).level };
+  if (learnedReserveG > 0) row.learned_reserve_g = learnedReserveG;
+  return row;
 }
 
 export function phoneForecasts(live: LivePrinterState, printer: PrinterConfig | null | undefined, slots: SlotView[],
@@ -33,7 +55,9 @@ export function phoneForecasts(live: LivePrinterState, printer: PrinterConfig | 
   const prior = previous && samePrint(previous, live, serial)
     && !(previous.plate && live.plate_idx && previous.plate !== live.plate_idx)
     && !(previous.layers && live.total_layers && previous.layers !== live.total_layers) ? previous : null;
-  const task = !printer.lan_only && cloud && Number(cloud.status) === 1 && String(cloud.deviceId).toUpperCase() === serial.toUpperCase() &&
+  const cloudStatus = Number(cloud?.status);
+  const cloudActive = cloudStatus === 1 || (live.gcode_state === "PREPARE" && cloudStatus === 0);
+  const task = !printer.lan_only && cloud && cloudActive && String(cloud.deviceId).toUpperCase() === serial.toUpperCase() &&
     [live.task_id,live.subtask_id].some(id => known(id) && id === String(cloud.id)) ? cloud : null;
   const mapped = task && extractCloudTaskSlotGrams(task);
   const keys = Object.keys(mapped?.perSlotGrams || {});
@@ -44,19 +68,19 @@ export function phoneForecasts(live: LivePrinterState, printer: PrinterConfig | 
     const sp = slot.spool, key = "0:" + slot.slot_id;
     const prev = prior?.rows.find(r => r.slot_id === slot.slot_id &&
       !(mismatch && (r.source === "archive" || r.source === "cache" || r.source === "profile")));
-    const empty = bayResult(slot,"unknown",null,null);
+    const empty = bayResult(slot,"unknown",null,null,settings,printer);
     if (!sp || sp.archived) return empty;
     const issue = slotIssue(slot);
     const error = (issue && !(issue === "dash.wrong_tag" && settings.ignore_ams_rfid)) ||
       (!slot.dryer_feed?.active && (slot.live_tray ?? slot.hardware)?.present === false) ||
       task?.amsDetailMapping?.some(item => cloudSlotKey(item) === key && Number(item.weight) > 0 &&
       (materialConflict(sp.material, item.filamentType) || materialConflict(sp.material,item.targetFilamentType)));
-    if (error || materialConflict(prev?.material ?? "",sp.material)) return bayResult(slot,"conflict",null,null);
+    if (error || materialConflict(prev?.material ?? "",sp.material)) return bayResult(slot,"conflict",null,null,settings,printer);
     const raw = !badPlan && mapped && keys.length ? mapped.perSlotGrams[key] ?? 0 : null;
     if (prev?.layer_usage && (mismatch || live.skipped_ids?.some(id => !prior?.skipped?.includes(id)))) return empty;
     if (prev?.spool_id === sp.id && prev.planned_g != null && (raw == null || prev.source === "3mf" ||
         (prev.source !== "input" && prev.raw_g != null && Math.abs(prev.raw_g - raw) <= .05) || prev.replacement)) {
-      return { ...prev, ...bayResult(slot,prev.source,prev.raw_g,prev.planned_g) };
+      return { ...prev, ...bayResult(slot,prev.source,prev.raw_g,prev.planned_g,settings,printer) };
     }
     const replaced = prev?.spool_id != null && prev.spool_id !== sp.id;
     const mass = raw ?? (replaced && prev.source !== "input" ? prev.raw_g : null);
@@ -73,7 +97,7 @@ export function phoneForecasts(live: LivePrinterState, printer: PrinterConfig | 
           agreedNozzle(task?.nozzleDiameter, task?.nozzle_diameter, nozzle || null, prior?.nozzle_mm), settings.per_material_calibration), startup_overhead_g: settings.per_print_overhead_g,
       add_overhead: !replaced && key === keys[0],
     }).total_g : 0;
-    return { ...bayResult(slot,raw == null && prev ? prev.source : "cloud",needed,grams), replacement: replaced };
+    return { ...bayResult(slot,raw == null && prev ? prev.source : "cloud",needed,grams,settings,printer), replacement: replaced };
   });
   return { serial, title:live.subtask_name, plate:prior?.plate ?? live.plate_idx, skipped:prior?.skipped,
     layers:live.total_layers || prior?.layers, state:live.gcode_state, nozzle_mm:prior?.nozzle_mm, task: live.task_id || "", subtask: live.subtask_id || "", job: prior?.job,
@@ -115,8 +139,10 @@ export function alignActive(live: LivePrinterState) {
       risk_level:"unknown", runout_risk:"unknown", backup_covered:false, material_mismatch: row.source === "conflict" };
     return;
   }
-  const done = info.estimated_total_g && info.used_so_far_g != null && info.used_source && !["none","progress"].includes(info.used_source)
-    ? info.used_so_far_g / info.estimated_total_g : live.progress_pct / 100;
+  const preparing = live.gcode_state === "PREPARE" || (live.current_layer === 0 && live.total_layers > 0);
+  const done = preparing ? 0
+    : info.estimated_total_g && info.used_so_far_g != null && info.used_source && !["none","progress"].includes(info.used_source)
+      ? info.used_so_far_g / info.estimated_total_g : live.progress_pct / 100;
   const byLayer = info.used_source === "printer" ? null : layerUsed(live, row);
   const used = byLayer ?? round2(row.planned_g * Math.max(0, Math.min(1, done)));
   live.active_print_filament = { ...info, before_print_g: row.before_g ?? undefined,
@@ -125,6 +151,7 @@ export function alignActive(live: LivePrinterState) {
     now_remaining_g: Math.max(0,(row.before_g ?? 0)-used), spool_live_g: Math.max(0,(row.before_g ?? 0)-used),
     used_so_far_g: used, to_use_g: round2(row.planned_g - used),
     after_print_g: row.after_g ?? undefined, shortfall_g: row.shortfall_g ?? undefined,
+    learned_tray_reserve_g: row.learned_reserve_g ?? info.learned_tray_reserve_g,
     risk_level: row.risk, runout_risk: row.risk, has_usage_estimate: true, material_mismatch:false };
 }
 

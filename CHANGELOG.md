@@ -2,6 +2,10 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md) | [Release archive](docs/releases/README.md)
 
+## [20.0.13] Stable
+
+- Per-slot AMS `%` drift learning from Wi-Fi MQTT (with mid-print run-dry & tangle retraction), PC-off Standalone Android live/post-print gram accounting fixes (`PREPARE`, monotonicity, external spool, `ignore_ams_rfid`), `ams_mapping2` + `ColorTimelineBar` fixes, and an Android launcher for PocketSlice / Plateful. [PL / EN](docs/releases/v20.0.13.md)
+
 ## [20.0.12] Stable
 
 - Android closes a print on FINISH, restores matching background results after power loss and hides stale time estimates. Late usage reports update the same job once. [PL / EN](docs/releases/v20.0.12.md)

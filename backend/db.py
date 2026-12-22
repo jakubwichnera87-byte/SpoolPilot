@@ -592,6 +592,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "waste_calibration_samples": "0",
     "waste_last_calibrated_at": "",
     "waste_last_drift_g": "0.0",
+    "ams_tray_drift_enabled": "true",
+    "ams_tray_drift_json": "{}",
     "blink_led_on_finish": "false",
     "active_fan_until_bed_cooled": "false",
     "extra_reusable_spools": "0",

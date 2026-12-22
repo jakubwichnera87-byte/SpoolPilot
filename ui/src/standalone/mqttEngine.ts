@@ -70,15 +70,24 @@ export function resolveTrayNowToSlot(trayNow: number | string | null | undefined
   if (!Number.isFinite(n) || n === 255 || n < 0) {
     return { amsId: null, slotId: null };
   }
-  // External spool (Bambu sends 254 for vt_tray)
+  // External spool (Bambu sends 254 for vt_tray, 253 for secondary external spool on dual-nozzle)
   if (n === 254) {
     return { amsId: 255, slotId: 0 };
   }
-  // AMS HT (128..135)
-  if (n >= 128 && n <= 135) {
+  if (n === 253) {
+    return { amsId: 254, slotId: 0 };
+  }
+  // AMS HT (128..252) or packed HT (>= 512)
+  if (n >= 128 && n < 253) {
     return { amsId: n, slotId: 0 };
   }
-  return { amsId: Math.floor(n / 4), slotId: n % 4 };
+  if (n >= 512 && n < 1024) {
+    return { amsId: Math.floor(n / 4), slotId: n % 4 };
+  }
+  if (n >= 0 && n < 64) {
+    return { amsId: Math.floor(n / 4), slotId: n % 4 };
+  }
+  return { amsId: null, slotId: null };
 }
 
 function validNumber(value: unknown): boolean {
@@ -139,13 +148,21 @@ export function parseBambuMqttPayload(rawPayload: unknown): ParsedMqttUpdate | n
       activeAmsId = mapped.amsId;
       activeSlotId = mapped.slotId;
     }
+    const parseMask = (rawBits: unknown): number | undefined =>
+      typeof rawBits === "number" && Number.isSafeInteger(rawBits) && rawBits >= 0
+        ? rawBits
+        : typeof rawBits === "string" && /^(0x)?[0-9a-f]+$/i.test(rawBits.trim())
+          ? parseInt(rawBits.trim(), 16)
+          : undefined;
+    const globalMask = parseMask(amsObj.tray_exist_bits);
     const units = Array.isArray(amsObj.ams) ? (amsObj.ams as Array<Record<string, unknown>>) : [];
     if (units.length > 0) {
       livePatch.ams_units = units.map((u) => {
         const uid = asNum(u.id, 0);
-        const bits = u.tray_exist_bits ?? (uid === 0 ? amsObj.tray_exist_bits : undefined);
-        const trayMask = typeof bits === "number" && Number.isSafeInteger(bits) && bits >= 0 ? bits :
-          typeof bits === "string" && /^(0x)?[0-9a-f]+$/i.test(bits.trim()) ? parseInt(bits,16) : undefined;
+        const unitMask = parseMask(u.tray_exist_bits);
+        const trayMask = unitMask !== undefined
+          ? unitMask
+          : (globalMask !== undefined && uid >= 0 && uid < 4 ? (globalMask >> (uid * 4)) & 0xF : undefined);
         const rawTrays = Array.isArray(u.tray) ? (u.tray as Array<Record<string, unknown>>) : [];
         rawTrays.forEach((tr, idx) => {
           if (trayMask != null && !(trayMask & (1 << asNum(tr.id,idx)))) return;

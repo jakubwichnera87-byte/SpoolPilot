@@ -337,6 +337,8 @@ async def get_dashboard(request: Request, lang: str = ""):
                 "waste_calibration_samples": _int_set(settings, "waste_calibration_samples", 0),
                 "waste_last_calibrated_at": settings.get("waste_last_calibrated_at") or "",
                 "waste_last_drift_g": _float_set(settings, "waste_last_drift_g", 0.0),
+                "ams_tray_drift_enabled": _bool_set(settings, "ams_tray_drift_enabled", True),
+                "ams_tray_drift": _parse_json_dict_setting(settings, "ams_tray_drift_json"),
                 "extra_reusable_spools": _int_set(settings, "extra_reusable_spools", 0),
                 "watch_windows_downloads": _bool_set(settings, "watch_windows_downloads", True),
                 "auto_open_caught_in_studio": _bool_set(settings, "auto_open_caught_in_studio", False),

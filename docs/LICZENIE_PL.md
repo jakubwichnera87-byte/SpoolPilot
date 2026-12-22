@@ -1,4 +1,4 @@
-# Zużycie filamentu w SpoolPilot 20.0.12
+# Zużycie filamentu w SpoolPilot 20.0.13
 
 Opis dotyczy serwera Windows i Raspberry Pi oraz Androida połączonego z tym serwerem. Samodzielny Android korzysta z własnej bazy i osobnej implementacji. [Źródła danych i konfiguracja FTPS](PRINT_DATA_PL.md).
 

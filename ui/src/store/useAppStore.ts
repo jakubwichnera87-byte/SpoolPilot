@@ -1303,16 +1303,19 @@ export const useAppStore = create<AppState>((set, get) => ({
         const { amsId: activeAmsId, slotId: activeSlotId } = resolveTrayNowToSlot(cur.live.active_tray);
         const activeInfo = activeAmsId === null ? null : computeStandaloneActiveSpoolInfo({
           task: runningTask,
-          carry: cur.live.active_print_filament, serial: cur.dashboard?.printer_config?.serial_number,
+          carry: cur.live.active_print_filament,
+          serial: cur.dashboard?.printer_config?.serial_number,
+          printerId: cur.dashboard?.printer_config?.id,
           subtaskId: cur.live.subtask_id, taskId: cur.live.task_id,
           progressPct: cur.live.progress_pct, preparing: cur.live.gcode_state === "PREPARE" || (cur.live.current_layer === 0 && cur.live.total_layers > 0),
           activeAmsId,
           activeSlotId,
           slots: cur.slots,
           spools: cur.spools,
+          settings: cur.settings,
         });
         const plan = cur.live.active_print_filament?.next_color_change;
-        nextLive.active_print_filament = plan ? { ...activeInfo, next_color_change: plan } : activeInfo;
+        nextLive.active_print_filament = activeInfo && plan ? { ...activeInfo, next_color_change: plan } : activeInfo;
         if (Number(runningTask.status) === 1) {
           const confirmed = !!serial && String(runningTask.deviceId || "").trim().toUpperCase() === serial;
           maybeQueueCloudTaskHint(runningTask.id, buildCurrentSlotSpoolMap(cur.slots), confirmed);

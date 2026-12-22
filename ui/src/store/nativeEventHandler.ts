@@ -349,26 +349,31 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
         if (nextState === "FINISH") nextLive.progress_pct = 100;
         if (st.transportMode === "android_standalone") {
           const { amsId, slotId } = resolveTrayNowToSlot(nextLive.active_tray);
-          nextLive.active_print_filament = (nextState === "RUNNING" || nextState === "PAUSE") && amsId !== null
+          nextLive.active_print_filament = (nextState === "RUNNING" || nextState === "PAUSE" || nextState === "PREPARE") && amsId !== null
             ? computeStandaloneActiveSpoolInfo({
                 task: freshJob || changedId || changedTask ? null : st.lastCloudTask,
-                carry: freshJob ? null : st.live.active_print_filament, serial: st.dashboard?.printer_config?.serial_number,
+                carry: freshJob ? null : st.live.active_print_filament,
+                serial: st.dashboard?.printer_config?.serial_number,
+                printerId: st.dashboard?.printer_config?.id,
                 subtaskId: nextLive.subtask_id, taskId: nextLive.task_id,
                 progressPct: nextLive.progress_pct, preparing: nextLive.gcode_state === "PREPARE" || (nextLive.current_layer === 0 && nextLive.total_layers > 0),
                 activeAmsId: amsId, activeSlotId: slotId,
                 slots: curSlots, spools: curSpools,
+                settings: st.settings,
               })
             : null;
           // Carry a PC-derived schedule through a LAN outage, never across jobs.
           // Recompute the position from the latest remaining time instead of
           // replaying an exact countdown from the previous layer.
           const plan = st.live.active_print_filament?.next_color_change;
-          if (!freshJob && !terminal && plan?.schedule?.length && st.live.subtask_name &&
+          if (!freshJob && !terminal && nextLive.active_print_filament && plan?.schedule?.length && st.live.subtask_name &&
               st.live.subtask_name === nextLive.subtask_name) {
             const prevMinutes = st.live.remaining_minutes;
-            const slicerNow = plan.slicer_rem_cur && prevMinutes > 0
-              ? plan.slicer_rem_cur * nextLive.remaining_minutes / prevMinutes
-              : nextLive.remaining_minutes / (plan.time_factor || 1);
+            const slicerNow = nextState === "PREPARE" || nextLive.current_layer <= 0
+              ? (plan.total_min || plan.slicer_rem_cur || nextLive.remaining_minutes)
+              : (plan.slicer_rem_cur && prevMinutes > 0
+                ? plan.slicer_rem_cur * nextLive.remaining_minutes / prevMinutes
+                : nextLive.remaining_minutes / (plan.time_factor || 1));
             nextLive.active_print_filament = {
               ...nextLive.active_print_filament,
               next_color_change: { ...plan, minutes: null, slicer_rem_cur: slicerNow },
@@ -458,8 +463,14 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           if (spoolsChanged || prevState !== nextState) get().persistSnapshot(terminal);
 
           if (st.cloudSession?.token && st.settings.cloud_sync_enabled !== false) {
-            if (!["RUNNING", "PAUSE"].includes(prevState) && nextState === "RUNNING") {
+            if (prevState !== "PREPARE" && nextState === "PREPARE") {
               set({ lastCloudTask: null } as Partial<T>);
+              setTimeout(() => void get().syncBambuCloudStandalone(), 4000);
+              setTimeout(() => void get().syncBambuCloudStandalone(), 15000);
+            } else if (!["RUNNING", "PAUSE"].includes(prevState) && nextState === "RUNNING") {
+              if (prevState !== "PREPARE" || freshJob) {
+                set({ lastCloudTask: null } as Partial<T>);
+              }
               setTimeout(() => void get().syncBambuCloudStandalone(), 6000);
               setTimeout(() => void get().syncBambuCloudStandalone(), 22000);
             } else if (["RUNNING", "PAUSE"].includes(prevState) && (nextState === "FINISH" || nextState === "FAILED")) {

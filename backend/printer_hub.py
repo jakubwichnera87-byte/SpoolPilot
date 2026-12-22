@@ -639,6 +639,10 @@ class ActivePrintSession:
     profile_plate: Parsed3MF | None = None
     profile_retry_at: float = 0
     start_remaining: dict[tuple[int, int], int] = field(default_factory=dict)
+    drift_start_remaining: dict[tuple[int, int], int] = field(default_factory=dict)
+    tray_last_remain: dict[tuple[int, int], tuple[int, str]] = field(default_factory=dict)
+    tray_empty_streak: dict[tuple[int, int], int] = field(default_factory=dict)
+    pending_run_dries: dict[tuple[int, int], dict[str, Any]] = field(default_factory=dict)
     ignore_tags: bool = False
     feed_tags: dict[tuple[int, int], dict] = field(default_factory=dict)
     feed_materials: dict[tuple[int, int], str] = field(default_factory=dict)
@@ -4008,7 +4012,7 @@ class PrinterHub:
                     self._attach_project(self._active_session)
                 return  # A command echo is not a progress report.
             # Preserve mapping support on firmware which sends no file identity.
-            pr = {k:pr[k] for k in ("command","ams_mapping","use_ams") if k in pr}
+            pr = {k:pr[k] for k in ("command","ams_mapping","ams_mapping2","use_ams") if k in pr}
         if _hms_has_mqtt_verify_failed(pr.get("hms")):
             await self.mark_mqtt_write_blocked("hms_0500_0500_0001_0007")
 
@@ -4731,6 +4735,7 @@ class PrinterHub:
                         if mask_present is False or (mask_present is None and is_empty_report):
                             self._raw_trays.pop(f"{ams_id}:{slot_id}", None)
                             self._last_rfid_sig.pop((ams_id, slot_id), None)
+                            self._last_bambu_slot_sig.pop((ams_id, slot_id), None)
                             t = {}
                             present = False
                         else:
@@ -4771,33 +4776,69 @@ class PrinterHub:
                     # Clear unloaded slots FIRST so a spool moved from another slot is freed before matching.
                     for u_id, s_id, t_info in empty_syncs:
                         await self._sync_bambu_slot(u_id, s_id, t_info)
+                        self._observe_tray_drift_sample(u_id, s_id, t_info)
                     for u_id, s_id, t_info in present_syncs:
                         await self._sync_bambu_slot(u_id, s_id, t_info)
+                        self._observe_tray_drift_sample(u_id, s_id, t_info)
 
         if "use_ams" in pr and pr.get("use_ams") is not None:
             self.state["use_ams"] = bool(pr.get("use_ams"))
-        # Two sources, two encodings, one normalised form (global tray index list, -1 = unused):
-        #  * the echoed print command (command == project_file) "ams_mapping": plain global indices
-        #    (ams_id*4 + slot, 254/255 external, -1 unused) — the user's exact choice; preferred (as Bambuddy does);
-        #  * the status field "mapping": "snow" encoded, (ams_id << 8) | slot, 0xFFFF = unused.
+        # Three sources, one normalised form (global tray index list, -1 = unused):
+        #  * structured "ams_mapping2": [{ams_id, slot_id}, ...] (H2D / H2C / H3C);
+        #  * echoed print command (command == project_file) "ams_mapping": plain global indices
+        #    (ams_id*4 + slot, 254/255 external, -1 unused) — the user's exact choice; preferred;
+        #  * status field "mapping": "snow" encoded, (ams_id << 8) | slot, 0xFFFF = unused.
+        def _parse_ams_mapping2(raw_m2: Any) -> list[int]:
+            if not isinstance(raw_m2, list):
+                return []
+            out_m2: list[int] = []
+            for item in raw_m2:
+                if not isinstance(item, dict):
+                    out_m2.append(-1)
+                    continue
+                a_id = _int_or_none(item.get("ams_id"))
+                s_id = _int_or_none(item.get("slot_id"))
+                if a_id is None or s_id is None or a_id < 0 or s_id < 0:
+                    out_m2.append(-1)
+                elif a_id in (254, 255):
+                    out_m2.append(254 if s_id == 0 else 253)
+                elif a_id >= AMS_HT_BASE_ID:
+                    out_m2.append(a_id)
+                elif a_id < 16 and s_id < 4:
+                    out_m2.append(a_id * 4 + s_id)
+                else:
+                    out_m2.append(-1)
+            return out_m2
+
         raw_mapping = None
-        is_cmd_mapping = str(pr.get("command") or "") == "project_file" and isinstance(pr.get("ams_mapping"), list)
+        parsed_m2 = _parse_ams_mapping2(pr.get("ams_mapping2"))
+        has_valid_m2 = any(v >= 0 for v in parsed_m2)
+        is_cmd_mapping = str(pr.get("command") or "") == "project_file" and (
+            has_valid_m2 or isinstance(pr.get("ams_mapping"), list)
+        )
         cmd_map_fresh = (
             (self._active_session is not None and self._active_session.mapping_from_command)
             or (self._ams_mapping_from_command and (time.monotonic() - self._ams_mapping_mono) < 180.0)
         )
-        if is_cmd_mapping or (isinstance(pr.get("ams_mapping"), list) and not cmd_map_fresh):
-            raw_mapping = []
+        if has_valid_m2 and (is_cmd_mapping or not cmd_map_fresh):
+            raw_mapping = parsed_m2
+        elif is_cmd_mapping or (isinstance(pr.get("ams_mapping"), list) and not cmd_map_fresh):
+            cand_m: list[int] = []
             for mv in pr["ams_mapping"]:
                 mi = _int_or_none(mv)
                 if mi is None:
-                    raw_mapping.append(-1)
+                    cand_m.append(-1)
                 elif mi == 255:
-                    raw_mapping.append(254)
+                    cand_m.append(254)
                 else:
-                    raw_mapping.append(mi)
+                    cand_m.append(mi)
+            # Reject dummy all-zero legacy ams_mapping like [0, 0, 0, 0] sent alongside ams_mapping2 on H2D/H3C.
+            if not (len(cand_m) > 1 and all(v == 0 for v in cand_m)):
+                raw_mapping = cand_m
         elif isinstance(pr.get("mapping"), list) and not cmd_map_fresh:
-            raw_mapping = [snow_to_global_tray(mv) for mv in pr["mapping"]]
+            cand_s = [snow_to_global_tray(mv) for mv in pr["mapping"]]
+            if not (len(cand_s) > 1 and all(v == 0 for v in cand_s)):
+                raw_mapping = cand_s
         if isinstance(raw_mapping, list) and raw_mapping and len(raw_mapping) <= 64 and any(v >= 0 for v in raw_mapping):
             parsed_map = raw_mapping
             self._ams_mapping_from_command = bool(is_cmd_mapping)
@@ -6792,13 +6833,17 @@ class PrinterHub:
             notified_milestones=already_passed,
             wet_spool_checked=attaching_mid_print,
         )
-        if not attaching_mid_print and not feed_json and cur_layer <= 1 and sess.ams_type == "ams_lite":
+        if not attaching_mid_print and not feed_json and cur_layer <= 1 and sess.ams_type != "none":
             for pair in snapshot:
+                if pair[0] in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2):
+                    continue
                 tray = (self.state.get("ams_trays") or {}).get(f"{pair[0]}:{pair[1]}") or {}
                 remain = tray.get("remain")
                 if (type(remain) is int and 0 < remain <= 100 and tray.get("present") is not False
                         and not self.is_slot_bypassed(sess.printer_id, *pair)):
-                    sess.start_remaining[pair] = remain
+                    sess.drift_start_remaining[pair] = remain
+                    if sess.ams_type == "ams_lite":
+                        sess.start_remaining[pair] = remain
         restore_feed(sess, feed_json)
         sess.resume_file_json = resume_file_json
         if studio_json and attaching_mid_print:
@@ -7223,6 +7268,188 @@ class PrinterHub:
             if getattr(sess, "print_db_id", None) and hasattr(self, "_finalizing_print_ids"):
                 self._finalizing_print_ids.discard(int(sess.print_db_id))
 
+    def _observe_tray_drift_sample(self, ams_id: int, slot_id: int, tray_info: dict[str, Any]) -> None:
+        """Track per-slot AMS % readings, mid-print run-dry events, and tangle retractions purely from MQTT."""
+        sess = self._active_session
+        if sess is None or sess.finalized or ams_id in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2):
+            return
+        gstate = str(self.state.get("gcode_state") or "").upper()
+        if gstate not in ("RUNNING", "PAUSE"):
+            return
+        pair = (int(ams_id), int(slot_id))
+        present = bool(tray_info.get("present"))
+        tag_id = str(tray_info.get("tray_uuid") or tray_info.get("tag_uid") or "").strip().upper()
+        if tag_id and not tag_id.strip("0"):
+            tag_id = ""
+        remain = tray_info.get("remain")
+        if present:
+            sess.tray_empty_streak[pair] = 0
+            if isinstance(remain, int) and 0 < remain <= 100:
+                if pair not in sess.drift_start_remaining and sess.max_layer <= 1:
+                    sess.drift_start_remaining[pair] = remain
+                pending = sess.pending_run_dries.get(pair)
+                if (
+                    pending is not None
+                    and not pending.get("retracted")
+                    and tag_id
+                    and pending.get("tag_uid") == tag_id
+                    and remain < int(pending.get("last_pct", 0))
+                ):
+                    pending["retracted"] = True
+                sess.tray_last_remain[pair] = (remain, tag_id)
+            return
+
+        # Tray became empty mid-print: require 2 consecutive empty reports on an active tray
+        # with last seen remain <= 15% (MAX_RUN_DRY_PCT) to filter transient sensor glitches / full removals.
+        act = self.state.get("active_slot")
+        act_pair = (int(act["ams_id"]), int(act["slot_id"])) if isinstance(act, dict) and act.get("ams_id") is not None else None
+        if pair != act_pair and pair not in sess.active_trays_seen:
+            return
+        streak = sess.tray_empty_streak.get(pair, 0) + 1
+        sess.tray_empty_streak[pair] = streak
+        if streak >= 2 and pair not in sess.pending_run_dries:
+            last_rec = sess.tray_last_remain.get(pair)
+            if last_rec is not None:
+                last_pct, last_tag = last_rec
+                if 1 <= last_pct <= 15:
+                    sess.pending_run_dries[pair] = {
+                        "last_pct": int(last_pct),
+                        "tag_uid": last_tag,
+                        "retracted": False,
+                    }
+
+    async def _update_ams_tray_drift_at_finalize(
+        self,
+        conn: Any,
+        sess: ActivePrintSession,
+        outcome: str,
+        settings: dict[str, str],
+        breakdown_for_drift: list[dict[str, Any]],
+        now_iso: str,
+    ) -> None:
+        """Persist per-slot AMS % drift EMA updates and non-retracted run-dry reserves."""
+        if str(settings.get("ams_tray_drift_enabled", "true")).strip().lower() != "true":
+            return
+        if sess.ams_type == "none":
+            return
+        from .services.ams_tray_drift import (
+            commit_tray_run_dry,
+            tray_drift_key,
+            update_tray_drift_from_print,
+        )
+
+        raw_map = settings.get("ams_tray_drift_json") or "{}"
+        try:
+            drift_map = json.loads(raw_map)
+            if not isinstance(drift_map, dict):
+                drift_map = {}
+        except Exception:
+            drift_map = {}
+
+        printer_id = sess.printer_id if sess.printer_id is not None else self.state.get("printer_id")
+        serial = str(self.state.get("serial_number") or "").strip() if self.state.get("printer_id") == printer_id else ""
+        if not serial and printer_id is not None:
+            try:
+                r_ser = await (await conn.execute("SELECT serial_number FROM printers WHERE id = ?", (int(printer_id),))).fetchone()
+                if r_ser and r_ser["serial_number"]:
+                    serial = str(r_ser["serial_number"]).strip()
+            except Exception:
+                serial = ""
+
+        label_cache: dict[int, float] = {}
+
+        async def _label_weight(sp_id: int | None) -> float:
+            if not sp_id:
+                return 1000.0
+            sid_i = int(sp_id)
+            if sid_i in label_cache:
+                return label_cache[sid_i]
+            try:
+                r_lw = await (await conn.execute("SELECT label_weight FROM spools WHERE id = ?", (sid_i,))).fetchone()
+                lw = float(r_lw["label_weight"]) if (r_lw and r_lw["label_weight"]) else 1000.0
+            except Exception:
+                lw = 1000.0
+            label_cache[sid_i] = lw
+            return lw
+
+        changed = False
+        # 1. Commit real mid-print run-dry events (retracted tangles are ignored).
+        for (u_id, s_id), info in (sess.pending_run_dries or {}).items():
+            if info.get("retracted"):
+                continue
+            lw = await _label_weight(sess.slot_snapshot.get((u_id, s_id)))
+            drift_map, accepted = commit_tray_run_dry(
+                drift_map,
+                serial_number=serial,
+                printer_id=printer_id,
+                ams_id=u_id,
+                slot_id=s_id,
+                last_pct=int(info.get("last_pct") or 0),
+                label_weight_g=lw,
+                retracted_by_tangle=False,
+                now_iso=now_iso,
+            )
+            if accepted:
+                changed = True
+
+        # 2. Learn % vs actual grams drift on sound completed prints (never from skips/swaps/late/measured).
+        if (
+            outcome == "completed"
+            and not sess.skipped_objects
+            and not sess.late_finalize
+            and not sess.mid_print_swaps
+            and breakdown_for_drift
+        ):
+            trays = getattr(sess, "_detached_ams_trays", None)
+            if trays is None and self.state.get("printer_id") == printer_id:
+                trays = self.state.get("ams_trays") or {}
+            trays = trays or {}
+            actual_by_pair: dict[tuple[int, int], tuple[float, int | None]] = {}
+            for entry in breakdown_for_drift:
+                u_raw = entry.get("ams_id")
+                s_raw = entry.get("slot_id")
+                g_val = float(entry.get("grams") or 0.0)
+                if u_raw is None or s_raw is None or g_val <= 0.0:
+                    continue
+                pair = (int(u_raw), int(s_raw))
+                if pair[0] in (EXTERNAL_AMS_ID, EXTERNAL_AMS_ID_2):
+                    continue
+                prev_g, prev_sid = actual_by_pair.get(pair, (0.0, None))
+                sp_id = entry.get("spool_id")
+                actual_by_pair[pair] = (round(prev_g + g_val, 2), int(sp_id) if sp_id is not None else prev_sid)
+
+            for pair, (actual_g, sp_id) in actual_by_pair.items():
+                if sp_id is not None and sp_id in sess.finished_swap_spools:
+                    continue
+                if any(bay == pair and (sp_id is None or other != sp_id) for _, bay, other in sess.assign_log):
+                    continue
+                start_pct = sess.drift_start_remaining.get(pair)
+                end_tray = trays.get(f"{pair[0]}:{pair[1]}") or {}
+                end_pct = end_tray.get("remain")
+                if start_pct is None or type(end_pct) is not int or end_tray.get("present") is False:
+                    continue
+                lw = await _label_weight(sp_id or sess.slot_snapshot.get(pair))
+                drift_map, accepted = update_tray_drift_from_print(
+                    drift_map,
+                    serial_number=serial,
+                    printer_id=printer_id,
+                    ams_id=pair[0],
+                    slot_id=pair[1],
+                    start_pct=int(start_pct),
+                    end_pct=int(end_pct),
+                    actual_g=actual_g,
+                    label_weight_g=lw,
+                    now_iso=now_iso,
+                )
+                if accepted:
+                    changed = True
+
+        if changed:
+            serialized = json.dumps(drift_map, separators=(",", ":"))
+            await set_setting(conn, "ams_tray_drift_json", serialized)
+            if isinstance(self._notif_prefs, dict):
+                self._notif_prefs["ams_tray_drift_json"] = serialized
+
     async def _finalize_detached_session_body(self, sess: ActivePrintSession, outcome: str) -> None:
 
         now_dt = datetime.now(timezone.utc)
@@ -7342,6 +7569,7 @@ class PrinterHub:
                     mat_waste_factors = {}
 
             sess.ignore_tags = str(settings.get("ignore_ams_rfid", "false")).lower() == "true"
+            breakdown_for_drift: list[dict[str, Any]] = []
             measured = []
             if (outcome == "completed" and not sess.late_finalize and sess.start_remaining
                     and not sess.parsed_3mf and not sess.cloud_plan and not sess.mid_print_swaps
@@ -7691,6 +7919,8 @@ class PrinterHub:
                 if measured:
                     breakdown = measured
                     primary_type, primary_col = measured[0]["filament_type"], measured[0]["color"]
+                else:
+                    breakdown_for_drift = list(breakdown)
                 for b_ent in breakdown:
                     b_ent.pop("_filament", None)
                 total_g = round(sum(float(b.get("grams") or 0.0) for b in breakdown), 2)
@@ -8185,6 +8415,13 @@ class PrinterHub:
                         ),
                         broadcast_ws_cb=self.broadcast_raw,
                     )
+
+            try:
+                await self._update_ams_tray_drift_at_finalize(
+                    conn, sess, outcome, settings, breakdown_for_drift, now_iso
+                )
+            except Exception as drift_exc:
+                logger.debug("AMS tray drift learning skipped: %s", drift_exc)
 
             await conn.commit()
         except Exception as fin_exc:

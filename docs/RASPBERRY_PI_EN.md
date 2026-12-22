@@ -1,4 +1,4 @@
-# Raspberry Pi server · SpoolPilot 20.0.12 Stable
+# Raspberry Pi server · SpoolPilot 20.0.13 Stable
 
 [Polski](RASPBERRY_PI_3B.md) · [Manual](https://github.com/jakubwichnera87-byte/SpoolPilot/blob/main/docs/DOCUMENTATION_EN.md) · [Download](https://github.com/jakubwichnera87-byte/SpoolPilot/releases/latest)
 
@@ -16,10 +16,10 @@ Before switching versions, finish the active job, sync pending phone changes, ex
 
 ## 2. Install
 
-Download `SpoolPilot-Raspberry-Pi-v20.0.12.tar.gz` and `SHA256SUMS.txt` from the same release. In the directory containing both files, verify the archive.
+Download `SpoolPilot-Raspberry-Pi-v20.0.13.tar.gz` and `SHA256SUMS.txt` from the same release. In the directory containing both files, verify the archive.
 
 ```bash
-grep ' SpoolPilot-Raspberry-Pi-v20.0.12.tar.gz$' SHA256SUMS.txt | sha256sum --check
+grep ' SpoolPilot-Raspberry-Pi-v20.0.13.tar.gz$' SHA256SUMS.txt | sha256sum --check
 ```
 
 Continue only if the archive passes. The following commands create a fresh installation folder. Run them in one shell, one line at a time. Stop if a command fails. Check the service settings printed before the final command.
@@ -28,7 +28,7 @@ Continue only if the archive passes. The following commands create a fresh insta
 sudo apt-get update
 sudo apt-get install -y python3 python3-venv python3-pip
 target="$(mktemp -d "$HOME/spoolpilot-20.XXXXXX")"
-tar -xzf SpoolPilot-Raspberry-Pi-v20.0.12.tar.gz -C "$target"
+tar -xzf SpoolPilot-Raspberry-Pi-v20.0.13.tar.gz -C "$target"
 cd "$target/SpoolPilot-Raspberry-Pi"
 export SPOOLPILOT_LANG=en
 bash scripts/install_pi.sh --check

@@ -1344,8 +1344,10 @@ async def correct_print_usage(print_id: int, payload: UsageCorrectionRequest):
                     or payload.offline_outcome not in ("completed","failed","cancelled")
                     or payload.expected_grams is None or await (await conn.execute(
                         "SELECT 1 FROM spool_usage_logs WHERE print_id=? LIMIT 1",(print_id,))).fetchone()):
+                await conn.rollback()
                 raise HTTPException(409,"Refresh history and confirm the unresolved print.")
             if (payload.offline_outcome == "cancelled") != (not any(round(e.grams, 2) > 0 for e in payload.entries)):
+                await conn.rollback()
                 raise HTTPException(422,"Select the reel and enter the actual consumption.")
             result_status=payload.offline_outcome
         if payload.expected_grams is not None and round(payload.expected_grams, 2) != round(float(row["filament_grams"] or 0), 2):

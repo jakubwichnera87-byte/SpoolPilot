@@ -54,6 +54,8 @@ export interface NativeBridgeApi {
   sendMqttCommand?: (serial: string, commandJson: string) => boolean;
   openExternalUrl?: (url: string) => void;
   openBambuHandy?: () => boolean;
+  openPocketSlice?: () => boolean;
+  openExternalSlicer?: (pkg: string, fallbackUrl: string) => boolean;
   saveTextToDownloads?: (fileName: string, content: string, mimeType: string) => string;
   lastPrintResult?: () => string;
   clearFinishedPrintState?: () => void;

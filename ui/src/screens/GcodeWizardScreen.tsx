@@ -560,6 +560,52 @@ export const GcodeWizardScreen: React.FC = () => {
           {filePicker}
           {fileSummary}
         </section>
+        <section
+          className="space-y-3 rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border"
+          data-testid="gcode-external-slicers-card"
+        >
+          <h2 className="font-bold text-sm flex items-center gap-2">
+            <FileCode2 className="w-4 h-4 text-bambu-500" />
+            {t("gcode.external_slicers_title")}
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-cockpit-muted leading-relaxed">
+            {t("gcode.external_slicers_desc")}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              data-testid="btn-open-pocketslice"
+              onClick={() => {
+                const nb = getNativeBridge();
+                if (nb?.openPocketSlice) {
+                  nb.openPocketSlice();
+                } else if (nb?.openExternalUrl) {
+                  nb.openExternalUrl("https://github.com/pavel0009/PocketSlice");
+                } else {
+                  window.open("https://github.com/pavel0009/PocketSlice", "_blank", "noopener,noreferrer");
+                }
+              }}
+              className="px-4 py-2 rounded-xl bg-bambu-500 hover:bg-bambu-600 text-white text-xs font-semibold transition-colors"
+            >
+              {t("gcode.open_pocketslice")}
+            </button>
+            <button
+              type="button"
+              data-testid="btn-open-plateful"
+              onClick={() => {
+                const nb = getNativeBridge();
+                if (nb?.openExternalUrl) {
+                  nb.openExternalUrl("https://github.com/YwVeEiS/Plateful");
+                } else {
+                  window.open("https://github.com/YwVeEiS/Plateful", "_blank", "noopener,noreferrer");
+                }
+              }}
+              className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card hover:bg-slate-200 dark:hover:bg-cockpit-border text-xs font-semibold border border-slate-300 dark:border-cockpit-border transition-colors"
+            >
+              {t("gcode.open_plateful")}
+            </button>
+          </div>
+        </section>
       <div
         className="max-w-lg mx-auto my-8 rounded-2xl p-8 text-center bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-4"
         data-testid="gcode-offline-card"

@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.12"
+APP_VERSION = "20.0.13"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -2113,7 +2113,21 @@ def _compute_active_print_filament(
             since_weigh_g = max(0.0, float(raw_sw or 0.0))
         else:
             since_weigh_g = max(0.0, float(sp.get("weight_used") or 0.0))
-    drift_margin_g = compute_drift_margin_g(since_weigh_g)
+    base_drift_margin_g = compute_drift_margin_g(since_weigh_g)
+    learned_tray_reserve_g = 0.0
+    if settings is not None and eff_pair is not None:
+        from .services.ams_tray_drift import effective_tray_drift_margin_g
+        drift_margin_g, learned_tray_reserve_g = effective_tray_drift_margin_g(
+            base_drift_margin_g,
+            _parse_json_dict_setting(settings, "ams_tray_drift_json"),
+            pr_state.get("serial_number"),
+            eff_pair[0],
+            eff_pair[1],
+            pr_state.get("printer_id"),
+            enabled=_bool_set(settings, "ams_tray_drift_enabled", True),
+        )
+    else:
+        drift_margin_g = base_drift_margin_g
     risk_info = classify_runout_risk(after_raw_g, drift_margin_g) if (sp and is_printing and est_g > 0.0) else {
         "level": "unknown",
         "drift_margin_g": drift_margin_g,
@@ -2269,6 +2283,7 @@ def _compute_active_print_filament(
         "pooled_after_print_g": backup_info.get("pooled_after_print_g"),
         "backup_spools": backup_info.get("backup_spools") or [],
         "drift_margin_g": drift_margin_g,
+        "learned_tray_reserve_g": learned_tray_reserve_g,
         "grams_used_since_last_weigh": round(since_weigh_g, 1),
         "waste_multiplier_pct": round(waste_mult_pct, 2),
         "per_print_overhead_g": round(overhead_g, 2),
@@ -5271,6 +5286,8 @@ async def _apply_mobile_pending_ops_locked(payload: MobileSyncOpsPayload):
                     "use_density_correction",
                     "auto_calibrate_waste_factor",
                     "per_nozzle_calibration",
+                    "ams_tray_drift_enabled",
+                    "ams_tray_drift_json",
                     "auto_create_rfid_spools",
                     "ignore_ams_rfid",
                     "auto_add_rfid_spools",
@@ -5645,6 +5662,8 @@ async def _build_mobile_standalone_bundle(port: int = 8090, lang: str = "", full
                 "waste_calibration_samples": _int_set(settings, "waste_calibration_samples", 0),
                 "waste_last_calibrated_at": settings.get("waste_last_calibrated_at") or "",
                 "waste_last_drift_g": _float_set(settings, "waste_last_drift_g", 0.0),
+                "ams_tray_drift_enabled": _bool_set(settings, "ams_tray_drift_enabled", True),
+                "ams_tray_drift": _parse_json_dict_setting(settings, "ams_tray_drift_json"),
                 "extra_reusable_spools": _int_set(settings, "extra_reusable_spools", 0),
                 "cloud_sync_enabled": _bool_set(settings, "cloud_sync_enabled", True),
                 "cloud_sync_interval_sec": _int_set(settings, "cloud_sync_interval_sec", 60),

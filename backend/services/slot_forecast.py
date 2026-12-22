@@ -240,10 +240,22 @@ def forecasts(session, state, slots, settings):
         if adjusted is None:
             continue
         delta = round(before - adjusted, 2)
-        margin = compute_drift_margin_g(sp.get("grams_used_since_last_weigh", 0))
+        base_margin = compute_drift_margin_g(sp.get("grams_used_since_last_weigh", 0))
+        from .ams_tray_drift import effective_tray_drift_margin_g
+        margin, learned_reserve_g = effective_tray_drift_margin_g(
+            base_margin,
+            _parse_json_dict_setting(settings, "ams_tray_drift_json"),
+            state.get("serial_number"),
+            pair[0],
+            pair[1],
+            state.get("printer_id"),
+            enabled=_bool_set(settings, "ams_tray_drift_enabled", True),
+        )
         row.update(raw_g=round(raw, 2), planned_g=round(adjusted, 2), after_g=max(0, delta),
                    shortfall_g=max(0, -delta), risk=classify_runout_risk(delta, margin)["level"] if adjusted else "safe",
                    source=mode)
+        if learned_reserve_g > 0:
+            row["learned_reserve_g"] = learned_reserve_g
     if layer_tools and any(str(value or "").strip("0") for value in (session.task_id, session.subtask_id)):
         attach_layers(session, factors, layer_tools, rows)
     return dict(nozzle_mm=getattr(parsed, "nozzle_mm", None), job=session.print_db_id,

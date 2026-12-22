@@ -220,6 +220,8 @@ export interface ActivePrintFilament {
   backup_covered?: boolean;
   pooled_after_print_g?: number | null;
   backup_spools?: AmsBackupSpoolCandidate[];
+  drift_margin_g?: number;
+  learned_tray_reserve_g?: number;
   finish_epoch?: number | null;
   skipped_objects_count?: number;
   skipped_object_names?: string[];
@@ -304,6 +306,7 @@ export interface BayForecast {
   risk: "unknown" | "safe" | "risk" | "shortage";
   source: "3mf" | "profile" | "archive" | "cache" | "telemetry" | "cloud" | "studio" | "manual" | "input" | "unknown" | "conflict";
   replacement?: boolean;
+  learned_reserve_g?: number;
 }
 
 export interface SlotForecasts {
@@ -588,6 +591,19 @@ export interface AppSettings {
   waste_calibration_samples: number;
   waste_last_calibrated_at: string;
   waste_last_drift_g: number;
+  ams_tray_drift_enabled?: boolean;
+  ams_tray_drift?: Record<string, {
+    ams_id?: number;
+    slot_id?: number;
+    samples: number;
+    ema_error_g: number;
+    ema_ratio: number;
+    max_under_read_g: number;
+    run_dry_g: number;
+    run_dry_samples: number;
+    recommended_reserve_g: number;
+    last_updated?: string;
+  }>;
   auto_create_rfid_spools: boolean;
   ignore_ams_rfid: boolean;
   voice_tts_enabled: boolean;
