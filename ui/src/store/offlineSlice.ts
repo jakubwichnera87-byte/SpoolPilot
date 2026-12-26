@@ -520,9 +520,21 @@ export function createOfflineSlice<T extends OfflineSliceState>(
         if (live.active_print_filament?.active_ams_id === amsId && live.active_print_filament?.active_slot_id === slotId &&
             live.active_print_filament.spool_id !== spoolId) live.active_print_filament = null;
         alignActive(live);
+        const linkIds = effLink ? [effLink.link_tag, effLink.link_uuid].map(v => String(v || "").trim().toUpperCase()).filter(v => v.length >= 8 && !/^0+$/.test(v)) : [];
+        const nextArchived = linkIds.length
+          ? s.archivedSpools.map((sp) => {
+              const t1 = String(sp.tag_uid || "").trim().toUpperCase();
+              const t2 = String(sp.tray_uuid || "").trim().toUpperCase();
+              if (linkIds.includes(t1) || linkIds.includes(t2)) {
+                return { ...sp, tag_uid: "", tray_uuid: "", is_rfid: false };
+              }
+              return sp;
+            })
+          : s.archivedSpools;
         return {
           live,
           spools: chosen ? s.spools.map(sp => sp.id === chosen.id ? chosen : sp) : s.spools,
+          archivedSpools: nextArchived,
           slots: nextSlots,
           pendingOpsCount: loadPendingOps().length,
         } as Partial<T>;

@@ -57,12 +57,20 @@ async def assign_slot(payload: SlotAssignRequest):
                     or (tags(live) and tag_conflict(live, link))
                     or material_conflict(live.get("tray_type"), reel["material"])):
                 raise HTTPException(412, "RFID or material changed")
+            archived_owners: set[int] = set()
             for identifier in ids:
-                taken = await (await conn.execute(
-                    "SELECT id FROM spools WHERE id!=? AND (UPPER(tag_uid)=? OR UPPER(tray_uuid)=?)",
-                    (payload.spool_id, identifier, identifier))).fetchone()
-                if taken:
-                    raise HTTPException(412, "RFID already linked")
+                rows_taken = await (await conn.execute(
+                    "SELECT id, archived FROM spools WHERE id!=? AND (UPPER(tag_uid)=? OR UPPER(tray_uuid)=?)",
+                    (payload.spool_id, identifier, identifier))).fetchall()
+                for taken in rows_taken:
+                    if int(taken["archived"] or 0) == 0:
+                        raise HTTPException(412, "RFID already linked")
+                    archived_owners.add(int(taken["id"]))
+            for arch_id in archived_owners:
+                await conn.execute(
+                    "UPDATE spools SET tag_uid=NULL, tray_uuid=NULL, is_rfid=0, updated_at=datetime('now') WHERE id=? AND archived=1",
+                    (arch_id,),
+                )
             await conn.execute("UPDATE spools SET tag_uid=?, tray_uuid=?, is_rfid=1, updated_at=datetime('now') WHERE id=?",
                                (payload.link_tag or None, payload.link_uuid or None, payload.spool_id))
         await _release_spool_from_other_slots(conn, int(payload.spool_id), pr_id, int(payload.ams_id), int(payload.slot_id))
@@ -185,14 +193,34 @@ async def assign_slot(payload: SlotAssignRequest):
             pair_a = (int(payload.ams_id), int(payload.slot_id))
             new_sid_a = int(payload.spool_id)
             cur_layer_a = int(hub.state.get("current_layer") or getattr(sess_a, "max_layer", 0) or 0)
-            last_sid_a = None
-            for _lay_a, _tp_a, _sid_a in reversed(sess_a.assign_log):
+            last_idx_a: int | None = None
+            last_sid_a: int | None = None
+            for idx_a in range(len(sess_a.assign_log) - 1, -1, -1):
+                _lay_a, _tp_a, _sid_a = sess_a.assign_log[idx_a]
                 if _tp_a == pair_a:
+                    last_idx_a = idx_a
                     last_sid_a = int(_sid_a)
                     break
             prev_sid_a = last_sid_a if last_sid_a is not None else sess_a.slot_snapshot.get(pair_a)
             if prev_sid_a is None or int(prev_sid_a) != new_sid_a:
-                sess_a.assign_log.append((cur_layer_a, pair_a, new_sid_a))
+                # If the latest mid-print assignment for this slot pointed to an accidental duplicate
+                # that was deleted/archived (not a legitimately finished mid-print swap spool), replace
+                # that dead entry in place to preserve the original swap layer with zero uncharged gap.
+                replaced_dead = False
+                if last_idx_a is not None and last_sid_a is not None and last_sid_a not in sess_a.finished_swap_spools:
+                    conn_chk = await get_db()
+                    try:
+                        r_prev = await (await conn_chk.execute(
+                            "SELECT archived FROM spools WHERE id = ?", (last_sid_a,)
+                        )).fetchone()
+                    finally:
+                        await conn_chk.close()
+                    if r_prev is None or int(r_prev["archived"] or 0) != 0:
+                        orig_lay_a = int(sess_a.assign_log[last_idx_a][0])
+                        sess_a.assign_log[last_idx_a] = (orig_lay_a, pair_a, new_sid_a)
+                        replaced_dead = True
+                if not replaced_dead:
+                    sess_a.assign_log.append((cur_layer_a, pair_a, new_sid_a))
                 await save_feed(sess_a)
         except (TypeError, ValueError, AttributeError):
             pass

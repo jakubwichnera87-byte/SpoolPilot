@@ -2,6 +2,10 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md) | [Archiwum wydań](docs/releases/README.md)
 
+## [20.0.16] Stable
+
+- Naprawiono zmiany szpuli RFID w trakcie druku (AMS Lite) i blokadę slotu po zarchiwizowanym duplikacie RFID: natychmiastowe odpinanie nieaktualnej auto-przypisanej szpuli na AMS Lite przy zmianie tagu RFID, możliwość ręcznego przeniesienia tagu RFID ze zarchiwizowanego duplikatu na aktywną szpulę (PC, Pi i Android offline), zachowanie podziału warstw G-code przy zmianie RFID w tym samym slocie (`feed_tags.changed`), podmianę martwego wpisu duplikatu w `assign_log` na oryginalnej warstwie zmiany oraz możliwość oznaczenia podmienionej pustej szpuli jako „Pusta · 0 g” jeszcze w trakcie trwania wydruku bez psucia kalibracji EMA. [PL / EN](docs/releases/v20.0.16.md)
+
 ## [20.0.15] Stable
 
 - Naprawiono synchronizację zarchiwizowanych i zakończonych („Pusta · 0 g”) szpul między PC a Androidem: automatyczne odświeżanie `archivedSpools` w `refreshAll()`, koniec fałszywego odrzucania offline `spool_finish`/`spool_delete` po synchronizacji Bambu Cloud, spójne Archiwizuj vs Usuń trwale między PC a Androidem oraz blokada odradzania się zarchiwizowanych szpul Bambu RFID jako nowych 1000 g. [PL / EN](docs/releases/v20.0.15.md)

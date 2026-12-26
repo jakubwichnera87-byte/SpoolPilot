@@ -24,14 +24,17 @@ export function MountPicker({ slot, assign, busy, dryerFeed }: { slot: SlotView;
   const options = mountOptions(effectiveCurrent, spools, slots, online, query, free);
   const reading = online && lite && effectiveCurrent.ams_id === 0 && !effectiveCurrent.dryer_feed?.active ? slotReading(effectiveCurrent) : undefined;
   const ids = [tag(reading?.tag_uid),tag(reading?.tray_uuid)].filter(Boolean);
-  const matches = [...spools,...archived].filter(sp => ids.includes(tag(sp.tag_uid)) || ids.includes(tag(sp.tray_uuid)));
-  const ambiguous = matches.length > 1 || matches[0]?.archived;
-  const link = ids.length && !matches.length ? {link_tag:tag(reading?.tag_uid),link_uuid:tag(reading?.tray_uuid)} : undefined;
+  const activeMatches = spools.filter(sp => ids.includes(tag(sp.tag_uid)) || ids.includes(tag(sp.tray_uuid)));
+  const archivedMatches = archived.filter(sp => ids.includes(tag(sp.tag_uid)) || ids.includes(tag(sp.tray_uuid)));
+  const ambiguous = activeMatches.length > 1;
+  const archivedOwner = !activeMatches.length && archivedMatches.length > 0;
+  const link = ids.length && !activeMatches.length ? {link_tag:tag(reading?.tag_uid),link_uuid:tag(reading?.tray_uuid)} : undefined;
   const create = link && reading?.tray_type && matchOrCreateBambuRfidSpool([],null,{
     ...reading,ams_id:0,slot_id:current.slot_id,tray_type:reading.tray_type,tray_color:reading.tray_color || "808080FF"
   });
   return <div className="space-y-2">
     {ambiguous && <p role="alert">{t("bay.ambiguous")}</p>}
+    {archivedOwner && <p role="status" className="p-2.5 text-xs rounded-xl bg-amber-500/10 text-amber-800 dark:text-amber-300">{t("bay.archived_rfid")}</p>}
     {link && <div className="p-3 text-sm rounded-xl bg-bambu-500/10 space-y-2">
       <p>{t("bay.new")}</p>
       {create && create.action === "create_new" && <button type="button" disabled={busy}

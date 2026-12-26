@@ -2,6 +2,10 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md) | [Release archive](docs/releases/README.md)
 
+## [20.0.16] Stable
+
+- Fixed AMS Lite mid-print RFID spool swaps and archived-RFID slot deadlocks: immediately detach stale conflicting auto-synced AMS Lite slot assignments when a new RFID roll is inserted, allow manually transferring an RFID tag from an archived duplicate reel onto an active spool (PC, Pi, and offline Android), preserve layer-split accounting on same-bay mid-print RFID swaps (`feed_tags.changed`), replace dead duplicate entries in `assign_log` in place, and allow marking an already swapped-out empty spool as finished (`0 g`) during an active print without skewing EMA calibration. [PL / EN](docs/releases/v20.0.16.md)
+
 ## [20.0.15] Stable
 
 - Fixed PC ↔ Android synchronization for archived and finished ("Empty · 0 g") spools: automatically sync `archivedSpools` in `refreshAll()`, stop Bambu Cloud timestamps from dropping offline `spool_finish`/`spool_delete` ops as stale, unify Archive vs Permanent Delete parity between PC and offline Android, and prevent archived Bambu RFID spools from respawning as new 1000 g rolls. [PL / EN](docs/releases/v20.0.15.md)

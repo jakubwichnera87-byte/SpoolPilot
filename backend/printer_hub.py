@@ -665,10 +665,28 @@ class ActivePrintSession:
         # One tray reporting incompatible polymers cannot identify a single reel.
         self.feed_materials[pair] = "?" if material_conflict(previous, value) else value
 
-    def accepts_spool(self, pair, spool, project=""):
+    def has_recorded_swap(self, pair: tuple[int, int]) -> bool:
+        pair_norm = (int(pair[0]), int(pair[1]))
+        if any(
+            (int(tp[0]), int(tp[1])) == pair_norm
+            for _lay, tp, _sid in (self.assign_log or [])
+            if tp is not None
+        ):
+            return True
+        return any(
+            (int(sw.get("ams_id", -1)), int(sw.get("slot_id", -1))) == pair_norm
+            for sw in (self.mid_print_swaps or [])
+            if isinstance(sw, dict)
+        )
+
+    def accepts_spool(self, pair, spool, project="", *, allow_swapped: bool = False):
         from .services.slot_forecast import tag_conflict
         seen = {} if self.ignore_tags else self.feed_tags.get(pair, {})
-        return (not seen.get("changed") and not tag_conflict(seen, dict(spool))
+        if seen.get("changed"):
+            if not (allow_swapped and self.has_recorded_swap(pair)):
+                return False
+            return self.accepts_material(pair, spool["material"], project)
+        return (not tag_conflict(seen, dict(spool))
                 and self.accepts_material(pair, spool["material"], project))
 
     def accepts_material(self, pair: tuple[int, int], material: str, project: str = "") -> bool:
@@ -5484,6 +5502,38 @@ class PrinterHub:
                     (uid, uuid, uid, uuid))).fetchall()
                 if len(matches) != 1 or matches[0]["archived"] or tag_conflict(tray_info, dict(matches[0])) or material_conflict(
                         tray_info.get("tray_type"), matches[0]["material"]):
+                    # Hardware RFID proves a different roll is now physically loaded in this slot:
+                    # clear any stale auto-synced (manual_lock=0) spool whose own RFID conflicts so
+                    # the UI immediately shows the new roll color and lets the user link/assign it.
+                    if prev_spool_id is not None:
+                        prev_row = await (await conn.execute(
+                            "SELECT * FROM spools WHERE id = ?",
+                            (prev_spool_id,),
+                        )).fetchone()
+                        if prev_row is not None and tag_conflict(tray_info, dict(prev_row)):
+                            sess = self._active_session
+                            needs_feed_save = False
+                            if (
+                                sess is not None
+                                and not getattr(sess, "finalized", True)
+                                and int(getattr(sess, "printer_id", 0) or 0) == int(printer_id)
+                            ):
+                                if (int(ams_id), int(slot_id)) not in sess.slot_snapshot:
+                                    sess.slot_snapshot[(int(ams_id), int(slot_id))] = prev_spool_id
+                                    needs_feed_save = True
+                            await conn.execute(
+                                "DELETE FROM slot_assignments WHERE printer_id = ? AND ams_id = ? AND slot_id = ? AND manual_lock = 0",
+                                (printer_id, ams_id, slot_id),
+                            )
+                            await conn.commit()
+                            if needs_feed_save and sess is not None:
+                                try:
+                                    await save_feed(sess)
+                                except Exception:
+                                    pass
+                            self._last_rfid_sig[(ams_id, slot_id)] = sig
+                            if self._ws_clients:
+                                await self.broadcast("slots_updated")
                     return
                 spool = matches[0]
                 blocked = await (await conn.execute(
@@ -5919,7 +5969,7 @@ class PrinterHub:
                 return sp
 
             def make_entry(base: dict[str, Any], pair: tuple[int, int], sp: Any, grams: float) -> dict[str, Any]:
-                if sp is not None and not sess.accepts_spool(pair, sp, base.get("filament_type")):
+                if sp is not None and not sess.accepts_spool(pair, sp, base.get("filament_type"), allow_swapped=True):
                     sp = None
                 cost_kg = float(sp["cost_per_kg"]) if (sp is not None and sp["cost_per_kg"] is not None) else default_cost_kg
                 e = dict(base)
@@ -7783,7 +7833,7 @@ class PrinterHub:
                             conn, printer_id, hw_ams, hw_slot, s_est.filament_type, s_est.color_hex
                         )
 
-                    if spool is not None and not sess.accepts_spool((hw_ams, hw_slot), spool, s_est.filament_type):
+                    if spool is not None and not sess.accepts_spool((hw_ams, hw_slot), spool, s_est.filament_type, allow_swapped=True):
                         spool = None
 
                     # Precision Filament Accounting v2: real slicer density (never blind 1.24) + per-material waste % + dynamic G-code overhead + non-duplicating AMS swap waste

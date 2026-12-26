@@ -50,6 +50,7 @@ export const en = {
   "bay.link": "Link this RFID to the selected reel?",
   "bay.create": "Add and assign a new reel",
   "bay.ambiguous": "Check duplicate or archived RFID entries in inventory.",
+  "bay.archived_rfid": "This RFID tag is on an archived reel. Selecting an active reel below transfers the tag to it.",
   "bay.synced": "AMS readings refreshed",
   "hist.outcome": "Confirm outcome and consumption",
   "hist.offline_plan": "Saved plan before corrections",

@@ -696,3 +696,44 @@ it("does not close a different subtask or ambiguous history row", async () => {
     expect(closeObservedJob(rows as PrintJob[],printer.id,live)).toBe(rows);
   }
 });
+
+it("transfers an RFID tag away from an archived duplicate when manually linking an active spool offline", () => {
+  const { state, applyLocalSlotAssign } = setup();
+  const activeOrange: Spool = {
+    ...state.spools[0]!,
+    id: 13,
+    color_name: "Pumpkin Orange",
+    rgba: "FF9016FF",
+    is_rfid: false,
+    tag_uid: "",
+    tray_uuid: "",
+    archived: false,
+  };
+  const archivedDup: Spool = {
+    ...activeOrange,
+    id: 23,
+    color_name: "Orange",
+    is_rfid: true,
+    tag_uid: "DAECEAA600000100",
+    tray_uuid: "933B9FA226C14A6C843F0670E5EA036E",
+    archived: true,
+  };
+  state.spools = [activeOrange];
+  state.archivedSpools = [archivedDup];
+  applyLocalSlotAssign(0, 1, 13, false, {
+    link_tag: "DAECEAA600000100",
+    link_uuid: "933B9FA226C14A6C843F0670E5EA036E",
+  });
+  expect(state.spools[0]).toMatchObject({
+    id: 13,
+    is_rfid: true,
+    tag_uid: "DAECEAA600000100",
+    tray_uuid: "933B9FA226C14A6C843F0670E5EA036E",
+  });
+  expect(state.archivedSpools[0]).toMatchObject({
+    id: 23,
+    is_rfid: false,
+    tag_uid: "",
+    tray_uuid: "",
+  });
+});

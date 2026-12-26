@@ -52,6 +52,7 @@ export const pl: Record<I18nKey, string> = {
   "bay.link": "Powiązać to RFID z wybraną szpulą?",
   "bay.create": "Dodaj i przypisz nową szpulę",
   "bay.ambiguous": "Sprawdź powtórzone lub zarchiwizowane RFID w magazynie.",
+  "bay.archived_rfid": "Ten tag RFID jest na zarchiwizowanej szpuli. Wybór aktywnej szpuli poniżej przeniesie na nią tag.",
   "bay.synced": "Odświeżono odczyty AMS",
   "hist.outcome": "Potwierdź wynik i zużycie",
   "hist.offline_plan": "Zapisany plan przed korektami",

@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.15"
+APP_VERSION = "20.0.16"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -3145,24 +3145,53 @@ def _plate_busy() -> bool:
     }
 
 
-def _is_spool_actively_printing(spool_id: int) -> bool:
-    # A different printer can still be printing while the one on screen is idle.
+def _session_effective_slot_spools(sess: Any) -> dict[tuple[int, int], int]:
+    """Return the effective currently-active spool ID per (ams_id, slot_id) for an active session,
+    accounting for mid-print reassignments recorded in `assign_log`."""
+    snap = getattr(sess, "slot_snapshot", None) or {}
+    eff: dict[tuple[int, int], int] = {
+        (int(k[0]), int(k[1])): int(v)
+        for k, v in snap.items()
+        if v is not None
+    }
+    for _lay, tp, sid in getattr(sess, "assign_log", None) or []:
+        if tp is not None and sid is not None:
+            try:
+                eff[(int(tp[0]), int(tp[1]))] = int(sid)
+            except (TypeError, ValueError):
+                continue
+    return eff
+
+
+def _iter_active_print_sessions() -> list[Any]:
     sessions: list[Any] = []
+    seen_ids: set[int] = set()
     act = getattr(hub, "_active_session", None)
-    if act is not None:
+    if act is not None and not getattr(act, "finalized", False):
         sessions.append(act)
+        seen_ids.add(id(act))
     for attr in ("_sessions", "_printer_sessions"):
         mp = getattr(hub, attr, None)
         if isinstance(mp, dict):
-            sessions.extend(mp.values())
-    for sess in sessions:
-        if sess is None or getattr(sess, "finalized", False):
-            continue
+            for s in mp.values():
+                if s is not None and not getattr(s, "finalized", False) and id(s) not in seen_ids:
+                    sessions.append(s)
+                    seen_ids.add(id(s))
+    return sessions
+
+
+def _is_spool_actively_printing(spool_id: int) -> bool:
+    # A different printer can still be printing while the one on screen is idle.
+    # If a spool was already swapped out mid-print (replaced in every slot via assign_log),
+    # it is no longer actively feeding and may be marked empty/finished safely.
+    for sess in _iter_active_print_sessions():
+        eff = _session_effective_slot_spools(sess)
+        if spool_id in eff.values():
+            return True
         if int(getattr(sess, "mounted_spool_id", 0) or 0) == spool_id:
-            return True
-        snap = getattr(sess, "slot_snapshot", None) or {}
-        if spool_id in snap.values():
-            return True
+            ext_key = (EXTERNAL_AMS_ID, EXTERNAL_SLOT_ID)
+            if ext_key not in eff or eff[ext_key] == spool_id:
+                return True
     return False
 
 class SpoolUndoFinishRequest(BaseModel):
@@ -3289,9 +3318,21 @@ async def _finish_spool_impl(
         prev_cal_drift = _float_set(settings, "waste_last_drift_g", 0.0)
         prev_mat_waste_json = settings.get("material_waste_factors_json") or "{}"
 
+        # If this spool ran out mid-print and was already swapped out of an active session,
+        # skip EMA calibration (its layers from the in-flight print haven't finalized yet) and
+        # register it in `finished_swap_spools` so finalization preserves it in the breakdown
+        # without double-deducting an already-zeroed reel.
+        swapped_sessions = [
+            sess
+            for sess in _iter_active_print_sessions()
+            if spool_id in (getattr(sess, "slot_snapshot", None) or {}).values()
+            or any(int(sid or 0) == spool_id for _, _, sid in (getattr(sess, "assign_log", None) or []))
+        ]
+        eff_skip_calibration = bool(skip_calibration or swapped_sessions)
+
         from .services.calibration import calibrate
         waste_cal, mat_waste_cal = await calibrate(
-            conn, settings, row, expected_remaining_raw, 0., since_weigh_g, skip=skip_calibration)
+            conn, settings, row, expected_remaining_raw, 0., since_weigh_g, skip=eff_skip_calibration)
 
         # Reconcile remaining grams into spool_usage_logs so usage history sums cleanly to 100% of spool
         usage_log_id: int | None = None
@@ -3323,6 +3364,15 @@ async def _finish_spool_impl(
             (spool_id,),
         )
         await conn.commit()
+
+        if swapped_sessions:
+            from .services.active_feed import save_feed
+            for sess_sw in swapped_sessions:
+                sess_sw.finished_swap_spools.add(int(spool_id))
+                try:
+                    await save_feed(sess_sw)
+                except Exception:
+                    pass
 
         cur2 = await conn.execute("SELECT * FROM spools WHERE id = ?", (spool_id,))
         out_sp = _serialize_spool(await cur2.fetchone(), default_cost_kg, None, settings)
