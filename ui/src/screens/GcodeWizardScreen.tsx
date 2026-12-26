@@ -17,16 +17,39 @@ import {
   Trash2,
   BookmarkPlus,
   ShieldCheck,
+  FolderOpen,
+  RefreshCw,
+  Edit3,
+  RotateCcw,
+  GitCompare,
+  X,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { apiClient } from "../platform/transport";
 import { getNativeBridge } from "../platform/androidBridge";
+
+interface AuditIssue {
+  level: "error" | "warning" | "info";
+  code: string;
+  field: string;
+  message_pl: string;
+  message_en: string;
+}
+
+interface WizardAudit {
+  ok: boolean;
+  severity: "ok" | "warning" | "error";
+  issues: AuditIssue[];
+  stats?: Record<string, unknown>;
+}
 
 interface WizardPreviewResult {
   fallback_template?: boolean;
   ok: boolean;
   machine_start_gcode: string;
   machine_end_gcode: string;
+  orig_start?: string;
+  orig_end?: string;
   before_layer_change_gcode?: string;
   timelapse_gcode?: string;
   saved_sec?: number;
@@ -34,15 +57,100 @@ interface WizardPreviewResult {
   safety_warnings?: string[];
   changes?: string[];
   flow_cal_status?: string;
+  ams_ok?: boolean;
+  balance_ok?: boolean;
+  mesh_ok?: boolean;
+  nozzle_heat_ok?: boolean;
+  audit?: WizardAudit;
+}
+
+interface UserPrinterProfile {
+  name: string;
+  path: string;
 }
 
 interface WizardCatalogResponse {
   ok?: boolean;
   available_printers?: string[];
+  user_printer_profiles?: UserPrinterProfile[];
   wizard_melody_options?: string[];
   wizard_templates?: Record<string, Record<string, unknown>>;
   bambu_studio_installed?: boolean;
   bambu_studio_running?: boolean;
+}
+
+interface WizardLoadProfileResponse {
+  ok?: boolean;
+  config?: Record<string, unknown>;
+  notes?: string[];
+  editing_path?: string;
+  raw_gcodes?: {
+    machine_start_gcode?: string;
+    machine_end_gcode?: string;
+    before_layer_change_gcode?: string;
+    time_lapse_gcode?: string;
+  };
+  audit?: WizardAudit;
+  bambu_running?: boolean;
+}
+
+type DiffLine = { kind: "same" | "add" | "del" | "skip"; text: string };
+
+function computeCompactDiff(orig: string, next: string): DiffLine[] {
+  const a = (orig || "").replace(/\r\n/g, "\n").split("\n");
+  const b = (next || "").replace(/\r\n/g, "\n").split("\n");
+  const raw: DiffLine[] = [];
+  if (a.length * b.length > 180000) {
+    a.forEach((text) => raw.push({ kind: "del", text }));
+    b.forEach((text) => raw.push({ kind: "add", text }));
+  } else {
+    const m = a.length;
+    const n = b.length;
+    const dp: Uint16Array[] = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        dp[i]![j] = a[i] === b[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (a[i] === b[j]) {
+        raw.push({ kind: "same", text: a[i]! });
+        i++;
+        j++;
+      } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
+        raw.push({ kind: "del", text: a[i]! });
+        i++;
+      } else {
+        raw.push({ kind: "add", text: b[j]! });
+        j++;
+      }
+    }
+    while (i < m) raw.push({ kind: "del", text: a[i++]! });
+    while (j < n) raw.push({ kind: "add", text: b[j++]! });
+  }
+  const changed = new Set<number>();
+  raw.forEach((line, idx) => {
+    if (line.kind !== "same") {
+      for (let k = Math.max(0, idx - 2); k <= Math.min(raw.length - 1, idx + 2); k++) {
+        changed.add(k);
+      }
+    }
+  });
+  if (changed.size === 0) return [];
+  const compact: DiffLine[] = [];
+  let skipping = false;
+  raw.forEach((line, idx) => {
+    if (changed.has(idx)) {
+      skipping = false;
+      compact.push(line);
+    } else if (!skipping) {
+      skipping = true;
+      compact.push({ kind: "skip", text: "···" });
+    }
+  });
+  return compact;
 }
 
 interface PatchFileResult {
@@ -150,6 +258,17 @@ export const GcodeWizardScreen: React.FC = () => {
 
   const nozzle = useAppStore(s => s.live.printer_info?.stable_nozzle_diameter);
   const [printerModels, setPrinterModels] = useState<string[]>(DEFAULT_PRINTER_MODELS);
+  const [userProfiles, setUserProfiles] = useState<UserPrinterProfile[]>([]);
+  const [selectedUserProfile, setSelectedUserProfile] = useState<string>("");
+  const [editingPath, setEditingPath] = useState<string | null>(null);
+  const [loadedNotes, setLoadedNotes] = useState<string[]>([]);
+  const [bambuRunning, setBambuRunning] = useState<boolean>(false);
+  const [loadingProfile, setLoadingProfile] = useState<boolean>(false);
+  const [closingBambu, setClosingBambu] = useState<boolean>(false);
+  const [manualEditMode, setManualEditMode] = useState<boolean>(false);
+  const [manualStart, setManualStart] = useState<string>("");
+  const [manualEnd, setManualEnd] = useState<string>("");
+  const [showDiff, setShowDiff] = useState<boolean>(false);
   const [melodyOptions, setMelodyOptions] = useState<string[]>(DEFAULT_MELODY_OPTIONS);
   const [starterTemplates, setStarterTemplates] = useState<Record<string, Record<string, unknown>>>({});
   const [slicerInstalled, setSlicerInstalled] = useState<boolean>(false);
@@ -332,6 +451,20 @@ export const GcodeWizardScreen: React.FC = () => {
     }
   };
 
+  const refreshCatalogMeta = async () => {
+    if (transportMode === "android_standalone") return;
+    try {
+      const cat = await apiClient.request<WizardCatalogResponse>("/api/gcode-studio/catalog");
+      const up = Array.isArray(cat.user_printer_profiles) ? cat.user_printer_profiles : [];
+      setUserProfiles(up);
+      setSelectedUserProfile((prev) => (prev && up.some((u) => u.path === prev) ? prev : up[0]?.path || ""));
+      setBambuRunning(Boolean(cat.bambu_studio_running));
+      setSlicerInstalled(Boolean(cat.bambu_studio_installed));
+    } catch {
+      // optional refresh
+    }
+  };
+
   const runPreview = async (cfgToSend: Record<string, unknown>) => {
     if (transportMode === "android_standalone") return;
     const id = ++previewId.current;
@@ -341,11 +474,73 @@ export const GcodeWizardScreen: React.FC = () => {
         method: "POST",
         body: { config: cfgToSend },
       });
-      if (id === previewId.current) setPreview(res);
+      if (id === previewId.current) {
+        setPreview(res);
+        setManualStart(res.machine_start_gcode || "");
+        setManualEnd(res.machine_end_gcode || "");
+      }
     } catch (err) {
       if (id === previewId.current) addToast(err instanceof Error ? err.message : t("common.error"), "error");
     } finally {
       if (id === previewId.current) setLoading(false);
+    }
+  };
+
+  const handleLoadUserProfile = async (jsonPath: string) => {
+    if (!jsonPath || transportMode === "android_standalone") return;
+    setLoadingProfile(true);
+    try {
+      const res = await apiClient.request<WizardLoadProfileResponse>("/api/gcode-studio/wizard/load-profile", {
+        method: "POST",
+        body: { json_path: jsonPath },
+      });
+      const loadedCfg: Record<string, unknown> = { ...(res.config || {}) };
+      if (loadedCfg.post_fan_cool_90s && !loadedCfg.wait_bed_cool) {
+        loadedCfg.wait_bed_cool = true;
+        loadedCfg.wait_bed_cool_temp = "90s";
+      }
+      loadedCfg.post_fan_cool_90s = false;
+      const baseP = String(loadedCfg.base_printer || "");
+      if (baseP) {
+        setPrinterModels((prev) => (prev.includes(baseP) ? prev : [baseP, ...prev]));
+      }
+      setConfig(loadedCfg);
+      const resolvedPath = res.editing_path || jsonPath;
+      setEditingPath(resolvedPath);
+      setSelectedUserProfile(resolvedPath);
+      setLoadedNotes(Array.isArray(res.notes) ? res.notes : []);
+      setBambuRunning(Boolean(res.bambu_running));
+      setManualEditMode(false);
+      await runPreview(loadedCfg);
+      addToast(`${t("gcode.editing_banner")}: ${String(loadedCfg.profile_name || "")}`, "success");
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    } finally {
+      setLoadingProfile(false);
+    }
+  };
+
+  const handleDetachProfile = () => {
+    setEditingPath(null);
+    setLoadedNotes([]);
+    setManualEditMode(false);
+    setConfig((prev) => ({
+      ...prev,
+      profile_name: `${String(prev.base_printer || printerModels[0])} - SpoolPilot Wizard`,
+    }));
+  };
+
+  const handleCloseBambuStudio = async () => {
+    if (transportMode !== "pc_local") return;
+    setClosingBambu(true);
+    try {
+      await apiClient.request("/api/gcode-studio/profiles/close-bambu", { method: "POST" });
+      setBambuRunning(false);
+      addToast(t("common.saved"), "success");
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t("common.error"), "error");
+    } finally {
+      setClosingBambu(false);
     }
   };
 
@@ -366,6 +561,10 @@ export const GcodeWizardScreen: React.FC = () => {
           Array.isArray(cat.wizard_melody_options) && cat.wizard_melody_options.length > 0
             ? cat.wizard_melody_options
             : DEFAULT_MELODY_OPTIONS;
+        const up = Array.isArray(cat.user_printer_profiles) ? cat.user_printer_profiles : [];
+        setUserProfiles(up);
+        setSelectedUserProfile((prev) => (prev && up.some((u) => u.path === prev) ? prev : up[0]?.path || ""));
+        setBambuRunning(Boolean(cat.bambu_studio_running));
         const nextPrinter = studioPrinter(model, printers, nozzle);
         setPrinterModels(printers.includes(nextPrinter) ? printers : [nextPrinter, ...printers]);
         setMelodyOptions(melodies);
@@ -487,20 +686,36 @@ export const GcodeWizardScreen: React.FC = () => {
     }
   };
 
-  const handleSaveToSlicer = async () => {
+  const handleSaveToSlicer = async (asCopy = false) => {
     if (transportMode !== "pc_local") return;
     setSavingSlicer(true);
     try {
+      const overrideGcodes = manualEditMode
+        ? { machine_start_gcode: manualStart, machine_end_gcode: manualEnd }
+        : undefined;
       const res = await apiClient.request<{
         ok?: boolean;
         saved_paths?: string[];
+        primary_path?: string;
+        backup_names?: string[];
         bambu_running?: boolean;
       }>("/api/gcode-studio/wizard/save", {
         method: "POST",
-        body: { config },
+        body: {
+          config,
+          editing_path: asCopy ? null : editingPath,
+          override_gcodes: overrideGcodes,
+        },
       });
       const count = res.saved_paths?.length || 1;
-      addToast(`${t("gcode.saved_slicer")} (${count})`, "success");
+      const bakNote = res.backup_names && res.backup_names.length > 0 ? " (.bak)" : "";
+      setBambuRunning(Boolean(res.bambu_running));
+      if (!asCopy && res.primary_path) {
+        setEditingPath(res.primary_path);
+        setSelectedUserProfile(res.primary_path);
+      }
+      addToast(`${t("gcode.saved_slicer")} (${count})${bakNote}`, "success");
+      void refreshCatalogMeta();
     } catch (err) {
       addToast(err instanceof Error ? err.message : t("common.error"), "error");
     } finally {
@@ -516,6 +731,12 @@ export const GcodeWizardScreen: React.FC = () => {
     try {
       const form = new FormData();
       form.append("config_json", JSON.stringify(config));
+      if (manualEditMode) {
+        form.append(
+          "override_gcodes_json",
+          JSON.stringify({ machine_start_gcode: manualStart, machine_end_gcode: manualEnd }),
+        );
+      }
       form.append("dry_run", "false");
       form.append("file", selectedFile);
 
@@ -548,8 +769,26 @@ export const GcodeWizardScreen: React.FC = () => {
     }
   };
 
+  const isA1Mini = /a1\s*mini/i.test(String(config.base_printer || ""));
+  const ultraStartActive = config.ams_load === false;
+  const clumpDisabledByTl = Boolean(config.clear_timelapse);
+
   // Local inspection stays read-only. Patching and dispatch require the PC.
-  if (editingProfile) return <StudioProfileEditor close={() => setEditingProfile(false)} />;
+  if (editingProfile) {
+    return (
+      <StudioProfileEditor
+        close={() => setEditingProfile(false)}
+        openInWizard={
+          transportMode === "pc_local"
+            ? (path) => {
+                setEditingProfile(false);
+                void handleLoadUserProfile(path);
+              }
+            : undefined
+        }
+      />
+    );
+  }
   if (transportMode === "android_standalone") {
     return (
       <div className="space-y-4 max-w-lg mx-auto">
@@ -642,17 +881,35 @@ export const GcodeWizardScreen: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2">
           <ProfileButton open={() => setEditingProfile(true)} />
           {transportMode === "pc_local" && (
-            <button
-              type="button"
-              disabled={savingSlicer || catalogLoading}
-              onClick={() => void handleSaveToSlicer()}
-              data-testid="btn-gcode-save-slicer"
-              title={slicerInstalled ? "" : "Bambu Studio / OrcaSlicer"}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border hover:border-bambu-500 text-xs font-semibold disabled:opacity-50"
-            >
-              <Save className="w-3.5 h-3.5 text-bambu-500" />
-              {savingSlicer ? t("common.loading") : t("gcode.save_slicer_btn")}
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={savingSlicer || catalogLoading}
+                onClick={() => void handleSaveToSlicer(false)}
+                data-testid="btn-gcode-save-slicer"
+                title={slicerInstalled ? "" : "Bambu Studio / OrcaSlicer"}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border hover:border-bambu-500 text-xs font-semibold disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5 text-bambu-500" />
+                {savingSlicer
+                  ? t("common.loading")
+                  : editingPath
+                    ? t("gcode.overwrite_profile_btn")
+                    : t("gcode.save_slicer_btn")}
+              </button>
+              {editingPath && (
+                <button
+                  type="button"
+                  disabled={savingSlicer || catalogLoading}
+                  onClick={() => void handleSaveToSlicer(true)}
+                  data-testid="btn-gcode-save-copy"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border hover:border-sky-500 text-xs font-semibold disabled:opacity-50"
+                >
+                  <Copy className="w-3.5 h-3.5 text-sky-400" />
+                  {t("gcode.save_copy_btn")}
+                </button>
+              )}
+            </>
           )}
           <button
             type="button"
@@ -666,6 +923,109 @@ export const GcodeWizardScreen: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Real Load & Edit Existing Bambu Studio Printer Profile Card */}
+      {transportMode === "pc_local" && (userProfiles.length > 0 || slicerInstalled || editingPath) && (
+        <section
+          data-testid="gcode-load-profile-card"
+          className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="font-bold text-sm flex items-center gap-2">
+                <FolderOpen className="w-4 h-4 text-bambu-500" />
+                {t("gcode.load_profile_title")}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-cockpit-muted mt-0.5 leading-relaxed">
+                {t("gcode.load_profile_hint")}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshCatalogMeta()}
+              title={t("common.refresh")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border hover:border-bambu-500 text-xs font-semibold"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              {t("common.refresh")}
+            </button>
+          </div>
+
+          {userProfiles.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                data-testid="select-gcode-user-profile"
+                value={selectedUserProfile}
+                onChange={(e) => setSelectedUserProfile(e.target.value)}
+                className="flex-1 min-w-[220px] px-3 py-2 rounded-xl bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border text-xs"
+              >
+                <option value="">{t("gcode.load_profile_select")}</option>
+                {userProfiles.map((up) => (
+                  <option key={up.path} value={up.path}>
+                    {up.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                data-testid="btn-gcode-load-profile"
+                disabled={!selectedUserProfile || loadingProfile || catalogLoading}
+                onClick={() => void handleLoadUserProfile(selectedUserProfile)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-bambu-500 hover:bg-bambu-600 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                {loadingProfile ? t("common.loading") : t("gcode.load_profile_btn")}
+              </button>
+            </div>
+          )}
+
+          {bambuRunning && (
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300">
+              <span className="flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                {t("gcode.studio_running_warn")}
+              </span>
+              <button
+                type="button"
+                disabled={closingBambu}
+                onClick={() => void handleCloseBambuStudio()}
+                className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-semibold disabled:opacity-50"
+              >
+                {closingBambu ? t("common.loading") : t("gcode.close_studio_btn")}
+              </button>
+            </div>
+          )}
+
+          {editingPath && (
+            <div
+              data-testid="gcode-editing-banner"
+              className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs space-y-1.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5 [overflow-wrap:anywhere]">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  {t("gcode.editing_banner")}: <span className="font-mono">{String(config.profile_name || "")}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDetachProfile}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/80 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border hover:border-slate-500 text-xs font-semibold"
+                >
+                  <X className="w-3 h-3" />
+                  {t("gcode.new_profile_btn")}
+                </button>
+              </div>
+              {loadedNotes.length > 0 && (
+                <ul className="text-[11px] text-emerald-800 dark:text-emerald-200 list-disc pl-4 space-y-0.5">
+                  {loadedNotes.map((n, idx) => (
+                    <li key={idx}>{display(n)}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       {preview?.fallback_template && (
         <p data-testid="studio-fallback" className="text-sm text-amber-700 dark:text-amber-300">{t("gcode.fallback")}</p>
@@ -743,6 +1103,9 @@ export const GcodeWizardScreen: React.FC = () => {
               <option value="skip">{t("gcode.abl_skip")}</option>
               <option value="force">{t("gcode.abl_force")}</option>
             </select>
+            <span className="block text-[11px] leading-snug text-slate-500 dark:text-cockpit-muted">
+              {t("gcode.desc_abl_mode")}
+            </span>
           </label>
 
           <label className="space-y-1">
@@ -756,6 +1119,9 @@ export const GcodeWizardScreen: React.FC = () => {
               <option value="checkbox">{t("gcode.flow_checkbox")}</option>
               <option value="force">{t("gcode.flow_force")}</option>
             </select>
+            <span className="block text-[11px] leading-snug text-slate-500 dark:text-cockpit-muted">
+              {t("gcode.desc_flow_cal_mode")}
+            </span>
           </label>
 
           <label className="space-y-1">
@@ -771,6 +1137,9 @@ export const GcodeWizardScreen: React.FC = () => {
                 </option>
               ))}
             </select>
+            <span className="block text-[11px] leading-snug text-slate-500 dark:text-cockpit-muted">
+              {t("gcode.desc_flush_amount")}
+            </span>
           </label>
 
           <label className="space-y-1">
@@ -784,6 +1153,9 @@ export const GcodeWizardScreen: React.FC = () => {
               <option value="factory">{t("gcode.prime_factory")}</option>
               <option value="none">{t("gcode.prime_none")}</option>
             </select>
+            <span className="block text-[11px] leading-snug text-slate-500 dark:text-cockpit-muted">
+              {t("gcode.desc_prime_line")}
+            </span>
           </label>
 
           <label className="space-y-1">
@@ -800,6 +1172,9 @@ export const GcodeWizardScreen: React.FC = () => {
                 </option>
               ))}
             </select>
+            <span className="block text-[11px] leading-snug text-slate-500 dark:text-cockpit-muted">
+              {t("gcode.desc_pei_z_offset")}
+            </span>
           </label>
 
           <label className="space-y-1">
@@ -815,6 +1190,9 @@ export const GcodeWizardScreen: React.FC = () => {
               <option value="124%">{t("gcode.speed_124")}</option>
               <option value="166%">{t("gcode.speed_166")}</option>
             </select>
+            <span className="block text-[11px] leading-snug text-slate-500 dark:text-cockpit-muted">
+              {t("gcode.desc_layer2_speed")}
+            </span>
           </label>
         </div>
 
@@ -823,35 +1201,59 @@ export const GcodeWizardScreen: React.FC = () => {
           <summary className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-300 cursor-pointer select-none">
             🚀 {t("gcode.sec_start_sensors")}
           </summary>
+          {ultraStartActive && (
+            <p className="text-xs px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300">
+              {t("gcode.ultra_start_notice")}
+            </p>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 text-xs">
             {[
-              { key: "ams_load", label: t("gcode.ams_load") },
-              { key: "parallel_preheat", label: t("gcode.parallel_preheat") },
-              { key: "bed_heat_soak", label: t("gcode.bed_heat_soak") },
-              { key: "vibration_sweep", label: t("gcode.vibration_sweep") },
-              { key: "nozzle_wipe", label: t("gcode.nozzle_wipe") },
-              { key: "tangle_detect", label: t("gcode.tangle_detect") },
-              { key: "plate_detect", label: t("gcode.plate_detect") },
-              { key: "clump_detect", label: t("gcode.clump_detect") },
-              { key: "spaghetti_detect", label: t("gcode.spaghetti_detect") },
-              { key: "motor_noise_cancel", label: t("gcode.motor_noise_cancel") },
-              { key: "logo_lamp", label: t("gcode.logo_lamp") },
-              { key: "clear_timelapse", label: t("gcode.clear_timelapse") },
-            ].map((opt) => (
-              <label
-                key={opt.key}
-                className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border cursor-pointer"
-              >
-                <input
-                  type="checkbox"
-                  data-testid={`chk-wiz-${opt.key}`}
-                  checked={Boolean(config[opt.key])}
-                  onChange={(e) => updateWizField(opt.key, e.target.checked)}
-                  className="accent-bambu-500 rounded"
-                />
-                <span className="font-medium">{opt.label}</span>
-              </label>
-            ))}
+              { key: "ams_load", label: t("gcode.ams_load"), desc: t("gcode.desc_ams_load"), amsOnly: false, x1cOnly: false },
+              { key: "parallel_preheat", label: t("gcode.parallel_preheat"), desc: t("gcode.desc_parallel_preheat"), amsOnly: true, x1cOnly: false },
+              { key: "bed_heat_soak", label: t("gcode.bed_heat_soak"), desc: t("gcode.desc_bed_heat_soak"), amsOnly: true, x1cOnly: false },
+              { key: "vibration_sweep", label: t("gcode.vibration_sweep"), desc: t("gcode.desc_vibration_sweep"), amsOnly: true, x1cOnly: false },
+              { key: "nozzle_wipe", label: t("gcode.nozzle_wipe"), desc: t("gcode.desc_nozzle_wipe"), amsOnly: true, x1cOnly: false },
+              { key: "tangle_detect", label: t("gcode.tangle_detect"), desc: t("gcode.desc_tangle_detect"), amsOnly: true, x1cOnly: false },
+              { key: "plate_detect", label: t("gcode.plate_detect"), desc: t("gcode.desc_plate_detect"), amsOnly: true, x1cOnly: false },
+              { key: "clump_detect", label: t("gcode.clump_detect"), desc: t("gcode.desc_clump_detect"), amsOnly: false, x1cOnly: false },
+              { key: "spaghetti_detect", label: t("gcode.spaghetti_detect"), desc: t("gcode.desc_spaghetti_detect"), amsOnly: true, x1cOnly: true },
+              { key: "motor_noise_cancel", label: t("gcode.motor_noise_cancel"), desc: t("gcode.desc_motor_noise_cancel"), amsOnly: true, x1cOnly: false },
+              { key: "logo_lamp", label: t("gcode.logo_lamp"), desc: t("gcode.desc_logo_lamp"), amsOnly: true, x1cOnly: true },
+              { key: "clear_timelapse", label: t("gcode.clear_timelapse"), desc: t("gcode.desc_clear_timelapse"), amsOnly: false, x1cOnly: false },
+            ].map((opt) => {
+              const dimmed = (ultraStartActive && opt.amsOnly) || (opt.key === "clump_detect" && clumpDisabledByTl);
+              const disabledOpt = opt.key === "clump_detect" && clumpDisabledByTl;
+              return (
+                <label
+                  key={opt.key}
+                  className={`flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border ${
+                    disabledOpt ? "cursor-not-allowed opacity-50" : dimmed ? "cursor-pointer opacity-55" : "cursor-pointer"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    data-testid={`chk-wiz-${opt.key}`}
+                    disabled={disabledOpt}
+                    checked={disabledOpt ? false : Boolean(config[opt.key])}
+                    onChange={(e) => updateWizField(opt.key, e.target.checked)}
+                    className="accent-bambu-500 rounded mt-0.5 shrink-0"
+                  />
+                  <span className="min-w-0 space-y-0.5">
+                    <span className="flex flex-wrap items-center gap-1.5 font-medium leading-snug">
+                      <span>{opt.label}</span>
+                      {isA1Mini && opt.x1cOnly && (
+                        <span className="px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-800 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                          {t("gcode.a1m_only_x1c")}
+                        </span>
+                      )}
+                    </span>
+                    <span className="block text-[11px] leading-snug text-slate-500 dark:text-cockpit-muted">
+                      {disabledOpt ? t("gcode.clump_needs_tl") : opt.desc}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
           </div>
         </details>
 
@@ -1107,28 +1509,32 @@ export const GcodeWizardScreen: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1 text-xs">
             {[
-              { key: "ams_unload_end", label: t("gcode.ams_unload_end") },
-              { key: "anti_ooze_tip", label: t("gcode.anti_ooze_tip") },
-              { key: "present_print", label: t("gcode.present_print") },
-              { key: "wait_bed_cool", label: t("gcode.wait_bed_cool") },
-              { key: "post_fan_cool_90s", label: t("gcode.post_fan_cool_90s") },
-              { key: "slow_anneal_cooldown", label: t("gcode.slow_anneal") },
-              { key: "end_lamp_blink", label: t("gcode.end_lamp_blink") },
-              { key: "end_showcase_pose", label: t("gcode.showcase_pose") },
-              { key: "auto_eject", label: t("gcode.auto_eject") },
+              { key: "ams_unload_end", label: t("gcode.ams_unload_end"), desc: t("gcode.desc_ams_unload_end") },
+              { key: "anti_ooze_tip", label: t("gcode.anti_ooze_tip"), desc: t("gcode.desc_anti_ooze_tip") },
+              { key: "present_print", label: t("gcode.present_print"), desc: t("gcode.desc_present_print") },
+              { key: "wait_bed_cool", label: t("gcode.wait_bed_cool"), desc: t("gcode.desc_wait_bed_cool") },
+              { key: "slow_anneal_cooldown", label: t("gcode.slow_anneal"), desc: t("gcode.desc_slow_anneal") },
+              { key: "end_lamp_blink", label: t("gcode.end_lamp_blink"), desc: t("gcode.desc_end_lamp_blink") },
+              { key: "end_showcase_pose", label: t("gcode.showcase_pose"), desc: t("gcode.desc_end_showcase_pose") },
+              { key: "auto_eject", label: t("gcode.auto_eject"), desc: t("gcode.desc_auto_eject") },
             ].map((opt) => (
               <label
                 key={opt.key}
-                className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border cursor-pointer"
+                className="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-cockpit-card border border-slate-200 dark:border-cockpit-border cursor-pointer"
               >
                 <input
                   type="checkbox"
                   data-testid={`chk-wiz-${opt.key}`}
                   checked={Boolean(config[opt.key])}
                   onChange={(e) => updateWizField(opt.key, e.target.checked)}
-                  className="accent-bambu-500 rounded"
+                  className="accent-bambu-500 rounded mt-0.5 shrink-0"
                 />
-                <span className="font-medium">{opt.label}</span>
+                <span className="min-w-0 space-y-0.5">
+                  <span className="block font-medium leading-snug">{opt.label}</span>
+                  <span className="block text-[11px] leading-snug text-slate-500 dark:text-cockpit-muted">
+                    {opt.desc}
+                  </span>
+                </span>
               </label>
             ))}
           </div>
@@ -1407,113 +1813,267 @@ export const GcodeWizardScreen: React.FC = () => {
       </div>
 
       {/* Conflict & Safety Verification Card */}
-      {preview && (
-        <>
-          <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 text-sm">
-              {preview.safety_warnings && preview.safety_warnings.length > 0 ? (
-                <>
-                  <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
-                  <div>
-                    <div className="font-bold text-amber-400">{t("gcode.conflicts")}</div>
-                    <ul className="text-xs text-amber-300 list-disc pl-4 mt-1">
-                      {preview.safety_warnings.map((w, i) => (
-                        <li key={i}>{display(w)}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                  <span className="font-medium text-emerald-400">{t("gcode.no_conflicts")}</span>
-                </>
-              )}
-            </div>
+      {preview && (() => {
+        const auditIssues = preview.audit?.issues || [];
+        const hasDupIssue = auditIssues.some((iss) => /dup/i.test(iss.code));
+        const hasAuditErrors = auditIssues.some((iss) => iss.level === "error");
+        const activeStart = manualEditMode ? manualStart : (preview.machine_start_gcode || "");
+        const activeEnd = manualEditMode ? manualEnd : (preview.machine_end_gcode || "");
+        const startDiff = showDiff && preview.orig_start ? computeCompactDiff(preview.orig_start, activeStart) : [];
+        const endDiff = showDiff && preview.orig_end ? computeCompactDiff(preview.orig_end, activeEnd) : [];
+        const warningTexts = Array.from(
+          new Set([
+            ...(preview.safety_warnings || []).map((w) => display(w)),
+            ...auditIssues
+              .filter((iss) => iss.level !== "info")
+              .map((iss) => (language === "pl" ? iss.message_pl : iss.message_en)),
+          ]),
+        );
+        return (
+          <>
+            <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 text-sm">
+                  {hasAuditErrors || warningTexts.length > 0 ? (
+                    <>
+                      <AlertTriangle className={`w-5 h-5 shrink-0 mt-0.5 ${hasAuditErrors ? "text-red-400" : "text-amber-400"}`} />
+                      <div>
+                        <div className={`font-bold ${hasAuditErrors ? "text-red-500 dark:text-red-400" : "text-amber-600 dark:text-amber-400"}`}>
+                          {t("gcode.conflicts")}
+                        </div>
+                        <ul className="text-xs text-amber-700 dark:text-amber-300 list-disc pl-4 mt-1 space-y-0.5">
+                          {warningTexts.map((w, i) => (
+                            <li key={i}>{w}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                      <span className="font-medium text-emerald-600 dark:text-emerald-400">{t("gcode.no_conflicts")}</span>
+                    </>
+                  )}
+                </div>
 
-            <div className="flex items-center gap-3 text-xs font-mono">
-              {preview.saved_sec ? (
-                <span className="px-2.5 py-1 rounded-lg bg-bambu-500/15 text-bambu-400">
-                  -{Math.round(preview.saved_sec)} s
-                </span>
-              ) : null}
-              {preview.est_waste_saved_g ? (
-                <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 text-sky-400">
-                  -{preview.est_waste_saved_g.toFixed(1)} g
-                </span>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-2">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold text-sm">{t("gcode.start_gcode")}</h3>
-                <button
-                  type="button"
-                  onClick={() => void copyText(preview.machine_start_gcode || "")}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-bambu-500/15 text-bambu-400 font-semibold"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  {t("gcode.copy_start")}
-                </button>
+                <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                  {preview.saved_sec ? (
+                    <span className="px-2.5 py-1 rounded-lg bg-bambu-500/15 text-bambu-500 dark:text-bambu-400">
+                      -{Math.round(preview.saved_sec)} s
+                    </span>
+                  ) : null}
+                  {preview.est_waste_saved_g ? (
+                    <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                      -{preview.est_waste_saved_g.toFixed(1)} g
+                    </span>
+                  ) : null}
+                </div>
               </div>
-              <pre className="p-3 rounded-xl bg-slate-950 text-emerald-300 text-[11px] font-mono overflow-auto max-h-80 whitespace-pre-wrap">
-                {preview.machine_start_gcode}
-              </pre>
-            </div>
 
-            <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-2">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold text-sm">{t("gcode.end_gcode")}</h3>
-                <button
-                  type="button"
-                  onClick={() => void copyText(preview.machine_end_gcode || "")}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-bambu-500/15 text-bambu-400 font-semibold"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  {t("gcode.copy_end")}
-                </button>
+              {/* Compact A1 Mini Hardware & Syntax Verification Badges */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-cockpit-border">
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-mono">
+                  {[
+                    { label: "AMS M620/M621", ok: preview.ams_ok !== false },
+                    { label: "M622/M623", ok: preview.balance_ok !== false },
+                    { label: "Mesh G29.2 S1", ok: preview.mesh_ok !== false },
+                    { label: "Nozzle M109", ok: preview.nozzle_heat_ok !== false },
+                    { label: hasDupIssue ? t("gcode.audit_dups") : t("gcode.audit_no_dups"), ok: !hasDupIssue },
+                  ].map((b) => (
+                    <span
+                      key={b.label}
+                      className={`px-2 py-0.5 rounded-lg border ${
+                        b.ok
+                          ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
+                          : "bg-red-500/10 border-red-500/30 text-red-600 dark:text-red-400"
+                      }`}
+                    >
+                      {b.ok ? "✓" : "✗"} {b.label}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="btn-gcode-toggle-diff"
+                    onClick={() => setShowDiff((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors ${
+                      showDiff
+                        ? "bg-violet-500/15 border-violet-500/40 text-violet-500 dark:text-violet-300"
+                        : "bg-slate-100 dark:bg-cockpit-card border-slate-300 dark:border-cockpit-border hover:border-violet-500"
+                    }`}
+                  >
+                    <GitCompare className="w-3.5 h-3.5" />
+                    {showDiff ? t("gcode.hide_diff_btn") : t("gcode.show_diff_btn")}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-gcode-edit-raw"
+                    onClick={() => {
+                      if (!manualEditMode) {
+                        setManualStart(preview.machine_start_gcode || "");
+                        setManualEnd(preview.machine_end_gcode || "");
+                      }
+                      setManualEditMode((v) => !v);
+                    }}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors ${
+                      manualEditMode
+                        ? "bg-amber-500/15 border-amber-500/40 text-amber-600 dark:text-amber-300"
+                        : "bg-slate-100 dark:bg-cockpit-card border-slate-300 dark:border-cockpit-border hover:border-bambu-500"
+                    }`}
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    {t("gcode.edit_raw_btn")}
+                  </button>
+                  {manualEditMode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManualStart(preview.machine_start_gcode || "");
+                        setManualEnd(preview.machine_end_gcode || "");
+                        setManualEditMode(false);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border hover:border-slate-500"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      {t("gcode.reset_generated_btn")}
+                    </button>
+                  )}
+                </div>
               </div>
-              <pre className="p-3 rounded-xl bg-slate-950 text-sky-300 text-[11px] font-mono overflow-auto max-h-80 whitespace-pre-wrap">
-                {preview.machine_end_gcode}
-              </pre>
             </div>
-          </div>
 
-          {Array.isArray(preview.changes) && preview.changes.length > 0 && (
-            <div className="flex flex-wrap gap-1.5" data-testid="gcode-preview-changes">
-              {preview.changes.map((chg, idx) => (
-                <span
-                  key={idx}
-                  className="px-2 py-0.5 rounded-lg text-[11px] font-mono bg-bambu-500/10 text-bambu-400 border border-bambu-500/20"
-                >
-                  ✓ {display(chg)}
-                </span>
-              ))}
-            </div>
-          )}
-
-          {Boolean(preview.before_layer_change_gcode && preview.before_layer_change_gcode.trim()) && (
-            <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-2">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold text-sm">{t("gcode.before_layer_gcode")}</h3>
-                <button
-                  type="button"
-                  onClick={() => void copyText(preview.before_layer_change_gcode || "")}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-violet-500/15 text-violet-400 font-semibold"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  {t("gcode.copy_layer")}
-                </button>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-sm">{t("gcode.start_gcode")}</h3>
+                  <button
+                    type="button"
+                    onClick={() => void copyText(activeStart)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-bambu-500/15 text-bambu-400 font-semibold"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {t("gcode.copy_start")}
+                  </button>
+                </div>
+                {showDiff && startDiff.length > 0 ? (
+                  <pre className="p-3 rounded-xl bg-slate-950 text-[11px] font-mono overflow-auto max-h-80 whitespace-pre-wrap">
+                    {startDiff.map((ln, idx) => (
+                      <div
+                        key={idx}
+                        className={
+                          ln.kind === "add"
+                            ? "text-emerald-300 bg-emerald-500/15 px-1"
+                            : ln.kind === "del"
+                              ? "text-red-300 bg-red-500/15 px-1 line-through opacity-80"
+                              : ln.kind === "skip"
+                                ? "text-slate-500 py-0.5 select-none"
+                                : "text-slate-300 px-1"
+                        }
+                      >
+                        {ln.kind === "add" ? "+ " : ln.kind === "del" ? "- " : ln.kind === "skip" ? "" : "  "}
+                        {ln.text}
+                      </div>
+                    ))}
+                  </pre>
+                ) : manualEditMode ? (
+                  <textarea
+                    data-testid="textarea-gcode-start"
+                    rows={14}
+                    value={manualStart}
+                    onChange={(e) => setManualStart(e.target.value)}
+                    className="w-full p-3 rounded-xl bg-slate-950 text-emerald-300 text-[11px] font-mono border border-amber-500/40 focus:outline-none focus:border-amber-400"
+                  />
+                ) : (
+                  <pre className="p-3 rounded-xl bg-slate-950 text-emerald-300 text-[11px] font-mono overflow-auto max-h-80 whitespace-pre-wrap">
+                    {activeStart}
+                  </pre>
+                )}
               </div>
-              <pre className="p-3 rounded-xl bg-slate-950 text-violet-300 text-[11px] font-mono overflow-auto max-h-48 whitespace-pre-wrap">
-                {preview.before_layer_change_gcode}
-              </pre>
+
+              <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-sm">{t("gcode.end_gcode")}</h3>
+                  <button
+                    type="button"
+                    onClick={() => void copyText(activeEnd)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-bambu-500/15 text-bambu-400 font-semibold"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {t("gcode.copy_end")}
+                  </button>
+                </div>
+                {showDiff && endDiff.length > 0 ? (
+                  <pre className="p-3 rounded-xl bg-slate-950 text-[11px] font-mono overflow-auto max-h-80 whitespace-pre-wrap">
+                    {endDiff.map((ln, idx) => (
+                      <div
+                        key={idx}
+                        className={
+                          ln.kind === "add"
+                            ? "text-emerald-300 bg-emerald-500/15 px-1"
+                            : ln.kind === "del"
+                              ? "text-red-300 bg-red-500/15 px-1 line-through opacity-80"
+                              : ln.kind === "skip"
+                                ? "text-slate-500 py-0.5 select-none"
+                                : "text-slate-300 px-1"
+                        }
+                      >
+                        {ln.kind === "add" ? "+ " : ln.kind === "del" ? "- " : ln.kind === "skip" ? "" : "  "}
+                        {ln.text}
+                      </div>
+                    ))}
+                  </pre>
+                ) : manualEditMode ? (
+                  <textarea
+                    data-testid="textarea-gcode-end"
+                    rows={14}
+                    value={manualEnd}
+                    onChange={(e) => setManualEnd(e.target.value)}
+                    className="w-full p-3 rounded-xl bg-slate-950 text-sky-300 text-[11px] font-mono border border-amber-500/40 focus:outline-none focus:border-amber-400"
+                  />
+                ) : (
+                  <pre className="p-3 rounded-xl bg-slate-950 text-sky-300 text-[11px] font-mono overflow-auto max-h-80 whitespace-pre-wrap">
+                    {activeEnd}
+                  </pre>
+                )}
+              </div>
             </div>
-          )}
-        </>
-      )}
+
+            {Array.isArray(preview.changes) && preview.changes.length > 0 && (
+              <div className="flex flex-wrap gap-1.5" data-testid="gcode-preview-changes">
+                {preview.changes.map((chg, idx) => (
+                  <span
+                    key={idx}
+                    className="px-2 py-0.5 rounded-lg text-[11px] font-mono bg-bambu-500/10 text-bambu-400 border border-bambu-500/20"
+                  >
+                    ✓ {display(chg)}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {Boolean(preview.before_layer_change_gcode && preview.before_layer_change_gcode.trim()) && (
+              <div className="rounded-2xl p-4 bg-white dark:bg-cockpit-panel border border-slate-200 dark:border-cockpit-border space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-sm">{t("gcode.before_layer_gcode")}</h3>
+                  <button
+                    type="button"
+                    onClick={() => void copyText(preview.before_layer_change_gcode || "")}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs bg-violet-500/15 text-violet-400 font-semibold"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {t("gcode.copy_layer")}
+                  </button>
+                </div>
+                <pre className="p-3 rounded-xl bg-slate-950 text-violet-300 text-[11px] font-mono overflow-auto max-h-48 whitespace-pre-wrap">
+                  {preview.before_layer_change_gcode}
+                </pre>
+              </div>
+            )}
+          </>
+        );
+      })()}
     </div>
   );
 };

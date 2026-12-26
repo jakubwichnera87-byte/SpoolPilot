@@ -2,6 +2,10 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md) | [Release archive](docs/releases/README.md)
 
+## [20.0.17] Stable
+
+- Upgraded G-code Studio Wizard & Bambu Studio Profile Editor (tailored for Bambu Lab A1 mini): real loading and atomic in-place saving of existing Bambu Studio printer profiles (preserving custom machine parameters and creating `.bak` backups), live Diff vs stock and manual G-code override, real-time safety & duplicate auditing (M620/M621, M622/M623, `{if}/{endif}`, `M190 R` HMS guard, A1 mini axis/thermal bounds, duplicate blocks/melodies), Nozzle-Specific Filament Tuner (0.2 / 0.4 / 0.6 / 0.8 mm with spool Flow/PA K import, unsafe 0.2 mm CF/TPU guards, and exact `compatible_printers` nozzle binding), 1-click `.bak` restore & Bambu Studio close button, bilingual descriptions for all Wizard options & 55+ preset fields, removed duplicate `post_fan_cool_90s` UI switch, and preserved active plate names instead of multi-plate `.3mf` project titles during live tracking. [PL / EN](docs/releases/v20.0.17.md)
+
 ## [20.0.16] Stable
 
 - Fixed AMS Lite mid-print RFID spool swaps and archived-RFID slot deadlocks: immediately detach stale conflicting auto-synced AMS Lite slot assignments when a new RFID roll is inserted, allow manually transferring an RFID tag from an archived duplicate reel onto an active spool (PC, Pi, and offline Android), preserve layer-split accounting on same-bay mid-print RFID swaps (`feed_tags.changed`), replace dead duplicate entries in `assign_log` in place, and allow marking an already swapped-out empty spool as finished (`0 g`) during an active print without skewing EMA calibration. [PL / EN](docs/releases/v20.0.16.md)

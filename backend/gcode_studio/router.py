@@ -728,9 +728,24 @@ async def wizard_load_profile(payload: WizardLoadProfileRequest) -> dict[str, An
         raise HTTPException(status_code=404, detail="Printer profile not found.")
     try:
         cfg, notes = await asyncio.to_thread(wiz.load_wizard_config_from_profile, str(p))
+        raw_d = json.loads(await asyncio.to_thread(p.read_text, encoding="utf-8-sig"))
+        audit = profile_editor.audit_profile("machine", raw_d, raw_d)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"ok": True, "config": _serialize_wizard_config(cfg), "notes": notes}
+    return {
+        "ok": True,
+        "config": _serialize_wizard_config(cfg),
+        "notes": notes,
+        "editing_path": str(p),
+        "raw_gcodes": {
+            "machine_start_gcode": str(raw_d.get("machine_start_gcode") or ""),
+            "machine_end_gcode": str(raw_d.get("machine_end_gcode") or ""),
+            "before_layer_change_gcode": str(raw_d.get("before_layer_change_gcode") or ""),
+            "time_lapse_gcode": str(raw_d.get("time_lapse_gcode") or ""),
+        },
+        "audit": audit,
+        "bambu_running": await asyncio.to_thread(eng.is_bambu_studio_running),
+    }
 
 
 @router.post("/wizard/test-cli")
@@ -1394,9 +1409,9 @@ class EditorPatch(EditorSelection):
     changes: dict[str, Any]
 
 
-def _editor_call(fn, *args):
+def _editor_call(fn, *args, **kwargs):
     try:
-        return fn(*args)
+        return fn(*args, **kwargs)
     except (ValueError, OSError, TypeError) as exc:
         raise HTTPException(400, "Could not read or write this Bambu Studio preset.") from exc
 
@@ -1411,6 +1426,66 @@ def read_profile(payload: EditorSelection):
     return _editor_call(profile_editor.read, payload.key)
 
 
+class EditorAuditRequest(EditorSelection):
+    changes: dict[str, Any] = Field(default_factory=dict)
+    target_nozzle: str | None = None
+
+
+class EditorRecommendNozzleRequest(EditorSelection):
+    nozzle_mm: str = Field(pattern=r"^0\.[2468]$")
+    style: str = "balanced"
+    material_override: str | None = None
+    spool_flow_ratio: float | None = None
+    spool_pa_k: float | None = None
+
+
+class EditorSaveCopyRequest(EditorSelection):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    new_name: str = Field(..., min_length=1, max_length=140)
+    changes: dict[str, Any] = Field(default_factory=dict)
+    target_nozzle: str | None = None
+
+
+class EditorRestoreRequest(EditorSelection):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    backup_name: str = Field(..., min_length=5, max_length=200)
+
+
 @router.post("/profiles/editor/save")
 def save_profile(payload: EditorPatch):
     return _editor_call(profile_editor.save, payload.key, payload.revision, payload.changes)
+
+
+@router.post("/profiles/editor/audit")
+def audit_profile_edits(payload: EditorAuditRequest):
+    return _editor_call(profile_editor.audit_edits, payload.key, payload.changes, payload.target_nozzle)
+
+
+@router.post("/profiles/editor/recommend-nozzle")
+def recommend_nozzle_filament(payload: EditorRecommendNozzleRequest):
+    return _editor_call(
+        profile_editor.recommend_filament_for_nozzle,
+        payload.key,
+        payload.nozzle_mm,
+        payload.style,
+        material_override=payload.material_override,
+        spool_flow_ratio=payload.spool_flow_ratio,
+        spool_pa_k=payload.spool_pa_k,
+    )
+
+
+@router.post("/profiles/editor/save-copy")
+def save_profile_copy(payload: EditorSaveCopyRequest):
+    return _editor_call(
+        profile_editor.save_copy,
+        payload.key,
+        payload.revision,
+        payload.new_name,
+        payload.changes,
+        target_nozzle=payload.target_nozzle,
+    )
+
+
+@router.post("/profiles/editor/restore")
+def restore_profile_backup(payload: EditorRestoreRequest):
+    return _editor_call(profile_editor.restore_backup, payload.key, payload.revision, payload.backup_name)

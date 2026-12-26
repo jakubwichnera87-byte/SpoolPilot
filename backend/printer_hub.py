@@ -93,6 +93,25 @@ from .threemf import Parsed3MF, compute_partial_slot_grams, parse_3mf_file
 logger = logging.getLogger(__name__)
 
 
+def _preferred_print_title(subtask_name: str | None, parsed_title: str | None, fallback: str = "Wydruk") -> str:
+    """Prefer the active plate/subtask name over a multi-plate .3mf project title unless subtask is generic."""
+    sub = str(subtask_name or "").strip()
+    if sub.lower().endswith(".gcode.3mf"):
+        sub = sub[:-10].strip()
+    elif sub.lower().endswith((".3mf", ".gcode")):
+        sub = sub.rsplit(".", 1)[0].strip()
+    generic = (
+        not sub
+        or sub.isdigit()
+        or bool(re.fullmatch(r"(?:metadata/)?plate[_\s-]*\d+", sub, flags=re.I))
+        or sub.lower() in ("untitled", "wydruk", "print job", "unknown")
+    )
+    pt = str(parsed_title or "").strip()
+    if not generic:
+        return sub
+    return pt or sub or fallback
+
+
 async def download_print_3mf(
     *,
     ip_address: str = "",
@@ -7176,7 +7195,7 @@ class PrinterHub:
             if sess.print_db_id and not sess.finalized:
                 conn = await get_db()
                 try:
-                    clean_title = parsed.title or sess.subtask_name or "Wydruk"
+                    clean_title = _preferred_print_title(sess.subtask_name, parsed.title, "Wydruk")
                     await conn.execute(
                         """
                         UPDATE prints
@@ -7992,7 +8011,7 @@ class PrinterHub:
                             purge_g_val += float(s_w.used_g or 0.0) * min(1.0, ga.waste_mm(t_w, stop_layer) / tot_w)
                 purge_g_val = round(min(purge_g_val, total_g), 2)
 
-                final_title = parsed.title or sess.subtask_name or ("Wydruk" if is_pl else "Print job")
+                final_title = _preferred_print_title(sess.subtask_name, parsed.title, "Wydruk" if is_pl else "Print job")
                 planned_3mf_g = round(sum(float(s.used_g or 0.0) for s in parsed.slots), 2)
                 used_entries = [b for b in breakdown if float(b.get("grams") or 0.0) > 0.0]
                 unassigned_entries = [b for b in used_entries if not b.get("spool_id")]

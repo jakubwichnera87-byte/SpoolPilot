@@ -872,6 +872,25 @@ def build_wizard_gcodes(
         safety_warnings.append("Uwaga: Filament zostanie w głowicy po wydruku (przed zmianą użyj Unload)")
     if cfg.auto_eject:
         safety_warnings.append("Uwaga: Auto-Eject tylko dla małych modeli na Textured PEI!")
+    if cfg.prime_line == "none" and cfg.ams_load:
+        safety_warnings.append("Uwaga: Brak linii prime — po zmianie filamentu pierwsze milimetry 1. warstwy mogą mieć niedolewanie.")
+
+    from .profile_editor import audit_profile
+    gcode_audit = audit_profile(
+        "machine",
+        {"name": cfg.profile_name, "inherits": cfg.base_printer},
+        {
+            "machine_start_gcode": start_g,
+            "machine_end_gcode": end_g,
+            "time_lapse_gcode": tl_g,
+            "before_layer_change_gcode": before_layer_g,
+        },
+    )
+    for iss in gcode_audit.get("issues", []):
+        if iss.get("code") in ("a1m_x_bounds", "a1m_y_bounds", "a1m_z_bounds", "a1m_bed_temp_limit", "a1m_nozzle_temp_limit", "duplicate_preset_block", "duplicate_melody", "duplicate_z_offset", "template_if_unbalanced"):
+            msg_pl = str(iss.get("message_pl") or "")
+            if msg_pl and msg_pl not in safety_warnings:
+                safety_warnings.append(msg_pl)
 
     # Estimate startup filament saved per print (g) vs stock Bambu start
     est_waste_saved_g = 0.0
@@ -913,6 +932,7 @@ def build_wizard_gcodes(
         "flow_cal_status": flow_cal_status,
         "flow_cal_has_retry": flow_cal_has_retry,
         "fallback_template": using_fallback,
+        "audit": gcode_audit,
     }
 
 
@@ -1041,14 +1061,36 @@ def save_wizard_profile_to_bambu(
     safe_fname = _sanitize_profile_filename(profile_name)
     preset_version = _detect_bambu_preset_version()
 
-    profile_data: Dict[str, Any] = {
+    profile_data: Dict[str, Any] = {}
+    if editing_path:
+        ep_existing = Path(editing_path)
+        if ep_existing.is_file():
+            try:
+                old_doc = json.loads(ep_existing.read_text(encoding="utf-8-sig"))
+                if isinstance(old_doc, dict):
+                    _WIZARD_OWNED_KEYS = {
+                        "machine_start_gcode",
+                        "machine_end_gcode",
+                        "time_lapse_gcode",
+                        "before_layer_change_gcode",
+                        "z_hop",
+                        "z_hop_types",
+                        "retract_lift_above",
+                        "retract_lift_below",
+                    }
+                    for k, v in old_doc.items():
+                        if k not in _WIZARD_OWNED_KEYS:
+                            profile_data[k] = v
+            except Exception:
+                profile_data = {}
+    profile_data.update({
         "from": "User",
         "inherits": cfg.base_printer,
         "is_custom_defined": "0",
         "name": profile_name,
         "printer_settings_id": profile_name,
         "version": preset_version,
-    }
+    })
     if built.get("machine_overrides"):
         profile_data.update(built["machine_overrides"])
     if built["machine_start_gcode"] != built["orig_start"]:
@@ -1071,7 +1113,9 @@ def save_wizard_profile_to_bambu(
     saved_paths: List[str] = []
     overwrote_existing = False
 
-    # Write new/updated profile FIRST so a write error or collision NEVER leaves the user without the old profile!
+    # Write new/updated profile atomically FIRST (with automatic .bak backup when overwriting!)
+    backup_paths: List[str] = []
+    payload_bytes = json.dumps(profile_data, indent=4, ensure_ascii=False).encode("utf-8")
     for mdir, uid in targets:
         mdir.mkdir(parents=True, exist_ok=True)
         jpath = mdir / f"{safe_fname}.json"
@@ -1079,7 +1123,24 @@ def save_wizard_profile_to_bambu(
         existed = jpath.is_file() or ipath.is_file()
         if existed:
             overwrote_existing = True
-        jpath.write_text(json.dumps(profile_data, indent=4, ensure_ascii=False), encoding="utf-8")
+            if jpath.is_file() and not jpath.is_symlink():
+                bak = jpath.with_name(f"{jpath.name}.{time.time_ns()}.bak")
+                try:
+                    bak.write_bytes(jpath.read_bytes())
+                    backup_paths.append(bak.name)
+                    if ipath.is_file() and not ipath.is_symlink():
+                        bak.with_suffix(".info.bak").write_bytes(ipath.read_bytes())
+                except OSError:
+                    pass
+        with tempfile.NamedTemporaryFile(dir=mdir, delete=False) as tf:
+            tmp_p = Path(tf.name)
+            try:
+                tf.write(payload_bytes)
+                tf.close()
+                os.replace(tmp_p, jpath)
+            finally:
+                tf.close()
+                tmp_p.unlink(missing_ok=True)
         if existed:
             _write_updated_info_preserve_cloud(ipath, uid, base_id, now)
         else:
@@ -1108,6 +1169,7 @@ def save_wizard_profile_to_bambu(
     built["overwrote_existing"] = overwrote_existing or (replaced_old_path is not None)
     built["replaced_old_path"] = replaced_old_path
     built["primary_path"] = saved_paths[0] if saved_paths else ""
+    built["backup_names"] = backup_paths
 
     return saved_paths, built
 
@@ -1159,6 +1221,10 @@ def load_wizard_config_from_profile(json_path: str) -> Tuple[WizardConfig, List[
             filtered["profile_name"] = name
             filtered["base_printer"] = inherits
             cfg = WizardConfig(**filtered)
+            if cfg.post_fan_cool_90s and not cfg.wait_bed_cool:
+                cfg.wait_bed_cool = True
+                cfg.wait_bed_cool_temp = "90s"
+            cfg.post_fan_cool_90s = False
             notes.append("Wczytano dokładny zapisany stan wszystkich przełączników")
             if conf_bed and _wizard_plate_to_bambu(cfg.build_plate)[0] != conf_bed:
                 cfg.build_plate = _bambu_bed_name_to_wizard_label(conf_bed, plate_detect_off=(not cfg.plate_detect))

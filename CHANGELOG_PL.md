@@ -2,6 +2,10 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md) | [Archiwum wydań](docs/releases/README.md)
 
+## [20.0.17] Stable
+
+- Rozbudowano Kreator G-code Studio i Edytor profili Bambu Studio (zoptymalizowane pod Bambu Lab A1 mini): realne wczytywanie i atomowy zapis w miejscu istniejących profili drukarek z zachowaniem niestandardowych pól i kopią `.bak`, podgląd różnic (Diff) względem fabrycznego G-code i ręczna edycja Start/End G-code, audytor bezpieczeństwa i duplikatów na żywo (M620/M621, M622/M623, `{if}/{endif}`, blokada `M190 R`, limity A1 mini 180 mm / 80°C / 300°C, wykrywanie duplikatów bloków/melodii), Tuner filamentów pod konkretne dysze (0.2 / 0.4 / 0.6 / 0.8 mm z importem Flow/PA K ze szpul, blokadą CF/TPU na 0.2 mm i wiązaniem `compatible_printers`), przywracanie kopii `.bak` i zamykanie Bambu Studio 1 kliknięciem, opisy PL/EN wszystkich opcji kreatora i 55+ pól profili, usunięcie zdublowanego przełącznika `post_fan_cool_90s` oraz zachowywanie dokładnej nazwy drukowanej płytki zamiast ogólnego tytułu projektu `.3mf` podczas aktywnego wydruku. [PL / EN](docs/releases/v20.0.17.md)
+
 ## [20.0.16] Stable
 
 - Naprawiono zmiany szpuli RFID w trakcie druku (AMS Lite) i blokadę slotu po zarchiwizowanym duplikacie RFID: natychmiastowe odpinanie nieaktualnej auto-przypisanej szpuli na AMS Lite przy zmianie tagu RFID, możliwość ręcznego przeniesienia tagu RFID ze zarchiwizowanego duplikatu na aktywną szpulę (PC, Pi i Android offline), zachowanie podziału warstw G-code przy zmianie RFID w tym samym slocie (`feed_tags.changed`), podmianę martwego wpisu duplikatu w `assign_log` na oryginalnej warstwie zmiany oraz możliwość oznaczenia podmienionej pustej szpuli jako „Pusta · 0 g” jeszcze w trakcie trwania wydruku bez psucia kalibracji EMA. [PL / EN](docs/releases/v20.0.16.md)
