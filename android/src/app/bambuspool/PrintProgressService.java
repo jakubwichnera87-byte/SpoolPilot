@@ -85,8 +85,14 @@ public class PrintProgressService extends Service {
     private volatile int etaEndForMin = -1;
     private volatile long etaEndMs = 0L;
     private volatile double nozzleTemp = 0.0;
+    private volatile double nozzleTarget = 0.0;
     private volatile double bedTemp = 0.0;
+    private volatile double bedTarget = 0.0;
     private volatile double bedTargetCooldownC = 35.0;
+    private volatile double bedCooldownStartC = 0.0;
+    private volatile int maxPctInPrint = 0;
+    private volatile int maxLayerInPrint = 0;
+    private volatile double maxBedTempInPrint = 0.0;
     private volatile boolean bedCooldownArmed = false;
     private volatile boolean plateCleared = false;
     private volatile boolean inForeground = false;
@@ -345,6 +351,46 @@ public class PrintProgressService extends Service {
             try {
                 NotificationManager nm = (NotificationManager) effCtx.getSystemService(Context.NOTIFICATION_SERVICE);
                 if (nm != null) nm.cancel(NOTIF_PROGRESS_ID);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public static void syncBedCooldownFromApp(Context ctx, boolean armed, double targetC, double startC) {
+        double effTarget = Math.max(20.0, Math.min(65.0, Double.isFinite(targetC) ? targetC : 35.0));
+        PrintProgressService svc = instance;
+        if (svc != null) {
+            svc.bedTargetCooldownC = effTarget;
+            svc.bedCooldownArmed = armed;
+            if (armed) {
+                lockBarSuppressed = false;
+                double curStart = Double.isFinite(startC) && startC > effTarget ? startC : svc.bedTemp;
+                svc.bedCooldownStartC = Math.max(svc.bedCooldownStartC, Math.max(curStart, effTarget + 5.0));
+                if (svc.bedTemp > effTarget && !("RUNNING".equals(svc.gcodeState) || "PREPARE".equals(svc.gcodeState) || "PAUSE".equals(svc.gcodeState))) {
+                    svc.idleWatching = false;
+                    svc.refreshLockScreenNotification(true);
+                }
+            } else {
+                svc.bedCooldownStartC = 0.0;
+                if (!("RUNNING".equals(svc.gcodeState) || "PREPARE".equals(svc.gcodeState) || "PAUSE".equals(svc.gcodeState)) && !svc.previewForced) {
+                    if (uiListener == null && isBgWatchEnabled(svc)) {
+                        svc.enterIdleWatch();
+                    } else {
+                        svc.detachForeground(true);
+                        svc.cancelProgressNotif();
+                    }
+                }
+            }
+        }
+        if (ctx != null) {
+            try {
+                JSONObject store = new JSONObject(MqttHelper.loadStoreRaw(ctx));
+                JSONObject st = store.optJSONObject("settings");
+                if (st == null) {
+                    st = new JSONObject();
+                    store.put("settings", st);
+                }
+                st.put("bed_cooled_temp_c", effTarget);
+                MqttHelper.saveStoreRaw(ctx, store.toString());
             } catch (Exception ignored) {}
         }
     }
@@ -1472,7 +1518,9 @@ public class PrintProgressService extends Service {
                 }
             }
             if (pr.has("nozzle_temper")) { nozzleTemp = pr.optDouble("nozzle_temper", nozzleTemp); changed = true; }
+            if (pr.has("nozzle_target_temper")) { nozzleTarget = pr.optDouble("nozzle_target_temper", nozzleTarget); }
             if (pr.has("bed_temper")) { bedTemp = pr.optDouble("bed_temper", bedTemp); changed = true; }
+            if (pr.has("bed_target_temper")) { bedTarget = pr.optDouble("bed_target_temper", bedTarget); }
 
             String rawState = pr.has("gcode_state") ? MqttHelper.optStr(pr, "gcode_state", "").toUpperCase(Locale.ROOT) : "";
             boolean isClearedFinish = plateCleared && ("FINISH".equals(rawState) || (rawState.isEmpty() && "IDLE".equals(gcodeState)));
@@ -1488,6 +1536,9 @@ public class PrintProgressService extends Service {
                 if (starting && (newTask || newId || "IDLE".equals(lastNonOfflineState)
                         || "FINISH".equals(lastNonOfflineState) || "FAILED".equals(lastNonOfflineState))) {
                     pct = etaMin = layer = totLayers = 0;
+                    maxPctInPrint = maxLayerInPrint = 0;
+                    maxBedTempInPrint = 0.0;
+                    bedCooldownStartC = 0.0;
                     jobName = lastSubtaskId = lastTaskId = "";
                     getSharedPreferences("print_result", MODE_PRIVATE).edit().remove("last").apply();
                 }
@@ -1530,6 +1581,11 @@ public class PrintProgressService extends Service {
                     boolean wasActivePrint = "RUNNING".equals(prevEffectiveState) || "PREPARE".equals(prevEffectiveState) || "PAUSE".equals(prevEffectiveState);
                     gcodeState = ns;
                     if ("RUNNING".equals(ns) || "PREPARE".equals(ns) || "PAUSE".equals(ns)) {
+                        if ("RUNNING".equals(ns) || "PAUSE".equals(ns)) {
+                            if (pct > maxPctInPrint) maxPctInPrint = pct;
+                            if (layer > maxLayerInPrint) maxLayerInPrint = layer;
+                            if (bedTemp > maxBedTempInPrint) maxBedTempInPrint = bedTemp;
+                        }
                         if ("RUNNING".equals(ns) || "PREPARE".equals(ns)) {
                             bedCooldownArmed = true;
                         }
@@ -1542,12 +1598,25 @@ public class PrintProgressService extends Service {
                             promoteForeground(buildProgressNotification());
                         }
                     }
-                    if (wasActivePrint && "FINISH".equals(ns)) {
+                    boolean likelyCompletedOnIdle = wasActivePrint && "IDLE".equals(ns) && (
+                        maxPctInPrint >= 98
+                        || (totLayers > 0 && maxLayerInPrint >= totLayers && maxPctInPrint >= 90)
+                        || (maxPctInPrint >= 95 && nozzleTarget <= 0.1 && bedTarget <= 0.1)
+                    );
+                    if ((wasActivePrint && "FINISH".equals(ns)) || likelyCompletedOnIdle) {
+                        if (likelyCompletedOnIdle) {
+                            ns = "FINISH";
+                            gcodeState = "FINISH";
+                            if (!lastSubtaskId.isEmpty() || !lastTaskId.isEmpty()) {
+                                saveJobResult("FINISH", receivedMs);
+                            }
+                        }
                         finishSeenMs = System.currentTimeMillis();
                         pct = 100;
                         etaMin = 0;
-                        bedCooldownArmed = true;
                         reloadUserPrefsFromStore();
+                        bedCooldownStartC = Math.max(maxBedTempInPrint, Math.max(bedTemp, bedTargetCooldownC + 5.0));
+                        bedCooldownArmed = bedTemp > bedTargetCooldownC;
                         if (notifyPrintFinish) {
                             boolean pl = isPolishPref();
                             fireHighAlert(
@@ -1557,9 +1626,16 @@ public class PrintProgressService extends Service {
                                     : ((jobName.isEmpty() ? "Model" : jobName) + " finished. Waiting for build plate to cool ≤ " + Math.round(bedTargetCooldownC) + "°C.")
                             );
                         }
+                    } else if (!wasActivePrint && "FINISH".equals(ns) && !plateCleared && bedTemp > bedTargetCooldownC && !bedCooldownArmed) {
+                        reloadUserPrefsFromStore();
+                        if (bedTemp > bedTargetCooldownC) {
+                            bedCooldownArmed = true;
+                            bedCooldownStartC = Math.max(bedCooldownStartC, Math.max(bedTemp, bedTargetCooldownC + 5.0));
+                        }
                     } else if (wasActivePrint && "FAILED".equals(ns)) {
                         etaMin = 0;
                         bedCooldownArmed = false;
+                        bedCooldownStartC = 0.0;
                         reloadUserPrefsFromStore();
                         if (notifyPrintFailed) {
                             boolean pl = isPolishPref();
@@ -1573,6 +1649,7 @@ public class PrintProgressService extends Service {
                     } else if (wasActivePrint && "IDLE".equals(ns)) {
                         etaMin = 0;
                         bedCooldownArmed = false;
+                        bedCooldownStartC = 0.0;
                     }
                     lastState = ns;
                     if (!"OFFLINE".equals(ns)) {
@@ -1882,11 +1959,13 @@ public class PrintProgressService extends Service {
             if (!cc.isEmpty()) detail = cc + "\n" + detail;
         } else if (isCooling) {
             showBar = true;
-            title = String.format(Locale.US, pl ? "❄️ Studzenie stołu: %.1f°C → %.0f°C" : "❄️ Cooling build plate: %.1f°C → %.0f°C", bedTemp, bedTargetCooldownC);
+            double startC = Math.max(bedCooldownStartC, Math.max(bedTemp, bedTargetCooldownC + 5.0));
+            double span = Math.max(5.0, startC - bedTargetCooldownC);
+            int coolPct = (int) Math.max(0, Math.min(99, Math.round(((startC - bedTemp) / span) * 100.0)));
+            title = String.format(Locale.US, pl ? "❄️ Studzenie stołu: %.1f°C → %.0f°C (%d%%)" : "❄️ Cooling build plate: %.1f°C → %.0f°C (%d%%)", bedTemp, bedTargetCooldownC, coolPct);
             detail = pl
                 ? ("Wydruk ukończony (" + (jobName.isEmpty() ? "gotowy" : jobName) + ") — zniknie po ostygnięciu")
                 : ("Print finished (" + (jobName.isEmpty() ? "ready" : jobName) + ") — auto-clears once cooled");
-            int coolPct = (int) Math.max(5, Math.min(99, Math.round(((65.0 - bedTemp) / Math.max(5.0, 65.0 - bedTargetCooldownC)) * 100.0)));
             barVal = coolPct;
         } else if ("FINISH".equals(gcodeState) && !jobName.isEmpty()) {
             title = pl ? "🟢 Gotowa — Wydruk ukończony" : "🟢 Ready — Print completed";

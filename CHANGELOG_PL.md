@@ -2,6 +2,10 @@
 
 [English Changelog (CHANGELOG.md)](CHANGELOG.md) | [README (PL)](README_PL.md) | [README (EN)](README.md) | [Archiwum wydań](docs/releases/README.md)
 
+## [20.0.18] Stable
+
+- Dodano na żywo pasek postępu studzenia stołu z możliwością ustawienia docelowej temperatury (`30° / 35° / 39° / 42° / 45°` oraz własna wartość `20–65°C`) bezpośrednio w Dashboardzie na PC i Androidzie (zsynchronizowany 1:1 z paskiem na ekranie blokady Androida przez `NativeBridge.syncBedCooldown` i liczony od realnej temperatury startowej stołu) oraz poprawiono wykrywanie końca wydruku na PC (`backend/printer_hub.py`) i Androidzie (`PrintProgressService.java`, `nativeEventHandler.ts`), dzięki czemu bezpośrednie przejścia `RUNNING/PAUSE → IDLE` po pominięciu krótkiej ramki `FINISH` i wybudzenie na już zakończonym wydruku są rozpoznawane poprawnie bez fałszywego zaliczania przerwanych wydruków. [PL / EN](docs/releases/v20.0.18.md)
+
 ## [20.0.17] Stable
 
 - Rozbudowano Kreator G-code Studio i Edytor profili Bambu Studio (zoptymalizowane pod Bambu Lab A1 mini): realne wczytywanie i atomowy zapis w miejscu istniejących profili drukarek z zachowaniem niestandardowych pól i kopią `.bak`, podgląd różnic (Diff) względem fabrycznego G-code i ręczna edycja Start/End G-code, audytor bezpieczeństwa i duplikatów na żywo (M620/M621, M622/M623, `{if}/{endif}`, blokada `M190 R`, limity A1 mini 180 mm / 80°C / 300°C, wykrywanie duplikatów bloków/melodii), Tuner filamentów pod konkretne dysze (0.2 / 0.4 / 0.6 / 0.8 mm z importem Flow/PA K ze szpul, blokadą CF/TPU na 0.2 mm i wiązaniem `compatible_printers`), przywracanie kopii `.bak` i zamykanie Bambu Studio 1 kliknięciem, opisy PL/EN wszystkich opcji kreatora i 55+ pól profili, usunięcie zdublowanego przełącznika `post_fan_cool_90s` oraz zachowywanie dokładnej nazwy drukowanej płytki zamiast ogólnego tytułu projektu `.3mf` podczas aktywnego wydruku. [PL / EN](docs/releases/v20.0.17.md)

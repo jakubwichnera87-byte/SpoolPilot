@@ -382,6 +382,9 @@ export function normalizeLiveState(
     bed_cooldown_watch: cooldownArmed,
     bed_cooldown_waiting: cooldownArmed,
     bed_cooldown_armed: cooldownArmed,
+    bed_cooldown_target: incoming?.bed_cooldown_target ?? base.bed_cooldown_target,
+    bed_cooldown_start_temp: incoming?.bed_cooldown_start_temp ?? base.bed_cooldown_start_temp,
+    bed_cooldown_progress_pct: incoming?.bed_cooldown_progress_pct ?? base.bed_cooldown_progress_pct,
     active_print_filament: normalizeActivePrintFilament(rawFil),
     ...(nextLanMode ? { lan_mode: nextLanMode } : {}),
   };

@@ -372,6 +372,9 @@ export interface LivePrinterState {
   bed_cooldown_watch?: boolean;
   bed_cooldown_waiting?: boolean;
   bed_cooldown_armed?: boolean;
+  bed_cooldown_target?: number;
+  bed_cooldown_start_temp?: number;
+  bed_cooldown_progress_pct?: number;
   active_bed_cooling?: boolean;
   active_cool_fan_on?: boolean;
   finish_ready_to_clear?: boolean;

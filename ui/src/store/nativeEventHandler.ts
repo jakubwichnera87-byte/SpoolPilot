@@ -338,6 +338,19 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           } : {}),
           ...parsed.livePatch,
         };
+        const nextStateRaw = String(nextLive.gcode_state || "").toUpperCase();
+        // A Bambu printer can occasionally jump directly RUNNING/PAUSE (98-100% or last layer) -> IDLE
+        // without delivering the brief FINISH frame. Treat near-complete IDLE transitions as FINISH.
+        const inferredFinishOnIdle =
+          ["RUNNING", "PAUSE"].includes(prevState) &&
+          nextStateRaw === "IDLE" &&
+          (st.live.progress_pct >= 98 ||
+            (st.live.total_layers > 0 && st.live.current_layer >= st.live.total_layers && st.live.progress_pct >= 90) ||
+            (st.live.progress_pct >= 95 && (nextLive.nozzle_target || 0) <= 0.1 && (nextLive.bed_target || 0) <= 0.1));
+        if (inferredFinishOnIdle) {
+          nextLive.gcode_state = "FINISH";
+          nextLive.progress_pct = 100;
+        }
         const nextState = String(nextLive.gcode_state || "").toUpperCase();
         // A new PREPARE may still contain the previous job's last counters.
         if (nextState === "PREPARE") {
@@ -347,6 +360,39 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
         const terminal = ["FINISH", "FAILED", "IDLE"].includes(nextState);
         if (terminal) nextLive.remaining_minutes = 0;
         if (nextState === "FINISH") nextLive.progress_pct = 100;
+
+        // Track bed cooldown start temp and progress % (matches PC & Android lock-screen bar)
+        const effCoolTarget = Math.max(
+          20,
+          Math.min(65, Number(nextLive.bed_cooldown_target ?? st.settings.bed_cooled_temp_c ?? 35)),
+        );
+        if (["RUNNING", "PREPARE", "PAUSE"].includes(nextState)) {
+          if (nextLive.bed_temp > (nextLive.bed_cooldown_start_temp || 0)) {
+            nextLive.bed_cooldown_start_temp = nextLive.bed_temp;
+          }
+          nextLive.bed_cooldown_armed = false;
+          nextLive.bed_cooldown_waiting = false;
+          nextLive.bed_cooldown_watch = false;
+          nextLive.bed_cooldown_progress_pct = 0;
+        } else if (nextLive.bed_temp > 0) {
+          const peakStart = Math.max(
+            Number(nextLive.bed_cooldown_start_temp || 0),
+            Number(st.live.bed_temp || 0),
+            Number(nextLive.bed_temp || 0),
+            effCoolTarget + 5,
+          );
+          nextLive.bed_cooldown_target = effCoolTarget;
+          nextLive.bed_cooldown_start_temp = Math.round(peakStart * 10) / 10;
+          if (nextLive.bed_temp <= effCoolTarget) {
+            nextLive.bed_cooldown_progress_pct = 100;
+          } else {
+            const span = Math.max(5, peakStart - effCoolTarget);
+            nextLive.bed_cooldown_progress_pct = Math.max(
+              0,
+              Math.min(99, Math.round(((peakStart - nextLive.bed_temp) / span) * 100)),
+            );
+          }
+        }
         if (st.transportMode === "android_standalone") {
           const { amsId, slotId } = resolveTrayNowToSlot(nextLive.active_tray);
           nextLive.active_print_filament = (nextState === "RUNNING" || nextState === "PAUSE" || nextState === "PREPARE") && amsId !== null
@@ -420,9 +466,39 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           };
 
           const jobTitle = nextLive.subtask_name || st.dashboard?.printer_config?.name || st.t("work.print");
-          if (["RUNNING", "PAUSE"].includes(prevState) && nextState === "FINISH") {
-            set((cur) => ({ live: { ...cur.live, plate_needs_clearing: true } }) as Partial<T>);
-            notifyLocal(st.t("notif.print_finished_title"), jobTitle);
+          const justFinished =
+            (["RUNNING", "PAUSE", "PREPARE", "OFFLINE"].includes(prevState) && nextState === "FINISH") ||
+            inferredFinishOnIdle;
+          const coolTarget = effCoolTarget;
+          if (justFinished) {
+            const shouldArmCool = nextLive.bed_temp > coolTarget;
+            const startC = Math.max(
+              Number(nextLive.bed_cooldown_start_temp || 0),
+              Number(nextLive.bed_temp || 0),
+              coolTarget + 5,
+            );
+            set((cur) => ({
+              live: {
+                ...cur.live,
+                plate_needs_clearing: true,
+                bed_cooldown_armed: shouldArmCool,
+                bed_cooldown_waiting: shouldArmCool,
+                bed_cooldown_watch: shouldArmCool,
+                bed_cooldown_target: coolTarget,
+                bed_cooldown_start_temp: Math.round(startC * 10) / 10,
+                bed_cooldown_progress_pct: shouldArmCool ? (nextLive.bed_cooldown_progress_pct ?? 0) : 100,
+              },
+            }) as Partial<T>);
+            if (shouldArmCool && nb && typeof nb.syncBedCooldown === "function") {
+              try {
+                nb.syncBedCooldown(true, coolTarget, startC);
+              } catch {
+                // ignore bridge error
+              }
+            }
+            if (prevState !== "OFFLINE" || inferredFinishOnIdle) {
+              notifyLocal(st.t("notif.print_finished_title"), jobTitle);
+            }
           } else if (["RUNNING", "PAUSE"].includes(prevState) && nextState === "FAILED") {
             notifyLocal(st.t("notif.print_failed_title"), jobTitle);
           }
@@ -444,7 +520,6 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
             );
           }
 
-          const coolTarget = Number(st.settings.bed_cooled_temp_c || 39);
           if (
             st.live.bed_cooldown_armed &&
             parsed.livePatch.bed_temp !== undefined &&
@@ -452,7 +527,15 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
             nextLive.bed_temp <= coolTarget &&
             terminal
           ) {
-            set((cur) => ({ live: { ...cur.live, bed_cooldown_armed: false, bed_cooldown_waiting: false, bed_cooldown_watch: false } }) as Partial<T>);
+            set((cur) => ({
+              live: {
+                ...cur.live,
+                bed_cooldown_armed: false,
+                bed_cooldown_waiting: false,
+                bed_cooldown_watch: false,
+                bed_cooldown_progress_pct: 100,
+              },
+            }) as Partial<T>);
             get().persistSnapshot();
             notifyLocal(
               st.t("dash.cooldown_watch"),
@@ -460,7 +543,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
             );
           }
 
-          if (spoolsChanged || prevState !== nextState) get().persistSnapshot(terminal);
+          if (spoolsChanged || prevState !== nextState || justFinished) get().persistSnapshot(terminal);
 
           if (st.cloudSession?.token && st.settings.cloud_sync_enabled !== false) {
             if (prevState !== "PREPARE" && nextState === "PREPARE") {
@@ -473,7 +556,7 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
               }
               setTimeout(() => void get().syncBambuCloudStandalone(), 6000);
               setTimeout(() => void get().syncBambuCloudStandalone(), 22000);
-            } else if (["RUNNING", "PAUSE"].includes(prevState) && (nextState === "FINISH" || nextState === "FAILED")) {
+            } else if (justFinished || (["RUNNING", "PAUSE"].includes(prevState) && nextState === "FAILED")) {
               setTimeout(() => void get().syncBambuCloudStandalone(), 8000);
             }
           }

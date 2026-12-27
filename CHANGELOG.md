@@ -2,6 +2,10 @@
 
 [Polska wersja (CHANGELOG_PL.md)](CHANGELOG_PL.md) | [README (EN)](README.md) | [README (PL)](README_PL.md) | [Release archive](docs/releases/README.md)
 
+## [20.0.18] Stable
+
+- Added a live Bed Cooldown Progress Bar with configurable target temperature (`30° / 35° / 39° / 42° / 45°` presets + custom `20–65°C` input) directly on the Dashboard for both PC and Android (synced 1:1 to the Android lock-screen notification bar via `NativeBridge.syncBedCooldown` and tracking real peak bed start temperature), and improved print-finish detection across PC (`backend/printer_hub.py`) and Android (`PrintProgressService.java`, `nativeEventHandler.ts`) so direct `RUNNING/PAUSE → IDLE` completions after missed brief `FINISH` packets and post-Doze `FINISH` reconnects are detected reliably without misclassifying aborts. [PL / EN](docs/releases/v20.0.18.md)
+
 ## [20.0.17] Stable
 
 - Upgraded G-code Studio Wizard & Bambu Studio Profile Editor (tailored for Bambu Lab A1 mini): real loading and atomic in-place saving of existing Bambu Studio printer profiles (preserving custom machine parameters and creating `.bak` backups), live Diff vs stock and manual G-code override, real-time safety & duplicate auditing (M620/M621, M622/M623, `{if}/{endif}`, `M190 R` HMS guard, A1 mini axis/thermal bounds, duplicate blocks/melodies), Nozzle-Specific Filament Tuner (0.2 / 0.4 / 0.6 / 0.8 mm with spool Flow/PA K import, unsafe 0.2 mm CF/TPU guards, and exact `compatible_printers` nozzle binding), 1-click `.bak` restore & Bambu Studio close button, bilingual descriptions for all Wizard options & 55+ preset fields, removed duplicate `post_fan_cool_90s` UI switch, and preserved active plate names instead of multi-plate `.3mf` project titles during live tracking. [PL / EN](docs/releases/v20.0.17.md)

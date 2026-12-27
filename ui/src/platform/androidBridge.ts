@@ -59,6 +59,7 @@ export interface NativeBridgeApi {
   saveTextToDownloads?: (fileName: string, content: string, mimeType: string) => string;
   lastPrintResult?: () => string;
   clearFinishedPrintState?: () => void;
+  syncBedCooldown?: (armed: boolean, targetC: number, startC: number) => void;
   shareText?: (title: string, text: string) => void;
 
   // Optional legacy / mock aliases kept for backwards compatibility in tests

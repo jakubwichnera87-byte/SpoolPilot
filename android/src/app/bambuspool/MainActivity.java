@@ -1578,7 +1578,7 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
                 String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (vn != null && !vn.trim().isEmpty()) return vn.trim();
             } catch (Exception ignored) {}
-            return "20.0.17";
+            return "20.0.18";
         }
 
         @JavascriptInterface
@@ -2198,6 +2198,11 @@ public class MainActivity extends Activity implements PrintProgressService.UiTel
         @JavascriptInterface
         public void clearFinishedPrintState() {
             PrintProgressService.clearFinishedStateStatic(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void syncBedCooldown(boolean armed, double targetC, double startC) {
+            PrintProgressService.syncBedCooldownFromApp(MainActivity.this, armed, targetC, startC);
         }
 
         @JavascriptInterface

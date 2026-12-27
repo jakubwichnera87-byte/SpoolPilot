@@ -486,7 +486,12 @@ async def control_printer_action(payload: PrinterActionRequest):
 
 @router.post("/api/printer/bed-cooldown-watch")
 async def toggle_bed_cooldown_watch(payload: BedCooldownWatchRequest):
-    return await hub.set_bed_cooldown_watch(payload.arm, active_fan=payload.active_fan)
+    return await hub.set_bed_cooldown_watch(
+        payload.arm,
+        active_fan=payload.active_fan,
+        target_c=payload.target_c,
+        persist_default=payload.persist_default,
+    )
 
 
 @router.post("/api/printer/cool-bed-now")

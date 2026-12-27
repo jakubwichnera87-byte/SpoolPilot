@@ -93,6 +93,34 @@ from .threemf import Parsed3MF, compute_partial_slot_grams, parse_3mf_file
 logger = logging.getLogger(__name__)
 
 
+def _calc_bed_cooldown_progress(bed_c: float, start_c: float, target_c: float) -> int:
+    """Return 0..100 bed cooldown progress from start_c down to target_c."""
+    if bed_c <= 0.0:
+        return 0
+    if bed_c <= target_c:
+        return 100
+    eff_start = max(start_c, bed_c, target_c + 5.0)
+    span = max(5.0, eff_start - target_c)
+    pct = round(((eff_start - bed_c) / span) * 100.0)
+    return max(0, min(99, int(pct)))
+
+
+def _is_completed_on_idle(sess: Any, state: dict[str, Any]) -> bool:
+    """Determine if a direct RUNNING/PAUSE -> IDLE transition represents a completed print (missed brief FINISH frame)."""
+    max_pct = int(getattr(sess, "max_progress", 0) or 0)
+    max_lay = int(getattr(sess, "max_layer", 0) or 0)
+    tot_lay = int(getattr(sess, "total_layers", 0) or 0)
+    if max_pct >= 98:
+        return True
+    if tot_lay > 0 and max_lay >= tot_lay and max_pct >= 90:
+        return True
+    noz_tar = float(state.get("nozzle_target") or 0.0)
+    bed_tar = float(state.get("bed_target") or 0.0)
+    if max_pct >= 95 and noz_tar <= 0.1 and bed_tar <= 0.1:
+        return True
+    return False
+
+
 def _preferred_print_title(subtask_name: str | None, parsed_title: str | None, fallback: str = "Wydruk") -> str:
     """Prefer the active plate/subtask name over a multi-plate .3mf project title unless subtask is generic."""
     sub = str(subtask_name or "").strip()
@@ -581,6 +609,7 @@ class ActivePrintSession:
     max_progress: int = 0
     max_filament_mm: float = 0.0
     max_filament_g: float = 0.0
+    max_bed_temp: float = 0.0
     driver_type: str = "bambu"
     mounted_spool_id: int | None = None
     slot_snapshot: dict[tuple[int, int], int] = field(default_factory=dict)
@@ -773,6 +802,7 @@ class PrinterHub:
         self._bed_cooldown_armed: bool = False
         self._bed_cooldown_target_c: float = 35.0
         self._bed_cooldown_target_override: float | None = None
+        self._bed_cooldown_start_c: float = 0.0
         self._bed_cooldown_title: str = ""
 
         # Idle manual Load / Purge (stg_cur == 24) tracker outside active prints (v8.4.7)
@@ -901,6 +931,8 @@ class PrinterHub:
             "ams_slot_overrides": {},
             "bed_cooldown_waiting": False,
             "bed_cooldown_target": 35.0,
+            "bed_cooldown_start_temp": 0.0,
+            "bed_cooldown_progress_pct": 0,
             "active_bed_cooling": False,
             "active_bed_sweep": False,
             "plate_cleared": False,
@@ -2476,16 +2508,48 @@ class PrinterHub:
             await self.broadcast("state")
         return ok
 
+    async def _persist_bed_cooled_temp_default(self, target_c: float) -> None:
+        """Persist updated default bed cooldown target temperature to SQLite settings."""
+        conn = await get_db()
+        try:
+            await set_setting(conn, "bed_cooled_temp_c", f"{target_c:.1f}".rstrip("0").rstrip("."))
+            await conn.commit()
+        finally:
+            await conn.close()
+        if isinstance(self._notif_prefs, dict):
+            self._notif_prefs["bed_cooled_temp_c"] = f"{target_c:.1f}".rstrip("0").rstrip(".")
+
+    def _sync_bed_cooldown_progress(self, bed_c: float, target_c: float) -> None:
+        if bed_c > self._bed_cooldown_start_c:
+            self._bed_cooldown_start_c = bed_c
+        eff_start = max(self._bed_cooldown_start_c, bed_c, target_c + 5.0) if bed_c > 0.0 else 0.0
+        self.state["bed_cooldown_target"] = round(target_c, 1)
+        self.state["bed_cooldown_start_temp"] = round(eff_start, 1)
+        self.state["bed_cooldown_progress_pct"] = _calc_bed_cooldown_progress(bed_c, eff_start, target_c)
+
     async def set_bed_cooldown_watch(
-        self, arm: bool, title: str = "", active_fan: bool | None = None
+        self,
+        arm: bool,
+        title: str = "",
+        active_fan: bool | None = None,
+        target_c: float | None = None,
+        persist_default: bool = True,
     ) -> dict[str, Any]:
         prefs = await self.refresh_prefs()
-        target_c = _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
-        self._bed_cooldown_target_c = target_c
+        eff_target = (
+            max(20.0, min(65.0, round(float(target_c), 1)))
+            if target_c is not None
+            else _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
+        )
+        if target_c is not None and persist_default:
+            await self._persist_bed_cooled_temp_default(eff_target)
+        self._bed_cooldown_target_c = eff_target
         bed_c = float(self.state.get("bed_temp") or 0.0)
         if arm:
             self._bed_cooldown_armed = True
-            self._bed_cooldown_target_override = None
+            self._bed_cooldown_target_override = eff_target if target_c is not None else None
+            if bed_c > 0.0:
+                self._bed_cooldown_start_c = max(self._bed_cooldown_start_c, bed_c, eff_target + 5.0)
             self._bed_cooldown_title = title or self.state.get("subtask_name") or ""
             use_fan = (
                 bool(active_fan)
@@ -2493,7 +2557,7 @@ class PrinterHub:
                 else ((prefs.get("active_fan_until_bed_cooled") or "false").lower() == "true")
             )
             gstate = str(self.state.get("gcode_state") or "").upper()
-            if use_fan and bed_c > target_c and gstate not in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
+            if use_fan and bed_c > eff_target and gstate not in ("RUNNING", "PREPARE", "PAUSE", "SLICING"):
                 if not self.is_mqtt_write_restricted():
                     self._publish_command(
                         {
@@ -2504,7 +2568,7 @@ class PrinterHub:
                             }
                         }
                     )
-                    await self._engage_active_bed_cooling(target_c, bed_c, reconfirm=False)
+                    await self._engage_active_bed_cooling(eff_target, bed_c, reconfirm=False)
         else:
             self._bed_cooldown_armed = False
             self._bed_cooldown_target_override = None
@@ -2518,11 +2582,14 @@ class PrinterHub:
                 self._cancel_active_cool_reconfirm()
                 self._cancel_active_cool_sweep()
         self.state["bed_cooldown_waiting"] = self._bed_cooldown_armed
-        self.state["bed_cooldown_target"] = target_c
+        self._sync_bed_cooldown_progress(bed_c, eff_target)
         await self.broadcast("state")
         return {
+            "ok": True,
             "armed": self._bed_cooldown_armed,
-            "target_c": target_c,
+            "target_c": eff_target,
+            "start_c": self.state["bed_cooldown_start_temp"],
+            "progress_pct": self.state["bed_cooldown_progress_pct"],
             "current_bed_c": self.state["bed_temp"],
             "active_bed_cooling": bool(self.state.get("active_bed_cooling")),
             "active_bed_sweep": bool(self.state.get("active_bed_sweep")),
@@ -2538,11 +2605,15 @@ class PrinterHub:
         """
         prefs = await self.refresh_prefs()
         eff_target = (
-            max(20.0, min(65.0, float(target_c)))
+            max(20.0, min(65.0, round(float(target_c), 1)))
             if target_c is not None
             else _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
         )
+        if target_c is not None:
+            await self._persist_bed_cooled_temp_default(eff_target)
         bed_c = float(self.state.get("bed_temp") or 0.0)
+        if arm and bed_c > 0.0:
+            self._bed_cooldown_start_c = max(self._bed_cooldown_start_c, bed_c, eff_target + 5.0)
         gstate = str(self.state.get("gcode_state") or "").upper()
 
         if not arm:
@@ -2591,7 +2662,7 @@ class PrinterHub:
             self._bed_cooldown_target_override = eff_target if target_c is not None else None
             self._bed_cooldown_title = self.state.get("subtask_name") or self.state.get("last_finished_title") or ""
             self.state["bed_cooldown_waiting"] = True
-            self.state["bed_cooldown_target"] = eff_target
+            self._sync_bed_cooldown_progress(bed_c, eff_target)
             self.state["active_bed_cooling"] = False
             self.state["active_bed_sweep"] = False
             self.state["stage_pl"] = (
@@ -2656,12 +2727,14 @@ class PrinterHub:
             }
 
         self.state["bed_cooldown_waiting"] = True
-        self.state["bed_cooldown_target"] = eff_target
+        self._sync_bed_cooldown_progress(bed_c, eff_target)
         await self.broadcast("state")
         return {
             "ok": True,
             "armed": True,
             "target_c": eff_target,
+            "start_c": self.state["bed_cooldown_start_temp"],
+            "progress_pct": self.state["bed_cooldown_progress_pct"],
             "current_bed_c": bed_c,
             "active_bed_cooling": True,
             "active_bed_sweep": bool(self.state.get("active_bed_sweep")),
@@ -2675,6 +2748,7 @@ class PrinterHub:
         self._cleared_subtask = cur_sub
         self._bed_cooldown_armed = False
         self._bed_cooldown_target_override = None
+        self._bed_cooldown_start_c = 0.0
         if self._active_cool_fan_on or self._active_cool_sweep_cfg is not None:
             await self._finish_active_cool_and_park(park_head=True)
         else:
@@ -2684,6 +2758,8 @@ class PrinterHub:
         self._active_cool_started_mono = None
         self._active_cool_sweep_cfg = None
         self.state["bed_cooldown_waiting"] = False
+        self.state["bed_cooldown_start_temp"] = 0.0
+        self.state["bed_cooldown_progress_pct"] = 0
         self.state["active_bed_cooling"] = False
         self.state["active_bed_sweep"] = False
         self.state["plate_cleared"] = True
@@ -4560,17 +4636,17 @@ class PrinterHub:
             # New print started — cancel sweep & clear active cooling state WITHOUT sending G1/M106/M18 mid-print!
             self._bed_cooldown_armed = False
             self._bed_cooldown_target_override = None
+            self._bed_cooldown_start_c = 0.0
             self._cancel_active_cool_reconfirm()
             self._cancel_active_cool_sweep()
             self._active_cool_fan_on = False
             self._active_cool_started_mono = None
             self._active_cool_sweep_cfg = None
             self.state["bed_cooldown_waiting"] = False
+            self.state["bed_cooldown_start_temp"] = 0.0
+            self.state["bed_cooldown_progress_pct"] = 0
             self.state["active_bed_cooling"] = False
             self.state["active_bed_sweep"] = False
-            return
-
-        if not self._bed_cooldown_armed:
             return
 
         prefs = await self._get_prefs()
@@ -4581,10 +4657,17 @@ class PrinterHub:
             else _safe_float_pref(prefs, "bed_cooled_temp_c", 35.0)
         )
         self._bed_cooldown_target_c = target_c
-        self.state["bed_cooldown_target"] = target_c
-
         bed_c = float(self.state.get("bed_temp") or 0.0)
+
+        if not self._bed_cooldown_armed:
+            # Keep progress telemetry fresh on FINISH / idle warm bed even when passive alert is not armed
+            if self.state.get("gcode_state") not in ("RUNNING", "PREPARE", "PAUSE") and bed_c > 0.0:
+                self._sync_bed_cooldown_progress(bed_c, target_c)
+            return
+
+        self._sync_bed_cooldown_progress(bed_c, target_c)
         if 1.0 < bed_c <= target_c:
+            self.state["bed_cooldown_progress_pct"] = 100
             was_active_fan = bool(self._active_cool_fan_on)
             was_sweep = self._active_cool_sweep_cfg is not None
             self._bed_cooldown_armed = False
@@ -6273,6 +6356,9 @@ class PrinterHub:
 
         if cur_layer > sess.max_layer:
             sess.max_layer = cur_layer
+        bed_cur = float(self.state.get("bed_temp") or 0.0)
+        if bed_cur > sess.max_bed_temp:
+            sess.max_bed_temp = bed_cur
         if tot_layers > sess.total_layers:
             sess.total_layers = tot_layers
         if pct > sess.max_progress:
@@ -6527,7 +6613,7 @@ class PrinterHub:
                 old_task = self._active_session.task_id
                 task_changed = task_now not in (None, "", "0") and old_task not in ("", "0") and task_now != old_task
                 if sid_changed or name_changed or task_changed:
-                    prev_outcome = "completed" if self._active_session.max_progress >= 99 else "failed"
+                    prev_outcome = "completed" if _is_completed_on_idle(self._active_session, self.state) else "failed"
                     logger.info(
                         "Detected new print job ('%s') while previous session ('%s') was still open — finalizing previous as %s.",
                         self.state.get("subtask_name") or self.state.get("gcode_file"),
@@ -6584,7 +6670,7 @@ class PrinterHub:
                         self._printer_sessions.pop(pending.printer_id, None)
                     await self._reconcile_orphaned_printing_rows(new_state)
                     return
-                outcome = "completed" if (new_state == "FINISH" or (new_state == "IDLE" and self._active_session.max_progress >= 99)) else "failed"
+                outcome = "completed" if (new_state == "FINISH" or (new_state == "IDLE" and _is_completed_on_idle(self._active_session, self.state))) else "failed"
                 await self._queue_finalize_print_session(outcome)
                 if not self._initial_state_seen:
                     await self._reconcile_orphaned_printing_rows(new_state)
@@ -6615,11 +6701,12 @@ class PrinterHub:
                     if bed_c > target_c:
                         self._bed_cooldown_armed = True
                         self._bed_cooldown_target_c = target_c
+                        self._bed_cooldown_start_c = max(self._bed_cooldown_start_c, bed_c, target_c + 5.0)
                         self._bed_cooldown_title = self.state.get("subtask_name") or (
                             "ostatni wydruk" if is_pl else "finished print"
                         )
                         self.state["bed_cooldown_waiting"] = True
-                        self.state["bed_cooldown_target"] = target_c
+                        self._sync_bed_cooldown_progress(bed_c, target_c)
                         self.state["finish_ready_to_clear"] = False
                         if (prefs.get("active_fan_until_bed_cooled") or "false").lower() == "true" and not self._active_cool_fan_on:
                             await self._engage_active_bed_cooling(target_c, bed_c, reconfirm=True)
@@ -8606,9 +8693,10 @@ class PrinterHub:
         if live_same_printer_idle and bed_c > target_c:
             self._bed_cooldown_armed = True
             self._bed_cooldown_target_c = target_c
+            self._bed_cooldown_start_c = max(float(getattr(sess, "max_bed_temp", 0.0) or 0.0), bed_c, target_c + 5.0)
             self._bed_cooldown_title = final_title
             self.state["bed_cooldown_waiting"] = True
-            self.state["bed_cooldown_target"] = target_c
+            self._sync_bed_cooldown_progress(bed_c, target_c)
             self.state["finish_ready_to_clear"] = False
             gcode_timed_cool_done = (
                 bool(getattr(gcode_obj, "has_gcode_timed_cool", False))

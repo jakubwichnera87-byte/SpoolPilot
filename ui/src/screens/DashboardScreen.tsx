@@ -58,6 +58,7 @@ function swatchHex(rgba?: string | null): string {
 export const DashboardScreen: React.FC = () => {
   const t = useAppStore((s) => s.t);
   const lang = useAppStore((s) => s.settings.language);
+  const bedCoolSetting = useAppStore((s) => s.settings.bed_cooled_temp_c);
   const dashboard = useAppStore((s) => s.dashboard);
   const live = useAppStore((s) => s.live);
   const slots = useAppStore((s) => s.slots);
@@ -132,9 +133,27 @@ export const DashboardScreen: React.FC = () => {
           return;
         }
         const arm = body?.arm !== false;
+        const targetC = Math.max(20, Math.min(65, Number(body?.target_c ?? bedCoolSetting ?? 35)));
+        const startC = Math.max(Number(live.bed_cooldown_start_temp || 0), Number(live.bed_temp || 0), targetC + 5);
         const ok = dispatchAndroidMqttCommand(serial, buildBambuCoolBedCmd(arm));
         if (ok) {
-          useAppStore.setState((s) => ({ live: { ...s.live, active_cool_fan_on: arm } }));
+          useAppStore.setState((s) => ({
+            settings: { ...s.settings, bed_cooled_temp_c: targetC },
+            live: {
+              ...s.live,
+              active_cool_fan_on: arm,
+              active_bed_cooling: arm,
+              bed_cooldown_armed: arm,
+              bed_cooldown_waiting: arm,
+              bed_cooldown_watch: arm,
+              bed_cooldown_target: targetC,
+              bed_cooldown_start_temp: arm ? Math.round(startC * 10) / 10 : 0,
+            },
+          }));
+          useAppStore.getState().persistSnapshot();
+          if (nb && typeof nb.syncBedCooldown === "function") {
+            try { nb.syncBedCooldown(arm, targetC, startC); } catch { /* ignore */ }
+          }
           addToast(`${label || t("dash.cool_bed")} (${t("dash.mqtt_sent")})`, "success");
         } else {
           addToast(t("dash.mqtt_failed"), "error");
@@ -175,11 +194,29 @@ export const DashboardScreen: React.FC = () => {
       }
       if (path === "/api/printer/bed-cooldown-watch") {
         const arm = Boolean(body?.arm);
+        const targetC = Math.max(20, Math.min(65, Number(body?.target_c ?? live.bed_cooldown_target ?? bedCoolSetting ?? 35)));
+        const bedCur = Number(live.bed_temp || 0);
+        const startC = Math.max(Number(live.bed_cooldown_start_temp || 0), bedCur, targetC + 5);
+        const coolPctNow = bedCur > 0 && bedCur <= targetC
+          ? 100
+          : Math.max(0, Math.min(99, Math.round(((startC - bedCur) / Math.max(5, startC - targetC)) * 100)));
         useAppStore.setState((s) => ({
-          live: { ...s.live, bed_cooldown_armed: arm, bed_cooldown_watch: arm, bed_cooldown_waiting: arm },
+          settings: { ...s.settings, bed_cooled_temp_c: targetC },
+          live: {
+            ...s.live,
+            bed_cooldown_armed: arm,
+            bed_cooldown_watch: arm,
+            bed_cooldown_waiting: arm,
+            bed_cooldown_target: targetC,
+            bed_cooldown_start_temp: Math.round(startC * 10) / 10,
+            bed_cooldown_progress_pct: coolPctNow,
+          },
         }));
         useAppStore.getState().persistSnapshot();
-        addToast(arm ? t("dash.cooldown_armed") : t("dash.cooldown_watch"), "success");
+        if (nb && typeof nb.syncBedCooldown === "function") {
+          try { nb.syncBedCooldown(arm, targetC, startC); } catch { /* ignore */ }
+        }
+        addToast(arm ? `${t("dash.cooldown_armed")} (${Math.round(targetC)}°C)` : t("dash.cooldown_watch"), "success");
         return;
       }
       addToast(t("gcode.offline_title"), "info");
@@ -188,8 +225,24 @@ export const DashboardScreen: React.FC = () => {
 
     setBusyAction(path);
     try {
-      await apiClient.request(path, { method: "POST", body: body || {} });
+      const resp = await apiClient.request<{ armed?: boolean; target_c?: number; start_c?: number }>(path, {
+        method: "POST",
+        body: body || {},
+      });
       if (path === "/api/printer/clear-plate") clearNative();
+      if (
+        (path === "/api/printer/bed-cooldown-watch" || path === "/api/printer/cool-bed-now") &&
+        nb &&
+        typeof nb.syncBedCooldown === "function"
+      ) {
+        try {
+          const effTarget = Number(resp?.target_c ?? body?.target_c ?? live.bed_cooldown_target ?? bedCoolSetting ?? 35);
+          const effStart = Number(resp?.start_c ?? live.bed_cooldown_start_temp ?? live.bed_temp ?? effTarget + 5);
+          nb.syncBedCooldown(Boolean(resp?.armed ?? body?.arm), effTarget, effStart);
+        } catch {
+          // ignore bridge error
+        }
+      }
       addToast(label || t("common.saved"), "success");
       await refreshAll(true);
     } catch (err) {
@@ -311,6 +364,47 @@ export const DashboardScreen: React.FC = () => {
     { lvl: 4, label: t("dash.speed_ludicrous") },
   ];
   const speed = speeds.find(option => option.lvl === live.speed_level);
+  const effectiveCoolTarget = Math.max(
+    20,
+    Math.min(65, Math.round(Number(live.bed_cooldown_target ?? bedCoolSetting ?? 35))),
+  );
+  const [coolTargetInput, setCoolTargetInput] = useState<string>(String(effectiveCoolTarget));
+  React.useEffect(() => {
+    setCoolTargetInput(String(effectiveCoolTarget));
+  }, [effectiveCoolTarget]);
+
+  const cooldownArmed = Boolean(
+    live.bed_cooldown_waiting ?? live.bed_cooldown_watch ?? live.bed_cooldown_armed,
+  );
+  const bedNow = Number(live.bed_temp || 0);
+  const coolStart = Math.max(Number(live.bed_cooldown_start_temp || 0), bedNow, effectiveCoolTarget + 5);
+  const bedCooled = bedNow > 0 && bedNow <= effectiveCoolTarget;
+  const coolPct = bedCooled
+    ? 100
+    : typeof live.bed_cooldown_progress_pct === "number" && live.bed_cooldown_progress_pct > 0
+      ? Math.min(99, Math.round(live.bed_cooldown_progress_pct))
+      : Math.max(0, Math.min(99, Math.round(((coolStart - bedNow) / Math.max(5, coolStart - effectiveCoolTarget)) * 100)));
+  const showCooldownBar =
+    live.online &&
+    bedNow > 0 &&
+    (cooling ||
+      (!isActiveJob &&
+        (cooldownArmed ||
+          Boolean(live.active_bed_cooling || live.active_cool_fan_on) ||
+          stateUpper === "FINISH" ||
+          bedNow > effectiveCoolTarget + 1)));
+
+  const applyCooldownTarget = (rawTarget: number, armOverride?: boolean) => {
+    const clamped = Math.max(20, Math.min(65, Math.round(rawTarget)));
+    setCoolTargetInput(String(clamped));
+    const shouldArm = armOverride !== undefined ? armOverride : true;
+    void runPrinterPost(
+      "/api/printer/bed-cooldown-watch",
+      { arm: shouldArm, target_c: clamped, persist_default: true },
+      `${t("dash.cooldown_bar_title")}: ${clamped}°C`,
+    );
+  };
+
   const progress = stateUpper === "FINISH" ? 100 : Math.max(0, Math.min(100, Math.round(live.progress_pct || 0)));
   const status = live.awaiting_report ? t("link.wait") : !live.online ? t("status.offline") :
     stateUpper === "FINISH" ? t("notif.print_finished_title") : stateUpper === "FAILED" ? t("notif.print_failed_title") :
@@ -432,6 +526,114 @@ export const DashboardScreen: React.FC = () => {
                 slots={slots}
                 paused={isPaused || !live.online}
               />
+            )}
+
+            {/* Bed Cooldown Progress Bar + Configurable Target Temp (PC & Android) */}
+            {showCooldownBar && (
+              <div
+                data-testid="bed-cooldown-bar"
+                className={`rounded-xl p-3 border space-y-2.5 text-xs ${
+                  bedCooled
+                    ? "bg-emerald-500/10 border-emerald-500/30"
+                    : "bg-sky-500/10 border-sky-500/30"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <Thermometer className={`w-4 h-4 shrink-0 ${bedCooled ? "text-emerald-400" : "text-sky-400"}`} />
+                    <span className={bedCooled ? "text-emerald-600 dark:text-emerald-300" : "text-sky-700 dark:text-sky-300"}>
+                      {bedCooled
+                        ? `${t("dash.cooldown_ready")} (${bedNow.toFixed(1)}°C ≤ ${effectiveCoolTarget}°C)`
+                        : `${t("dash.cooldown_bar_title")}: ${bedNow.toFixed(1)}°C → ${effectiveCoolTarget}°C`}
+                    </span>
+                  </div>
+                  <span
+                    className={`font-mono font-bold tabular-nums ${
+                      bedCooled ? "text-emerald-500" : "text-sky-500 dark:text-sky-300"
+                    }`}
+                  >
+                    {coolPct}%
+                  </span>
+                </div>
+
+                <div
+                  role="progressbar"
+                  aria-label={t("dash.cooldown_bar_title")}
+                  aria-valuenow={coolPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden"
+                >
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      bedCooled
+                        ? "bg-emerald-500"
+                        : "bg-gradient-to-r from-sky-500 to-cyan-400"
+                    }`}
+                    style={{ width: `${Math.max(4, coolPct)}%` }}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[11px] text-slate-500 dark:text-cockpit-muted font-medium mr-0.5">
+                    {t("dash.cooldown_target_label")}:
+                  </span>
+                  {[30, 35, 39, 42, 45].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      data-testid={`btn-cool-target-${preset}`}
+                      disabled={busyAction !== null}
+                      onClick={() => applyCooldownTarget(preset, true)}
+                      className={`px-2 py-0.5 rounded-lg font-mono text-[11px] font-semibold border transition-colors ${
+                        effectiveCoolTarget === preset
+                          ? "bg-sky-500 text-white border-sky-500"
+                          : "bg-white/70 dark:bg-cockpit-card border-slate-300 dark:border-cockpit-border hover:border-sky-400"
+                      }`}
+                    >
+                      {preset}°
+                    </button>
+                  ))}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const n = Number(coolTargetInput);
+                      if (Number.isFinite(n)) applyCooldownTarget(n, true);
+                    }}
+                    className="inline-flex items-center gap-1"
+                  >
+                    <input
+                      type="number"
+                      min={20}
+                      max={65}
+                      step={1}
+                      data-testid="input-cool-target"
+                      aria-label={t("dash.cooldown_target_label")}
+                      value={coolTargetInput}
+                      onChange={(e) => setCoolTargetInput(e.target.value)}
+                      className="w-14 px-1.5 py-0.5 rounded-lg text-[11px] font-mono bg-white dark:bg-cockpit-card border border-slate-300 dark:border-cockpit-border"
+                    />
+                    <button
+                      type="submit"
+                      data-testid="btn-cool-target-apply"
+                      disabled={busyAction !== null}
+                      className="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-600 dark:text-sky-300 border border-sky-500/30"
+                    >
+                      {t("dash.cooldown_apply")}
+                    </button>
+                  </form>
+                  {cooldownArmed && !bedCooled && (
+                    <button
+                      type="button"
+                      disabled={busyAction !== null}
+                      onClick={() => applyCooldownTarget(effectiveCoolTarget, false)}
+                      className="ml-auto px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-slate-200/80 dark:bg-cockpit-card hover:border-red-400 border border-slate-300 dark:border-cockpit-border"
+                    >
+                      {t("dash.cooldown_stop")}
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
 
         {compact ? <div className="print-telemetry tabular-nums">
@@ -754,7 +956,13 @@ export const DashboardScreen: React.FC = () => {
             <button
               type="button"
               disabled={!live.online || busyAction !== null || isActiveJob}
-              onClick={() => void runPrinterPost("/api/printer/cool-bed-now", {}, t("dash.cool_bed"))}
+              onClick={() =>
+                void runPrinterPost(
+                  "/api/printer/cool-bed-now",
+                  { arm: true, target_c: effectiveCoolTarget },
+                  `${t("dash.cool_bed")} (${effectiveCoolTarget}°C)`,
+                )
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-400 border border-sky-500/30 disabled:opacity-40"
             >
               <Wind className="w-3.5 h-3.5" />
@@ -764,24 +972,21 @@ export const DashboardScreen: React.FC = () => {
               type="button"
               disabled={!live.online || busyAction !== null}
               onClick={() => {
-                const armed = Boolean(
-                  live.bed_cooldown_waiting ?? live.bed_cooldown_watch ?? live.bed_cooldown_armed,
-                );
                 void runPrinterPost(
                   "/api/printer/bed-cooldown-watch",
-                  { arm: !armed },
-                  !armed ? t("dash.cooldown_armed") : t("dash.cooldown_watch"),
+                  { arm: !cooldownArmed, target_c: effectiveCoolTarget, persist_default: true },
+                  !cooldownArmed ? t("dash.cooldown_armed") : t("dash.cooldown_watch"),
                 );
               }}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border ${
-                live.bed_cooldown_waiting || live.bed_cooldown_watch || live.bed_cooldown_armed
+                cooldownArmed
                   ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
                   : "bg-slate-100 hover:bg-slate-200 dark:bg-cockpit-card dark:hover:bg-white/10 border border-slate-300 dark:border-cockpit-border"
               }`}
             >
               <Thermometer className="w-3.5 h-3.5" />
-              {live.bed_cooldown_waiting || live.bed_cooldown_watch || live.bed_cooldown_armed
-                ? t("dash.cooldown_armed")
+              {cooldownArmed
+                ? `${t("dash.cooldown_armed")} (${effectiveCoolTarget}°C)`
                 : t("dash.cooldown_watch")}
             </button>
             <button

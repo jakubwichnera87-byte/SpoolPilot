@@ -7,7 +7,7 @@ import sys
 from . import pi_server
 from .stock_rules import material_reserves, stored_reserves
 
-APP_VERSION = "20.0.17"
+APP_VERSION = "20.0.18"
 
 _CORS_ORIGIN_REGEX = (
     r"^https?://("
@@ -726,6 +726,13 @@ class SlotUnassignRequest(BaseModel):
 class BedCooldownWatchRequest(BaseModel):
     arm: bool = True
     active_fan: bool | None = None
+    target_c: float | None = None
+    persist_default: bool = True
+
+    @field_validator("target_c")
+    @classmethod
+    def _val_watch_target_c(cls, v: float | None) -> float | None:
+        return _check_finite_float(v, 15.0, 80.0, "target_c")
 
 class PrinterLightRequest(BaseModel):
     on: bool
