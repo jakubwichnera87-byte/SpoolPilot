@@ -370,10 +370,12 @@ export function processNativeEvent<T extends NativeEventStoreContext>(
           if (nextLive.bed_temp > (nextLive.bed_cooldown_start_temp || 0)) {
             nextLive.bed_cooldown_start_temp = nextLive.bed_temp;
           }
-          nextLive.bed_cooldown_armed = false;
-          nextLive.bed_cooldown_waiting = false;
-          nextLive.bed_cooldown_watch = false;
-          nextLive.bed_cooldown_progress_pct = 0;
+          if (nextState === "RUNNING" || nextState === "PREPARE") {
+            nextLive.bed_cooldown_armed = false;
+            nextLive.bed_cooldown_waiting = false;
+            nextLive.bed_cooldown_watch = false;
+            nextLive.bed_cooldown_progress_pct = 0;
+          }
         } else if (nextLive.bed_temp > 0) {
           const peakStart = Math.max(
             Number(nextLive.bed_cooldown_start_temp || 0),
